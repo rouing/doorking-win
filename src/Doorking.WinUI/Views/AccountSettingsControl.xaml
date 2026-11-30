@@ -92,7 +92,7 @@
                         Foreground="{ThemeResource SubtleTextBrush}"
                         Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(PortalRelayGroups.Count), Mode=OneWay}" />
 
-                    <ItemsRepeater ItemsSource="{x:Bind PortalRelayGroups}">
+                    <ItemsRepeater ItemsSource="{x:Bind PortalRelayGroups, Mode=OneWay}">
                         <ItemsRepeater.Layout>
                             <StackLayout Spacing="12" />
                         </ItemsRepeater.Layout>
@@ -100,9 +100,9 @@
                             <DataTemplate x:DataType="views:PortalGateRelaysGroupItem">
                                 <StackPanel Spacing="8">
                                     <TextBlock
-                                        Text="{x:Bind GateTitle}"
+                                        Text="{x:Bind GateTitle, Mode=OneWay}"
                                         Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <ItemsRepeater ItemsSource="{x:Bind Relays}">
+                                    <ItemsRepeater ItemsSource="{x:Bind Relays, Mode=OneWay}">
                                         <ItemsRepeater.Layout>
                                             <StackLayout Spacing="6" />
                                         </ItemsRepeater.Layout>
@@ -115,7 +115,7 @@
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock
                                                         Grid.Column="0"
-                                                        Text="{x:Bind Label}"
+                                                        Text="{x:Bind Label, Mode=OneWay}"
                                                         Style="{StaticResource BodyTextBlockStyle}"
                                                         VerticalAlignment="Center" />
                                                     <ToggleSwitch
@@ -123,7 +123,7 @@
                                                         AutomationProperties.AutomationId="AccountPortalRelayToggleSwitch"
                                                         OnContent="Shown"
                                                         OffContent="Hidden"
-                                                        IsOn="{x:Bind IsShown}"
+                                                        IsOn="{x:Bind IsShown, Mode=OneWay}"
                                                         Tag="{x:Bind}"
                                                         Toggled="OnPortalRelayToggled" />
                                                 </Grid>
@@ -147,7 +147,7 @@
                         Foreground="{ThemeResource SubtleTextBrush}"
                         Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(PasskeyItems.Count), Mode=OneWay}" />
 
-                    <ItemsRepeater ItemsSource="{x:Bind PasskeyItems}">
+                    <ItemsRepeater ItemsSource="{x:Bind PasskeyItems, Mode=OneWay}">
                         <ItemsRepeater.Layout>
                             <StackLayout Spacing="8" />
                         </ItemsRepeater.Layout>
@@ -160,10 +160,10 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Spacing="2">
                                         <TextBlock
-                                            Text="{x:Bind helpers:XamlHelpers.FormatFallback(Name, Id)}"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatFallback(Name, Id), Mode=OneWay}"
                                             Style="{StaticResource BodyStrongTextBlockStyle}" />
                                         <TextBlock
-                                            Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt)}"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt), Mode=OneWay}"
                                             Style="{StaticResource CaptionTextBlockStyle}"
                                             Foreground="{ThemeResource SubtleTextBrush}" />
                                     </StackPanel>
@@ -190,7 +190,7 @@
                         Foreground="{ThemeResource SubtleTextBrush}"
                         Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(BiometricKeyItems.Count), Mode=OneWay}" />
 
-                    <ItemsRepeater ItemsSource="{x:Bind BiometricKeyItems}">
+                    <ItemsRepeater ItemsSource="{x:Bind BiometricKeyItems, Mode=OneWay}">
                         <ItemsRepeater.Layout>
                             <StackLayout Spacing="8" />
                         </ItemsRepeater.Layout>
@@ -203,10 +203,10 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Spacing="2">
                                         <TextBlock
-                                            Text="{x:Bind helpers:XamlHelpers.FormatFallback(Label, KeyId)}"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatFallback(Label, KeyId), Mode=OneWay}"
                                             Style="{StaticResource BodyStrongTextBlockStyle}" />
                                         <TextBlock
-                                            Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt)}"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt), Mode=OneWay}"
                                             Style="{StaticResource CaptionTextBlockStyle}"
                                             Foreground="{ThemeResource SubtleTextBrush}" />
                                     </StackPanel>
@@ -233,7 +233,7 @@
                         Foreground="{ThemeResource SubtleTextBrush}"
                         Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(AiClientItems.Count), Mode=OneWay}" />
 
-                    <ItemsRepeater ItemsSource="{x:Bind AiClientItems}">
+                    <ItemsRepeater ItemsSource="{x:Bind AiClientItems, Mode=OneWay}">
                         <ItemsRepeater.Layout>
                             <StackLayout Spacing="8" />
                         </ItemsRepeater.Layout>
@@ -246,14 +246,14 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Spacing="2">
                                         <TextBlock
-                                            Text="{x:Bind helpers:XamlHelpers.FormatFallback(ClientName, Id)}"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatFallback(ClientName, Id), Mode=OneWay}"
                                             Style="{StaticResource BodyStrongTextBlockStyle}" />
                                         <TextBlock
-                                            Text="{x:Bind helpers:XamlHelpers.FormatAiScopes(Scopes)}"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatAiScopes(Scopes), Mode=OneWay}"
                                             Style="{StaticResource CaptionTextBlockStyle}"
                                             Foreground="{ThemeResource SubtleTextBrush}" />
                                         <TextBlock
-                                            Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(LastSeen)}"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(LastSeen), Mode=OneWay}"
                                             Style="{StaticResource CaptionTextBlockStyle}"
                                             Foreground="{ThemeResource SubtleTextBrush}" />
                                     </StackPanel>
