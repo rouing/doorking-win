@@ -13,9 +13,35 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace Doorking.WinUI.Views;
 
-public sealed record PortalRelayToggleItem(string GatePhone, int Relay, string Label, bool IsShown);
+public sealed class PortalRelayToggleItem
+{
+    public PortalRelayToggleItem(string gatePhone, int relay, string label, bool isShown)
+    {
+        GatePhone = gatePhone;
+        Relay = relay;
+        Label = label;
+        IsShown = isShown;
+    }
 
-public sealed record PortalGateRelaysGroupItem(string GatePhone, string GateTitle, IReadOnlyList<PortalRelayToggleItem> Relays);
+    public string GatePhone { get; }
+    public int Relay { get; }
+    public string Label { get; }
+    public bool IsShown { get; }
+}
+
+public sealed class PortalGateRelaysGroupItem
+{
+    public PortalGateRelaysGroupItem(string gatePhone, string gateTitle, IReadOnlyList<PortalRelayToggleItem> relays)
+    {
+        GatePhone = gatePhone;
+        GateTitle = gateTitle;
+        Relays = relays;
+    }
+
+    public string GatePhone { get; }
+    public string GateTitle { get; }
+    public IReadOnlyList<PortalRelayToggleItem> Relays { get; }
+}
 
 public sealed partial class AccountSettingsControl : UserControl, INotifyPropertyChanged
 {
