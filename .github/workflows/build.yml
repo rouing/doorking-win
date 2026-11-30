@@ -48,8 +48,17 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Setup WinApp CLI
-        uses: microsoft/setup-winapp@v1
+      - name: Setup WinApp CLI (v0.8.0)
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "winappcli"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/microsoft/WinAppCli/releases/download/v0.8.0/winappcli-x64.zip" -OutFile "$dir\winappcli.zip"
+          Expand-Archive -Path "$dir\winappcli.zip" -DestinationPath $dir -Force
+          $exe = Get-ChildItem -Path $dir -Recurse -Filter "winapp.exe" | Select-Object -First 1
+          if ($null -eq $exe) { throw "winapp.exe not found in archive" }
+          $exe.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & $exe.FullName --version
 
       - name: Generate app visual assets from SVG
         shell: pwsh
