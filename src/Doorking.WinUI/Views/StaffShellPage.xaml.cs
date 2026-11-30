@@ -16,11 +16,9 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
+using Microsoft.Windows.Storage.Pickers;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Storage;
-using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
-using WinRT.Interop;
 
 namespace Doorking.WinUI.Views;
 
@@ -858,13 +856,12 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
                 return;
             }
 
-            var picker = new FileOpenPicker
+            var picker = new FileOpenPicker(window.AppWindow.Id)
             {
                 SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
                 ViewMode = PickerViewMode.List,
             };
             picker.FileTypeFilter.Add(".csv");
-            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
 
             var file = await picker.PickSingleFileAsync();
             if (file is null)
@@ -875,11 +872,11 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             string csvText;
             try
             {
-                csvText = await FileIO.ReadTextAsync(file);
+                csvText = await File.ReadAllTextAsync(file.Path);
             }
             catch (Exception ex)
             {
-                ErrorText = $"Could not read {file.Name}: {ex.Message}";
+                ErrorText = $"Could not read {Path.GetFileName(file.Path)}: {ex.Message}";
                 return;
             }
 
@@ -1465,19 +1462,18 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             return;
         }
 
-        var picker = new FileSavePicker
+        var picker = new FileSavePicker(window.AppWindow.Id)
         {
             SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
             SuggestedFileName = suggestedFileName,
         };
-        picker.FileTypeChoices.Add(typeDescription, [extension]);
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
+        picker.FileTypeChoices.Add(typeDescription, (string[])[extension]);
 
         var file = await picker.PickSaveFileAsync();
         if (file is not null)
         {
-            await FileIO.WriteBytesAsync(file, bytes);
-            BannerText = $"Saved {file.Name}.";
+            await File.WriteAllBytesAsync(file.Path, bytes);
+            BannerText = $"Saved {Path.GetFileName(file.Path)}.";
         }
     }
 

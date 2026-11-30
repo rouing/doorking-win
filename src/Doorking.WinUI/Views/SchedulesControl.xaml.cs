@@ -219,8 +219,8 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
     private async Task ShowScheduleEditorDialogAsync(ScheduleDto? existing)
     {
         var isEdit = existing is not null;
-        var selectedDays = new HashSet<int>(existing?.Days ?? [1, 2, 3, 4, 5]);
-        var selectedActions = new HashSet<string>(existing?.Actions ?? ["pull_residents", "pull_transactions"], StringComparer.Ordinal);
+        var selectedDays = new HashSet<int>(existing?.Days ?? (int[])[1, 2, 3, 4, 5]);
+        var selectedActions = new HashSet<string>(existing?.Actions ?? (string[])["pull_residents", "pull_transactions"], StringComparer.Ordinal);
 
         (int Day, string Label, string Id)[] daySpecs =
         [

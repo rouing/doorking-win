@@ -123,12 +123,12 @@ public static class XamlHelpers
             return "Every day";
         }
 
-        if (unique.SequenceEqual([1, 2, 3, 4, 5]))
+        if (unique.SequenceEqual((int[])[1, 2, 3, 4, 5]))
         {
             return "Weekdays";
         }
 
-        if (unique.SequenceEqual([0, 6]))
+        if (unique.SequenceEqual((int[])[0, 6]))
         {
             return "Weekends";
         }

@@ -12,10 +12,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
+using Microsoft.Windows.Storage.Pickers;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Storage;
-using Windows.Storage.Pickers;
-using WinRT.Interop;
 
 namespace Doorking.WinUI.Views;
 
@@ -557,19 +555,18 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
                 return;
             }
 
-            var picker = new FileSavePicker
+            var picker = new FileSavePicker(window.AppWindow.Id)
             {
                 SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
                 SuggestedFileName = $"gate-instructions-{_vm.SelectedUnitCode ?? "unit"}",
             };
-            picker.FileTypeChoices.Add("PDF Document", [".pdf"]);
-            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
+            picker.FileTypeChoices.Add("PDF Document", (string[])[".pdf"]);
 
             var file = await picker.PickSaveFileAsync();
             if (file is not null)
             {
-                await FileIO.WriteBytesAsync(file, bytes);
-                BannerText = $"Saved instructions to {file.Name}.";
+                await File.WriteAllBytesAsync(file.Path, bytes);
+                BannerText = $"Saved instructions to {Path.GetFileName(file.Path)}.";
             }
         }, msg => ErrorText = msg, "ResidentPortalPage.OnSaveInstructionsPdfClick");
     }
