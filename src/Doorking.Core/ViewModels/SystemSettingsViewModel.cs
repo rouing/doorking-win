@@ -8,7 +8,10 @@ namespace Doorking.Core.ViewModels;
 
 public sealed partial class SystemSettingsViewModel : ObservableObject
 {
+    public const int MaxDeviceAssociations = 10;
+
     private readonly DoorkingApiClient _api;
+    private readonly object _syncLock = new();
 
     public SystemSettingsViewModel(DoorkingApiClient api)
     {
@@ -16,11 +19,13 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         GatePhone = string.Empty;
     }
 
+    public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
+        ViewModelSyncHelper.Snapshot(_syncLock, source);
+
     public ObservableCollection<GateUserDto> GateUsers { get; } = [];
     public ObservableCollection<ApiKeyInfoDto> ApiKeys { get; } = [];
     public ObservableCollection<WebhookInfoDto> Webhooks { get; } = [];
     public ObservableCollection<string> AvailableWebhookEvents { get; } = [];
-    public ObservableCollection<LoginAuditEntryDto> LoginAudit { get; } = [];
 
     [ObservableProperty]
     public partial string GatePhone { get; set; }
@@ -76,7 +81,6 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             var camerasTask = SafeCallAsync(() => _api.GetCamerasAsync(GatePhone, ct));
             var apiKeysTask = SafeCallAsync(() => _api.GetApiKeysAsync(GatePhone, ct));
             var webhooksTask = SafeCallAsync(() => _api.GetWebhooksAsync(GatePhone, ct));
-            var auditTask = SafeCallAsync(() => _api.GetLoginAuditAsync(GatePhone, ct));
 
             await Task.WhenAll(
                 loginTask,
@@ -84,54 +88,16 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 prefsTask,
                 camerasTask,
                 apiKeysTask,
-                webhooksTask,
-                auditTask).ConfigureAwait(false);
+                webhooksTask);
 
             GateLogin = loginTask.Result;
             Prefs = prefsTask.Result;
             Cameras = camerasTask.Result?.Settings;
 
-            GateUsers.Clear();
-            if (usersTask.Result is not null)
-            {
-                foreach (var user in usersTask.Result.Users)
-                {
-                    GateUsers.Add(user);
-                }
-            }
-
-            ApiKeys.Clear();
-            if (apiKeysTask.Result is not null)
-            {
-                foreach (var key in apiKeysTask.Result.ApiKeys)
-                {
-                    ApiKeys.Add(key);
-                }
-            }
-
-            Webhooks.Clear();
-            AvailableWebhookEvents.Clear();
-            if (webhooksTask.Result is not null)
-            {
-                foreach (var webhook in webhooksTask.Result.Webhooks)
-                {
-                    Webhooks.Add(webhook);
-                }
-
-                foreach (var ev in webhooksTask.Result.AvailableEvents)
-                {
-                    AvailableWebhookEvents.Add(ev);
-                }
-            }
-
-            LoginAudit.Clear();
-            if (auditTask.Result is not null)
-            {
-                foreach (var entry in auditTask.Result.Entries)
-                {
-                    LoginAudit.Add(entry);
-                }
-            }
+            ViewModelSyncHelper.SafeReplace(_syncLock, GateUsers, usersTask.Result?.Users);
+            ViewModelSyncHelper.SafeReplace(_syncLock, ApiKeys, apiKeysTask.Result?.ApiKeys);
+            ViewModelSyncHelper.SafeReplace(_syncLock, Webhooks, webhooksTask.Result?.Webhooks);
+            ViewModelSyncHelper.SafeReplace(_syncLock, AvailableWebhookEvents, webhooksTask.Result?.AvailableEvents);
         }
         catch (Exception ex)
         {
@@ -157,8 +123,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            await _api.UpdateGateLoginAsync(GatePhone, request, ct).ConfigureAwait(false);
-            GateLogin = await _api.GetGateLoginAsync(GatePhone, ct).ConfigureAwait(false);
+            await _api.UpdateGateLoginAsync(GatePhone, request, ct);
+            GateLogin = await _api.GetGateLoginAsync(GatePhone, ct);
             BannerMessage = "Gate DKS Cloud credentials updated.";
         }
         catch (Exception ex)
@@ -193,7 +159,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             var reply = await _api.ShareGateAsync(
                 GatePhone,
                 new ShareGateRequest(username.Trim(), role.Trim()),
-                ct).ConfigureAwait(false);
+                ct);
             ReplaceUsers(reply.Users);
             BannerMessage = $"Updated gate access for {username.Trim()}.";
         }
@@ -221,7 +187,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            var reply = await _api.RemoveGateUserAsync(GatePhone, username, ct).ConfigureAwait(false);
+            var reply = await _api.RemoveGateUserAsync(GatePhone, username, ct);
             ReplaceUsers(reply.Users);
             BannerMessage = $"Removed {username} from gate.";
         }
@@ -250,8 +216,53 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         try
         {
             var nextPrefs = (Prefs ?? new GatePrefsDto()) with { ResidentPortal = portalPrefs };
-            Prefs = await _api.UpdatePrefsAsync(GatePhone, nextPrefs, ct).ConfigureAwait(false);
+            Prefs = await _api.UpdatePrefsAsync(GatePhone, nextPrefs, ct);
             BannerMessage = "Resident portal settings saved.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task SaveDeviceAssociationAsync(IReadOnlyList<DeviceRangeDto> ranges, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(ranges);
+        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return;
+        }
+
+        if (ranges.Count > MaxDeviceAssociations)
+        {
+            ErrorMessage = $"At most {MaxDeviceAssociations} device association ranges are allowed.";
+            return;
+        }
+
+        var cleaned = ranges
+            .Select(r => new DeviceRangeDto
+            {
+                Name = (r.Name ?? string.Empty).Trim(),
+                From = (r.From ?? string.Empty).Trim(),
+                To = (r.To ?? string.Empty).Trim(),
+            })
+            .Where(r => !string.IsNullOrEmpty(r.Name) || !string.IsNullOrEmpty(r.From) || !string.IsNullOrEmpty(r.To))
+            .Take(MaxDeviceAssociations)
+            .ToList();
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var nextPrefs = (Prefs ?? new GatePrefsDto()) with { DeviceAssociation = cleaned };
+            Prefs = await _api.UpdatePrefsAsync(GatePhone, nextPrefs, ct);
+            BannerMessage = "Device association ranges saved.";
         }
         catch (Exception ex)
         {
@@ -279,9 +290,9 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            var created = await _api.CreateApiKeyAsync(GatePhone, request, ct).ConfigureAwait(false);
+            var created = await _api.CreateApiKeyAsync(GatePhone, request, ct);
             LastCreatedApiKey = created;
-            var reply = await _api.GetApiKeysAsync(GatePhone, ct).ConfigureAwait(false);
+            var reply = await _api.GetApiKeysAsync(GatePhone, ct);
             ReplaceApiKeys(reply.ApiKeys);
             BannerMessage = $"API key \"{created.ApiKey.Name}\" created.";
             return created;
@@ -311,7 +322,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            var reply = await _api.RevokeApiKeyAsync(GatePhone, id, ct).ConfigureAwait(false);
+            var reply = await _api.RevokeApiKeyAsync(GatePhone, id, ct);
             ReplaceApiKeys(reply.ApiKeys);
             BannerMessage = "API key revoked.";
         }
@@ -341,9 +352,9 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            var created = await _api.CreateWebhookAsync(GatePhone, request, ct).ConfigureAwait(false);
+            var created = await _api.CreateWebhookAsync(GatePhone, request, ct);
             LastCreatedWebhook = created;
-            var reply = await _api.GetWebhooksAsync(GatePhone, ct).ConfigureAwait(false);
+            var reply = await _api.GetWebhooksAsync(GatePhone, ct);
             ReplaceWebhooks(reply);
             BannerMessage = $"Webhook \"{request.Name}\" added.";
             return created;
@@ -373,12 +384,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            await _api.DeleteWebhookAsync(GatePhone, id, ct).ConfigureAwait(false);
-            var existing = Webhooks.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.Ordinal));
-            if (existing is not null)
-            {
-                Webhooks.Remove(existing);
-            }
+            await _api.DeleteWebhookAsync(GatePhone, id, ct);
+            ViewModelSyncHelper.SafeRemoveFirst(_syncLock, Webhooks, w => string.Equals(w.Id, id, StringComparison.Ordinal));
 
             BannerMessage = "Webhook deleted.";
         }
@@ -406,7 +413,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            var reply = await _api.TestWebhookAsync(GatePhone, id, ct).ConfigureAwait(false);
+            var reply = await _api.TestWebhookAsync(GatePhone, id, ct);
             if (reply.Ok)
             {
                 BannerMessage = $"Test webhook delivered (HTTP {reply.Status}).";
@@ -445,7 +452,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            await _api.DeleteGateDataAsync(GatePhone, ct).ConfigureAwait(false);
+            await _api.DeleteGateDataAsync(GatePhone, ct);
             BannerMessage = "Local gate data deleted.";
             return true;
         }
@@ -460,39 +467,19 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
     }
 
-    private void ReplaceUsers(IReadOnlyList<GateUserDto> users)
-    {
-        GateUsers.Clear();
-        foreach (var user in users)
-        {
-            GateUsers.Add(user);
-        }
-    }
+    private void ReplaceUsers(IReadOnlyList<GateUserDto> users) =>
+        ViewModelSyncHelper.SafeReplace(_syncLock, GateUsers, users);
 
-    private void ReplaceApiKeys(IReadOnlyList<ApiKeyInfoDto> keys)
-    {
-        ApiKeys.Clear();
-        foreach (var key in keys)
-        {
-            ApiKeys.Add(key);
-        }
-    }
+    private void ReplaceApiKeys(IReadOnlyList<ApiKeyInfoDto> keys) =>
+        ViewModelSyncHelper.SafeReplace(_syncLock, ApiKeys, keys);
 
     private void ReplaceWebhooks(WebhooksReply reply)
     {
-        Webhooks.Clear();
-        foreach (var webhook in reply.Webhooks)
-        {
-            Webhooks.Add(webhook);
-        }
+        ViewModelSyncHelper.SafeReplace(_syncLock, Webhooks, reply.Webhooks);
 
         if (reply.AvailableEvents.Count > 0)
         {
-            AvailableWebhookEvents.Clear();
-            foreach (var ev in reply.AvailableEvents)
-            {
-                AvailableWebhookEvents.Add(ev);
-            }
+            ViewModelSyncHelper.SafeReplace(_syncLock, AvailableWebhookEvents, reply.AvailableEvents);
         }
     }
 

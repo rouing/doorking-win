@@ -5,30 +5,30 @@ namespace Doorking.WinUI.Helpers;
 
 public static class UiDispatcherHelper
 {
-    public static void RunOnUi(DispatcherQueue? dispatcher, Action action)
+    public static void RunOnUi(DispatcherQueue? dispatcher, Action action, string context = "UiDispatcherHelper.RunOnUi")
     {
         ArgumentNullException.ThrowIfNull(action);
 
         if (dispatcher is null || dispatcher.HasThreadAccess)
         {
-            action();
+            InvokeGuarded(action, context);
             return;
         }
 
-        dispatcher.TryEnqueue(() => action());
+        dispatcher.TryEnqueue(() => InvokeGuarded(action, context));
     }
 
-    public static void EnqueueOnUi(DispatcherQueue? dispatcher, Action action)
+    public static void EnqueueOnUi(DispatcherQueue? dispatcher, Action action, string context = "UiDispatcherHelper.EnqueueOnUi")
     {
         ArgumentNullException.ThrowIfNull(action);
 
         if (dispatcher is null)
         {
-            action();
+            InvokeGuarded(action, context);
             return;
         }
 
-        dispatcher.TryEnqueue(DispatcherQueuePriority.Normal, () => action());
+        dispatcher.TryEnqueue(DispatcherQueuePriority.Normal, () => InvokeGuarded(action, context));
     }
 
     public static Task<T> RunOnUiAsync<T>(DispatcherQueue dispatcher, Func<Task<T>> action)
@@ -51,6 +51,7 @@ public static class UiDispatcherHelper
             }
             catch (Exception ex)
             {
+                UiErrorGuard.Report(ex, "UiDispatcherHelper.RunOnUiAsync");
                 tcs.TrySetException(ex);
             }
         }))
@@ -69,7 +70,12 @@ public static class UiDispatcherHelper
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(source);
 
-        var snapshot = source as IList<T> ?? source.ToList();
+        if (ReferenceEquals(target, source))
+        {
+            return;
+        }
+
+        var snapshot = SafeSnapshot(source);
         var eq = comparer ?? EqualityComparer<T>.Default;
 
         if (target.Count == snapshot.Count)
@@ -94,6 +100,35 @@ public static class UiDispatcherHelper
         foreach (var item in snapshot)
         {
             target.Add(item);
+        }
+    }
+
+    private static List<T> SafeSnapshot<T>(IEnumerable<T> source)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                return [.. source];
+            }
+            catch (InvalidOperationException ex) when (attempt < 2)
+            {
+                UiErrorGuard.Report(ex, "UiDispatcherHelper.SyncCollection.Retry");
+            }
+        }
+
+        return [];
+    }
+
+    private static void InvokeGuarded(Action action, string context)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            UiErrorGuard.Report(ex, context);
         }
     }
 }

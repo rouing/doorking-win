@@ -11,12 +11,16 @@ public sealed partial class GatePickerViewModel : ObservableObject
 {
     private readonly DoorkingApiClient _api;
     private readonly ISessionStore _sessionStore;
+    private readonly object _syncLock = new();
 
     public GatePickerViewModel(DoorkingApiClient api, ISessionStore sessionStore)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
     }
+
+    public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
+        ViewModelSyncHelper.Snapshot(_syncLock, source);
 
     public ObservableCollection<GateInfoDto> Gates { get; } = [];
     public ObservableCollection<string> AddGateLog { get; } = [];
@@ -71,13 +75,13 @@ public sealed partial class GatePickerViewModel : ObservableObject
         ErrorMessage = null;
         BannerMessage = null;
         AddGateJob = null;
-        AddGateLog.Clear();
+        ViewModelSyncHelper.SafeReplace(_syncLock, AddGateLog, Array.Empty<string>());
 
         try
         {
-            await _api.AddGateAsync(request, ct).ConfigureAwait(false);
+            await _api.AddGateAsync(request, ct);
             BannerMessage = "Verifying gate credentials and pulling residents...";
-            await PollGateAddJobAsync(ct).ConfigureAwait(false);
+            await PollGateAddJobAsync(ct);
             return true;
         }
         catch (Exception ex)
@@ -93,18 +97,11 @@ public sealed partial class GatePickerViewModel : ObservableObject
     {
         try
         {
-            var reply = await _api.GetGateAddJobAsync(ct).ConfigureAwait(false);
+            var reply = await _api.GetGateAddJobAsync(ct);
             var job = reply.Job;
             AddGateJob = job;
 
-            AddGateLog.Clear();
-            if (job is not null)
-            {
-                foreach (var line in job.Log)
-                {
-                    AddGateLog.Add(line);
-                }
-            }
+            ViewModelSyncHelper.SafeReplace(_syncLock, AddGateLog, job?.Log);
 
             if (job is null)
             {
@@ -120,7 +117,7 @@ public sealed partial class GatePickerViewModel : ObservableObject
             {
                 IsAddingGate = false;
                 BannerMessage = "Gate added successfully.";
-                await LoadInternalAsync(initial: false, ct).ConfigureAwait(false);
+                await LoadInternalAsync(initial: false, ct);
             }
             else if (string.Equals(job.State, "error", StringComparison.OrdinalIgnoreCase))
             {
@@ -155,10 +152,10 @@ public sealed partial class GatePickerViewModel : ObservableObject
 
         try
         {
-            await _api.OpenGateAsync(gate.PhoneNumber, ct).ConfigureAwait(false);
+            await _api.OpenGateAsync(gate.PhoneNumber, ct);
             await _sessionStore.SaveAsync(
                 _sessionStore.Current with { LastGatePhone = gate.PhoneNumber },
-                ct).ConfigureAwait(false);
+                ct);
 
             GateOpened?.Invoke(this, gate);
         }
@@ -180,12 +177,8 @@ public sealed partial class GatePickerViewModel : ObservableObject
 
         try
         {
-            var reply = await _api.ListGatesAsync(ct).ConfigureAwait(false);
-            Gates.Clear();
-            foreach (var gate in reply.Gates)
-            {
-                Gates.Add(gate);
-            }
+            var reply = await _api.ListGatesAsync(ct);
+            ViewModelSyncHelper.SafeReplace(_syncLock, Gates, reply.Gates);
         }
         catch (Exception ex)
         {

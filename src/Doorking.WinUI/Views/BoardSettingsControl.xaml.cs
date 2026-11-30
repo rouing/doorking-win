@@ -184,7 +184,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             or nameof(BoardSettingsViewModel.Prefs)
             or nameof(BoardSettingsViewModel.PulledAt)
             or nameof(BoardSettingsViewModel.SavedAt);
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, () => SyncFromVm(rebuildDynamicSections: shouldRebuild));
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () => SyncFromVm(rebuildDynamicSections: shouldRebuild), "BoardSettingsControl.SyncFromVm");
     }
 
     private void BuildStaticControls()
@@ -384,6 +384,11 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
     private void SyncFromVm(bool rebuildDynamicSections)
     {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
         IsBusy = _vm.IsLoading || _vm.IsSaving;
         PendingDraftCount = _vm.PendingDraftCount;
         ErrorText = _vm.ErrorMessage ?? string.Empty;
@@ -554,48 +559,69 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             modBadge.VerticalAlignment = VerticalAlignment.Center;
             modBadge.Visibility = IsFieldModified(key) ? Visibility.Visible : Visibility.Collapsed;
 
+            var rowLocalSync = false;
+
             void PopulateDaysForMonth(int month, int selectedDay)
             {
-                var maxDays = DateTime.DaysInMonth(2024, Math.Clamp(month, 1, 12));
-                dayCombo.Items.Clear();
-                for (var d = 1; d <= maxDays; d++)
+                var wasLocalSync = rowLocalSync;
+                rowLocalSync = true;
+                try
                 {
-                    dayCombo.Items.Add(new ComboBoxItem { Content = d.ToString(CultureInfo.InvariantCulture), Tag = d });
-                }
+                    var maxDays = DateTime.DaysInMonth(2024, Math.Clamp(month, 1, 12));
+                    dayCombo.Items.Clear();
+                    for (var d = 1; d <= maxDays; d++)
+                    {
+                        dayCombo.Items.Add(new ComboBoxItem { Content = d.ToString(CultureInfo.InvariantCulture), Tag = d });
+                    }
 
-                dayCombo.SelectedIndex = Math.Clamp(selectedDay, 1, maxDays) - 1;
+                    dayCombo.SelectedIndex = Math.Clamp(selectedDay, 1, maxDays) - 1;
+                }
+                catch (Exception ex)
+                {
+                    UiErrorGuard.Report(ex, "BoardSettingsControl.PopulateDaysForMonth");
+                }
+                finally
+                {
+                    rowLocalSync = wasLocalSync;
+                }
             }
 
             // Initialize selection
-            if (parsed is { } md)
+            rowLocalSync = true;
+            try
             {
-                var matchedIndex = -1;
-                var formatted = BoardFieldCodec.FormatMonthDay(md.Month, md.Day);
-                for (var hIdx = 0; hIdx < usHolidays.Count; hIdx++)
+                if (parsed is { } md)
                 {
-                    if (string.Equals(usHolidays[hIdx].MonthDay, formatted, StringComparison.Ordinal))
+                    var matchedIndex = -1;
+                    var formatted = BoardFieldCodec.FormatMonthDay(md.Month, md.Day);
+                    for (var hIdx = 0; hIdx < usHolidays.Count; hIdx++)
                     {
-                        matchedIndex = hIdx + 1;
-                        break;
+                        if (string.Equals(usHolidays[hIdx].MonthDay, formatted, StringComparison.Ordinal))
+                        {
+                            matchedIndex = hIdx + 1;
+                            break;
+                        }
                     }
+
+                    presetCombo.SelectedIndex = matchedIndex >= 0 ? matchedIndex : presetCombo.Items.Count - 1;
+                    monthCombo.SelectedIndex = md.Month - 1;
+                    PopulateDaysForMonth(md.Month, md.Day);
+                    monthCombo.Visibility = Visibility.Visible;
+                    dayCombo.Visibility = Visibility.Visible;
                 }
-
-                presetCombo.SelectedIndex = matchedIndex >= 0 ? matchedIndex : presetCombo.Items.Count - 1;
-                monthCombo.SelectedIndex = md.Month - 1;
-                PopulateDaysForMonth(md.Month, md.Day);
-                monthCombo.Visibility = Visibility.Visible;
-                dayCombo.Visibility = Visibility.Visible;
+                else
+                {
+                    presetCombo.SelectedIndex = 0;
+                    monthCombo.SelectedIndex = 0;
+                    PopulateDaysForMonth(1, 1);
+                    monthCombo.Visibility = Visibility.Collapsed;
+                    dayCombo.Visibility = Visibility.Collapsed;
+                }
             }
-            else
+            finally
             {
-                presetCombo.SelectedIndex = 0;
-                monthCombo.SelectedIndex = 0;
-                PopulateDaysForMonth(1, 1);
-                monthCombo.Visibility = Visibility.Collapsed;
-                dayCombo.Visibility = Visibility.Collapsed;
+                rowLocalSync = false;
             }
-
-            var rowLocalSync = false;
 
             presetCombo.SelectionChanged += (_, _) =>
             {
@@ -604,10 +630,10 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
                     return;
                 }
 
-                var tag = (presetCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? string.Empty;
                 rowLocalSync = true;
                 try
                 {
+                    var tag = (presetCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? string.Empty;
                     if (string.IsNullOrEmpty(tag))
                     {
                         monthCombo.Visibility = Visibility.Collapsed;
@@ -632,6 +658,10 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
                     }
 
                     modBadge.Visibility = IsFieldModified(key) ? Visibility.Visible : Visibility.Collapsed;
+                }
+                catch (Exception ex)
+                {
+                    UiErrorGuard.Report(ex, "BoardSettingsControl.HolidayPresetChanged");
                 }
                 finally
                 {
@@ -672,6 +702,10 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
                     presetCombo.SelectedIndex = matchedIndex >= 0 ? matchedIndex : presetCombo.Items.Count - 1;
                     modBadge.Visibility = IsFieldModified(key) ? Visibility.Visible : Visibility.Collapsed;
+                }
+                catch (Exception ex)
+                {
+                    UiErrorGuard.Report(ex, "BoardSettingsControl.HolidayDateChanged");
                 }
                 finally
                 {
@@ -725,18 +759,25 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             return;
         }
 
-        if ((HolidayYearComboBox.SelectedItem as ComboBoxItem)?.Tag is int year && year != _selectedHolidayYear)
+        try
         {
-            _selectedHolidayYear = year;
-            _isSyncingUi = true;
-            try
+            if ((HolidayYearComboBox.SelectedItem as ComboBoxItem)?.Tag is int year && year != _selectedHolidayYear)
             {
-                RebuildHolidaysSection();
+                _selectedHolidayYear = year;
+                _isSyncingUi = true;
+                try
+                {
+                    RebuildHolidaysSection();
+                }
+                finally
+                {
+                    _isSyncingUi = false;
+                }
             }
-            finally
-            {
-                _isSyncingUi = false;
-            }
+        }
+        catch (Exception ex)
+        {
+            UiErrorGuard.Report(ex, "BoardSettingsControl.OnHolidayYearSelectionChanged");
         }
     }
 
@@ -1053,18 +1094,25 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             return;
         }
 
-        if ((SecurityLevelComboBox.SelectedItem as ComboBoxItem)?.Tag is int level && level != _selectedSecurityLevel)
+        try
         {
-            _selectedSecurityLevel = level;
-            _isSyncingUi = true;
-            try
+            if ((SecurityLevelComboBox.SelectedItem as ComboBoxItem)?.Tag is int level && level != _selectedSecurityLevel)
             {
-                RebuildSecurityTzSection();
+                _selectedSecurityLevel = level;
+                _isSyncingUi = true;
+                try
+                {
+                    RebuildSecurityTzSection();
+                }
+                finally
+                {
+                    _isSyncingUi = false;
+                }
             }
-            finally
-            {
-                _isSyncingUi = false;
-            }
+        }
+        catch (Exception ex)
+        {
+            UiErrorGuard.Report(ex, "BoardSettingsControl.OnSecurityLevelSelectionChanged");
         }
     }
 
@@ -1525,12 +1573,19 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             return;
         }
 
-        var mode = (ApbModeComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "Off";
-        UpdateDraft("apbMode", mode);
-        ApbModeModifiedBadge.Visibility = IsFieldModified("apbMode") ? Visibility.Visible : Visibility.Collapsed;
-        ApbDetailsPanel.Visibility = string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase)
-            ? Visibility.Collapsed
-            : Visibility.Visible;
+        try
+        {
+            var mode = (ApbModeComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "Off";
+            UpdateDraft("apbMode", mode);
+            ApbModeModifiedBadge.Visibility = IsFieldModified("apbMode") ? Visibility.Visible : Visibility.Collapsed;
+            ApbDetailsPanel.Visibility = string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+        }
+        catch (Exception ex)
+        {
+            UiErrorGuard.Report(ex, "BoardSettingsControl.OnApbModeSelectionChanged");
+        }
     }
 
     private void OnApbCounterEverySelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1540,9 +1595,16 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             return;
         }
 
-        var value = (ApbCounterEveryComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "Off";
-        UpdateDraft("apbCounterEvery", value);
-        UpdateApbCounterBadge();
+        try
+        {
+            var value = (ApbCounterEveryComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "Off";
+            UpdateDraft("apbCounterEvery", value);
+            UpdateApbCounterBadge();
+        }
+        catch (Exception ex)
+        {
+            UiErrorGuard.Report(ex, "BoardSettingsControl.OnApbCounterEverySelectionChanged");
+        }
     }
 
     private void OnApbCounterResetValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
@@ -1762,6 +1824,10 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
                 UpdateDraft("talkTime", FormatTalkTimeSeconds(secs));
             }
         }
+        catch (Exception ex)
+        {
+            UiErrorGuard.Report(ex, "BoardSettingsControl.OnTalkTimePresetSelectionChanged");
+        }
         finally
         {
             _isSyncingUi = false;
@@ -1800,9 +1866,16 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             return;
         }
 
-        var tag = (OutsideLineDigitComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? string.Empty;
-        UpdateDraft("outsideLineDigit", tag);
-        OutsideLineModifiedBadge.Visibility = IsFieldModified("outsideLineDigit") ? Visibility.Visible : Visibility.Collapsed;
+        try
+        {
+            var tag = (OutsideLineDigitComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? string.Empty;
+            UpdateDraft("outsideLineDigit", tag);
+            OutsideLineModifiedBadge.Visibility = IsFieldModified("outsideLineDigit") ? Visibility.Visible : Visibility.Collapsed;
+        }
+        catch (Exception ex)
+        {
+            UiErrorGuard.Report(ex, "BoardSettingsControl.OnOutsideLineDigitSelectionChanged");
+        }
     }
 
     // =========================================================================

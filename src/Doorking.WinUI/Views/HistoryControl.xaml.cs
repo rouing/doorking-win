@@ -20,6 +20,8 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
     private string _loadedPhone = string.Empty;
     private string _activeTab = "events";
     private bool _isBusy;
+    private bool _isLoadingLoginAudit;
+    private string _loginAuditErrorText = string.Empty;
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
 
@@ -39,6 +41,7 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
     public ObservableCollection<HistoryEventDto> EventItems { get; } = [];
     public ObservableCollection<PullArchiveEntryDto> PullItems { get; } = [];
     public ObservableCollection<GateUserDto> UserItems { get; } = [];
+    public ObservableCollection<LoginAuditEntryDto> LoginAuditItems { get; } = [];
 
     public bool IsEventsTab => string.Equals(_activeTab, "events", StringComparison.Ordinal);
     public bool IsPullsTab => string.Equals(_activeTab, "pulls", StringComparison.Ordinal);
@@ -49,6 +52,36 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
         get => _isBusy;
         private set => SetField(ref _isBusy, value);
     }
+
+    public bool IsLoadingLoginAudit
+    {
+        get => _isLoadingLoginAudit;
+        private set
+        {
+            if (SetField(ref _isLoadingLoginAudit, value))
+            {
+                OnPropertyChanged(nameof(IsLoginAuditEmpty));
+            }
+        }
+    }
+
+    public string LoginAuditErrorText
+    {
+        get => _loginAuditErrorText;
+        private set
+        {
+            if (SetField(ref _loginAuditErrorText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(IsLoginAuditEmpty));
+            }
+        }
+    }
+
+    public bool IsLoginAuditEmpty =>
+        !IsLoadingLoginAudit
+        && string.IsNullOrWhiteSpace(LoginAuditErrorText)
+        && LoginAuditItems.Count == 0
+        && _vm.LoginAuditLoaded;
 
     public string ErrorText
     {
@@ -107,17 +140,44 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm);
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm, "HistoryControl.SyncFromVm");
 
     private void SyncFromVm()
     {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
         IsBusy = _vm.IsLoading || _vm.IsBusy;
+        IsLoadingLoginAudit = _vm.IsLoadingLoginAudit;
+        LoginAuditErrorText = _vm.LoginAuditError ?? string.Empty;
         ErrorText = _vm.ErrorMessage ?? string.Empty;
         BannerText = _vm.BannerMessage ?? string.Empty;
 
-        UiDispatcherHelper.SyncCollection(EventItems, _vm.Events);
-        UiDispatcherHelper.SyncCollection(PullItems, _vm.PastPulls);
-        UiDispatcherHelper.SyncCollection(UserItems, _vm.GateUsers);
+        UiDispatcherHelper.SyncCollection(EventItems, _vm.Snapshot(_vm.Events));
+        UiDispatcherHelper.SyncCollection(PullItems, _vm.Snapshot(_vm.PastPulls));
+        UiDispatcherHelper.SyncCollection(UserItems, _vm.Snapshot(_vm.GateUsers));
+        UiDispatcherHelper.SyncCollection(LoginAuditItems, _vm.Snapshot(_vm.LoginAudit));
+        OnPropertyChanged(nameof(IsLoginAuditEmpty));
+    }
+
+    private async void OnLoginAuditExpanding(Expander sender, ExpanderExpandingEventArgs args)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.LoadLoginAuditAsync();
+            SyncFromVm();
+        }, msg => LoginAuditErrorText = msg, "HistoryControl.OnLoginAuditExpanding");
+    }
+
+    private async void OnRefreshLoginAuditClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.LoadLoginAuditAsync(force: true);
+            SyncFromVm();
+        }, msg => LoginAuditErrorText = msg, "HistoryControl.OnRefreshLoginAuditClick");
     }
 
     private void OnTabSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -136,6 +196,11 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.LoadAsync();
+            if (LoginAuditExpander.IsExpanded)
+            {
+                await _vm.LoadLoginAuditAsync(force: true);
+            }
+
             SyncFromVm();
         }, msg => ErrorText = msg, "HistoryControl.OnRefreshClick");
     }

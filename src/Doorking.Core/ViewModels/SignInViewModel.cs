@@ -11,6 +11,7 @@ public sealed partial class SignInViewModel : ObservableObject
 {
     private readonly DoorkingApiClient _api;
     private readonly ISessionStore _sessionStore;
+    private readonly object _syncLock = new();
 
     public SignInViewModel(DoorkingApiClient api, ISessionStore sessionStore)
     {
@@ -25,6 +26,9 @@ public sealed partial class SignInViewModel : ObservableObject
         InviteEmail = string.Empty;
         PasswordAllowed = true;
     }
+
+    public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
+        ViewModelSyncHelper.Snapshot(_syncLock, source);
 
     public ObservableCollection<SsoProviderInfo> SsoProviders { get; } = [];
 
@@ -83,17 +87,12 @@ public sealed partial class SignInViewModel : ObservableObject
         try
         {
             ServerUrl = normalized;
-            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct)
-                .ConfigureAwait(false);
+            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
 
-            var session = await _api.GetSessionAsync(ct).ConfigureAwait(false);
+            var session = await _api.GetSessionAsync(ct);
             PasswordAllowed = session.PasswordAllowed;
 
-            SsoProviders.Clear();
-            foreach (var provider in session.Sso)
-            {
-                SsoProviders.Add(provider);
-            }
+            ViewModelSyncHelper.SafeReplace(_syncLock, SsoProviders, session.Sso);
         }
         catch (Exception ex)
         {
@@ -127,10 +126,9 @@ public sealed partial class SignInViewModel : ObservableObject
         try
         {
             ServerUrl = normalized;
-            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct)
-                .ConfigureAwait(false);
+            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
 
-            var login = await _api.SignInAsync(Username.Trim(), Password, ct).ConfigureAwait(false);
+            var login = await _api.SignInAsync(Username.Trim(), Password, ct);
             if (string.IsNullOrWhiteSpace(login.SessionToken))
             {
                 ErrorMessage = "Server did not issue a bearer session token.";
@@ -139,10 +137,10 @@ public sealed partial class SignInViewModel : ObservableObject
 
             await _sessionStore.SaveAsync(
                 _sessionStore.Current with { ServerUrl = normalized, Token = login.SessionToken },
-                ct).ConfigureAwait(false);
+                ct);
 
             Password = string.Empty;
-            var session = await _api.GetSessionAsync(ct).ConfigureAwait(false);
+            var session = await _api.GetSessionAsync(ct);
             SignedIn?.Invoke(this, session);
         }
         catch (Exception ex)
@@ -176,10 +174,9 @@ public sealed partial class SignInViewModel : ObservableObject
         try
         {
             ServerUrl = normalized;
-            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct)
-                .ConfigureAwait(false);
+            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
 
-            var start = await _api.StartSsoAsync(providerId, native: true, ct).ConfigureAwait(false);
+            var start = await _api.StartSsoAsync(providerId, native: true, ct);
             PendingSsoVerifier = start.NativeVerifier;
             PendingSsoUrl = start.Url;
             SsoLaunchRequested?.Invoke(this, start.Url);
@@ -207,7 +204,7 @@ public sealed partial class SignInViewModel : ObservableObject
 
         try
         {
-            var login = await _api.ExchangeNativeSsoAsync(code, PendingSsoVerifier, ct).ConfigureAwait(false);
+            var login = await _api.ExchangeNativeSsoAsync(code, PendingSsoVerifier, ct);
             PendingSsoVerifier = null;
             PendingSsoUrl = null;
 
@@ -219,9 +216,9 @@ public sealed partial class SignInViewModel : ObservableObject
 
             await _sessionStore.SaveAsync(
                 _sessionStore.Current with { Token = login.SessionToken },
-                ct).ConfigureAwait(false);
+                ct);
 
-            var session = await _api.GetSessionAsync(ct).ConfigureAwait(false);
+            var session = await _api.GetSessionAsync(ct);
             SignedIn?.Invoke(this, session);
         }
         catch (Exception ex)
@@ -242,7 +239,7 @@ public sealed partial class SignInViewModel : ObservableObject
         try
         {
             var normalized = ServerUrlHelper.NormalizeServerUrl(serverUrl);
-            var info = await _api.CheckInviteAsync(normalized, token, ct).ConfigureAwait(false);
+            var info = await _api.CheckInviteAsync(normalized, token, ct);
             ServerUrl = normalized;
             InviteToken = token;
             InviteUsername = info.Username;
@@ -281,10 +278,9 @@ public sealed partial class SignInViewModel : ObservableObject
 
         try
         {
-            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct)
-                .ConfigureAwait(false);
+            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
 
-            var login = await _api.AcceptInviteAsync(InviteToken, Password, ct).ConfigureAwait(false);
+            var login = await _api.AcceptInviteAsync(InviteToken, Password, ct);
             if (string.IsNullOrWhiteSpace(login.SessionToken))
             {
                 ErrorMessage = "Invite acceptance did not return a session token.";
@@ -293,13 +289,13 @@ public sealed partial class SignInViewModel : ObservableObject
 
             await _sessionStore.SaveAsync(
                 _sessionStore.Current with { ServerUrl = normalized, Token = login.SessionToken },
-                ct).ConfigureAwait(false);
+                ct);
 
             Password = string.Empty;
             InviteToken = string.Empty;
             IsInviteMode = false;
 
-            var session = await _api.GetSessionAsync(ct).ConfigureAwait(false);
+            var session = await _api.GetSessionAsync(ct);
             SignedIn?.Invoke(this, session);
         }
         catch (Exception ex)

@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
+using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 
@@ -10,16 +12,22 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
 {
     private readonly DoorkingApiClient _api;
     private readonly GateSseClient _sseClient;
+    private readonly object _syncLock = new();
+    private readonly SynchronizationContext? _syncContext;
     private CancellationTokenSource? _sseCts;
 
     public ResidentPortalViewModel(DoorkingApiClient api, GateSseClient sseClient)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _sseClient = sseClient ?? throw new ArgumentNullException(nameof(sseClient));
+        _syncContext = SynchronizationContext.Current;
 
         GatePhone = string.Empty;
         Status = new PortalStatusReply();
     }
+
+    public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
+        ViewModelSyncHelper.Snapshot(_syncLock, source);
 
     public ObservableCollection<PortalUnitSummaryDto> Units { get; } = [];
     public ObservableCollection<BuzzRelayLabelDto> Relays { get; } = [];
@@ -53,6 +61,12 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
 
     [ObservableProperty]
     public partial bool IsRerollBusy { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsVisibilityBusy { get; set; }
+
+    [ObservableProperty]
+    public partial string? VisibilityStatusText { get; set; }
 
     [ObservableProperty]
     public partial bool IsRequestBusy { get; set; }
@@ -92,7 +106,8 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
 
         SelectedUnitCode = directoryCode;
         BannerMessage = null;
-        await LoadInternalAsync(initial: false, codeOverride: directoryCode, ct).ConfigureAwait(false);
+        VisibilityStatusText = null;
+        await LoadInternalAsync(initial: false, codeOverride: directoryCode, ct);
     }
 
     [RelayCommand]
@@ -112,7 +127,7 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
             var response = await _api.PortalBuzzAsync(
                 GatePhone,
                 new BuzzRequest(relay.Relay, SelectedUnitCode),
-                ct).ConfigureAwait(false);
+                ct);
 
             var label = string.IsNullOrWhiteSpace(relay.Name) ? $"Relay {relay.Relay}" : relay.Name;
             BannerMessage = response.AlreadyOpen ? $"{label} is already open." : $"{label} opened.";
@@ -146,9 +161,9 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
 
         try
         {
-            var reroll = await _api.PortalRerollCodeAsync(GatePhone, SelectedUnitCode, ct).ConfigureAwait(false);
+            var reroll = await _api.PortalRerollCodeAsync(GatePhone, SelectedUnitCode, ct);
             BannerMessage = $"New entry code generated: {reroll.EntryCode}";
-            await LoadInternalAsync(initial: false, codeOverride: SelectedUnitCode, ct).ConfigureAwait(false);
+            await LoadInternalAsync(initial: false, codeOverride: SelectedUnitCode, ct);
         }
         catch (Exception ex)
         {
@@ -157,6 +172,63 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
         finally
         {
             IsRerollBusy = false;
+        }
+    }
+
+    public async Task SetDirectoryHiddenAsync(bool hidden, CancellationToken ct = default)
+    {
+        if (IsVisibilityBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return;
+        }
+
+        IsVisibilityBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var reply = await _api.SetPortalVisibilityAsync(
+                GatePhone,
+                new PortalVisibilityRequest(hidden, SelectedUnitCode),
+                ct);
+
+            if (Me is not null)
+            {
+                Me = Me with { Unit = Me.Unit with { Hidden = reply.Hidden } };
+            }
+
+            var actionLabel = reply.Hidden ? "Hidden from directory" : "Shown in directory";
+            var isSyncing = reply.SyncedToGate is { } synced
+                && (synced.ValueKind == JsonValueKind.True
+                    || (synced.ValueKind == JsonValueKind.String
+                        && !string.IsNullOrWhiteSpace(synced.GetString())));
+
+            if (isSyncing)
+            {
+                VisibilityStatusText = $"{actionLabel} — syncing to gate now.";
+                BannerMessage = VisibilityStatusText;
+            }
+            else if (!string.IsNullOrWhiteSpace(reply.NextScheduledSend))
+            {
+                var nextLocal = TimestampFormatter.FormatLocalDateTime(reply.NextScheduledSend);
+                var eta = string.IsNullOrWhiteSpace(nextLocal) ? reply.NextScheduledSend : nextLocal;
+                VisibilityStatusText = $"{actionLabel} — saved (next scheduled sync: {eta}).";
+                BannerMessage = VisibilityStatusText;
+            }
+            else
+            {
+                VisibilityStatusText = $"{actionLabel} — saved to working copy (pending sync to gate).";
+                BannerMessage = VisibilityStatusText;
+            }
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsVisibilityBusy = false;
         }
     }
 
@@ -182,9 +254,9 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
                 note: note,
                 code: SelectedUnitCode);
 
-            await _api.ReportSuspiciousActivityAsync(GatePhone, request, ct).ConfigureAwait(false);
+            await _api.ReportSuspiciousActivityAsync(GatePhone, request, ct);
             BannerMessage = "Activity reported to management.";
-            await LoadInternalAsync(initial: false, codeOverride: SelectedUnitCode, ct).ConfigureAwait(false);
+            await LoadInternalAsync(initial: false, codeOverride: SelectedUnitCode, ct);
         }
         catch (Exception ex)
         {
@@ -210,9 +282,9 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
         try
         {
             var body = new CreateResidentRequestBody(kind, payload, note, SelectedUnitCode);
-            await _api.CreatePortalRequestAsync(GatePhone, body, ct).ConfigureAwait(false);
+            await _api.CreatePortalRequestAsync(GatePhone, body, ct);
             BannerMessage = "Request submitted.";
-            await LoadInternalAsync(initial: false, codeOverride: SelectedUnitCode, ct).ConfigureAwait(false);
+            await LoadInternalAsync(initial: false, codeOverride: SelectedUnitCode, ct);
         }
         catch (Exception ex)
         {
@@ -236,8 +308,7 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
 
         try
         {
-            return await _api.DownloadPortalInstructionsPdfAsync(GatePhone, SelectedUnitCode, ct)
-                .ConfigureAwait(false);
+            return await _api.DownloadPortalInstructionsPdfAsync(GatePhone, SelectedUnitCode, ct);
         }
         catch (Exception ex)
         {
@@ -268,7 +339,8 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
             {
                 await foreach (var update in _sseClient.StreamPortalEventsAsync(phone, token).ConfigureAwait(false))
                 {
-                    Status = update;
+                    var latest = update;
+                    ViewModelSyncHelper.PostToContext(_syncContext, () => Status = latest);
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -301,7 +373,7 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
 
         try
         {
-            var me = await _api.GetPortalMeAsync(GatePhone, codeOverride, ct).ConfigureAwait(false);
+            var me = await _api.GetPortalMeAsync(GatePhone, codeOverride, ct);
             var activeCode = codeOverride ?? me.Unit.DirectoryCode;
 
             var statusTask = SafeCallAsync(() => _api.GetPortalStatusAsync(GatePhone, ct), new PortalStatusReply());
@@ -312,50 +384,22 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
                 async () => await _api.GetPortalRequestsAsync(GatePhone, ct).ConfigureAwait(false),
                 null);
 
-            await Task.WhenAll(statusTask, activityTask, requestsTask).ConfigureAwait(false);
+            await Task.WhenAll(statusTask, activityTask, requestsTask);
 
             Me = me;
             SelectedUnitCode = me.Unit.DirectoryCode;
             Status = statusTask.Result;
 
-            Units.Clear();
-            foreach (var unit in me.Units)
-            {
-                Units.Add(unit);
-            }
-
-            Relays.Clear();
-            foreach (var relay in me.Portal.BuzzRelayLabels)
-            {
-                Relays.Add(relay);
-            }
-
-            Cards.Clear();
-            foreach (var card in me.Unit.Cards)
-            {
-                Cards.Add(card);
-            }
+            ViewModelSyncHelper.SafeReplace(_syncLock, Units, me.Units);
+            ViewModelSyncHelper.SafeReplace(_syncLock, Relays, me.Portal.BuzzRelayLabels);
+            ViewModelSyncHelper.SafeReplace(_syncLock, Cards, me.Unit.Cards);
 
             var activityReply = activityTask.Result;
             ShowSnapshots = activityReply?.ShowSnapshots == true;
-            Activity.Clear();
-            if (activityReply is not null)
-            {
-                foreach (var row in activityReply.Rows)
-                {
-                    Activity.Add(row);
-                }
-            }
+            ViewModelSyncHelper.SafeReplace(_syncLock, Activity, activityReply?.Rows);
 
             var requestsReply = requestsTask.Result;
-            Requests.Clear();
-            if (requestsReply is not null)
-            {
-                foreach (var req in requestsReply.Requests)
-                {
-                    Requests.Add(req);
-                }
-            }
+            ViewModelSyncHelper.SafeReplace(_syncLock, Requests, requestsReply?.Requests);
         }
         catch (Exception ex)
         {

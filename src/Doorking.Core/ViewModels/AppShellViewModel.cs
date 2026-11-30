@@ -12,6 +12,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     private readonly DoorkingApiClient _api;
     private readonly ISessionStore _sessionStore;
     private readonly DoorkingAuthHandler _authHandler;
+    private readonly SynchronizationContext? _syncContext;
     private bool _disposed;
 
     public AppShellViewModel(
@@ -22,6 +23,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
         _authHandler = authHandler ?? throw new ArgumentNullException(nameof(authHandler));
+        _syncContext = SynchronizationContext.Current;
 
         CurrentScreen = AppScreen.Loading;
         Theme = _sessionStore.Current.Theme;
@@ -98,7 +100,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
         try
         {
-            var state = await _sessionStore.LoadAsync(ct).ConfigureAwait(false);
+            var state = await _sessionStore.LoadAsync(ct);
             Theme = state.Theme;
 
             if (string.IsNullOrWhiteSpace(state.ServerUrl) || !state.HasToken)
@@ -109,8 +111,8 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var session = await _api.GetSessionAsync(ct).ConfigureAwait(false);
-            await ApplySessionAsync(session, ct).ConfigureAwait(false);
+            var session = await _api.GetSessionAsync(ct);
+            await ApplySessionAsync(session, ct);
         }
         catch (DoorkingApiException ex) when (ex.IsUnauthorized)
         {
@@ -156,7 +158,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var gatesReply = await _api.ListGatesAsync(ct).ConfigureAwait(false);
+        var gatesReply = await _api.ListGatesAsync(ct);
         var lastPhone = _sessionStore.Current.LastGatePhone;
 
         GateInfoDto? autoGate = null;
@@ -172,7 +174,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
         if (autoGate is not null)
         {
-            await OpenGateAsync(autoGate, ct).ConfigureAwait(false);
+            await OpenGateAsync(autoGate, ct);
             return;
         }
 
@@ -193,9 +195,9 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
         try
         {
-            await _api.OpenGateAsync(gate.PhoneNumber, ct).ConfigureAwait(false);
+            await _api.OpenGateAsync(gate.PhoneNumber, ct);
             var updatedState = _sessionStore.Current with { LastGatePhone = gate.PhoneNumber };
-            await _sessionStore.SaveAsync(updatedState, ct).ConfigureAwait(false);
+            await _sessionStore.SaveAsync(updatedState, ct);
 
             ActiveGate = gate;
             CurrentScreen = ResolveGateScreen(Session, gate);
@@ -218,7 +220,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
         try
         {
-            await _api.CloseGateAsync(ct).ConfigureAwait(false);
+            await _api.CloseGateAsync(ct);
             ActiveGate = null;
             CurrentScreen = AppScreen.GatePicker;
         }
@@ -244,7 +246,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             {
                 try
                 {
-                    await _api.SignOutAsync(ct).ConfigureAwait(false);
+                    await _api.SignOutAsync(ct);
                 }
                 catch
                 {
@@ -252,7 +254,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                 }
             }
 
-            await _sessionStore.ClearAuthAsync(ct).ConfigureAwait(false);
+            await _sessionStore.ClearAuthAsync(ct);
             Session = null;
             ActiveGate = null;
             CurrentScreen = AppScreen.SignIn;
@@ -303,20 +305,29 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
     private void OnSessionExpired(object? sender, EventArgs e)
     {
-        Session = null;
-        ActiveGate = null;
-        ErrorMessage = "Your session expired. Please sign in again.";
-        CurrentScreen = AppScreen.SignIn;
+        ViewModelSyncHelper.PostToContext(_syncContext, () =>
+        {
+            Session = null;
+            ActiveGate = null;
+            ErrorMessage = "Your session expired. Please sign in again.";
+            CurrentScreen = AppScreen.SignIn;
+        });
     }
 
     private void OnMustChangePasswordRequired(object? sender, EventArgs e)
     {
-        CurrentScreen = AppScreen.ForcedPasswordChange;
+        ViewModelSyncHelper.PostToContext(_syncContext, () =>
+        {
+            CurrentScreen = AppScreen.ForcedPasswordChange;
+        });
     }
 
     private void OnSessionStateChanged(object? sender, SessionState state)
     {
-        Theme = state.Theme;
+        ViewModelSyncHelper.PostToContext(_syncContext, () =>
+        {
+            Theme = state.Theme;
+        });
     }
 
     public void Dispose()

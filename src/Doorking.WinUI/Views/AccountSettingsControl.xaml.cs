@@ -74,6 +74,13 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     private bool _isBusy;
     private string _profileUsername = "Account";
     private string _profileSubtitle = "Loading profile...";
+    private string _emailInput = string.Empty;
+    private string _lastSyncedEmail = string.Empty;
+    private string _pendingEmail = string.Empty;
+    private string _phoneInput = string.Empty;
+    private string _lastSyncedPhone = string.Empty;
+    private bool _notifyAccess = true;
+    private bool _notifyAlerts = true;
     private int _selectedThemeIndex;
     private bool _windowsHelloLockEnabled;
     private bool _isWindowsHelloAvailable;
@@ -100,6 +107,26 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     public ObservableCollection<BiometricKeyInfoDto> BiometricKeyItems { get; } = [];
     public ObservableCollection<AiClientSessionDto> AiClientItems { get; } = [];
     public ObservableCollection<PortalGateRelaysGroupItem> PortalRelayGroups { get; } = [];
+    public ObservableCollection<SsoIdentityInfoDto> SsoIdentityItems { get; } = [];
+    public ObservableCollection<PushSubscriptionInfoDto> PushSubscriptionItems { get; } = [];
+    public ObservableCollection<FcmTokenInfoDto> FcmTokenItems { get; } = [];
+
+    public string EmailInput
+    {
+        get => _emailInput;
+        set => SetField(ref _emailInput, value ?? string.Empty);
+    }
+
+    public bool HasPendingEmail => !string.IsNullOrWhiteSpace(_pendingEmail);
+
+    public string PendingEmailBadgeText =>
+        string.IsNullOrWhiteSpace(_pendingEmail) ? string.Empty : $"Pending verification: {_pendingEmail}";
+
+    public string PhoneInput
+    {
+        get => _phoneInput;
+        set => SetField(ref _phoneInput, value ?? string.Empty);
+    }
 
     public bool IsBusy
     {
@@ -204,20 +231,30 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, SyncFromVm);
+        UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, SyncFromVm, "AccountSettingsControl.SyncFromVm");
 
     private void OnPasswordChanged(object? sender, EventArgs e)
     {
         UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
         {
+            if (!IsLoaded)
+            {
+                return;
+            }
+
             CurrentPasswordBox.Password = string.Empty;
             NewPasswordBox.Password = string.Empty;
             ConfirmPasswordBox.Password = string.Empty;
-        });
+        }, "AccountSettingsControl.OnPasswordChanged");
     }
 
     private void SyncFromVm()
     {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
         _isInitializing = true;
         try
         {
@@ -240,21 +277,70 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
                 }
 
                 ProfileSubtitle = parts.Count > 0 ? string.Join(" · ", parts) : "Signed in";
+
+                var serverEmail = !string.IsNullOrWhiteSpace(profile.PendingEmail) ? profile.PendingEmail : profile.Email ?? string.Empty;
+                if (string.Equals(_emailInput, _lastSyncedEmail, StringComparison.Ordinal))
+                {
+                    EmailInput = serverEmail;
+                }
+
+                _lastSyncedEmail = serverEmail;
+
+                var pending = profile.PendingEmail ?? string.Empty;
+                if (!string.Equals(_pendingEmail, pending, StringComparison.Ordinal))
+                {
+                    _pendingEmail = pending;
+                    OnPropertyChanged(nameof(HasPendingEmail));
+                    OnPropertyChanged(nameof(PendingEmailBadgeText));
+                }
+
+                var serverPhone = profile.Phone ?? string.Empty;
+                if (string.Equals(_phoneInput, _lastSyncedPhone, StringComparison.Ordinal))
+                {
+                    PhoneInput = serverPhone;
+                }
+
+                _lastSyncedPhone = serverPhone;
             }
 
-            SelectedThemeIndex = _vm.SelectedTheme switch
+            _notifyAccess = _vm.NotifyAccess;
+            if (NotifyAccessToggleSwitch.IsOn != _notifyAccess)
+            {
+                NotifyAccessToggleSwitch.IsOn = _notifyAccess;
+            }
+
+            _notifyAlerts = _vm.NotifyAlerts;
+            if (NotifyAlertsToggleSwitch.IsOn != _notifyAlerts)
+            {
+                NotifyAlertsToggleSwitch.IsOn = _notifyAlerts;
+            }
+
+            var themeIdx = _vm.SelectedTheme switch
             {
                 AppThemePreference.Light => 1,
                 AppThemePreference.Dark => 2,
                 _ => 0,
             };
-            WindowsHelloLockEnabled = _vm.WindowsHelloLockEnabled;
+            _selectedThemeIndex = themeIdx;
+            if (ThemeComboBox.SelectedIndex != themeIdx)
+            {
+                ThemeComboBox.SelectedIndex = themeIdx;
+            }
 
-            UiDispatcherHelper.SyncCollection(PasskeyItems, _vm.Passkeys);
-            UiDispatcherHelper.SyncCollection(BiometricKeyItems, _vm.BiometricKeys);
-            UiDispatcherHelper.SyncCollection(AiClientItems, _vm.AiClients);
+            _windowsHelloLockEnabled = _vm.WindowsHelloLockEnabled;
+            if (WindowsHelloToggleSwitch.IsOn != _windowsHelloLockEnabled)
+            {
+                WindowsHelloToggleSwitch.IsOn = _windowsHelloLockEnabled;
+            }
 
-            var relayGroups = _vm.PortalRelays
+            UiDispatcherHelper.SyncCollection(PasskeyItems, _vm.Snapshot(_vm.Passkeys));
+            UiDispatcherHelper.SyncCollection(BiometricKeyItems, _vm.Snapshot(_vm.BiometricKeys));
+            UiDispatcherHelper.SyncCollection(AiClientItems, _vm.Snapshot(_vm.AiClients));
+            UiDispatcherHelper.SyncCollection(SsoIdentityItems, _vm.Snapshot(_vm.SsoIdentities));
+            UiDispatcherHelper.SyncCollection(PushSubscriptionItems, _vm.Snapshot(_vm.PushSubscriptions));
+            UiDispatcherHelper.SyncCollection(FcmTokenItems, _vm.Snapshot(_vm.FcmTokens));
+
+            var relayGroups = _vm.Snapshot(_vm.PortalRelays)
                 .Select(gate => new PortalGateRelaysGroupItem(
                     gate.Phone,
                     XamlHelpers.FormatGateDisplayName(gate.SiteName, gate.Phone),
@@ -272,6 +358,136 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         {
             _isInitializing = false;
         }
+    }
+
+    private async void OnSaveEmailClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            var password = EmailChangePasswordBox.Password;
+            await _vm.SaveEmailAsync(EmailInput, password);
+            if (string.IsNullOrWhiteSpace(_vm.ErrorMessage))
+            {
+                EmailChangePasswordBox.Password = string.Empty;
+                _lastSyncedEmail = EmailInput;
+            }
+
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnSaveEmailClick");
+    }
+
+    private async void OnResendEmailVerificationClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.ResendEmailVerificationAsync();
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnResendEmailVerificationClick");
+    }
+
+    private async void OnSavePhoneClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.SavePhoneAsync(PhoneInput);
+            if (string.IsNullOrWhiteSpace(_vm.ErrorMessage))
+            {
+                _lastSyncedPhone = _vm.Phone;
+                PhoneInput = _vm.Phone;
+            }
+
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnSavePhoneClick");
+    }
+
+    private async void OnNotifyAccessToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing || !IsLoaded || NotifyAccessToggleSwitch.IsOn == _notifyAccess)
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            var desired = NotifyAccessToggleSwitch.IsOn;
+            await _vm.UpdateNotificationPrefsAsync(notifyAccess: desired, notifyAlerts: null);
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnNotifyAccessToggled");
+    }
+
+    private async void OnNotifyAlertsToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing || !IsLoaded || NotifyAlertsToggleSwitch.IsOn == _notifyAlerts)
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            var desired = NotifyAlertsToggleSwitch.IsOn;
+            await _vm.UpdateNotificationPrefsAsync(notifyAccess: null, notifyAlerts: desired);
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnNotifyAlertsToggled");
+    }
+
+    private async void OnDeletePushSubscriptionClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: PushSubscriptionInfoDto sub })
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            var label = XamlHelpers.FormatFallback(sub.Label, sub.Id);
+            if (!await ConfirmActionAsync("Remove Web Push Device", $"Remove web push subscription \"{label}\"?", "Remove"))
+            {
+                return;
+            }
+
+            await _vm.DeletePushSubscriptionAsync(sub.Id);
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnDeletePushSubscriptionClick");
+    }
+
+    private async void OnDeleteFcmTokenClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: FcmTokenInfoDto token })
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            var label = XamlHelpers.FormatFallback(token.Label, token.Id);
+            if (!await ConfirmActionAsync("Remove Mobile Device", $"Remove Android push device \"{label}\"?", "Remove"))
+            {
+                return;
+            }
+
+            await _vm.DeleteFcmTokenAsync(token.Id);
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnDeleteFcmTokenClick");
+    }
+
+    private async void OnUnlinkSsoIdentityClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: SsoIdentityInfoDto identity })
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            var label = XamlHelpers.FormatFallback(identity.ProviderName, identity.Provider);
+            if (!await ConfirmActionAsync("Unlink SSO Provider", $"Unlink \"{label}\" ({identity.Email}) from your account?", "Unlink"))
+            {
+                return;
+            }
+
+            await _vm.UnlinkSsoIdentityAsync(identity.Provider, identity.Subject);
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnUnlinkSsoIdentityClick");
     }
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)

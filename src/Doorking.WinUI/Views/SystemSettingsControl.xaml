@@ -44,11 +44,6 @@
                     AutomationProperties.AutomationId="SysTabIntegrations"
                     Text="API Keys &amp; Webhooks"
                     Tag="integrations" />
-                <SelectorBarItem
-                    x:Name="SysTabAudit"
-                    AutomationProperties.AutomationId="SysTabAudit"
-                    Text="Login Audit Log"
-                    Tag="audit" />
             </SelectorBar>
 
             <ProgressRing
@@ -212,6 +207,39 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Device Association -->
+                    <TextBlock Text="Device Association" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+                    <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                        <StackPanel Spacing="12">
+                            <TextBlock
+                                Text="Map card and transmitter number ranges to friendly device names (maximum 10 ranges)."
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}"
+                                TextWrapping="Wrap" />
+
+                            <StackPanel
+                                x:Name="DeviceAssociationRowsPanel"
+                                Spacing="8" />
+
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    x:Name="AddDeviceAssociationButton"
+                                    AutomationProperties.AutomationId="SysAddDeviceAssociationButton"
+                                    Content="Add device association"
+                                    IsEnabled="{x:Bind CanAddDeviceAssociation, Mode=OneWay}"
+                                    Click="OnAddDeviceAssociationClick" />
+
+                                <Button
+                                    x:Name="SaveDeviceAssociationButton"
+                                    AutomationProperties.AutomationId="SysSaveDeviceAssociationButton"
+                                    Content="Save Device Associations"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    Click="OnSaveDeviceAssociationClick" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
                     <!-- Danger Zone -->
                     <TextBlock Text="Danger Zone" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource DangerAccentBrush}" Margin="0,8,0,0" />
                     <controls:SettingsCard
@@ -325,6 +353,17 @@
                                 OnContent="Auto-send"
                                 OffContent="Working copy only"
                                 IsOn="{x:Bind PortalAutoSendReroll, Mode=TwoWay}" />
+                        </controls:SettingsCard>
+
+                        <controls:SettingsCard
+                            Header="Auto-send to gate when a resident hides/unhides themselves"
+                            Description="Automatically push resident directory visibility changes to the gate controller.">
+                            <ToggleSwitch
+                                x:Name="PortalAutoSendVisibilityToggle"
+                                AutomationProperties.AutomationId="SysPortalAutoSendVisibilityToggle"
+                                OnContent="Auto-send"
+                                OffContent="Working copy only"
+                                IsOn="{x:Bind PortalAutoSendVisibility, Mode=TwoWay}" />
                         </controls:SettingsCard>
 
                         <controls:SettingsCard
@@ -499,117 +538,6 @@
                     </Border>
                 </StackPanel>
             </ScrollViewer>
-
-            <!-- Section 3: Login Audit Log (ListView directly in Grid — NO outer ScrollViewer!) -->
-            <Grid
-                RowSpacing="8"
-                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsAuditSection), Mode=OneWay}">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-
-                <Border
-                    Grid.Row="0"
-                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                    CornerRadius="{ThemeResource ControlCornerRadius}"
-                    Padding="12,8">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="156" />
-                            <ColumnDefinition Width="150" />
-                            <ColumnDefinition Width="100" />
-                            <ColumnDefinition Width="100" />
-                            <ColumnDefinition Width="120" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="Date &amp; Time" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <TextBlock Grid.Column="1" Text="Identifier" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <TextBlock Grid.Column="2" Text="Method" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <TextBlock Grid.Column="3" Text="Outcome" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <TextBlock Grid.Column="4" Text="IP Address" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <TextBlock Grid.Column="5" Text="Reason" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    </Grid>
-                </Border>
-
-                <ListView
-                    x:Name="LoginAuditListView"
-                    Grid.Row="1"
-                    AutomationProperties.AutomationId="SysLoginAuditListView"
-                    ItemsSource="{x:Bind LoginAuditItems}"
-                    SelectionMode="None">
-                    <ListView.ItemContainerStyle>
-                        <Style TargetType="ListViewItem">
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                            <Setter Property="Padding" Value="12,6" />
-                        </Style>
-                    </ListView.ItemContainerStyle>
-                    <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="models:LoginAuditEntryDto">
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="156" />
-                                    <ColumnDefinition Width="150" />
-                                    <ColumnDefinition Width="100" />
-                                    <ColumnDefinition Width="100" />
-                                    <ColumnDefinition Width="120" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-
-                                <TextBlock
-                                    Grid.Column="0"
-                                    Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt)}"
-                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                    VerticalAlignment="Center" />
-
-                                <TextBlock
-                                    Grid.Column="1"
-                                    Text="{x:Bind helpers:XamlHelpers.FormatFallback(Identifier, Username)}"
-                                    Style="{StaticResource BodyTextBlockStyle}"
-                                    TextTrimming="CharacterEllipsis"
-                                    VerticalAlignment="Center" />
-
-                                <TextBlock
-                                    Grid.Column="2"
-                                    Text="{x:Bind Method}"
-                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                    VerticalAlignment="Center" />
-
-                                <Border
-                                    Grid.Column="3"
-                                    Style="{StaticResource StatusBadgeBorderStyle}"
-                                    HorizontalAlignment="Left"
-                                    VerticalAlignment="Center">
-                                    <TextBlock Text="{x:Bind Outcome}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                </Border>
-
-                                <TextBlock
-                                    Grid.Column="4"
-                                    Text="{x:Bind Ip}"
-                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                    VerticalAlignment="Center" />
-
-                                <TextBlock
-                                    Grid.Column="5"
-                                    Text="{x:Bind helpers:XamlHelpers.SafeText(Reason)}"
-                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                    Foreground="{ThemeResource SubtleTextBrush}"
-                                    TextTrimming="CharacterEllipsis"
-                                    VerticalAlignment="Center" />
-                            </Grid>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
-
-                <TextBlock
-                    Grid.Row="1"
-                    Text="No login audit entries recorded."
-                    Style="{StaticResource BodyTextBlockStyle}"
-                    Foreground="{ThemeResource SubtleTextBrush}"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(LoginAuditItems.Count), Mode=OneWay}" />
-            </Grid>
         </Grid>
     </Grid>
 </UserControl>

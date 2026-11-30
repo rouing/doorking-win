@@ -169,19 +169,61 @@ public sealed class DoorkingApiClient
     public Task<MeProfileDto> GetMeAsync(CancellationToken ct = default) =>
         SendJsonAsync(HttpMethod.Get, "api/me", DoorkingJsonContext.Default.MeProfileDto, ct);
 
+    public Task<MeProfileDto> UpdateMeAsync(UpdateMeRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return SendJsonAsync(
+            HttpMethod.Put,
+            "api/me",
+            request,
+            DoorkingJsonContext.Default.UpdateMeRequest,
+            DoorkingJsonContext.Default.MeProfileDto,
+            ct);
+    }
+
     public Task<MeProfileDto> UpdateMeHiddenRelaysAsync(
         Dictionary<string, List<int>> hiddenRelays,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(hiddenRelays);
-        return SendJsonAsync(
-            HttpMethod.Put,
-            "api/me",
-            new UpdateMeRequest { HiddenRelays = hiddenRelays },
-            DoorkingJsonContext.Default.UpdateMeRequest,
-            DoorkingJsonContext.Default.MeProfileDto,
-            ct);
+        return UpdateMeAsync(new UpdateMeRequest { HiddenRelays = hiddenRelays }, ct);
     }
+
+    public Task<OkResponse> ResendEmailVerificationAsync(CancellationToken ct = default) =>
+        SendEmptyJsonObjectAndExpectOkAsync(HttpMethod.Post, "api/me/email/resend", ct);
+
+    public Task<SsoIdentitiesReply> GetSsoIdentitiesAsync(CancellationToken ct = default) =>
+        SendJsonAsync(HttpMethod.Get, "api/me/sso", DoorkingJsonContext.Default.SsoIdentitiesReply, ct);
+
+    public Task<SsoIdentitiesReply> UnlinkSsoIdentityAsync(
+        string provider,
+        string subject,
+        CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Delete,
+            $"api/me/sso/{EscapeSegment(provider)}/{EscapeSegment(subject)}",
+            DoorkingJsonContext.Default.SsoIdentitiesReply,
+            ct);
+
+    public Task<PushSubscriptionsReply> GetPushSubscriptionsAsync(CancellationToken ct = default) =>
+        SendJsonAsync(HttpMethod.Get, "api/me/push", DoorkingJsonContext.Default.PushSubscriptionsReply, ct);
+
+    public Task<PushSubscriptionsReply> DeletePushSubscriptionAsync(string id, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Delete,
+            $"api/me/push/{EscapeSegment(id)}",
+            DoorkingJsonContext.Default.PushSubscriptionsReply,
+            ct);
+
+    public Task<FcmTokensReply> GetFcmTokensAsync(CancellationToken ct = default) =>
+        SendJsonAsync(HttpMethod.Get, "api/me/fcm", DoorkingJsonContext.Default.FcmTokensReply, ct);
+
+    public Task<FcmTokensReply> DeleteFcmTokenAsync(string id, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Delete,
+            $"api/me/fcm/{EscapeSegment(id)}",
+            DoorkingJsonContext.Default.FcmTokensReply,
+            ct);
 
     public Task<PasskeysReply> ListPasskeysAsync(CancellationToken ct = default) =>
         SendJsonAsync(HttpMethod.Get, "api/me/passkeys", DoorkingJsonContext.Default.PasskeysReply, ct);
@@ -762,6 +804,21 @@ public sealed class DoorkingApiClient
             DoorkingJsonContext.Default.PortalCodeRequest,
             DoorkingJsonContext.Default.PortalRerollResponse,
             ct);
+
+    public Task<PortalVisibilityReply> SetPortalVisibilityAsync(
+        string phone,
+        PortalVisibilityRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return SendJsonAsync(
+            HttpMethod.Post,
+            $"api/portal/gates/{EscapeSegment(phone)}/visibility",
+            request,
+            DoorkingJsonContext.Default.PortalVisibilityRequest,
+            DoorkingJsonContext.Default.PortalVisibilityReply,
+            ct);
+    }
 
     public Task<PortalActivityReply> GetPortalActivityAsync(
         string phone,

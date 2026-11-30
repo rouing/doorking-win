@@ -49,11 +49,15 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
     public ObservableCollection<SuspiciousReportDto> PendingReports { get; } = [];
     public ObservableCollection<ResidentRequestDto> PendingRequests { get; } = [];
     public ObservableCollection<DormantEntryDto> DormantItems { get; } = [];
+    public ObservableCollection<DormantCardEntryDto> DormantCardItems { get; } = [];
+    public ObservableCollection<DormantCodeEntryDto> DormantCodeItems { get; } = [];
     public ObservableCollection<UnknownCardActivityDto> UnknownCardItems { get; } = [];
     public ObservableCollection<EntryCodeUsageDto> EntryCodeItems { get; } = [];
     public ObservableCollection<AuditDayBucketDto> DailyVolumeItems { get; } = [];
 
     public bool IsDormantTab => string.Equals(_activeAuditTab, "dormant", StringComparison.Ordinal);
+    public bool IsDormantCardsTab => string.Equals(_activeAuditTab, "dormantCards", StringComparison.Ordinal);
+    public bool IsDormantCodesTab => string.Equals(_activeAuditTab, "dormantCodes", StringComparison.Ordinal);
     public bool IsUnknownCardsTab => string.Equals(_activeAuditTab, "unknown", StringComparison.Ordinal);
     public bool IsEntryCodesTab => string.Equals(_activeAuditTab, "codes", StringComparison.Ordinal);
     public bool IsDailyVolumeTab => string.Equals(_activeAuditTab, "daily", StringComparison.Ordinal);
@@ -169,10 +173,15 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm);
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm, "InsightsControl.SyncFromVm");
 
     private void SyncFromVm()
     {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
         IsBusy = _vm.IsLoading || _vm.IsBusy;
         ErrorText = _vm.ErrorMessage ?? string.Empty;
         BannerText = _vm.BannerMessage ?? string.Empty;
@@ -180,12 +189,17 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
         _isSyncingPeriod = true;
         try
         {
-            SelectedPeriodIndex = _vm.Days switch
+            var nextIndex = _vm.Days switch
             {
                 30 => 0,
                 365 => 2,
                 _ => 1,
             };
+            _selectedPeriodIndex = nextIndex;
+            if (PeriodComboBox.SelectedIndex != nextIndex)
+            {
+                PeriodComboBox.SelectedIndex = nextIndex;
+            }
         }
         finally
         {
@@ -199,21 +213,23 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
         OpenCyclesText = (traffic?.OpenCycles ?? 0).ToString("N0", CultureInfo.CurrentCulture);
         HoldsText = (traffic?.Holds ?? 0).ToString("N0", CultureInfo.CurrentCulture);
 
-        var openReports = _vm.SuspiciousReports
+        var openReports = _vm.Snapshot(_vm.SuspiciousReports)
             .Where(r => XamlHelpers.IsPendingStatus(r.Status))
             .ToList();
         UiDispatcherHelper.SyncCollection(PendingReports, openReports);
         PendingReportsCountText = openReports.Count.ToString(CultureInfo.CurrentCulture);
 
-        var openRequests = _vm.ResidentRequests
+        var openRequests = _vm.Snapshot(_vm.ResidentRequests)
             .Where(r => XamlHelpers.IsPendingStatus(r.Status))
             .ToList();
         UiDispatcherHelper.SyncCollection(PendingRequests, openRequests);
         PendingRequestsCountText = openRequests.Count.ToString(CultureInfo.CurrentCulture);
 
-        UiDispatcherHelper.SyncCollection(DormantItems, _vm.Dormant);
-        UiDispatcherHelper.SyncCollection(UnknownCardItems, _vm.UnknownCards);
-        UiDispatcherHelper.SyncCollection(EntryCodeItems, _vm.EntryCodes);
+        UiDispatcherHelper.SyncCollection(DormantItems, _vm.Snapshot(_vm.Dormant));
+        UiDispatcherHelper.SyncCollection(DormantCardItems, _vm.Snapshot(_vm.DormantCards));
+        UiDispatcherHelper.SyncCollection(DormantCodeItems, _vm.Snapshot(_vm.DormantCodes));
+        UiDispatcherHelper.SyncCollection(UnknownCardItems, _vm.Snapshot(_vm.UnknownCards));
+        UiDispatcherHelper.SyncCollection(EntryCodeItems, _vm.Snapshot(_vm.EntryCodes));
         UiDispatcherHelper.SyncCollection(DailyVolumeItems, traffic?.ByDay ?? []);
     }
 
@@ -257,6 +273,8 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
         {
             _activeAuditTab = tag;
             OnPropertyChanged(nameof(IsDormantTab));
+            OnPropertyChanged(nameof(IsDormantCardsTab));
+            OnPropertyChanged(nameof(IsDormantCodesTab));
             OnPropertyChanged(nameof(IsUnknownCardsTab));
             OnPropertyChanged(nameof(IsEntryCodesTab));
             OnPropertyChanged(nameof(IsDailyVolumeTab));

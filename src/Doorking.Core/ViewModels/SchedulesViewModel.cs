@@ -9,12 +9,16 @@ namespace Doorking.Core.ViewModels;
 public sealed partial class SchedulesViewModel : ObservableObject
 {
     private readonly DoorkingApiClient _api;
+    private readonly object _syncLock = new();
 
     public SchedulesViewModel(DoorkingApiClient api)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
         GatePhone = string.Empty;
     }
+
+    public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
+        ViewModelSyncHelper.Snapshot(_syncLock, source);
 
     public ObservableCollection<ScheduleDto> Schedules { get; } = [];
 
@@ -51,7 +55,7 @@ public sealed partial class SchedulesViewModel : ObservableObject
 
         try
         {
-            var reply = await _api.GetSchedulesAsync(GatePhone, ct).ConfigureAwait(false);
+            var reply = await _api.GetSchedulesAsync(GatePhone, ct);
             ReplaceSchedules(reply.Schedules);
         }
         catch (Exception ex)
@@ -78,8 +82,8 @@ public sealed partial class SchedulesViewModel : ObservableObject
 
         try
         {
-            var created = await _api.CreateScheduleAsync(GatePhone, input, ct).ConfigureAwait(false);
-            var reply = await _api.GetSchedulesAsync(GatePhone, ct).ConfigureAwait(false);
+            var created = await _api.CreateScheduleAsync(GatePhone, input, ct);
+            var reply = await _api.GetSchedulesAsync(GatePhone, ct);
             ReplaceSchedules(reply.Schedules);
             BannerMessage = "Schedule created.";
             return created;
@@ -113,8 +117,8 @@ public sealed partial class SchedulesViewModel : ObservableObject
 
         try
         {
-            var updated = await _api.UpdateScheduleAsync(GatePhone, id, input, ct).ConfigureAwait(false);
-            var reply = await _api.GetSchedulesAsync(GatePhone, ct).ConfigureAwait(false);
+            var updated = await _api.UpdateScheduleAsync(GatePhone, id, input, ct);
+            var reply = await _api.GetSchedulesAsync(GatePhone, ct);
             ReplaceSchedules(reply.Schedules);
             BannerMessage = "Schedule updated.";
             return updated;
@@ -144,7 +148,7 @@ public sealed partial class SchedulesViewModel : ObservableObject
             actions: [.. schedule.Actions],
             enabled: !schedule.Enabled);
 
-        await UpdateScheduleAsync(schedule.Id, input, ct).ConfigureAwait(false);
+        await UpdateScheduleAsync(schedule.Id, input, ct);
     }
 
     [RelayCommand]
@@ -161,12 +165,8 @@ public sealed partial class SchedulesViewModel : ObservableObject
 
         try
         {
-            await _api.DeleteScheduleAsync(GatePhone, id, ct).ConfigureAwait(false);
-            var existing = Schedules.FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.Ordinal));
-            if (existing is not null)
-            {
-                Schedules.Remove(existing);
-            }
+            await _api.DeleteScheduleAsync(GatePhone, id, ct);
+            ViewModelSyncHelper.SafeRemoveFirst(_syncLock, Schedules, s => string.Equals(s.Id, id, StringComparison.Ordinal));
 
             BannerMessage = "Schedule deleted.";
         }
@@ -194,8 +194,8 @@ public sealed partial class SchedulesViewModel : ObservableObject
 
         try
         {
-            await _api.RunScheduleNowAsync(GatePhone, id, ct).ConfigureAwait(false);
-            var reply = await _api.GetSchedulesAsync(GatePhone, ct).ConfigureAwait(false);
+            await _api.RunScheduleNowAsync(GatePhone, id, ct);
+            var reply = await _api.GetSchedulesAsync(GatePhone, ct);
             ReplaceSchedules(reply.Schedules);
             BannerMessage = "Schedule queued to run now.";
         }
@@ -209,12 +209,6 @@ public sealed partial class SchedulesViewModel : ObservableObject
         }
     }
 
-    private void ReplaceSchedules(IReadOnlyList<ScheduleDto> items)
-    {
-        Schedules.Clear();
-        foreach (var item in items)
-        {
-            Schedules.Add(item);
-        }
-    }
+    private void ReplaceSchedules(IReadOnlyList<ScheduleDto> items) =>
+        ViewModelSyncHelper.SafeReplace(_syncLock, Schedules, items);
 }

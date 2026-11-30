@@ -38,7 +38,7 @@
                     Grid.Column="2"
                     AutomationProperties.AutomationId="InsightsPeriodComboBox"
                     MinWidth="150"
-                    SelectedIndex="{x:Bind SelectedPeriodIndex, Mode=OneWay}"
+                    SelectedIndex="1"
                     IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
                     SelectionChanged="OnPeriodSelectionChanged">
                     <ComboBoxItem Content="Last 30 days" Tag="30" />
@@ -272,9 +272,19 @@
                         <SelectorBarItem
                             x:Name="AuditTabDormant"
                             AutomationProperties.AutomationId="InsightsTabDormant"
-                            Text="Dormant Credentials"
+                            Text="Dormant Residents"
                             Tag="dormant"
                             IsSelected="True" />
+                        <SelectorBarItem
+                            x:Name="AuditTabDormantCards"
+                            AutomationProperties.AutomationId="InsightsTabDormantCards"
+                            Text="Dormant Cards"
+                            Tag="dormantCards" />
+                        <SelectorBarItem
+                            x:Name="AuditTabDormantCodes"
+                            AutomationProperties.AutomationId="InsightsTabDormantCodes"
+                            Text="Dormant Codes"
+                            Tag="dormantCodes" />
                         <SelectorBarItem
                             x:Name="AuditTabUnknownCards"
                             AutomationProperties.AutomationId="InsightsTabUnknownCards"
@@ -292,12 +302,12 @@
                             Tag="daily" />
                     </SelectorBar>
 
-                    <!-- Tab 0: Dormant Credentials -->
+                    <!-- Tab 0: Dormant Residents -->
                     <StackPanel
                         Spacing="8"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDormantTab), Mode=OneWay}">
                         <TextBlock
-                            Text="No dormant credentials in the selected period."
+                            Text="No dormant residents in the selected period."
                             Style="{StaticResource BodyTextBlockStyle}"
                             Foreground="{ThemeResource SubtleTextBrush}"
                             Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(DormantItems.Count), Mode=OneWay}" />
@@ -320,6 +330,76 @@
                                         <TextBlock Grid.Column="1" Text="{x:Bind Name}" Style="{StaticResource BodyTextBlockStyle}" TextTrimming="CharacterEllipsis" />
                                         <TextBlock Grid.Column="2" Text="{x:Bind Type}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
                                         <TextBlock Grid.Column="3" Text="{x:Bind helpers:XamlHelpers.FormatCardsList(Cards)}" Style="{StaticResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="4" Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                    </StackPanel>
+
+                    <!-- Tab 1: Dormant Cards -->
+                    <StackPanel
+                        Spacing="8"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDormantCardsTab), Mode=OneWay}">
+                        <TextBlock
+                            Text="No dormant cards in the selected period."
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(DormantCardItems.Count), Mode=OneWay}" />
+
+                        <ItemsRepeater ItemsSource="{x:Bind DormantCardItems}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="6" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="models:DormantCardEntryDto">
+                                    <Grid ColumnSpacing="12" Padding="8,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="120" />
+                                            <ColumnDefinition Width="72" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="90" />
+                                            <ColumnDefinition Width="160" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{x:Bind CardNumber}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Grid.Column="1" Text="{x:Bind helpers:XamlHelpers.FormatUnitCode(DirectoryCode)}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                        <TextBlock Grid.Column="2" Text="{x:Bind Name}" Style="{StaticResource BodyTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="3" Text="{x:Bind Type}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                        <TextBlock Grid.Column="4" Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                    </StackPanel>
+
+                    <!-- Tab 2: Dormant Codes -->
+                    <StackPanel
+                        Spacing="8"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDormantCodesTab), Mode=OneWay}">
+                        <TextBlock
+                            Text="No dormant entry codes in the selected period."
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(DormantCodeItems.Count), Mode=OneWay}" />
+
+                        <ItemsRepeater ItemsSource="{x:Bind DormantCodeItems}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="6" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="models:DormantCodeEntryDto">
+                                    <Grid ColumnSpacing="12" Padding="8,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="96" />
+                                            <ColumnDefinition Width="72" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="90" />
+                                            <ColumnDefinition Width="160" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{x:Bind EntryCode}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Grid.Column="1" Text="{x:Bind helpers:XamlHelpers.FormatUnitCode(DirectoryCode)}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                        <TextBlock Grid.Column="2" Text="{x:Bind Name}" Style="{StaticResource BodyTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="3" Text="{x:Bind Type}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
                                         <TextBlock Grid.Column="4" Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
                                     </Grid>
                                 </DataTemplate>

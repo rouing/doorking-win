@@ -6,6 +6,17 @@ namespace Doorking.WinUI.Helpers;
 /// </summary>
 public static class UiErrorGuard
 {
+    public static void Report(Exception ex, string context = "UI")
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        if (ex is OperationCanceledException)
+        {
+            return;
+        }
+
+        App.WriteCrashLog(context, ex);
+    }
+
     public static async Task RunAsync(
         Func<Task> action,
         Action<string>? onError = null,
@@ -23,7 +34,7 @@ public static class UiErrorGuard
         }
         catch (Exception ex)
         {
-            App.WriteCrashLog(context, ex);
+            Report(ex, context);
             onError?.Invoke(ex.Message);
         }
     }

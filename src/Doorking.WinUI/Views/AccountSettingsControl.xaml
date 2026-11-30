@@ -40,6 +40,106 @@
                     Click="OnRefreshClick" />
             </controls:SettingsCard>
 
+            <!-- Email & Phone -->
+            <TextBlock Text="Email &amp; Phone" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                <StackPanel Spacing="14" MaxWidth="520" HorizontalAlignment="Left">
+                    <StackPanel Spacing="8">
+                        <TextBox
+                            x:Name="AccountEmailTextBox"
+                            AutomationProperties.AutomationId="AccountEmailTextBox"
+                            Header="Email Address"
+                            PlaceholderText="you@example.com"
+                            Text="{x:Bind EmailInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                        <StackPanel
+                            Orientation="Horizontal"
+                            Spacing="8"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasPendingEmail), Mode=OneWay}">
+                            <Border Style="{StaticResource StatusBadgeBorderStyle}" VerticalAlignment="Center">
+                                <TextBlock
+                                    Text="{x:Bind PendingEmailBadgeText, Mode=OneWay}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource WarningAccentBrush}" />
+                            </Border>
+                            <Button
+                                x:Name="ResendEmailVerificationButton"
+                                AutomationProperties.AutomationId="AccountResendEmailButton"
+                                Content="Resend Verification"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                Click="OnResendEmailVerificationClick" />
+                        </StackPanel>
+
+                        <PasswordBox
+                            x:Name="EmailChangePasswordBox"
+                            AutomationProperties.AutomationId="AccountEmailChangePasswordBox"
+                            Header="Current Password (required when changing email)"
+                            PlaceholderText="Enter current password to confirm email change"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                        <Button
+                            x:Name="SaveEmailButton"
+                            AutomationProperties.AutomationId="AccountSaveEmailButton"
+                            Content="Save Email"
+                            Style="{StaticResource AccentButtonStyle}"
+                            HorizontalAlignment="Left"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Click="OnSaveEmailClick" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="8">
+                        <TextBox
+                            x:Name="AccountPhoneTextBox"
+                            AutomationProperties.AutomationId="AccountPhoneTextBox"
+                            Header="Phone Number"
+                            PlaceholderText="+15551234567"
+                            Text="{x:Bind PhoneInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                        <Button
+                            x:Name="SavePhoneButton"
+                            AutomationProperties.AutomationId="AccountSavePhoneButton"
+                            Content="Save Phone"
+                            HorizontalAlignment="Left"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Click="OnSavePhoneClick" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Email Notifications -->
+            <TextBlock Text="Email Notifications" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+            <controls:SettingsCard
+                Header="Access Changes"
+                Description="Receive email when your gate access or role is added, updated, or removed.">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE715;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                </controls:SettingsCard.HeaderIcon>
+                <ToggleSwitch
+                    x:Name="NotifyAccessToggleSwitch"
+                    AutomationProperties.AutomationId="AccountNotifyAccessToggle"
+                    OnContent="On"
+                    OffContent="Off"
+                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                    Toggled="OnNotifyAccessToggled" />
+            </controls:SettingsCard>
+
+            <controls:SettingsCard
+                Header="Gate Alerts"
+                Description="Receive email alerts for gate sync failures, rerolls, and suspicious activity reports.">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xEA8F;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                </controls:SettingsCard.HeaderIcon>
+                <ToggleSwitch
+                    x:Name="NotifyAlertsToggleSwitch"
+                    AutomationProperties.AutomationId="AccountNotifyAlertsToggle"
+                    OnContent="On"
+                    OffContent="Off"
+                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                    Toggled="OnNotifyAlertsToggled" />
+            </controls:SettingsCard>
+
             <!-- App Preferences -->
             <TextBlock Text="Preferences" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
 
@@ -53,7 +153,7 @@
                     x:Name="ThemeComboBox"
                     AutomationProperties.AutomationId="ThemePreferenceComboBox"
                     MinWidth="160"
-                    SelectedIndex="{x:Bind SelectedThemeIndex, Mode=OneWay}"
+                    SelectedIndex="0"
                     SelectionChanged="OnThemeSelectionChanged">
                     <ComboBoxItem Content="System" />
                     <ComboBoxItem Content="Light" />
@@ -72,7 +172,6 @@
                     AutomationProperties.AutomationId="WindowsHelloLockToggleSwitch"
                     OnContent="On"
                     OffContent="Off"
-                    IsOn="{x:Bind WindowsHelloLockEnabled, Mode=OneWay}"
                     IsEnabled="{x:Bind IsWindowsHelloAvailable, Mode=OneWay}"
                     Toggled="OnWindowsHelloToggled" />
             </controls:SettingsCard>
@@ -132,6 +231,136 @@
                                         </ItemsRepeater.ItemTemplate>
                                     </ItemsRepeater>
                                 </StackPanel>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </StackPanel>
+            </Border>
+
+            <!-- Push & Mobile Devices -->
+            <TextBlock Text="Push &amp; Mobile Devices" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                <StackPanel Spacing="14">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Web Push Subscriptions" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock
+                            Text="No web push browsers registered."
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(PushSubscriptionItems.Count), Mode=OneWay}" />
+
+                        <ItemsRepeater ItemsSource="{x:Bind PushSubscriptionItems, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="8" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="models:PushSubscriptionInfoDto">
+                                    <Grid ColumnSpacing="12" Padding="0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Spacing="2">
+                                            <TextBlock
+                                                Text="{x:Bind helpers:XamlHelpers.FormatFallback(Label, Id), Mode=OneWay}"
+                                                Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                            <TextBlock
+                                                Text="{x:Bind helpers:XamlHelpers.FormatDeviceTimestamps(CreatedAt, LastUsedAt), Mode=OneWay}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}" />
+                                        </StackPanel>
+                                        <Button
+                                            Grid.Column="1"
+                                            AutomationProperties.AutomationId="DeletePushSubscriptionButton"
+                                            Content="Remove"
+                                            Tag="{x:Bind}"
+                                            Click="OnDeletePushSubscriptionClick" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                    </StackPanel>
+
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Mobile Devices (Android FCM)" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock
+                            Text="No Android push devices registered."
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(FcmTokenItems.Count), Mode=OneWay}" />
+
+                        <ItemsRepeater ItemsSource="{x:Bind FcmTokenItems, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="8" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="models:FcmTokenInfoDto">
+                                    <Grid ColumnSpacing="12" Padding="0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Spacing="2">
+                                            <TextBlock
+                                                Text="{x:Bind helpers:XamlHelpers.FormatFallback(Label, Id), Mode=OneWay}"
+                                                Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                            <TextBlock
+                                                Text="{x:Bind helpers:XamlHelpers.FormatDeviceTimestamps(CreatedAt, LastUsedAt), Mode=OneWay}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}" />
+                                        </StackPanel>
+                                        <Button
+                                            Grid.Column="1"
+                                            AutomationProperties.AutomationId="DeleteFcmTokenButton"
+                                            Content="Remove"
+                                            Tag="{x:Bind}"
+                                            Click="OnDeleteFcmTokenClick" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Single Sign-On (SSO) Identities -->
+            <TextBlock Text="Single Sign-On (SSO) Identities" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock
+                        Text="No single sign-on providers are linked to this account."
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Foreground="{ThemeResource SubtleTextBrush}"
+                        Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(SsoIdentityItems.Count), Mode=OneWay}" />
+
+                    <ItemsRepeater ItemsSource="{x:Bind SsoIdentityItems, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="8" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="models:SsoIdentityInfoDto">
+                                <Grid ColumnSpacing="12" Padding="0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2">
+                                        <TextBlock
+                                            Text="{x:Bind helpers:XamlHelpers.FormatFallback(ProviderName, Provider), Mode=OneWay}"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock
+                                            Text="{x:Bind helpers:XamlHelpers.FormatSsoIdentityMeta(Email, LinkedAt, LastUsedAt), Mode=OneWay}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <Button
+                                        Grid.Column="1"
+                                        AutomationProperties.AutomationId="UnlinkSsoIdentityButton"
+                                        Content="Unlink"
+                                        Tag="{x:Bind}"
+                                        Click="OnUnlinkSsoIdentityClick" />
+                                </Grid>
                             </DataTemplate>
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>

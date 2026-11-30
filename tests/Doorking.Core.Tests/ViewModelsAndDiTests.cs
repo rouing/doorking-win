@@ -714,7 +714,11 @@ public sealed class ViewModelsAndDiTests
         Assert.Single(vm.ApiKeys);
         Assert.Single(vm.Webhooks);
         Assert.Equal(2, vm.AvailableWebhookEvents.Count);
-        Assert.Single(vm.LoginAudit);
+
+        var historyVm = new HistoryViewModel(api);
+        await historyVm.LoadAsync("5550100");
+        await historyVm.LoadLoginAuditAsync();
+        Assert.Single(historyVm.LoginAudit);
 
         await vm.SaveGateLoginAsync(new GateLoginUpdateRequest("dks_admin", "newpass", "1234"));
         Assert.Null(vm.ErrorMessage);

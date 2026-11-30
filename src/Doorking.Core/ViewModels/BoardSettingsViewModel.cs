@@ -10,6 +10,7 @@ namespace Doorking.Core.ViewModels;
 public sealed partial class BoardSettingsViewModel : ObservableObject
 {
     private readonly DoorkingApiClient _api;
+    private readonly object _syncLock = new();
     private readonly Dictionary<string, string> _draftValues = new(StringComparer.Ordinal);
 
     public BoardSettingsViewModel(DoorkingApiClient api)
@@ -21,13 +22,16 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         SavedAt = string.Empty;
     }
 
+    public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
+        ViewModelSyncHelper.Snapshot(_syncLock, source);
+
     public ObservableCollection<string> Groups { get; } = [];
     public ObservableCollection<GateSettingRowDto> AllFields { get; } = [];
     public ObservableCollection<GateSettingRowDto> VisibleFields { get; } = [];
 
     public IReadOnlyDictionary<string, string> DraftValues => _draftValues;
 
-    public bool IsEightLineDisplayPreferred => DisplayModeHelper.PreferEightLineDisplay(AllFields);
+    public bool IsEightLineDisplayPreferred => DisplayModeHelper.PreferEightLineDisplay(Snapshot(AllFields));
 
     [ObservableProperty]
     public partial GatePrefsDto? Prefs { get; set; }
@@ -81,7 +85,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         {
             var settingsTask = _api.GetSettingsAsync(GatePhone, ct);
             var prefsTask = SafeCallAsync(() => _api.GetPrefsAsync(GatePhone, ct));
-            await Task.WhenAll(settingsTask, prefsTask).ConfigureAwait(false);
+            await Task.WhenAll(settingsTask, prefsTask);
 
             var reply = settingsTask.Result;
             Prefs = prefsTask.Result;
@@ -92,23 +96,18 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             PendingDraftCount = 0;
             OnPropertyChanged(nameof(DraftValues));
 
-            AllFields.Clear();
             var seenGroups = new HashSet<string>(StringComparer.Ordinal);
             var orderedGroups = new List<string>();
             foreach (var field in reply.Fields)
             {
-                AllFields.Add(field);
                 if (!string.IsNullOrWhiteSpace(field.Group) && seenGroups.Add(field.Group))
                 {
                     orderedGroups.Add(field.Group);
                 }
             }
 
-            Groups.Clear();
-            foreach (var group in orderedGroups)
-            {
-                Groups.Add(group);
-            }
+            ViewModelSyncHelper.SafeReplace(_syncLock, AllFields, reply.Fields);
+            ViewModelSyncHelper.SafeReplace(_syncLock, Groups, orderedGroups);
 
             if (string.IsNullOrWhiteSpace(SelectedGroup) || !seenGroups.Contains(SelectedGroup))
             {
@@ -137,7 +136,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             return null;
         }
 
-        foreach (var field in AllFields)
+        foreach (var field in Snapshot(AllFields))
         {
             if (string.Equals(field.Key, key, StringComparison.Ordinal))
             {
@@ -150,7 +149,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     public void ClearFacilityCodes()
     {
-        foreach (var field in AllFields)
+        foreach (var field in Snapshot(AllFields))
         {
             if (!field.Editable || !string.Equals(field.Group, "Facility Codes", StringComparison.Ordinal))
             {
@@ -168,7 +167,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     {
         var holidays = HolidayHelper.GetUsHolidays(year);
         var slotIndex = 0;
-        foreach (var field in AllFields)
+        foreach (var field in Snapshot(AllFields))
         {
             if (!field.Editable
                 || !string.Equals(field.Group, "Holidays", StringComparison.Ordinal)
@@ -185,7 +184,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     public void ClearHolidays()
     {
-        foreach (var field in AllFields)
+        foreach (var field in Snapshot(AllFields))
         {
             if (!field.Editable
                 || !string.Equals(field.Group, "Holidays", StringComparison.Ordinal)
@@ -200,7 +199,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     public void ClearHoldOpen()
     {
-        foreach (var field in AllFields)
+        foreach (var field in Snapshot(AllFields))
         {
             if (!field.Editable || !string.Equals(field.Group, "Hold Open", StringComparison.Ordinal))
             {
@@ -225,7 +224,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         value ??= string.Empty;
 
-        var original = AllFields.FirstOrDefault(f => string.Equals(f.Key, key, StringComparison.Ordinal));
+        var original = GetField(key);
         if (original is not null && string.Equals(original.Value, value, StringComparison.Ordinal))
         {
             _draftValues.Remove(key);
@@ -246,7 +245,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             return draft;
         }
 
-        var field = AllFields.FirstOrDefault(f => string.Equals(f.Key, key, StringComparison.Ordinal));
+        var field = GetField(key);
         return field?.Value ?? string.Empty;
     }
 
@@ -274,12 +273,12 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         try
         {
             var changes = new Dictionary<string, string>(_draftValues, StringComparer.Ordinal);
-            var reply = await _api.SaveSettingsAsync(GatePhone, changes, ct).ConfigureAwait(false);
+            var reply = await _api.SaveSettingsAsync(GatePhone, changes, ct);
             _draftValues.Clear();
             PendingDraftCount = 0;
             OnPropertyChanged(nameof(DraftValues));
 
-            await LoadAsync(GatePhone, ct).ConfigureAwait(false);
+            await LoadAsync(GatePhone, ct);
             BannerMessage = $"Saved changes to {reply.ChangedBlocks.Count} block(s) in working copy.";
             return reply;
         }
@@ -296,16 +295,12 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     private void RebuildVisibleFields()
     {
-        VisibleFields.Clear();
         var group = SelectedGroup;
-        foreach (var field in AllFields)
-        {
-            if (string.IsNullOrWhiteSpace(group)
+        var filtered = Snapshot(AllFields)
+            .Where(field => string.IsNullOrWhiteSpace(group)
                 || string.Equals(field.Group, group, StringComparison.Ordinal))
-            {
-                VisibleFields.Add(field);
-            }
-        }
+            .ToList();
+        ViewModelSyncHelper.SafeReplace(_syncLock, VisibleFields, filtered);
     }
 
     private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action)

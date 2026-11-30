@@ -42,6 +42,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private readonly SystemSettingsViewModel _vm;
     private readonly DialogService _dialogService;
     private readonly HashSet<int> _selectedPortalBuzzRelays = [];
+    private readonly List<DeviceRangeDto> _deviceAssociationDrafts = [];
 
     private string _loadedPhone = string.Empty;
     private string _activeSection = "general";
@@ -55,6 +56,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private bool _portalShowSnapshots = true;
     private bool _portalAllowRequests = true;
     private bool _portalAutoSendReroll;
+    private bool _portalAutoSendVisibility;
     private double _portalMaxRerollsPerDay = 1;
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
@@ -76,17 +78,23 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public ObservableCollection<GateUserDto> GateUserItems { get; } = [];
     public ObservableCollection<ApiKeyInfoDto> ApiKeyItems { get; } = [];
     public ObservableCollection<WebhookInfoDto> WebhookItems { get; } = [];
-    public ObservableCollection<LoginAuditEntryDto> LoginAuditItems { get; } = [];
 
     public bool IsGeneralSection => string.Equals(_activeSection, "general", StringComparison.Ordinal);
     public bool IsPortalSection => string.Equals(_activeSection, "portal", StringComparison.Ordinal);
     public bool IsIntegrationsSection => string.Equals(_activeSection, "integrations", StringComparison.Ordinal);
-    public bool IsAuditSection => string.Equals(_activeSection, "audit", StringComparison.Ordinal);
+
+    public bool CanAddDeviceAssociation => !IsBusy && _deviceAssociationDrafts.Count < SystemSettingsViewModel.MaxDeviceAssociations;
 
     public bool IsBusy
     {
         get => _isBusy;
-        private set => SetField(ref _isBusy, value);
+        private set
+        {
+            if (SetField(ref _isBusy, value))
+            {
+                OnPropertyChanged(nameof(CanAddDeviceAssociation));
+            }
+        }
     }
 
     public string DksUser
@@ -141,6 +149,12 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     {
         get => _portalAutoSendReroll;
         set => SetField(ref _portalAutoSendReroll, value);
+    }
+
+    public bool PortalAutoSendVisibility
+    {
+        get => _portalAutoSendVisibility;
+        set => SetField(ref _portalAutoSendVisibility, value);
     }
 
     public double PortalMaxRerollsPerDay
@@ -210,11 +224,16 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         var syncForms = e.PropertyName is nameof(SystemSettingsViewModel.GateLogin)
             or nameof(SystemSettingsViewModel.Prefs)
             or nameof(SystemSettingsViewModel.IsLoading);
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, () => SyncFromVm(syncFormFields: syncForms));
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () => SyncFromVm(syncFormFields: syncForms), "SystemSettingsControl.SyncFromVm");
     }
 
     private void SyncFromVm(bool syncFormFields)
     {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
         IsBusy = _vm.IsLoading || _vm.IsBusy;
         ErrorText = _vm.ErrorMessage ?? string.Empty;
         BannerText = _vm.BannerMessage ?? string.Empty;
@@ -240,6 +259,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 PortalShowSnapshots = portal.ShowSnapshots;
                 PortalAllowRequests = portal.AllowRequests;
                 PortalAutoSendReroll = portal.AutoSendReroll;
+                PortalAutoSendVisibility = portal.AutoSendVisibility;
                 PortalMaxRerollsPerDay = portal.MaxRerollsPerDay;
 
                 _selectedPortalBuzzRelays.Clear();
@@ -252,13 +272,142 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 }
             }
 
+            _deviceAssociationDrafts.Clear();
+            if (_vm.Prefs?.DeviceAssociation is { Count: > 0 } configuredRanges)
+            {
+                foreach (var range in configuredRanges.Take(SystemSettingsViewModel.MaxDeviceAssociations))
+                {
+                    _deviceAssociationDrafts.Add(new DeviceRangeDto
+                    {
+                        Name = range.Name ?? string.Empty,
+                        From = range.From ?? string.Empty,
+                        To = range.To ?? string.Empty,
+                    });
+                }
+            }
+
+            RebuildDeviceAssociationRows();
             RebuildPortalBuzzRelayCheckBoxes();
         }
 
-        UiDispatcherHelper.SyncCollection(GateUserItems, _vm.GateUsers);
-        UiDispatcherHelper.SyncCollection(ApiKeyItems, _vm.ApiKeys);
-        UiDispatcherHelper.SyncCollection(WebhookItems, _vm.Webhooks);
-        UiDispatcherHelper.SyncCollection(LoginAuditItems, _vm.LoginAudit);
+        UiDispatcherHelper.SyncCollection(GateUserItems, _vm.Snapshot(_vm.GateUsers));
+        UiDispatcherHelper.SyncCollection(ApiKeyItems, _vm.Snapshot(_vm.ApiKeys));
+        UiDispatcherHelper.SyncCollection(WebhookItems, _vm.Snapshot(_vm.Webhooks));
+    }
+
+    private void RebuildDeviceAssociationRows()
+    {
+        DeviceAssociationRowsPanel.Children.Clear();
+
+        if (_deviceAssociationDrafts.Count == 0)
+        {
+            var emptyText = new TextBlock
+            {
+                Text = "No custom device associations configured. Click \"Add device association\" to define card/remote ranges.",
+                TextWrapping = TextWrapping.Wrap,
+            };
+            if (Application.Current.Resources.TryGetValue("CaptionTextBlockStyle", out var styleObj) && styleObj is Style style)
+            {
+                emptyText.Style = style;
+            }
+
+            if (Application.Current.Resources.TryGetValue("SubtleTextBrush", out var brushObj) && brushObj is Microsoft.UI.Xaml.Media.Brush brush)
+            {
+                emptyText.Foreground = brush;
+            }
+
+            DeviceAssociationRowsPanel.Children.Add(emptyText);
+            OnPropertyChanged(nameof(CanAddDeviceAssociation));
+            return;
+        }
+
+        for (var i = 0; i < _deviceAssociationDrafts.Count; i++)
+        {
+            var idx = i;
+            var draft = _deviceAssociationDrafts[idx];
+
+            var rowGrid = new Grid { ColumnSpacing = 8 };
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var nameBox = new TextBox
+            {
+                Header = idx == 0 ? "Device Name" : null,
+                PlaceholderText = "e.g. Clickers",
+                Text = draft.Name,
+            };
+            AutomationProperties.SetAutomationId(nameBox, $"SysDeviceAssocName_{idx}");
+            nameBox.TextChanged += (_, _) => draft.Name = nameBox.Text ?? string.Empty;
+
+            var fromBox = new TextBox
+            {
+                Header = idx == 0 ? "From" : null,
+                PlaceholderText = "00000",
+                Text = draft.From,
+            };
+            AutomationProperties.SetAutomationId(fromBox, $"SysDeviceAssocFrom_{idx}");
+            fromBox.TextChanged += (_, _) => draft.From = fromBox.Text ?? string.Empty;
+
+            var toBox = new TextBox
+            {
+                Header = idx == 0 ? "To" : null,
+                PlaceholderText = "65535",
+                Text = draft.To,
+            };
+            AutomationProperties.SetAutomationId(toBox, $"SysDeviceAssocTo_{idx}");
+            toBox.TextChanged += (_, _) => draft.To = toBox.Text ?? string.Empty;
+
+            var removeBtn = new Button
+            {
+                Content = "Remove",
+                VerticalAlignment = VerticalAlignment.Bottom,
+            };
+            AutomationProperties.SetAutomationId(removeBtn, $"SysDeviceAssocRemove_{idx}");
+            removeBtn.Click += (_, _) =>
+            {
+                if (idx >= 0 && idx < _deviceAssociationDrafts.Count)
+                {
+                    _deviceAssociationDrafts.RemoveAt(idx);
+                    RebuildDeviceAssociationRows();
+                }
+            };
+
+            Grid.SetColumn(nameBox, 0);
+            Grid.SetColumn(fromBox, 1);
+            Grid.SetColumn(toBox, 2);
+            Grid.SetColumn(removeBtn, 3);
+
+            rowGrid.Children.Add(nameBox);
+            rowGrid.Children.Add(fromBox);
+            rowGrid.Children.Add(toBox);
+            rowGrid.Children.Add(removeBtn);
+
+            DeviceAssociationRowsPanel.Children.Add(rowGrid);
+        }
+
+        OnPropertyChanged(nameof(CanAddDeviceAssociation));
+    }
+
+    private void OnAddDeviceAssociationClick(object sender, RoutedEventArgs e)
+    {
+        if (_deviceAssociationDrafts.Count >= SystemSettingsViewModel.MaxDeviceAssociations)
+        {
+            return;
+        }
+
+        _deviceAssociationDrafts.Add(new DeviceRangeDto());
+        RebuildDeviceAssociationRows();
+    }
+
+    private async void OnSaveDeviceAssociationClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.SaveDeviceAssociationAsync(_deviceAssociationDrafts);
+            SyncFromVm(syncFormFields: true);
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnSaveDeviceAssociationClick");
     }
 
     private void RebuildPortalBuzzRelayCheckBoxes()
@@ -301,7 +450,6 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             OnPropertyChanged(nameof(IsGeneralSection));
             OnPropertyChanged(nameof(IsPortalSection));
             OnPropertyChanged(nameof(IsIntegrationsSection));
-            OnPropertyChanged(nameof(IsAuditSection));
         }
     }
 
@@ -448,6 +596,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 ShowSnapshots = PortalShowSnapshots,
                 AllowRequests = PortalAllowRequests,
                 AutoSendReroll = PortalAutoSendReroll,
+                AutoSendVisibility = PortalAutoSendVisibility,
                 MaxRerollsPerDay = Math.Clamp((int)Math.Round(PortalMaxRerollsPerDay), 0, 20),
             };
 
@@ -616,13 +765,14 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             };
             AutomationProperties.SetAutomationId(urlBox, "CreateWebhookUrlBox");
 
-            var availableEvents = _vm.AvailableWebhookEvents.Count > 0
-                ? _vm.AvailableWebhookEvents.ToList()
+            var availableEvents = _vm.Snapshot(_vm.AvailableWebhookEvents);
+            var eventList = availableEvents.Count > 0
+                ? availableEvents.ToList()
                 : [.. FallbackWebhookEvents];
 
             var eventsStack = new StackPanel { Spacing = 4 };
-            var eventCheckBoxes = new List<(string EventName, CheckBox Box)>(availableEvents.Count);
-            foreach (var ev in availableEvents)
+            var eventCheckBoxes = new List<(string EventName, CheckBox Box)>(eventList.Count);
+            foreach (var ev in eventList)
             {
                 var box = new CheckBox
                 {

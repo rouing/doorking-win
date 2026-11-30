@@ -257,4 +257,20 @@ public static class XamlHelpers
         };
         return string.Join(" · ", parts);
     }
+
+    public static string FormatDeviceTimestamps(string? createdAt, string? lastUsedAt) =>
+        $"Added: {FormatLocalDateTimeOrFallback(createdAt, "—")} · Last used: {FormatLocalDateTimeOrFallback(lastUsedAt, "Never")}";
+
+    public static string FormatSsoIdentityMeta(string? email, string? linkedAt, string? lastUsedAt)
+    {
+        var parts = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(email))
+        {
+            parts.Add(email);
+        }
+
+        parts.Add($"Linked: {FormatLocalDateTimeOrFallback(linkedAt, "—")}");
+        parts.Add($"Last used: {FormatLocalDateTimeOrFallback(lastUsedAt, "Never")}");
+        return string.Join(" · ", parts);
+    }
 }

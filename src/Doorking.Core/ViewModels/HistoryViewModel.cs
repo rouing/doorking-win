@@ -9,6 +9,7 @@ namespace Doorking.Core.ViewModels;
 public sealed partial class HistoryViewModel : ObservableObject
 {
     private readonly DoorkingApiClient _api;
+    private readonly object _syncLock = new();
 
     public HistoryViewModel(DoorkingApiClient api)
     {
@@ -16,9 +17,13 @@ public sealed partial class HistoryViewModel : ObservableObject
         GatePhone = string.Empty;
     }
 
+    public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
+        ViewModelSyncHelper.Snapshot(_syncLock, source);
+
     public ObservableCollection<GateUserDto> GateUsers { get; } = [];
     public ObservableCollection<PullArchiveEntryDto> PastPulls { get; } = [];
     public ObservableCollection<HistoryEventDto> Events { get; } = [];
+    public ObservableCollection<LoginAuditEntryDto> LoginAudit { get; } = [];
 
     [ObservableProperty]
     public partial string GatePhone { get; set; }
@@ -28,6 +33,15 @@ public sealed partial class HistoryViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool IsLoading { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLoadingLoginAudit { get; set; }
+
+    [ObservableProperty]
+    public partial bool LoginAuditLoaded { get; set; }
+
+    [ObservableProperty]
+    public partial string? LoginAuditError { get; set; }
 
     [ObservableProperty]
     public partial bool IsBusy { get; set; }
@@ -43,6 +57,13 @@ public sealed partial class HistoryViewModel : ObservableObject
     {
         if (!string.IsNullOrWhiteSpace(phone))
         {
+            if (!string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            {
+                LoginAuditLoaded = false;
+                LoginAuditError = null;
+                ViewModelSyncHelper.SafeReplace(_syncLock, LoginAudit, Array.Empty<LoginAuditEntryDto>());
+            }
+
             GatePhone = phone;
         }
 
@@ -59,29 +80,12 @@ public sealed partial class HistoryViewModel : ObservableObject
             var historyTask = _api.GetHistoryAsync(GatePhone, ct);
             var archiveTask = SafeCallAsync(() => _api.GetPullArchiveAsync(GatePhone, ct));
 
-            await Task.WhenAll(historyTask, archiveTask).ConfigureAwait(false);
+            await Task.WhenAll(historyTask, archiveTask);
 
             var history = historyTask.Result;
-            Events.Clear();
-            foreach (var ev in history.Events)
-            {
-                Events.Add(ev);
-            }
-
-            GateUsers.Clear();
-            foreach (var user in history.Users)
-            {
-                GateUsers.Add(user);
-            }
-
-            PastPulls.Clear();
-            if (archiveTask.Result is not null)
-            {
-                foreach (var pull in archiveTask.Result.Pulls)
-                {
-                    PastPulls.Add(pull);
-                }
-            }
+            ViewModelSyncHelper.SafeReplace(_syncLock, Events, history.Events);
+            ViewModelSyncHelper.SafeReplace(_syncLock, GateUsers, history.Users);
+            ViewModelSyncHelper.SafeReplace(_syncLock, PastPulls, archiveTask.Result?.Pulls);
         }
         catch (Exception ex)
         {
@@ -90,6 +94,37 @@ public sealed partial class HistoryViewModel : ObservableObject
         finally
         {
             IsLoading = false;
+        }
+    }
+
+    public async Task LoadLoginAuditAsync(bool force = false, CancellationToken ct = default)
+    {
+        if (IsLoadingLoginAudit || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return;
+        }
+
+        if (LoginAuditLoaded && !force)
+        {
+            return;
+        }
+
+        IsLoadingLoginAudit = true;
+        LoginAuditError = null;
+
+        try
+        {
+            var reply = await _api.GetLoginAuditAsync(GatePhone, ct);
+            ViewModelSyncHelper.SafeReplace(_syncLock, LoginAudit, reply.Entries);
+            LoginAuditLoaded = true;
+        }
+        catch (Exception ex)
+        {
+            LoginAuditError = ex.Message;
+        }
+        finally
+        {
+            IsLoadingLoginAudit = false;
         }
     }
 
@@ -107,9 +142,9 @@ public sealed partial class HistoryViewModel : ObservableObject
 
         try
         {
-            await _api.RevertHistoryAsync(GatePhone, eventId, ct).ConfigureAwait(false);
+            await _api.RevertHistoryAsync(GatePhone, eventId, ct);
             BannerMessage = "Change reverted in working copy.";
-            await LoadAsync(GatePhone, ct).ConfigureAwait(false);
+            await LoadAsync(GatePhone, ct);
         }
         catch (Exception ex)
         {
@@ -134,7 +169,7 @@ public sealed partial class HistoryViewModel : ObservableObject
 
         try
         {
-            var diff = await _api.DiffPullArchiveAsync(GatePhone, pullId, ct).ConfigureAwait(false);
+            var diff = await _api.DiffPullArchiveAsync(GatePhone, pullId, ct);
             SelectedPullDiff = diff;
             return diff;
         }
@@ -163,10 +198,10 @@ public sealed partial class HistoryViewModel : ObservableObject
 
         try
         {
-            await _api.RestorePullArchiveAsync(GatePhone, pullId, ct).ConfigureAwait(false);
+            await _api.RestorePullArchiveAsync(GatePhone, pullId, ct);
             SelectedPullDiff = null;
             BannerMessage = "Pull archive restored to working copy.";
-            await LoadAsync(GatePhone, ct).ConfigureAwait(false);
+            await LoadAsync(GatePhone, ct);
         }
         catch (Exception ex)
         {

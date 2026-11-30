@@ -48,20 +48,27 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 {
     private readonly DoorkingApiClient _api;
     private readonly GateSseClient _sseClient;
+    private readonly object _syncLock = new();
+    private readonly SynchronizationContext? _syncContext;
     private CancellationTokenSource? _sseCts;
 
     public StaffGateViewModel(DoorkingApiClient api, GateSseClient sseClient)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _sseClient = sseClient ?? throw new ArgumentNullException(nameof(sseClient));
+        _syncContext = SynchronizationContext.Current;
 
         GatePhone = string.Empty;
         SearchQuery = string.Empty;
+        SelectedDirectoryFilter = "Resident";
         DirDigits = 3;
         PulledAt = string.Empty;
         SavedAt = string.Empty;
         RelaysCheckedAt = string.Empty;
     }
+
+    public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
+        ViewModelSyncHelper.Snapshot(_syncLock, source);
 
     public ObservableCollection<ResidentRowDto> Residents { get; } = [];
     public ObservableCollection<ResidentRowDto> FilteredResidents { get; } = [];
@@ -81,6 +88,15 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     public partial string SearchQuery { get; set; }
+
+    [ObservableProperty]
+    public partial string SelectedDirectoryFilter { get; set; }
+
+    [ObservableProperty]
+    public partial int ResidentCount { get; set; }
+
+    [ObservableProperty]
+    public partial int VendorCount { get; set; }
 
     [ObservableProperty]
     public partial bool ShowEmptySlots { get; set; }
@@ -135,6 +151,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     partial void OnSearchQueryChanged(string value) => ApplyResidentFilter();
 
+    partial void OnSelectedDirectoryFilterChanged(string value) => ApplyResidentFilter();
+
     partial void OnShowEmptySlotsChanged(bool value) => ApplyResidentFilter();
 
     partial void OnPrefsChanged(GatePrefsDto? value) => RebuildVisibleRelays();
@@ -184,17 +202,13 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            var page = await _api.GetTransactionsAsync(GatePhone, TxNextBefore, ct).ConfigureAwait(false);
+            var page = await _api.GetTransactionsAsync(GatePhone, TxNextBefore, ct);
             var txPage = page.Transactions;
             TxNextBefore = txPage?.Next;
 
             if (txPage is not null)
             {
-                foreach (var row in txPage.Rows)
-                {
-                    Transactions.Add(row);
-                }
-
+                ViewModelSyncHelper.SafeAddRange(_syncLock, Transactions, txPage.Rows);
                 RebuildVisibleTransactions();
             }
         }
@@ -222,9 +236,11 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            await _api.AddResidentAsync(GatePhone, request, ct).ConfigureAwait(false);
-            BannerMessage = "Resident added to working copy.";
-            await RefreshResidentsAsync(ct).ConfigureAwait(false);
+            await _api.AddResidentAsync(GatePhone, request, ct);
+            BannerMessage = string.Equals(request.Type, "Vendor", StringComparison.OrdinalIgnoreCase)
+                ? "Vendor added to working copy."
+                : "Resident added to working copy.";
+            await RefreshResidentsAsync(ct);
         }
         catch (Exception ex)
         {
@@ -254,9 +270,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            await _api.UpdateResidentAsync(GatePhone, directoryCode, request, ct).ConfigureAwait(false);
+            await _api.UpdateResidentAsync(GatePhone, directoryCode, request, ct);
             BannerMessage = $"Updated #{directoryCode} in working copy.";
-            await RefreshResidentsAsync(ct).ConfigureAwait(false);
+            await RefreshResidentsAsync(ct);
         }
         catch (Exception ex)
         {
@@ -282,9 +298,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            await _api.DeleteResidentAsync(GatePhone, directoryCode, ct).ConfigureAwait(false);
+            await _api.DeleteResidentAsync(GatePhone, directoryCode, ct);
             BannerMessage = $"Removed #{directoryCode} from working copy.";
-            await RefreshResidentsAsync(ct).ConfigureAwait(false);
+            await RefreshResidentsAsync(ct);
         }
         catch (Exception ex)
         {
@@ -309,9 +325,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            await _api.StartPullAsync(GatePhone, what, ct).ConfigureAwait(false);
+            await _api.StartPullAsync(GatePhone, what, ct);
             BannerMessage = $"Started pulling {what} from gate.";
-            CurrentJob = await _api.GetJobAsync(GatePhone, ct).ConfigureAwait(false);
+            CurrentJob = await _api.GetJobAsync(GatePhone, ct);
         }
         catch (Exception ex)
         {
@@ -332,7 +348,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            SendPreview = await _api.PreviewSendAsync(GatePhone, ct).ConfigureAwait(false);
+            SendPreview = await _api.PreviewSendAsync(GatePhone, ct);
         }
         catch (Exception ex)
         {
@@ -357,10 +373,10 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            await _api.StartSendAsync(GatePhone, ct).ConfigureAwait(false);
+            await _api.StartSendAsync(GatePhone, ct);
             SendPreview = null;
             BannerMessage = "Sending changes to gate.";
-            CurrentJob = await _api.GetJobAsync(GatePhone, ct).ConfigureAwait(false);
+            CurrentJob = await _api.GetJobAsync(GatePhone, ct);
         }
         catch (Exception ex)
         {
@@ -381,10 +397,10 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            await _api.ResetWorkingCopyAsync(GatePhone, ct).ConfigureAwait(false);
+            await _api.ResetWorkingCopyAsync(GatePhone, ct);
             SendPreview = null;
             BannerMessage = "Working copy reset to last gate pull.";
-            await RefreshResidentsAsync(ct).ConfigureAwait(false);
+            await RefreshResidentsAsync(ct);
         }
         catch (Exception ex)
         {
@@ -405,7 +421,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            var reply = await _api.GetRelaysAsync(GatePhone, ct).ConfigureAwait(false);
+            var reply = await _api.GetRelaysAsync(GatePhone, ct);
             ApplyRelaysReply(reply);
         }
         catch (Exception ex)
@@ -438,7 +454,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             var reply = await _api.SetRelayAsync(
                 GatePhone,
                 new SetRelayRequest(relay, active, holdMinutes),
-                ct).ConfigureAwait(false);
+                ct);
             ApplyRelaysReply(reply);
             var label = GetRelayDisplayName(relay);
             BannerMessage = active ? $"{label} held open." : $"{label} released.";
@@ -467,12 +483,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            var reply = await _api.CancelRelayTimerAsync(GatePhone, relay, ct).ConfigureAwait(false);
-            RelayTimers.Clear();
-            foreach (var timer in reply.Timers)
-            {
-                RelayTimers.Add(timer);
-            }
+            var reply = await _api.CancelRelayTimerAsync(GatePhone, relay, ct);
+            ViewModelSyncHelper.SafeReplace(_syncLock, RelayTimers, reply.Timers);
 
             BannerMessage = $"Auto-release timer cancelled for {GetRelayDisplayName(relay)}.";
         }
@@ -491,7 +503,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     public string GetRelayDisplayName(int relay)
     {
         string? fallbackName = null;
-        foreach (var item in Relays)
+        var relaysSnapshot = Snapshot(Relays);
+        foreach (var item in relaysSnapshot)
         {
             if (item.Relay == relay)
             {
@@ -523,11 +536,11 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            await _api.SaveResidentNoteAsync(GatePhone, directoryCode, note ?? string.Empty, ct).ConfigureAwait(false);
+            await _api.SaveResidentNoteAsync(GatePhone, directoryCode, note ?? string.Empty, ct);
             BannerMessage = string.IsNullOrWhiteSpace(note)
                 ? $"Cleared note for #{directoryCode}."
                 : $"Saved note for #{directoryCode}.";
-            await RefreshResidentsAsync(ct).ConfigureAwait(false);
+            await RefreshResidentsAsync(ct);
         }
         catch (Exception ex)
         {
@@ -550,9 +563,10 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         var target = directoryCode.Trim();
         var targetNormalized = NormalizeDirectoryCode(target);
-        var result = new List<TransactionRowDto>(Math.Min(maxCount, VisibleTransactions.Count));
+        var txSnapshot = Snapshot(VisibleTransactions);
+        var result = new List<TransactionRowDto>(Math.Min(maxCount, txSnapshot.Count));
 
-        foreach (var tx in VisibleTransactions)
+        foreach (var tx in txSnapshot)
         {
             var txCode = (tx.DirectoryCode ?? string.Empty).Trim();
             if (txCode.Length == 0)
@@ -576,8 +590,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     public string GenerateSafeEntryCode()
     {
-        var used = new List<string>(Residents.Count * 2);
-        foreach (var resident in Residents)
+        var residentsSnapshot = Snapshot(Residents);
+        var used = new List<string>(residentsSnapshot.Count * 2);
+        foreach (var resident in residentsSnapshot)
         {
             if (!string.IsNullOrWhiteSpace(resident.EntryCode))
             {
@@ -615,11 +630,11 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             await _api.DecideConflictAsync(
                 GatePhone,
                 new ConflictDecisionRequest(conflict.Kind, conflict.Key, choice),
-                ct).ConfigureAwait(false);
+                ct);
             BannerMessage = string.Equals(choice, "gate", StringComparison.OrdinalIgnoreCase)
                 ? $"Accepted gate value for {conflict.Label}."
                 : $"Kept working copy value for {conflict.Label}.";
-            await RefreshResidentsAsync(ct).ConfigureAwait(false);
+            await RefreshResidentsAsync(ct);
         }
         catch (Exception ex)
         {
@@ -657,9 +672,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             var reply = await _api.ImportResidentsAsync(
                 GatePhone,
                 new ResidentImportRequest(parsedRows, mode),
-                ct).ConfigureAwait(false);
+                ct);
             BannerMessage = $"Imported {reply.Added} added, {reply.Updated} updated.";
-            await RefreshResidentsAsync(ct).ConfigureAwait(false);
+            await RefreshResidentsAsync(ct);
             return reply;
         }
         catch (Exception ex)
@@ -673,7 +688,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         }
     }
 
-    public string ExportResidentsCsv() => CsvResidentExporter.Export(Residents);
+    public string ExportResidentsCsv() => CsvResidentExporter.Export(Snapshot(Residents));
 
     public async Task<byte[]?> DownloadResidentInstructionsPdfAsync(
         InstructionsPdfRequest request,
@@ -688,7 +703,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         ErrorMessage = null;
         try
         {
-            return await _api.DownloadResidentInstructionsPdfAsync(GatePhone, request, ct).ConfigureAwait(false);
+            return await _api.DownloadResidentInstructionsPdfAsync(GatePhone, request, ct);
         }
         catch (Exception ex)
         {
@@ -717,7 +732,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 {
                     if (ev is GateStreamEvent.JobUpdate jobUpdate)
                     {
-                        CurrentJob = jobUpdate.Job;
+                        var job = jobUpdate.Job;
+                        ViewModelSyncHelper.PostToContext(_syncContext, () => CurrentJob = job);
                     }
                 }
             }
@@ -757,7 +773,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             var camerasTask = SafeCallAsync(() => _api.GetCamerasAsync(GatePhone, ct));
             var prefsTask = SafeCallAsync(() => _api.GetPrefsAsync(GatePhone, ct));
 
-            await Task.WhenAll(residentsTask, txTask, jobTask, camerasTask, prefsTask).ConfigureAwait(false);
+            await Task.WhenAll(residentsTask, txTask, jobTask, camerasTask, prefsTask);
 
             if (prefsTask.Result is not null)
             {
@@ -776,23 +792,11 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             if (txTask.Result?.Transactions is { } txPage)
             {
                 TxNextBefore = txPage.Next;
-                Transactions.Clear();
-                foreach (var row in txPage.Rows)
-                {
-                    Transactions.Add(row);
-                }
-
+                ViewModelSyncHelper.SafeReplace(_syncLock, Transactions, txPage.Rows);
                 RebuildVisibleTransactions();
             }
 
-            ConfiguredCameras.Clear();
-            if (camerasTask.Result?.Settings?.Channels is { } channels)
-            {
-                foreach (var channel in channels)
-                {
-                    ConfiguredCameras.Add(channel);
-                }
-            }
+            ViewModelSyncHelper.SafeReplace(_syncLock, ConfiguredCameras, camerasTask.Result?.Settings?.Channels);
 
             CurrentJob = jobTask.Result;
         }
@@ -809,7 +813,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     private async Task RefreshResidentsAsync(CancellationToken ct)
     {
-        var reply = await _api.GetResidentsAsync(GatePhone, ct).ConfigureAwait(false);
+        var reply = await _api.GetResidentsAsync(GatePhone, ct);
         ApplyResidentsReply(reply);
     }
 
@@ -820,17 +824,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         PulledAt = reply.Pulled;
         SavedAt = reply.Saved;
 
-        Residents.Clear();
-        foreach (var row in reply.Rows)
-        {
-            Residents.Add(row);
-        }
-
-        Conflicts.Clear();
-        foreach (var conflict in reply.Cache.Conflicts)
-        {
-            Conflicts.Add(conflict);
-        }
+        ViewModelSyncHelper.SafeReplace(_syncLock, Residents, reply.Rows);
+        ViewModelSyncHelper.SafeReplace(_syncLock, Conflicts, reply.Cache.Conflicts);
 
         ApplyResidentFilter();
     }
@@ -838,11 +833,33 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     private void ApplyResidentFilter()
     {
         var query = (SearchQuery ?? string.Empty).Trim();
-        FilteredResidents.Clear();
+        var filter = (SelectedDirectoryFilter ?? "Resident").Trim();
+        var residentsSnapshot = Snapshot(Residents);
 
-        foreach (var row in Residents)
+        var residentCount = 0;
+        var vendorCount = 0;
+        var matched = new List<ResidentRowDto>(residentsSnapshot.Count);
+
+        foreach (var row in residentsSnapshot)
         {
             if (!ShowEmptySlots && !IsVisibleDirectoryRow(row))
+            {
+                continue;
+            }
+
+            var isVendor = string.Equals(row.Type, "Vendor", StringComparison.OrdinalIgnoreCase);
+            if (isVendor)
+            {
+                vendorCount++;
+            }
+            else
+            {
+                residentCount++;
+            }
+
+            var matchesType = string.Equals(filter, "All", StringComparison.OrdinalIgnoreCase)
+                || (string.Equals(filter, "Vendor", StringComparison.OrdinalIgnoreCase) ? isVendor : !isVendor);
+            if (!matchesType)
             {
                 continue;
             }
@@ -855,57 +872,49 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 || (row.Note?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
                 || (row.Cards?.Any(c => c.Contains(query, StringComparison.OrdinalIgnoreCase)) == true))
             {
-                FilteredResidents.Add(row);
+                matched.Add(row);
             }
         }
+
+        ResidentCount = residentCount;
+        VendorCount = vendorCount;
+        ViewModelSyncHelper.SafeReplace(_syncLock, FilteredResidents, matched);
     }
 
     private void RebuildVisibleTransactions()
     {
-        var filtered = TransactionHelper.HidePortalHoldNoise(Transactions);
-        VisibleTransactions.Clear();
-        foreach (var row in filtered)
-        {
-            VisibleTransactions.Add(row);
-        }
+        var filtered = TransactionHelper.HidePortalHoldNoise(Snapshot(Transactions));
+        ViewModelSyncHelper.SafeReplace(_syncLock, VisibleTransactions, filtered);
     }
 
     private void ApplyRelaysReply(RelaysReply reply)
     {
         RelaysCheckedAt = reply.CheckedAt;
 
-        Relays.Clear();
-        foreach (var relay in reply.Relays)
-        {
-            Relays.Add(relay);
-        }
-
+        ViewModelSyncHelper.SafeReplace(_syncLock, Relays, reply.Relays);
         RebuildVisibleRelays();
-
-        RelayTimers.Clear();
-        foreach (var timer in reply.Timers)
-        {
-            RelayTimers.Add(timer);
-        }
+        ViewModelSyncHelper.SafeReplace(_syncLock, RelayTimers, reply.Timers);
     }
 
     private void RebuildVisibleRelays()
     {
-        VisibleRelays.Clear();
-        if (Relays.Count == 0)
+        var relaysSnapshot = Snapshot(Relays);
+        if (relaysSnapshot.Count == 0)
         {
+            ViewModelSyncHelper.SafeReplace(_syncLock, VisibleRelays, Array.Empty<RelayDisplayItem>());
             return;
         }
 
         var tracker = Prefs?.Tracker;
         var labels = Prefs?.RelayLabels;
         var allowedOrder = RelayHelper.GetTrackerRelays(tracker);
-        var byRelay = new Dictionary<int, RelayDto>(Relays.Count);
-        foreach (var relay in Relays)
+        var byRelay = new Dictionary<int, RelayDto>(relaysSnapshot.Count);
+        foreach (var relay in relaysSnapshot)
         {
             byRelay[relay.Relay] = relay;
         }
 
+        var items = new List<RelayDisplayItem>(allowedOrder.Count);
         foreach (var relayIndex in allowedOrder)
         {
             if (!byRelay.TryGetValue(relayIndex, out var dto))
@@ -914,7 +923,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             }
 
             var isCommand = RelayHelper.IsTrackerCommandRelay(relayIndex, tracker);
-            VisibleRelays.Add(new RelayDisplayItem(
+            items.Add(new RelayDisplayItem(
                 relay: dto.Relay,
                 name: RelayHelper.GetRelayLabel(dto.Relay, labels, dto.Name),
                 state: dto.State,
@@ -922,6 +931,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 isTrackerCommandRelay: isCommand,
                 trackerNote: RelayHelper.GetTrackerCommandNote(relayIndex, tracker)));
         }
+
+        ViewModelSyncHelper.SafeReplace(_syncLock, VisibleRelays, items);
     }
 
     private static string NormalizeDirectoryCode(string code)

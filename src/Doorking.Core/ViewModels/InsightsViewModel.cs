@@ -9,6 +9,7 @@ namespace Doorking.Core.ViewModels;
 public sealed partial class InsightsViewModel : ObservableObject
 {
     private readonly DoorkingApiClient _api;
+    private readonly object _syncLock = new();
 
     public InsightsViewModel(DoorkingApiClient api)
     {
@@ -17,7 +18,12 @@ public sealed partial class InsightsViewModel : ObservableObject
         Days = 90;
     }
 
+    public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
+        ViewModelSyncHelper.Snapshot(_syncLock, source);
+
     public ObservableCollection<DormantEntryDto> Dormant { get; } = [];
+    public ObservableCollection<DormantCardEntryDto> DormantCards { get; } = [];
+    public ObservableCollection<DormantCodeEntryDto> DormantCodes { get; } = [];
     public ObservableCollection<UnknownCardActivityDto> UnknownCards { get; } = [];
     public ObservableCollection<EntryCodeUsageDto> EntryCodes { get; } = [];
     public ObservableCollection<SuspiciousReportDto> SuspiciousReports { get; } = [];
@@ -73,47 +79,19 @@ public sealed partial class InsightsViewModel : ObservableObject
             var reportsTask = SafeCallAsync(() => _api.GetSuspiciousReportsAsync(GatePhone, ct));
             var requestsTask = SafeCallAsync(() => _api.GetAdminResidentRequestsAsync(GatePhone, ct));
 
-            await Task.WhenAll(auditTask, reportsTask, requestsTask).ConfigureAwait(false);
+            await Task.WhenAll(auditTask, reportsTask, requestsTask);
 
             var audit = auditTask.Result;
             Audit = audit;
             Days = audit.Days;
 
-            Dormant.Clear();
-            foreach (var item in audit.Dormant)
-            {
-                Dormant.Add(item);
-            }
-
-            UnknownCards.Clear();
-            foreach (var item in audit.UnknownCards)
-            {
-                UnknownCards.Add(item);
-            }
-
-            EntryCodes.Clear();
-            foreach (var item in audit.EntryCodes)
-            {
-                EntryCodes.Add(item);
-            }
-
-            SuspiciousReports.Clear();
-            if (reportsTask.Result is not null)
-            {
-                foreach (var report in reportsTask.Result.Reports)
-                {
-                    SuspiciousReports.Add(report);
-                }
-            }
-
-            ResidentRequests.Clear();
-            if (requestsTask.Result is not null)
-            {
-                foreach (var request in requestsTask.Result.Requests)
-                {
-                    ResidentRequests.Add(request);
-                }
-            }
+            ViewModelSyncHelper.SafeReplace(_syncLock, Dormant, audit.Dormant);
+            ViewModelSyncHelper.SafeReplace(_syncLock, DormantCards, audit.DormantCards);
+            ViewModelSyncHelper.SafeReplace(_syncLock, DormantCodes, audit.DormantCodes);
+            ViewModelSyncHelper.SafeReplace(_syncLock, UnknownCards, audit.UnknownCards);
+            ViewModelSyncHelper.SafeReplace(_syncLock, EntryCodes, audit.EntryCodes);
+            ViewModelSyncHelper.SafeReplace(_syncLock, SuspiciousReports, reportsTask.Result?.Reports);
+            ViewModelSyncHelper.SafeReplace(_syncLock, ResidentRequests, requestsTask.Result?.Requests);
         }
         catch (Exception ex)
         {
@@ -141,13 +119,9 @@ public sealed partial class InsightsViewModel : ObservableObject
 
         try
         {
-            await _api.ResolveSuspiciousReportAsync(GatePhone, reportId, reviewNote, ct).ConfigureAwait(false);
-            var reply = await _api.GetSuspiciousReportsAsync(GatePhone, ct).ConfigureAwait(false);
-            SuspiciousReports.Clear();
-            foreach (var report in reply.Reports)
-            {
-                SuspiciousReports.Add(report);
-            }
+            await _api.ResolveSuspiciousReportAsync(GatePhone, reportId, reviewNote, ct);
+            var reply = await _api.GetSuspiciousReportsAsync(GatePhone, ct);
+            ViewModelSyncHelper.SafeReplace(_syncLock, SuspiciousReports, reply.Reports);
 
             BannerMessage = "Suspicious report resolved.";
         }
@@ -178,13 +152,9 @@ public sealed partial class InsightsViewModel : ObservableObject
 
         try
         {
-            await _api.ReviewResidentRequestAsync(GatePhone, requestId, body, ct).ConfigureAwait(false);
-            var reply = await _api.GetAdminResidentRequestsAsync(GatePhone, ct).ConfigureAwait(false);
-            ResidentRequests.Clear();
-            foreach (var request in reply.Requests)
-            {
-                ResidentRequests.Add(request);
-            }
+            await _api.ReviewResidentRequestAsync(GatePhone, requestId, body, ct);
+            var reply = await _api.GetAdminResidentRequestsAsync(GatePhone, ct);
+            ViewModelSyncHelper.SafeReplace(_syncLock, ResidentRequests, reply.Requests);
 
             BannerMessage = string.Equals(body.Decision, "approved", StringComparison.OrdinalIgnoreCase)
                 ? "Resident request approved."

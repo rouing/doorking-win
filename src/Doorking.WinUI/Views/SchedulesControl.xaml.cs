@@ -102,17 +102,22 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm);
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm, "SchedulesControl.SyncFromVm");
 
     private void SyncFromVm()
     {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
         _isSyncing = true;
         try
         {
             IsBusy = _vm.IsLoading || _vm.IsBusy;
             ErrorText = _vm.ErrorMessage ?? string.Empty;
             BannerText = _vm.BannerMessage ?? string.Empty;
-            UiDispatcherHelper.SyncCollection(ScheduleItems, _vm.Schedules);
+            UiDispatcherHelper.SyncCollection(ScheduleItems, _vm.Snapshot(_vm.Schedules));
         }
         finally
         {

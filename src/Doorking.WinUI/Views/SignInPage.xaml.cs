@@ -39,6 +39,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         _accountVm = services.GetRequiredService<AccountSettingsViewModel>();
 
         InitializeComponent();
+        Loaded += OnPageLoaded;
 
         var logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Square150x150Logo.png");
         if (File.Exists(logoPath))
@@ -211,22 +212,40 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         await _vm.LoadInviteAsync(server, token);
     }
 
+    private void OnPageLoaded(object sender, RoutedEventArgs e)
+    {
+        SyncFromVm();
+    }
+
     private void OnSignInVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm);
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm, "SignInPage.SyncFromVm");
 
     private void OnSsoProvidersChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, () => UiDispatcherHelper.SyncCollection(SsoProviderItems, _vm.SsoProviders));
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
+        {
+            if (!IsLoaded)
+            {
+                return;
+            }
+
+            UiDispatcherHelper.SyncCollection(SsoProviderItems, _vm.Snapshot(_vm.SsoProviders));
+        }, "SignInPage.OnSsoProvidersChanged");
 
     private void OnAccountVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
         {
+            if (!IsLoaded)
+            {
+                return;
+            }
+
             if (IsForcedPasswordChangeMode)
             {
                 IsBusy = _accountVm.IsBusy;
                 ErrorText = _accountVm.ErrorMessage ?? string.Empty;
                 BannerText = _accountVm.BannerMessage ?? string.Empty;
             }
-        });
+        }, "SignInPage.OnAccountVmPropertyChanged");
 
     private void OnShellPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -308,6 +327,11 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
 
     private void SyncFromVm()
     {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
         if (!string.Equals(_serverUrl, _vm.ServerUrl, StringComparison.Ordinal))
         {
             _serverUrl = _vm.ServerUrl;
@@ -329,7 +353,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
             ? $"You have been invited as {_vm.InviteUsername} on {_vm.ServerUrl}."
             : $"You have been invited as {_vm.InviteUsername} ({_vm.InviteEmail}) on {_vm.ServerUrl}.";
 
-        UiDispatcherHelper.SyncCollection(SsoProviderItems, _vm.SsoProviders);
+        UiDispatcherHelper.SyncCollection(SsoProviderItems, _vm.Snapshot(_vm.SsoProviders));
     }
 
     private async void OnCheckServerClick(object sender, RoutedEventArgs e)

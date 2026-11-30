@@ -33,6 +33,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         _dialogService = services.GetRequiredService<DialogService>();
 
         InitializeComponent();
+        Loaded += OnPageLoaded;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -109,31 +110,46 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         base.OnNavigatedFrom(e);
     }
 
+    private void OnPageLoaded(object sender, RoutedEventArgs e)
+    {
+        SyncFromVm();
+    }
+
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm);
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm, "GatePickerPage.SyncFromVm");
 
     private void OnGatesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
         UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
         {
-            UiDispatcherHelper.SyncCollection(GateItems, _vm.Gates);
+            if (!IsLoaded)
+            {
+                return;
+            }
+
+            UiDispatcherHelper.SyncCollection(GateItems, _vm.Snapshot(_vm.Gates));
             OnPropertyChanged(nameof(IsEmptyState));
-        });
+        }, "GatePickerPage.OnGatesCollectionChanged");
 
     private void OnGateOpened(object? sender, GateInfoDto gate)
     {
         UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
         {
             _ = UiErrorGuard.RunAsync(() => _shellVm.OpenGateAsync(gate), msg => ErrorText = msg, "GatePickerPage.OnGateOpened");
-        });
+        }, "GatePickerPage.OnGateOpened");
     }
 
     private void SyncFromVm()
     {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
         IsLoading = _vm.IsLoading;
         IsBusy = _vm.IsLoading || _vm.IsRefreshing || _vm.IsAddingGate || !string.IsNullOrWhiteSpace(_vm.OpeningPhone);
         ErrorText = _vm.ErrorMessage ?? string.Empty;
         BannerText = _vm.BannerMessage ?? string.Empty;
-        UiDispatcherHelper.SyncCollection(GateItems, _vm.Gates);
+        UiDispatcherHelper.SyncCollection(GateItems, _vm.Snapshot(_vm.Gates));
         OnPropertyChanged(nameof(IsEmptyState));
     }
 
@@ -295,7 +311,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
         void RefreshLogOnUi()
         {
-            var lines = _vm.AddGateLog.ToList();
+            var lines = _vm.Snapshot(_vm.AddGateLog);
             if (lines.Count > 0)
             {
                 logTextBlock.Text = string.Join(Environment.NewLine, lines);

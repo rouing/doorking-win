@@ -27,6 +27,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
     private readonly DispatcherQueueTimer _cooldownTimer;
 
     private bool _isSyncingUnitSelection;
+    private bool _isSyncingVisibility;
     private string _activeSection = "gate";
     private string _gateTitle = "Resident Portal";
     private string _unitSubtitle = string.Empty;
@@ -34,6 +35,8 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
     private bool _isBusy;
     private bool _isPdfBusy;
     private bool _isRequestBusy;
+    private bool _isVisibilityBusy;
+    private string _visibilityStatusText = string.Empty;
     private bool _isCodeRevealed;
     private int _cooldownRemaining;
     private string _lastTraySignature = string.Empty;
@@ -50,6 +53,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
         _dialogService = services.GetRequiredService<DialogService>();
 
         InitializeComponent();
+        Loaded += OnPageLoaded;
 
         _remaskTimer = DispatcherQueue.CreateTimer();
         _remaskTimer.Interval = TimeSpan.FromSeconds(30);
@@ -113,6 +117,18 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
     {
         get => _isRequestBusy;
         private set => SetField(ref _isRequestBusy, value);
+    }
+
+    public bool IsVisibilityBusy
+    {
+        get => _isVisibilityBusy;
+        private set => SetField(ref _isVisibilityBusy, value);
+    }
+
+    public string VisibilityStatusText
+    {
+        get => _visibilityStatusText;
+        private set => SetField(ref _visibilityStatusText, value ?? string.Empty);
     }
 
     public string NewRequestNote
@@ -265,21 +281,36 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
         base.OnNavigatedFrom(e);
     }
 
+    private void OnPageLoaded(object sender, RoutedEventArgs e)
+    {
+        SyncFromVm();
+    }
+
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, SyncFromVm);
+        UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, SyncFromVm, "ResidentPortalPage.SyncFromVm");
 
     private void OnShellVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
         {
-            OnPropertyChanged(nameof(CanSwitchGate));
-            OnPropertyChanged(nameof(CanSwitchPortalMode));
-        });
+            if (IsLoaded)
+            {
+                OnPropertyChanged(nameof(CanSwitchGate));
+                OnPropertyChanged(nameof(CanSwitchPortalMode));
+            }
+        }, "ResidentPortalPage.OnShellVmPropertyChanged");
 
     private void SyncFromVm()
     {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
         IsBusy = _vm.IsLoading || _vm.IsRefreshing;
         IsPdfBusy = _vm.IsPdfBusy;
         IsRequestBusy = _vm.IsRequestBusy;
+        IsVisibilityBusy = _vm.IsVisibilityBusy;
+        VisibilityStatusText = _vm.VisibilityStatusText ?? string.Empty;
         ErrorText = _vm.ErrorMessage ?? string.Empty;
         BannerText = _vm.BannerMessage ?? string.Empty;
 
@@ -297,7 +328,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
         _isSyncingUnitSelection = true;
         try
         {
-            UiDispatcherHelper.SyncCollection(UnitItems, _vm.Units);
+            UiDispatcherHelper.SyncCollection(UnitItems, _vm.Snapshot(_vm.Units));
             var idx = -1;
             for (var i = 0; i < UnitItems.Count; i++)
             {
@@ -308,17 +339,35 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
                 }
             }
 
-            SelectedUnitIndex = idx;
+            _selectedUnitIndex = idx;
+            if (UnitSelectorComboBox.SelectedIndex != idx)
+            {
+                UnitSelectorComboBox.SelectedIndex = idx;
+            }
         }
         finally
         {
             _isSyncingUnitSelection = false;
         }
 
-        UiDispatcherHelper.SyncCollection(RelayItems, _vm.Relays);
-        UiDispatcherHelper.SyncCollection(CardItems, _vm.Cards);
-        UiDispatcherHelper.SyncCollection(ActivityItems, _vm.Activity);
-        UiDispatcherHelper.SyncCollection(RequestItems, _vm.Requests);
+        _isSyncingVisibility = true;
+        try
+        {
+            var isHidden = unit?.Hidden == true;
+            if (HideFromDirectoryToggleSwitch.IsOn != isHidden)
+            {
+                HideFromDirectoryToggleSwitch.IsOn = isHidden;
+            }
+        }
+        finally
+        {
+            _isSyncingVisibility = false;
+        }
+
+        UiDispatcherHelper.SyncCollection(RelayItems, _vm.Snapshot(_vm.Relays));
+        UiDispatcherHelper.SyncCollection(CardItems, _vm.Snapshot(_vm.Cards));
+        UiDispatcherHelper.SyncCollection(ActivityItems, _vm.Snapshot(_vm.Activity));
+        UiDispatcherHelper.SyncCollection(RequestItems, _vm.Snapshot(_vm.Requests));
 
         UpdateCooldownFromStatus();
         UpdateTrayQuickBuzzItems();
@@ -501,6 +550,26 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
         package.SetText(code);
         Clipboard.SetContent(package);
         BannerText = "Entry code copied to clipboard.";
+    }
+
+    private async void OnHideFromDirectoryToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingVisibility || !IsLoaded || _vm.Me is null)
+        {
+            return;
+        }
+
+        var desired = HideFromDirectoryToggleSwitch.IsOn;
+        if (desired == _vm.Me.Unit.Hidden)
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.SetDirectoryHiddenAsync(desired);
+            SyncFromVm();
+        }, msg => ErrorText = msg, "ResidentPortalPage.OnHideFromDirectoryToggled");
     }
 
     private async void OnRerollCodeClick(object sender, RoutedEventArgs e)

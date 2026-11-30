@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Doorking.Core.Auth;
+using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 
@@ -11,6 +12,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 {
     private readonly DoorkingApiClient _api;
     private readonly ISessionStore _sessionStore;
+    private readonly object _syncLock = new();
 
     public AccountSettingsViewModel(DoorkingApiClient api, ISessionStore sessionStore)
     {
@@ -19,18 +21,47 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
         SelectedTheme = _sessionStore.Current.Theme;
         WindowsHelloLockEnabled = _sessionStore.Current.WindowsHelloLockEnabled;
+        Email = string.Empty;
+        PendingEmail = string.Empty;
+        Phone = string.Empty;
+        NotifyAccess = true;
+        NotifyAlerts = true;
         CurrentPassword = string.Empty;
         NewPassword = string.Empty;
         ConfirmNewPassword = string.Empty;
     }
 
+    public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
+        ViewModelSyncHelper.Snapshot(_syncLock, source);
+
     public ObservableCollection<PasskeyInfoDto> Passkeys { get; } = [];
     public ObservableCollection<BiometricKeyInfoDto> BiometricKeys { get; } = [];
     public ObservableCollection<AiClientSessionDto> AiClients { get; } = [];
     public ObservableCollection<PortalGateRelaysDto> PortalRelays { get; } = [];
+    public ObservableCollection<SsoIdentityInfoDto> SsoIdentities { get; } = [];
+    public ObservableCollection<PushSubscriptionInfoDto> PushSubscriptions { get; } = [];
+    public ObservableCollection<FcmTokenInfoDto> FcmTokens { get; } = [];
 
     [ObservableProperty]
     public partial MeProfileDto? Profile { get; set; }
+
+    [ObservableProperty]
+    public partial string Email { get; set; }
+
+    [ObservableProperty]
+    public partial string PendingEmail { get; set; }
+
+    [ObservableProperty]
+    public partial string Phone { get; set; }
+
+    [ObservableProperty]
+    public partial bool NotifyAccess { get; set; }
+
+    [ObservableProperty]
+    public partial bool NotifyAlerts { get; set; }
+
+    [ObservableProperty]
+    public partial bool FcmEnabled { get; set; }
 
     [ObservableProperty]
     public partial AppThemePreference SelectedTheme { get; set; }
@@ -77,43 +108,21 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
             var passkeysTask = SafeCallAsync(() => _api.ListPasskeysAsync(ct));
             var bioTask = SafeCallAsync(() => _api.ListBiometricKeysAsync(ct));
             var aiTask = SafeCallAsync(() => _api.ListAiClientsAsync(ct));
+            var ssoTask = SafeCallAsync(() => _api.GetSsoIdentitiesAsync(ct));
+            var pushTask = SafeCallAsync(() => _api.GetPushSubscriptionsAsync(ct));
+            var fcmTask = SafeCallAsync(() => _api.GetFcmTokensAsync(ct));
 
-            await Task.WhenAll(meTask, passkeysTask, bioTask, aiTask).ConfigureAwait(false);
+            await Task.WhenAll(meTask, passkeysTask, bioTask, aiTask, ssoTask, pushTask, fcmTask);
 
-            Profile = meTask.Result;
+            ApplyProfile(meTask.Result);
 
-            PortalRelays.Clear();
-            foreach (var gateRelays in Profile.PortalRelays)
-            {
-                PortalRelays.Add(gateRelays);
-            }
-
-            Passkeys.Clear();
-            if (passkeysTask.Result is not null)
-            {
-                foreach (var passkey in passkeysTask.Result.Passkeys)
-                {
-                    Passkeys.Add(passkey);
-                }
-            }
-
-            BiometricKeys.Clear();
-            if (bioTask.Result is not null)
-            {
-                foreach (var key in bioTask.Result.Keys)
-                {
-                    BiometricKeys.Add(key);
-                }
-            }
-
-            AiClients.Clear();
-            if (aiTask.Result is not null)
-            {
-                foreach (var client in aiTask.Result.Clients)
-                {
-                    AiClients.Add(client);
-                }
-            }
+            ViewModelSyncHelper.SafeReplace(_syncLock, Passkeys, passkeysTask.Result?.Passkeys);
+            ViewModelSyncHelper.SafeReplace(_syncLock, BiometricKeys, bioTask.Result?.Keys);
+            ViewModelSyncHelper.SafeReplace(_syncLock, AiClients, aiTask.Result?.Clients);
+            ViewModelSyncHelper.SafeReplace(_syncLock, SsoIdentities, ssoTask.Result?.Identities);
+            ViewModelSyncHelper.SafeReplace(_syncLock, PushSubscriptions, pushTask.Result?.Subscriptions);
+            FcmEnabled = fcmTask.Result?.Enabled == true;
+            ViewModelSyncHelper.SafeReplace(_syncLock, FcmTokens, fcmTask.Result?.Tokens);
         }
         catch (Exception ex)
         {
@@ -122,6 +131,243 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         finally
         {
             IsLoading = false;
+        }
+    }
+
+    public async Task SaveEmailAsync(string email, string? currentPassword = null, CancellationToken ct = default)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var trimmed = (email ?? string.Empty).Trim();
+            var request = new UpdateMeRequest
+            {
+                Email = trimmed,
+                Password = string.IsNullOrEmpty(currentPassword) ? null : currentPassword,
+            };
+
+            var updated = await _api.UpdateMeAsync(request, ct);
+            ApplyProfile(updated, preservePortalRelaysWhenEmpty: true);
+
+            if (!string.IsNullOrWhiteSpace(updated.Warning))
+            {
+                BannerMessage = updated.Warning;
+            }
+            else if (string.IsNullOrEmpty(trimmed))
+            {
+                BannerMessage = "Email removed.";
+            }
+            else if (!string.IsNullOrWhiteSpace(updated.PendingEmail))
+            {
+                BannerMessage = $"Saved. Open the confirmation link sent to {updated.PendingEmail} to verify.";
+            }
+            else
+            {
+                BannerMessage = "Email updated.";
+            }
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task ResendEmailVerificationAsync(CancellationToken ct = default)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            await _api.ResendEmailVerificationAsync(ct);
+            BannerMessage = string.IsNullOrWhiteSpace(PendingEmail)
+                ? "Confirmation link sent."
+                : $"Confirmation link sent again to {PendingEmail}.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task SavePhoneAsync(string phone, CancellationToken ct = default)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var updated = await _api.UpdateMeAsync(new UpdateMeRequest { Phone = (phone ?? string.Empty).Trim() }, ct);
+            ApplyProfile(updated, preservePortalRelaysWhenEmpty: true);
+
+            if (updated.GatePhoneSync is { UpdatedUnits.Count: > 0 } sync)
+            {
+                var units = string.Join(", ", sync.UpdatedUnits.Select(u => $"#{u}"));
+                var eta = TimestampFormatter.FormatLocalDateTime(sync.NextScheduledSend);
+                BannerMessage = !string.IsNullOrWhiteSpace(eta)
+                    ? $"Phone saved and updated call-box unit(s) {units}. Next scheduled sync: {eta}."
+                    : $"Phone saved and updated call-box unit(s) {units}.";
+            }
+            else
+            {
+                BannerMessage = string.IsNullOrWhiteSpace(updated.Phone)
+                    ? "Phone number removed."
+                    : $"Phone number saved ({updated.Phone}).";
+            }
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task UpdateNotificationPrefsAsync(bool? notifyAccess, bool? notifyAlerts, CancellationToken ct = default)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var updated = await _api.UpdateMeAsync(
+                new UpdateMeRequest
+                {
+                    NotifyAccess = notifyAccess,
+                    NotifyAlerts = notifyAlerts,
+                },
+                ct);
+            ApplyProfile(updated, preservePortalRelaysWhenEmpty: true);
+            BannerMessage = "Notification preferences updated.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task UnlinkSsoIdentityAsync(string provider, string subject, CancellationToken ct = default)
+    {
+        if (IsBusy || string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(subject))
+        {
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var reply = await _api.UnlinkSsoIdentityAsync(provider, subject, ct);
+            ViewModelSyncHelper.SafeReplace(_syncLock, SsoIdentities, reply.Identities);
+            BannerMessage = "SSO identity unlinked.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task DeletePushSubscriptionAsync(string? id, CancellationToken ct = default)
+    {
+        if (IsBusy || string.IsNullOrWhiteSpace(id))
+        {
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var reply = await _api.DeletePushSubscriptionAsync(id, ct);
+            ViewModelSyncHelper.SafeReplace(_syncLock, PushSubscriptions, reply.Subscriptions);
+            BannerMessage = "Web push device removed.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task DeleteFcmTokenAsync(string? id, CancellationToken ct = default)
+    {
+        if (IsBusy || string.IsNullOrWhiteSpace(id))
+        {
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var reply = await _api.DeleteFcmTokenAsync(id, ct);
+            FcmEnabled = reply.Enabled;
+            ViewModelSyncHelper.SafeReplace(_syncLock, FcmTokens, reply.Tokens);
+            BannerMessage = "Mobile push device removed.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
         }
     }
 
@@ -147,7 +393,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         try
         {
             var current = string.IsNullOrEmpty(CurrentPassword) ? null : CurrentPassword;
-            await _api.ChangePasswordAsync(current, NewPassword, ct).ConfigureAwait(false);
+            await _api.ChangePasswordAsync(current, NewPassword, ct);
             CurrentPassword = string.Empty;
             NewPassword = string.Empty;
             ConfirmNewPassword = string.Empty;
@@ -178,12 +424,8 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
         try
         {
-            await _api.DeletePasskeyAsync(id, ct).ConfigureAwait(false);
-            var existing = Passkeys.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
-            if (existing is not null)
-            {
-                Passkeys.Remove(existing);
-            }
+            await _api.DeletePasskeyAsync(id, ct);
+            ViewModelSyncHelper.SafeRemoveFirst(_syncLock, Passkeys, p => string.Equals(p.Id, id, StringComparison.Ordinal));
 
             BannerMessage = "Passkey removed.";
         }
@@ -211,12 +453,8 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
         try
         {
-            await _api.DeleteBiometricKeyAsync(id, ct).ConfigureAwait(false);
-            var existing = BiometricKeys.FirstOrDefault(k => string.Equals(k.Id, id, StringComparison.Ordinal));
-            if (existing is not null)
-            {
-                BiometricKeys.Remove(existing);
-            }
+            await _api.DeleteBiometricKeyAsync(id, ct);
+            ViewModelSyncHelper.SafeRemoveFirst(_syncLock, BiometricKeys, k => string.Equals(k.Id, id, StringComparison.Ordinal));
 
             BannerMessage = "Biometric key removed.";
         }
@@ -244,12 +482,8 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
         try
         {
-            var reply = await _api.RevokeAiClientAsync(id, ct).ConfigureAwait(false);
-            AiClients.Clear();
-            foreach (var client in reply.Clients)
-            {
-                AiClients.Add(client);
-            }
+            var reply = await _api.RevokeAiClientAsync(id, ct);
+            ViewModelSyncHelper.SafeReplace(_syncLock, AiClients, reply.Clients);
 
             BannerMessage = "AI client revoked.";
         }
@@ -312,33 +546,34 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
                 }
             }
 
-            var updated = await _api.UpdateMeHiddenRelaysAsync(nextHidden, ct).ConfigureAwait(false);
+            var updated = await _api.UpdateMeHiddenRelaysAsync(nextHidden, ct);
             Profile = updated;
+            NotifyAccess = updated.NotifyAccess;
+            NotifyAlerts = updated.NotifyAlerts;
 
             if (updated.PortalRelays.Count > 0)
             {
-                PortalRelays.Clear();
-                foreach (var gateRelays in updated.PortalRelays)
-                {
-                    PortalRelays.Add(gateRelays);
-                }
+                ViewModelSyncHelper.SafeReplace(_syncLock, PortalRelays, updated.PortalRelays);
             }
             else
             {
-                for (var i = 0; i < PortalRelays.Count; i++)
+                lock (_syncLock)
                 {
-                    var gateEntry = PortalRelays[i];
-                    if (!string.Equals(gateEntry.Phone, gatePhone, StringComparison.Ordinal))
+                    for (var i = 0; i < PortalRelays.Count; i++)
                     {
-                        continue;
-                    }
+                        var gateEntry = PortalRelays[i];
+                        if (!string.Equals(gateEntry.Phone, gatePhone, StringComparison.Ordinal))
+                        {
+                            continue;
+                        }
 
-                    updated.HiddenRelays.TryGetValue(gatePhone, out var hiddenList);
-                    var hiddenSet = hiddenList is not null ? new HashSet<int>(hiddenList) : [];
-                    var updatedRelays = gateEntry.Relays
-                        .Select(r => r with { Hidden = hiddenSet.Contains(r.Relay) })
-                        .ToList();
-                    PortalRelays[i] = gateEntry with { Relays = updatedRelays };
+                        updated.HiddenRelays.TryGetValue(gatePhone, out var hiddenList);
+                        var hiddenSet = hiddenList is not null ? new HashSet<int>(hiddenList) : [];
+                        var updatedRelays = gateEntry.Relays
+                            .Select(r => r with { Hidden = hiddenSet.Contains(r.Relay) })
+                            .ToList();
+                        PortalRelays[i] = gateEntry with { Relays = updatedRelays };
+                    }
                 }
             }
 
@@ -367,12 +602,27 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
                 Theme = SelectedTheme,
                 WindowsHelloLockEnabled = WindowsHelloLockEnabled,
             };
-            await _sessionStore.SaveAsync(updated, ct).ConfigureAwait(false);
+            await _sessionStore.SaveAsync(updated, ct);
             BannerMessage = "Preferences saved.";
         }
         catch (Exception ex)
         {
             ErrorMessage = ex.Message;
+        }
+    }
+
+    private void ApplyProfile(MeProfileDto profile, bool preservePortalRelaysWhenEmpty = false)
+    {
+        Profile = profile;
+        Email = profile.Email ?? string.Empty;
+        PendingEmail = profile.PendingEmail ?? string.Empty;
+        Phone = profile.Phone ?? string.Empty;
+        NotifyAccess = profile.NotifyAccess;
+        NotifyAlerts = profile.NotifyAlerts;
+
+        if (!preservePortalRelaysWhenEmpty || profile.PortalRelays.Count > 0)
+        {
+            ViewModelSyncHelper.SafeReplace(_syncLock, PortalRelays, profile.PortalRelays);
         }
     }
 

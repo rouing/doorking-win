@@ -91,6 +91,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private readonly DialogService _dialogService;
 
     private string _activePane = "directory";
+    private string _directoryTypeFilter = "Resident";
+    private int _residentCount;
+    private int _vendorCount;
     private string _lastTraySignature = string.Empty;
     private string _directorySearchText = string.Empty;
     private string _transactionSearchText = string.Empty;
@@ -128,6 +131,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         _dialogService = services.GetRequiredService<DialogService>();
 
         InitializeComponent();
+        Loaded += OnPageLoaded;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -164,8 +168,19 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         "boardsettings" => "Board Settings",
         "systemsettings" => "System Settings",
         "settings" => "Account & Settings",
-        _ => "Resident Directory",
+        _ => "Directory",
     };
+
+    public string ResidentsTabText =>
+        string.Format(CultureInfo.CurrentCulture, "Residents ({0})", _residentCount);
+
+    public string VendorsTabText =>
+        string.Format(CultureInfo.CurrentCulture, "Vendors ({0})", _vendorCount);
+
+    public string AddDirectoryEntryLabel =>
+        string.Equals(_directoryTypeFilter, "Vendor", StringComparison.OrdinalIgnoreCase)
+            ? "Add Vendor"
+            : "Add Resident";
 
     public string DirectorySearchText
     {
@@ -429,23 +444,51 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         base.OnNavigatedFrom(e);
     }
 
+    private void OnPageLoaded(object sender, RoutedEventArgs e)
+    {
+        SyncFromVm();
+    }
+
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, SyncFromVm);
+        UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, SyncFromVm, "StaffShellPage.SyncFromVm");
 
     private void OnShellVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, () => OnPropertyChanged(nameof(CanSwitchPortalMode)));
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
+        {
+            if (IsLoaded)
+            {
+                OnPropertyChanged(nameof(CanSwitchPortalMode));
+            }
+        }, "StaffShellPage.OnShellVmPropertyChanged");
 
     private void SyncFromVm()
     {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
         IsBusy = _vm.IsLoading || _vm.IsRefreshing || _vm.IsEditBusy;
         IsLoadingOlderTransactions = _vm.IsLoadingOlderTransactions;
         IsRelaysBusy = _vm.IsRelaysBusy;
         IsSendPreviewBusy = _vm.IsSendPreviewBusy;
         HasWorkingCopyEdits = _vm.HasWorkingCopyEdits;
         HasOlderTransactions = _vm.TxNextBefore.HasValue;
-        HasConfiguredCameras = _vm.ConfiguredCameras.Count > 0;
+        HasConfiguredCameras = _vm.Snapshot(_vm.ConfiguredCameras).Count > 0;
         ErrorText = _vm.ErrorMessage ?? string.Empty;
         BannerText = _vm.BannerMessage ?? string.Empty;
+
+        if (_residentCount != _vm.ResidentCount)
+        {
+            _residentCount = _vm.ResidentCount;
+            OnPropertyChanged(nameof(ResidentsTabText));
+        }
+
+        if (_vendorCount != _vm.VendorCount)
+        {
+            _vendorCount = _vm.VendorCount;
+            OnPropertyChanged(nameof(VendorsTabText));
+        }
 
         if (_showEmptySlots != _vm.ShowEmptySlots)
         {
@@ -454,11 +497,11 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         }
 
         SyncResidentsCollectionPreservingSelection();
-        UiDispatcherHelper.SyncCollection(ConflictItems, _vm.Conflicts);
+        UiDispatcherHelper.SyncCollection(ConflictItems, _vm.Snapshot(_vm.Conflicts));
         SyncFilteredTransactions();
-        UiDispatcherHelper.SyncCollection(VisibleRelayItems, _vm.VisibleRelays);
+        UiDispatcherHelper.SyncCollection(VisibleRelayItems, _vm.Snapshot(_vm.VisibleRelays));
 
-        var timerItems = _vm.RelayTimers
+        var timerItems = _vm.Snapshot(_vm.RelayTimers)
             .Select(timer => new RelayTimerDisplayItem(
                 timer,
                 _vm.GetRelayDisplayName(timer.Relay),
@@ -502,10 +545,15 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
     private void SyncResidentsCollectionPreservingSelection()
     {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
         _isSyncingSelection = true;
         try
         {
-            UiDispatcherHelper.SyncCollection(ResidentItems, _vm.FilteredResidents);
+            UiDispatcherHelper.SyncCollection(ResidentItems, _vm.Snapshot(_vm.FilteredResidents));
             if (!string.IsNullOrWhiteSpace(_selectedResidentCode))
             {
                 var matching = ResidentItems.FirstOrDefault(r =>
@@ -527,7 +575,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             return;
         }
 
-        var refreshed = _vm.Residents.FirstOrDefault(r =>
+        var refreshed = _vm.Snapshot(_vm.Residents).FirstOrDefault(r =>
             string.Equals(r.DirectoryCode, _selectedResidentCode, StringComparison.OrdinalIgnoreCase));
         SetSelectedResidentCore(refreshed, preserveDraftNote);
     }
@@ -611,9 +659,10 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private void SyncFilteredTransactions()
     {
         var query = TransactionSearchText.Trim();
+        var visible = _vm.Snapshot(_vm.VisibleTransactions);
         var filtered = query.Length == 0
-            ? _vm.VisibleTransactions.ToList()
-            : _vm.VisibleTransactions
+            ? visible.ToList()
+            : visible
                 .Where(row =>
                     row.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
                     || row.EventType.Contains(query, StringComparison.OrdinalIgnoreCase)
@@ -644,6 +693,18 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             .ToList();
 
         App.CurrentApp.MainWindow?.UpdateTrayQuickBuzz(entries);
+    }
+
+    private void OnDirectoryTypeSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (sender.SelectedItem is SelectorBarItem { Tag: string tag }
+            && !string.Equals(_directoryTypeFilter, tag, StringComparison.OrdinalIgnoreCase))
+        {
+            _directoryTypeFilter = tag;
+            _vm.SelectedDirectoryFilter = tag;
+            OnPropertyChanged(nameof(AddDirectoryEntryLabel));
+            SyncResidentsCollectionPreservingSelection();
+        }
     }
 
     private void OnResidentSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -930,7 +991,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     {
         await UiErrorGuard.RunAsync(async () =>
         {
-            var channels = _vm.ConfiguredCameras.ToList();
+            var channels = _vm.Snapshot(_vm.ConfiguredCameras).ToList();
             if (channels.Count == 0 || string.IsNullOrWhiteSpace(_vm.GatePhone))
             {
                 return;
@@ -1169,12 +1230,16 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         };
         AutomationProperties.SetAutomationId(nameBox, "ResidentDialogNameBox");
 
+        var defaultIsVendor = existing is not null
+            ? string.Equals(existing.Type, "Vendor", StringComparison.OrdinalIgnoreCase)
+            : string.Equals(_directoryTypeFilter, "Vendor", StringComparison.OrdinalIgnoreCase);
+
         var typeCombo = new ComboBox
         {
             Header = "Type",
             HorizontalAlignment = HorizontalAlignment.Stretch,
             ItemsSource = new[] { "Resident", "Vendor" },
-            SelectedIndex = string.Equals(existing?.Type, "Vendor", StringComparison.OrdinalIgnoreCase) ? 1 : 0,
+            SelectedIndex = defaultIsVendor ? 1 : 0,
         };
         AutomationProperties.SetAutomationId(typeCombo, "ResidentDialogTypeCombo");
 
@@ -1202,6 +1267,18 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         };
         AutomationProperties.SetAutomationId(entryCodeBox, "ResidentDialogEntryCodeBox");
 
+        var validationText = new TextBlock
+        {
+            Text = string.Empty,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+        };
+        if (Application.Current.Resources.TryGetValue("DangerAccentBrush", out var brushObj)
+            && brushObj is Microsoft.UI.Xaml.Media.Brush dangerBrush)
+        {
+            validationText.Foreground = dangerBrush;
+        }
+
         var generateCodeButton = new Button
         {
             Content = "Generate Safe Code",
@@ -1210,7 +1287,17 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         AutomationProperties.SetAutomationId(generateCodeButton, "ResidentDialogGenerateCodeButton");
         generateCodeButton.Click += (_, _) =>
         {
-            entryCodeBox.Text = _vm.GenerateSafeEntryCode();
+            try
+            {
+                entryCodeBox.Text = _vm.GenerateSafeEntryCode();
+                validationText.Visibility = Visibility.Collapsed;
+            }
+            catch (Exception ex)
+            {
+                UiErrorGuard.Report(ex, "StaffShellPage.GenerateSafeEntryCode");
+                validationText.Text = ex.Message;
+                validationText.Visibility = Visibility.Visible;
+            }
         };
 
         var entryRow = new Grid { ColumnSpacing = 8 };
@@ -1252,18 +1339,6 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         };
         AutomationProperties.SetAutomationId(hiddenCheckBox, "ResidentDialogHiddenCheckBox");
 
-        var validationText = new TextBlock
-        {
-            Text = string.Empty,
-            TextWrapping = TextWrapping.Wrap,
-            Visibility = Visibility.Collapsed,
-        };
-        if (Application.Current.Resources.TryGetValue("DangerAccentBrush", out var brushObj)
-            && brushObj is Microsoft.UI.Xaml.Media.Brush dangerBrush)
-        {
-            validationText.Foreground = dangerBrush;
-        }
-
         var formStack = new StackPanel { Spacing = 12, MinWidth = 440 };
         formStack.Children.Add(dirCodeBox);
         formStack.Children.Add(nameBox);
@@ -1286,7 +1361,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
                 var dialog = new ContentDialog
                 {
                     XamlRoot = root,
-                    Title = isEdit ? $"Edit Resident #{existing!.DirectoryCode}" : "Add Resident",
+                    Title = isEdit
+                        ? $"Edit {existing!.Type} #{existing.DirectoryCode}"
+                        : defaultIsVendor ? "Add Vendor" : "Add Resident",
                     Content = new ScrollViewer
                     {
                         VerticalScrollBarVisibility = ScrollBarVisibility.Auto,

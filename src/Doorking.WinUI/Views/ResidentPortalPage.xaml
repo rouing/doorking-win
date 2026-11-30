@@ -44,7 +44,6 @@
                 MinWidth="180"
                 VerticalAlignment="Center"
                 ItemsSource="{x:Bind UnitItems}"
-                SelectedIndex="{x:Bind SelectedUnitIndex, Mode=OneWay}"
                 Visibility="{x:Bind helpers:XamlHelpers.GreaterThanOneToVisibility(UnitItems.Count), Mode=OneWay}"
                 SelectionChanged="OnUnitSelectionChanged">
                 <ComboBox.ItemTemplate>
@@ -284,6 +283,42 @@
                                         TextWrapping="Wrap" />
                                 </StackPanel>
                             </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Directory Visibility Card -->
+                    <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="Directory Visibility" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                    <TextBlock
+                                        Text="Hide your name from the gate call-box directory screen."
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    x:Name="HideFromDirectoryToggleSwitch"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="PortalHideFromDirectoryToggle"
+                                    Header="Hide from directory"
+                                    OnContent="Hidden"
+                                    OffContent="Visible"
+                                    VerticalAlignment="Center"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsVisibilityBusy), Mode=OneWay}"
+                                    Toggled="OnHideFromDirectoryToggled" />
+                            </Grid>
+                            <TextBlock
+                                Text="{x:Bind VisibilityStatusText, Mode=OneWay}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}"
+                                TextWrapping="Wrap"
+                                Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(VisibilityStatusText), Mode=OneWay}" />
                         </StackPanel>
                     </Border>
 

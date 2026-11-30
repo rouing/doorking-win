@@ -774,6 +774,30 @@ public sealed record PortalRerollResponse
     public int RemainingToday { get; set; }
 }
 
+public sealed record PortalVisibilityRequest
+{
+    public PortalVisibilityRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public PortalVisibilityRequest(bool hidden, string? code = null)
+    {
+        Hidden = hidden;
+        Code = code;
+    }
+
+    public bool Hidden { get; set; }
+    public string? Code { get; set; }
+}
+
+public sealed record PortalVisibilityReply
+{
+    public bool Hidden { get; set; }
+    public JsonElement? SyncedToGate { get; set; }
+    public string? NextScheduledSend { get; set; }
+}
+
 public sealed record PortalActivityReply
 {
     public IReadOnlyList<TransactionRowDto> Rows { get; set; } = [];
@@ -888,6 +912,49 @@ public sealed record MeProfileDto
     public string? Warning { get; set; }
     public IReadOnlyList<LinkedUnitPhoneDto> LinkedUnits { get; set; } = [];
     public GatePhoneSyncDto? GatePhoneSync { get; set; }
+}
+
+public sealed record SsoIdentityInfoDto
+{
+    public string Provider { get; set; } = string.Empty;
+    public string ProviderName { get; set; } = string.Empty;
+    public string Subject { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+    public string LinkedAt { get; set; } = string.Empty;
+    public string? LastUsedAt { get; set; }
+}
+
+public sealed record SsoIdentitiesReply
+{
+    public IReadOnlyList<SsoIdentityInfoDto> Identities { get; set; } = [];
+}
+
+public sealed record PushSubscriptionInfoDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string CreatedAt { get; set; } = string.Empty;
+    public string? LastUsedAt { get; set; }
+}
+
+public sealed record PushSubscriptionsReply
+{
+    public string? PublicKey { get; set; }
+    public IReadOnlyList<PushSubscriptionInfoDto> Subscriptions { get; set; } = [];
+}
+
+public sealed record FcmTokenInfoDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string CreatedAt { get; set; } = string.Empty;
+    public string? LastUsedAt { get; set; }
+}
+
+public sealed record FcmTokensReply
+{
+    public bool Enabled { get; set; }
+    public IReadOnlyList<FcmTokenInfoDto> Tokens { get; set; } = [];
 }
 
 public sealed record PasskeyInfoDto
@@ -1070,6 +1137,10 @@ public sealed record ResidentPortalPrefsDto
     public int PulseSeconds { get; set; } = 2;
     public int MaxRerollsPerDay { get; set; } = 1;
     public bool AutoSendReroll { get; set; }
+
+    [JsonPropertyName("autoSendVisibility")]
+    public bool AutoSendVisibility { get; set; }
+
     public bool ShowSnapshots { get; set; } = true;
     public bool AllowRequests { get; set; } = true;
     public bool RequirePasskeyForBuzz { get; set; }
@@ -1233,6 +1304,26 @@ public sealed record DormantEntryDto
     public int TotalEvents { get; set; }
 }
 
+public sealed record DormantCardEntryDto
+{
+    public string CardNumber { get; set; } = string.Empty;
+    public string DirectoryCode { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Type { get; set; } = "Resident";
+    public string? LastSeen { get; set; }
+    public int TotalEvents { get; set; }
+}
+
+public sealed record DormantCodeEntryDto
+{
+    public string EntryCode { get; set; } = string.Empty;
+    public string DirectoryCode { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Type { get; set; } = "Resident";
+    public string? LastSeen { get; set; }
+    public int TotalEvents { get; set; }
+}
+
 public sealed record UnknownCardActivityDto
 {
     public string CardNumber { get; set; } = string.Empty;
@@ -1275,6 +1366,8 @@ public sealed record AccessAuditReply
 {
     public int Days { get; set; } = 90;
     public IReadOnlyList<DormantEntryDto> Dormant { get; set; } = [];
+    public IReadOnlyList<DormantCardEntryDto> DormantCards { get; set; } = [];
+    public IReadOnlyList<DormantCodeEntryDto> DormantCodes { get; set; } = [];
     public IReadOnlyList<UnknownCardActivityDto> UnknownCards { get; set; } = [];
     public IReadOnlyList<EntryCodeUsageDto> EntryCodes { get; set; } = [];
     public AuditTrafficDto Traffic { get; set; } = new();
