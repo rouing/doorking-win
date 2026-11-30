@@ -16,6 +16,10 @@ public partial class App : Application
     {
         InitializeComponent();
 
+        UnhandledException += OnAppUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+
         var services = new ServiceCollection();
         services.AddSingleton<ISessionStore, DpapiSessionStore>();
         services.AddSingleton<WindowsHelloService>();
@@ -52,7 +56,60 @@ public partial class App : Application
             }
         }
 
-        _ = MainWindow.InitializeAsync(launchUri);
+        _ = InitializeMainWindowAsync(MainWindow, launchUri);
+    }
+
+    private static async Task InitializeMainWindowAsync(MainWindow window, Uri? launchUri)
+    {
+        try
+        {
+            await window.InitializeAsync(launchUri);
+        }
+        catch (Exception ex)
+        {
+            WriteCrashLog("InitializeMainWindowAsync", ex);
+            window.ShowFatalStartupError(ex.Message);
+        }
+    }
+
+    private static void OnAppUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+    {
+        WriteCrashLog("App.UnhandledException", e.Exception);
+    }
+
+    private static void OnDomainUnhandledException(object sender, System.UnhandledExceptionEventArgs e)
+    {
+        if (e.ExceptionObject is Exception ex)
+        {
+            WriteCrashLog("AppDomain.UnhandledException", ex);
+        }
+    }
+
+    private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        WriteCrashLog("TaskScheduler.UnobservedTaskException", e.Exception);
+    }
+
+    internal static void WriteCrashLog(string source, Exception ex)
+    {
+        try
+        {
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "DoorkingGate");
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "last_crash.log");
+            var text = $"[{DateTimeOffset.UtcNow:O}] {source}\n"
+                + $"Type: {ex.GetType().FullName}\n"
+                + $"HResult: 0x{ex.HResult:X8}\n"
+                + $"Message: {ex.Message}\n"
+                + $"StackTrace:\n{ex}\n\n";
+            File.AppendAllText(path, text);
+        }
+        catch
+        {
+            // Never throw while logging a crash.
+        }
     }
 
     internal static void HandleExternalActivation(Uri? uri)

@@ -19,7 +19,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
     private bool _isLoading;
     private bool _isBusy;
-    private string? _errorText;
+    private string _errorText = string.Empty;
 
     public GatePickerPage()
     {
@@ -52,12 +52,12 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         private set => SetField(ref _isBusy, value);
     }
 
-    public string? ErrorText
+    public string ErrorText
     {
         get => _errorText;
         private set
         {
-            if (SetField(ref _errorText, value))
+            if (SetField(ref _errorText, value ?? string.Empty))
             {
                 OnPropertyChanged(nameof(HasError));
             }
@@ -109,7 +109,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
     {
         IsLoading = _vm.IsLoading;
         IsBusy = _vm.IsLoading || _vm.IsRefreshing || !string.IsNullOrWhiteSpace(_vm.OpeningPhone);
-        ErrorText = _vm.ErrorMessage;
+        ErrorText = _vm.ErrorMessage ?? string.Empty;
         UiDispatcherHelper.SyncCollection(GateItems, _vm.Gates);
         OnPropertyChanged(nameof(IsEmptyState));
     }
@@ -135,7 +135,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
     private void OnErrorClosed(InfoBar sender, InfoBarClosedEventArgs args)
     {
         _vm.ErrorMessage = null;
-        ErrorText = null;
+        ErrorText = string.Empty;
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

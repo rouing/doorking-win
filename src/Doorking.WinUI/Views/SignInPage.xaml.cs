@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.System;
 
@@ -26,8 +27,8 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     private bool _isInviteMode;
     private bool _isForcedPasswordChangeMode;
     private bool _isBusy;
-    private string? _errorText;
-    private string? _bannerText;
+    private string _errorText = string.Empty;
+    private string _bannerText = string.Empty;
     private string _inviteSummaryText = string.Empty;
 
     public SignInPage()
@@ -38,6 +39,12 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         _accountVm = services.GetRequiredService<AccountSettingsViewModel>();
 
         InitializeComponent();
+
+        var logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Square150x150Logo.png");
+        if (File.Exists(logoPath))
+        {
+            SignInLogoImage.Source = new BitmapImage(new Uri(logoPath));
+        }
 
         _serverUrl = _vm.ServerUrl;
         _username = _vm.Username;
@@ -110,12 +117,12 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         private set => SetField(ref _isBusy, value);
     }
 
-    public string? ErrorText
+    public string ErrorText
     {
         get => _errorText;
         private set
         {
-            if (SetField(ref _errorText, value))
+            if (SetField(ref _errorText, value ?? string.Empty))
             {
                 OnPropertyChanged(nameof(HasError));
             }
@@ -124,12 +131,12 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
 
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
 
-    public string? BannerText
+    public string BannerText
     {
         get => _bannerText;
         private set
         {
-            if (SetField(ref _bannerText, value))
+            if (SetField(ref _bannerText, value ?? string.Empty))
             {
                 OnPropertyChanged(nameof(HasBanner));
             }
@@ -209,8 +216,8 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
             if (IsForcedPasswordChangeMode)
             {
                 IsBusy = _accountVm.IsBusy;
-                ErrorText = _accountVm.ErrorMessage;
-                BannerText = _accountVm.BannerMessage;
+                ErrorText = _accountVm.ErrorMessage ?? string.Empty;
+                BannerText = _accountVm.BannerMessage ?? string.Empty;
             }
         });
 
@@ -288,7 +295,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         PasswordAllowed = _vm.PasswordAllowed;
         IsInviteMode = _vm.IsInviteMode;
         IsBusy = IsForcedPasswordChangeMode ? _accountVm.IsBusy : _vm.IsBusy;
-        ErrorText = IsForcedPasswordChangeMode ? _accountVm.ErrorMessage : _vm.ErrorMessage;
+        ErrorText = (IsForcedPasswordChangeMode ? _accountVm.ErrorMessage : _vm.ErrorMessage) ?? string.Empty;
 
         InviteSummaryText = string.IsNullOrWhiteSpace(_vm.InviteEmail)
             ? $"You have been invited as {_vm.InviteUsername} on {_vm.ServerUrl}."
@@ -299,7 +306,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
 
     private async void OnCheckServerClick(object sender, RoutedEventArgs e)
     {
-        BannerText = null;
+        BannerText = string.Empty;
         await _vm.LoadServerInfoAsync();
     }
 
@@ -319,7 +326,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
 
     private async void OnSignInClick(object sender, RoutedEventArgs e)
     {
-        BannerText = null;
+        BannerText = string.Empty;
         _vm.Password = SignInPasswordBox.Password;
         await _vm.SignInAsync();
     }
@@ -328,14 +335,14 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     {
         if (sender is Button { Tag: string providerId })
         {
-            BannerText = null;
+            BannerText = string.Empty;
             await _vm.StartSsoAsync(providerId);
         }
     }
 
     private async void OnAcceptInviteClick(object sender, RoutedEventArgs e)
     {
-        BannerText = null;
+        BannerText = string.Empty;
         var password = InvitePasswordBox.Password;
         var confirm = InviteConfirmPasswordBox.Password;
 
@@ -382,7 +389,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     {
         _vm.ErrorMessage = null;
         _accountVm.ErrorMessage = null;
-        ErrorText = null;
+        ErrorText = string.Empty;
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

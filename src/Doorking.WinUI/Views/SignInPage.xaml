@@ -18,7 +18,7 @@
                     <!-- Brand Header -->
                     <StackPanel Spacing="8" HorizontalAlignment="Center">
                         <Image
-                            Source="ms-appx:///Assets/Square150x150Logo.png"
+                            x:Name="SignInLogoImage"
                             Width="56"
                             Height="56"
                             HorizontalAlignment="Center" />

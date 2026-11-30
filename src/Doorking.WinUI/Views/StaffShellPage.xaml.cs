@@ -39,9 +39,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private string _relaysStatusText = "Query the controller to view live relay state.";
     private string _sendPreviewSummary = string.Empty;
     private string _jobStateBadge = "idle";
-    private string? _jobErrorText;
-    private string? _errorText;
-    private string? _bannerText;
+    private string _jobErrorText = string.Empty;
+    private string _errorText = string.Empty;
+    private string _bannerText = string.Empty;
 
     public StaffShellPage()
     {
@@ -166,18 +166,18 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         private set => SetField(ref _jobStateBadge, value);
     }
 
-    public string? JobErrorText
+    public string JobErrorText
     {
         get => _jobErrorText;
-        private set => SetField(ref _jobErrorText, value);
+        private set => SetField(ref _jobErrorText, value ?? string.Empty);
     }
 
-    public string? ErrorText
+    public string ErrorText
     {
         get => _errorText;
         private set
         {
-            if (SetField(ref _errorText, value))
+            if (SetField(ref _errorText, value ?? string.Empty))
             {
                 OnPropertyChanged(nameof(HasError));
             }
@@ -186,12 +186,12 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
 
-    public string? BannerText
+    public string BannerText
     {
         get => _bannerText;
         private set
         {
-            if (SetField(ref _bannerText, value))
+            if (SetField(ref _bannerText, value ?? string.Empty))
             {
                 OnPropertyChanged(nameof(HasBanner));
             }
@@ -236,8 +236,8 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         IsSendPreviewBusy = _vm.IsSendPreviewBusy;
         HasWorkingCopyEdits = _vm.HasWorkingCopyEdits;
         HasOlderTransactions = _vm.TxNextBefore.HasValue;
-        ErrorText = _vm.ErrorMessage;
-        BannerText = _vm.BannerMessage;
+        ErrorText = _vm.ErrorMessage ?? string.Empty;
+        BannerText = _vm.BannerMessage ?? string.Empty;
 
         UiDispatcherHelper.SyncCollection(ResidentItems, _vm.FilteredResidents);
         SyncFilteredTransactions();
@@ -269,7 +269,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             : string.IsNullOrWhiteSpace(job.What)
                 ? job.State
                 : $"{job.State} · {job.What}";
-        JobErrorText = job?.Error;
+        JobErrorText = job?.Error ?? string.Empty;
         UiDispatcherHelper.SyncCollection(JobLogLines, job?.Log ?? []);
 
         UpdateTrayQuickBuzzItems();
@@ -815,13 +815,13 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private void OnErrorClosed(InfoBar sender, InfoBarClosedEventArgs args)
     {
         _vm.ErrorMessage = null;
-        ErrorText = null;
+        ErrorText = string.Empty;
     }
 
     private void OnBannerClosed(InfoBar sender, InfoBarClosedEventArgs args)
     {
         _vm.BannerMessage = null;
-        BannerText = null;
+        BannerText = string.Empty;
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

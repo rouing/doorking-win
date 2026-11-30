@@ -26,8 +26,8 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     private bool _windowsHelloLockEnabled;
     private bool _isWindowsHelloAvailable;
     private string _windowsHelloDescription = "Require Windows Hello verification when launching DoorKing Gate Manager.";
-    private string? _errorText;
-    private string? _bannerText;
+    private string _errorText = string.Empty;
+    private string _bannerText = string.Empty;
 
     public AccountSettingsControl()
     {
@@ -89,12 +89,12 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         private set => SetField(ref _windowsHelloDescription, value);
     }
 
-    public string? ErrorText
+    public string ErrorText
     {
         get => _errorText;
         private set
         {
-            if (SetField(ref _errorText, value))
+            if (SetField(ref _errorText, value ?? string.Empty))
             {
                 OnPropertyChanged(nameof(HasError));
             }
@@ -103,12 +103,12 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
 
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
 
-    public string? BannerText
+    public string BannerText
     {
         get => _bannerText;
         private set
         {
-            if (SetField(ref _bannerText, value))
+            if (SetField(ref _bannerText, value ?? string.Empty))
             {
                 OnPropertyChanged(nameof(HasBanner));
             }
@@ -165,8 +165,8 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         try
         {
             IsBusy = _vm.IsLoading || _vm.IsBusy;
-            ErrorText = _vm.ErrorMessage;
-            BannerText = _vm.BannerMessage;
+            ErrorText = _vm.ErrorMessage ?? string.Empty;
+            BannerText = _vm.BannerMessage ?? string.Empty;
 
             if (_vm.Profile is { } profile)
             {
@@ -333,13 +333,13 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     private void OnErrorClosed(InfoBar sender, InfoBarClosedEventArgs args)
     {
         _vm.ErrorMessage = null;
-        ErrorText = null;
+        ErrorText = string.Empty;
     }
 
     private void OnBannerClosed(InfoBar sender, InfoBarClosedEventArgs args)
     {
         _vm.BannerMessage = null;
-        BannerText = null;
+        BannerText = string.Empty;
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

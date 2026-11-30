@@ -31,8 +31,8 @@
             </Grid.ColumnDefinitions>
 
             <Image
+                x:Name="TitleBarLogoImage"
                 Grid.Column="0"
-                Source="ms-appx:///Assets/Square44x44Logo.png"
                 Width="20"
                 Height="20"
                 VerticalAlignment="Center" />
@@ -151,7 +151,6 @@
         <tb:TaskbarIcon
             x:Name="TrayIcon"
             ToolTipText="DoorKing Gate Manager"
-            ContextMenuMode="SecondWindow"
             NoLeftClickDelay="True"
             LeftClickCommand="{x:Bind ShowWindowCommand}">
             <tb:TaskbarIcon.ContextFlyout>

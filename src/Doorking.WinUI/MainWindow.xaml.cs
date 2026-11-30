@@ -36,8 +36,8 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private string _activeGateSubtitle = string.Empty;
     private bool _isLoadingScreen = true;
     private bool _isHelloLocked;
-    private string? _helloErrorMessage;
-    private string? _shellErrorMessage;
+    private string _helloErrorMessage = string.Empty;
+    private string _shellErrorMessage = string.Empty;
     private bool _hasShellError;
 
     public MainWindow(IServiceProvider services)
@@ -85,16 +85,16 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         private set => SetField(ref _isHelloLocked, value);
     }
 
-    public string? HelloErrorMessage
+    public string HelloErrorMessage
     {
         get => _helloErrorMessage;
-        private set => SetField(ref _helloErrorMessage, value);
+        private set => SetField(ref _helloErrorMessage, value ?? string.Empty);
     }
 
-    public string? ShellErrorMessage
+    public string ShellErrorMessage
     {
         get => _shellErrorMessage;
-        private set => SetField(ref _shellErrorMessage, value);
+        private set => SetField(ref _shellErrorMessage, value ?? string.Empty);
     }
 
     public bool HasShellError
@@ -214,18 +214,38 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         {
             AppWindow.SetIcon(iconPath);
         }
+
+        var logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Square44x44Logo.png");
+        if (File.Exists(logoPath))
+        {
+            TitleBarLogoImage.Source = new BitmapImage(new Uri(logoPath));
+        }
     }
 
     private void ConfigureTrayIcon()
     {
         try
         {
-            TrayIcon.IconSource = new BitmapImage(new Uri("ms-appx:///Assets/Square44x44Logo.png"));
+            var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
+            if (File.Exists(iconPath))
+            {
+                TrayIcon.IconSource = new BitmapImage(new Uri(iconPath));
+            }
         }
-        catch
+        catch (Exception ex)
         {
-            // Keep default tray icon if image asset cannot be resolved.
+            App.WriteCrashLog("ConfigureTrayIcon", ex);
         }
+    }
+
+    public void ShowFatalStartupError(string message)
+    {
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
+        {
+            IsLoadingScreen = false;
+            ShellErrorMessage = message ?? "Unexpected startup error.";
+            HasShellError = true;
+        });
     }
 
     private void OnShellViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -238,7 +258,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         ApplyTheme(_shellVm.Theme);
 
         IsLoadingScreen = _shellVm.CurrentScreen == AppScreen.Loading;
-        ShellErrorMessage = _shellVm.ErrorMessage;
+        ShellErrorMessage = _shellVm.ErrorMessage ?? string.Empty;
         HasShellError = !string.IsNullOrWhiteSpace(_shellVm.ErrorMessage);
 
         var gate = _shellVm.ActiveGate;
@@ -295,7 +315,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private async Task TryUnlockWithWindowsHelloAsync()
     {
-        HelloErrorMessage = null;
+        HelloErrorMessage = string.Empty;
         var verified = await _helloService.VerifyUserAsync("Verify your identity to unlock DoorKing Gate Manager.");
         if (verified)
         {
@@ -314,7 +334,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private async void OnHelloSignOutClick(object sender, RoutedEventArgs e)
     {
         IsHelloLocked = false;
-        HelloErrorMessage = null;
+        HelloErrorMessage = string.Empty;
         await _shellVm.SignOutAsync();
     }
 
