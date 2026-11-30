@@ -81,4 +81,10 @@ public static class XamlHelpers
 
     public static string FormatFallback(string? value, string fallback) =>
         string.IsNullOrWhiteSpace(value) ? fallback : value;
+
+    public static string FormatLocalDateTime(string? iso) =>
+        TimestampFormatter.FormatLocalDateTime(iso);
+
+    public static string FormatLocalDate(string? iso) =>
+        TimestampFormatter.FormatLocalDate(iso);
 }

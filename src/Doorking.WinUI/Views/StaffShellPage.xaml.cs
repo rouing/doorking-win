@@ -246,7 +246,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
         RelaysStatusText = string.IsNullOrWhiteSpace(_vm.RelaysCheckedAt)
             ? "Query the controller to view live relay state."
-            : $"Last checked: {_vm.RelaysCheckedAt}";
+            : $"Last checked: {TimestampFormatter.FormatLocalDateTime(_vm.RelaysCheckedAt)}";
 
         var preview = _vm.SendPreview;
         HasSendPreview = preview is not null;

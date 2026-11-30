@@ -101,7 +101,7 @@
                                             Text="{x:Bind helpers:XamlHelpers.FormatFallback(Name, Id)}"
                                             Style="{StaticResource BodyStrongTextBlockStyle}" />
                                         <TextBlock
-                                            Text="{x:Bind CreatedAt}"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt)}"
                                             Style="{StaticResource CaptionTextBlockStyle}"
                                             Foreground="{ThemeResource SubtleTextBrush}" />
                                     </StackPanel>
@@ -144,7 +144,7 @@
                                             Text="{x:Bind helpers:XamlHelpers.FormatFallback(Label, KeyId)}"
                                             Style="{StaticResource BodyStrongTextBlockStyle}" />
                                         <TextBlock
-                                            Text="{x:Bind CreatedAt}"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt)}"
                                             Style="{StaticResource CaptionTextBlockStyle}"
                                             Foreground="{ThemeResource SubtleTextBrush}" />
                                     </StackPanel>
@@ -191,7 +191,7 @@
                                             Style="{StaticResource CaptionTextBlockStyle}"
                                             Foreground="{ThemeResource SubtleTextBrush}" />
                                         <TextBlock
-                                            Text="{x:Bind LastSeen}"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(LastSeen)}"
                                             Style="{StaticResource CaptionTextBlockStyle}"
                                             Foreground="{ThemeResource SubtleTextBrush}" />
                                     </StackPanel>

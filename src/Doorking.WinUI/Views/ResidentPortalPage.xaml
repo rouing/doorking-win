@@ -490,7 +490,7 @@
                                     <StackPanel Grid.Column="0" Spacing="4">
                                         <TextBlock Text="{x:Bind Kind}" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                         <TextBlock Text="{x:Bind Note}" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" />
-                                        <TextBlock Text="{x:Bind CreatedAt}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                        <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt)}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
                                     </StackPanel>
 
                                     <Border

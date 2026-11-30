@@ -529,7 +529,7 @@
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock
                                                         Grid.Column="0"
-                                                        Text="{x:Bind ReleaseAt}"
+                                                        Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(ReleaseAt)}"
                                                         Style="{StaticResource CaptionTextBlockStyle}"
                                                         VerticalAlignment="Center" />
                                                     <Button

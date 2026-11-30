@@ -1,3 +1,4 @@
+using System.Globalization;
 using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Xunit;
@@ -151,5 +152,52 @@ public sealed class DomainHelpersTests
         // Reject wrong scheme
         Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
             new Uri("https://sso/callback?code=AbCdEfGh123456")));
+    }
+
+    [Fact]
+    public void TimestampFormatter_ConvertsUtcIsoToTargetTimezone()
+    {
+        var cst = TimeZoneInfo.CreateCustomTimeZone("CST-Test", TimeSpan.FromHours(-6), "CST", "CST");
+        var enUs = CultureInfo.GetCultureInfo("en-US");
+
+        var formattedDateTime = TimestampFormatter.FormatLocalDateTime("2026-11-30T05:09:31.000Z", cst, enUs);
+        Assert.Equal("11/29/2026 11:09 PM", formattedDateTime);
+
+        var formattedDate = TimestampFormatter.FormatLocalDate("2026-11-30T05:09:31.000Z", cst, enUs);
+        Assert.Equal("11/29/2026", formattedDate);
+
+        // Space-separated UTC timestamp (e.g. SQLite CURRENT_TIMESTAMP) also converts to target timezone.
+        var formattedSpaceUtc = TimestampFormatter.FormatLocalDateTime("2026-11-30 05:09:31", cst, enUs);
+        Assert.Equal("11/29/2026 11:09 PM", formattedSpaceUtc);
+    }
+
+    [Fact]
+    public void TimestampFormatter_PreservesPlainIsoDatesWithoutShifting()
+    {
+        var cst = TimeZoneInfo.CreateCustomTimeZone("CST-Test", TimeSpan.FromHours(-6), "CST", "CST");
+        var tokyo = TimeZoneInfo.CreateCustomTimeZone("JST-Test", TimeSpan.FromHours(9), "JST", "JST");
+        var enUs = CultureInfo.GetCultureInfo("en-US");
+
+        Assert.Equal("11/29/2026", TimestampFormatter.FormatLocalDateTime("2026-11-29", cst, enUs));
+        Assert.Equal("11/29/2026", TimestampFormatter.FormatLocalDate("2026-11-29", cst, enUs));
+        Assert.Equal("11/29/2026", TimestampFormatter.FormatLocalDateTime("2026-11-29", tokyo, enUs));
+        Assert.Equal("11/29/2026", TimestampFormatter.FormatLocalDate("2026-11-29", tokyo, enUs));
+    }
+
+    [Fact]
+    public void TimestampFormatter_HandlesNullEmptyAndNonIsoSafely()
+    {
+        var cst = TimeZoneInfo.CreateCustomTimeZone("CST-Test", TimeSpan.FromHours(-6), "CST", "CST");
+        var enUs = CultureInfo.GetCultureInfo("en-US");
+
+        Assert.Equal(string.Empty, TimestampFormatter.FormatLocalDateTime(null, cst, enUs));
+        Assert.Equal(string.Empty, TimestampFormatter.FormatLocalDateTime(string.Empty, cst, enUs));
+        Assert.Equal(string.Empty, TimestampFormatter.FormatLocalDateTime("   ", cst, enUs));
+        Assert.Equal(string.Empty, TimestampFormatter.FormatLocalDate(null, cst, enUs));
+        Assert.Equal(string.Empty, TimestampFormatter.FormatLocalDate("   ", cst, enUs));
+
+        Assert.Equal("not-a-timestamp", TimestampFormatter.FormatLocalDateTime("  not-a-timestamp  ", cst, enUs));
+        Assert.Equal("Never", TimestampFormatter.FormatLocalDate("  Never  ", cst, enUs));
+        Assert.Equal("2026-99-99T99:99:99Z", TimestampFormatter.FormatLocalDateTime("2026-99-99T99:99:99Z", cst, enUs));
     }
 }
