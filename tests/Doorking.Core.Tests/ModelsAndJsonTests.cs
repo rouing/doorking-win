@@ -155,4 +155,46 @@ public sealed class ModelsAndJsonTests
         Assert.NotNull(status);
         Assert.True(status.Available);
     }
+
+    [Fact]
+    public void AdminAndAuditDtos_RoundTripThroughSourceGeneratedContext()
+    {
+        const string auditJson = """
+            {
+              "days": 30,
+              "dormant": [{ "directoryCode": "101", "name": "Alice", "cards": ["10001"], "totalEvents": 0 }],
+              "unknownCards": [{ "cardNumber": "99999", "uses": 4, "admits": 0, "denies": 4, "lastSeen": "2026-11-29T12:00:00Z" }],
+              "entryCodes": [{ "entryCode": "4829", "directoryCode": "101", "name": "Alice", "uses": 12, "distinctDays": 5, "offHoursUses": 3, "flagged": true }],
+              "traffic": {
+                "totalEvents": 50,
+                "admits": 42,
+                "denies": 8,
+                "holds": 2,
+                "openCycles": 44,
+                "byHour": [1, 2, 3],
+                "byDay": [{ "date": "2026-11-28", "admits": 20, "denies": 3 }, { "date": "2026-11-29", "admits": 22, "denies": 5 }]
+              }
+            }
+            """;
+
+        var audit = JsonSerializer.Deserialize(auditJson, DoorkingJsonContext.Default.AccessAuditReply);
+        Assert.NotNull(audit);
+        Assert.Equal(30, audit.Days);
+        Assert.Single(audit.Dormant);
+        Assert.Single(audit.UnknownCards);
+        Assert.True(audit.EntryCodes[0].Flagged);
+        Assert.Equal(2, audit.Traffic.ByDay.Count);
+        Assert.Equal("2026-11-29", audit.Traffic.ByDay[1].Date);
+        Assert.Equal(22, audit.Traffic.ByDay[1].Admits);
+
+        var updateMe = new UpdateMeRequest
+        {
+            HiddenRelays = new Dictionary<string, List<int>> { ["5550100"] = [1, 2] },
+        };
+        var updateJson = JsonSerializer.Serialize(updateMe, DoorkingJsonContext.Default.UpdateMeRequest);
+        using var doc = JsonDocument.Parse(updateJson);
+        Assert.True(doc.RootElement.TryGetProperty("hiddenRelays", out var hiddenRelays));
+        Assert.Equal(2, hiddenRelays.GetProperty("5550100").GetArrayLength());
+        Assert.False(doc.RootElement.TryGetProperty("email", out _));
+    }
 }

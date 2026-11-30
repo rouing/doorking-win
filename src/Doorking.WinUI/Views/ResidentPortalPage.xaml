@@ -23,6 +23,7 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" Spacing="4">
@@ -53,8 +54,21 @@
             </ComboBox>
 
             <Button
-                x:Name="PortalRefreshButton"
+                x:Name="PortalStaffConsoleButton"
                 Grid.Column="2"
+                AutomationProperties.AutomationId="PortalStaffConsoleButton"
+                VerticalAlignment="Center"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanSwitchPortalMode), Mode=OneWay}"
+                Click="OnSwitchToStaffClick">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <SymbolIcon Symbol="Admin" />
+                    <TextBlock Text="Staff Console" />
+                </StackPanel>
+            </Button>
+
+            <Button
+                x:Name="PortalRefreshButton"
+                Grid.Column="3"
                 AutomationProperties.AutomationId="PortalRefreshButton"
                 VerticalAlignment="Center"
                 IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
@@ -67,7 +81,7 @@
 
             <Button
                 x:Name="PortalSwitchGateButton"
-                Grid.Column="3"
+                Grid.Column="4"
                 AutomationProperties.AutomationId="PortalSwitchGateButton"
                 Content="Switch Gate"
                 VerticalAlignment="Center"
@@ -76,7 +90,7 @@
 
             <Button
                 x:Name="PortalSignOutButton"
-                Grid.Column="4"
+                Grid.Column="5"
                 AutomationProperties.AutomationId="PortalSignOutButton"
                 Content="Sign Out"
                 VerticalAlignment="Center"

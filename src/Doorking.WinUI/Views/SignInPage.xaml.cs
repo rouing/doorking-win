@@ -60,9 +60,10 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         get => _serverUrl;
         set
         {
-            if (SetField(ref _serverUrl, value))
+            var safe = value ?? string.Empty;
+            if (SetField(ref _serverUrl, safe))
             {
-                _vm.ServerUrl = value;
+                _vm.ServerUrl = safe;
             }
         }
     }
@@ -72,9 +73,10 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         get => _username;
         set
         {
-            if (SetField(ref _username, value))
+            var safe = value ?? string.Empty;
+            if (SetField(ref _username, safe))
             {
-                _vm.Username = value;
+                _vm.Username = safe;
             }
         }
     }
@@ -148,7 +150,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     public string InviteSummaryText
     {
         get => _inviteSummaryText;
-        private set => SetField(ref _inviteSummaryText, value);
+        private set => SetField(ref _inviteSummaryText, value ?? string.Empty);
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
@@ -162,6 +164,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         _accountVm.PropertyChanged += OnAccountVmPropertyChanged;
         _accountVm.PasswordChanged += OnForcedPasswordChanged;
         _shellVm.SsoCallbackReceived += OnShellSsoCallbackReceived;
+        _shellVm.DeepLinkFailed += OnShellDeepLinkFailed;
         _shellVm.PropertyChanged += OnShellPropertyChanged;
 
         IsForcedPasswordChangeMode = e.Parameter is AppScreen screen && screen == AppScreen.ForcedPasswordChange;
@@ -186,6 +189,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         _accountVm.PropertyChanged -= OnAccountVmPropertyChanged;
         _accountVm.PasswordChanged -= OnForcedPasswordChanged;
         _shellVm.SsoCallbackReceived -= OnShellSsoCallbackReceived;
+        _shellVm.DeepLinkFailed -= OnShellDeepLinkFailed;
         _shellVm.PropertyChanged -= OnShellPropertyChanged;
         base.OnNavigatedFrom(e);
     }
@@ -241,6 +245,15 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         UiDispatcherHelper.RunOnUi(DispatcherQueue, async () =>
         {
             await _vm.CompleteSsoCallbackAsync(code);
+        });
+    }
+
+    private void OnShellDeepLinkFailed(object? sender, string reason)
+    {
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
+        {
+            BannerText = string.Empty;
+            ErrorText = reason ?? string.Empty;
         });
     }
 

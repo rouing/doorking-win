@@ -27,6 +27,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
     public ObservableCollection<PasskeyInfoDto> Passkeys { get; } = [];
     public ObservableCollection<BiometricKeyInfoDto> BiometricKeys { get; } = [];
     public ObservableCollection<AiClientSessionDto> AiClients { get; } = [];
+    public ObservableCollection<PortalGateRelaysDto> PortalRelays { get; } = [];
 
     [ObservableProperty]
     public partial MeProfileDto? Profile { get; set; }
@@ -80,6 +81,12 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
             await Task.WhenAll(meTask, passkeysTask, bioTask, aiTask).ConfigureAwait(false);
 
             Profile = meTask.Result;
+
+            PortalRelays.Clear();
+            foreach (var gateRelays in Profile.PortalRelays)
+            {
+                PortalRelays.Add(gateRelays);
+            }
 
             Passkeys.Clear();
             if (passkeysTask.Result is not null)
@@ -245,6 +252,97 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
             }
 
             BannerMessage = "AI client revoked.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task SetRelayHiddenAsync(
+        string gatePhone,
+        int relay,
+        bool hidden,
+        CancellationToken ct = default)
+    {
+        if (IsBusy || string.IsNullOrWhiteSpace(gatePhone))
+        {
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var nextHidden = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+            if (Profile?.HiddenRelays is { } current)
+            {
+                foreach (var (phone, list) in current)
+                {
+                    nextHidden[phone] = [.. list];
+                }
+            }
+
+            if (!nextHidden.TryGetValue(gatePhone, out var relaysForGate))
+            {
+                relaysForGate = [];
+                nextHidden[gatePhone] = relaysForGate;
+            }
+
+            if (hidden)
+            {
+                if (!relaysForGate.Contains(relay))
+                {
+                    relaysForGate.Add(relay);
+                    relaysForGate.Sort();
+                }
+            }
+            else
+            {
+                relaysForGate.Remove(relay);
+                if (relaysForGate.Count == 0)
+                {
+                    nextHidden.Remove(gatePhone);
+                }
+            }
+
+            var updated = await _api.UpdateMeHiddenRelaysAsync(nextHidden, ct).ConfigureAwait(false);
+            Profile = updated;
+
+            if (updated.PortalRelays.Count > 0)
+            {
+                PortalRelays.Clear();
+                foreach (var gateRelays in updated.PortalRelays)
+                {
+                    PortalRelays.Add(gateRelays);
+                }
+            }
+            else
+            {
+                for (var i = 0; i < PortalRelays.Count; i++)
+                {
+                    var gateEntry = PortalRelays[i];
+                    if (!string.Equals(gateEntry.Phone, gatePhone, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    updated.HiddenRelays.TryGetValue(gatePhone, out var hiddenList);
+                    var hiddenSet = hiddenList is not null ? new HashSet<int>(hiddenList) : [];
+                    var updatedRelays = gateEntry.Relays
+                        .Select(r => r with { Hidden = hiddenSet.Contains(r.Relay) })
+                        .ToList();
+                    PortalRelays[i] = gateEntry with { Relays = updatedRelays };
+                }
+            }
+
+            BannerMessage = hidden ? "Relay hidden from portal." : "Relay shown in portal.";
         }
         catch (Exception ex)
         {

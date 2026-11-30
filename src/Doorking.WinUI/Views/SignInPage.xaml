@@ -10,7 +10,7 @@
         <Grid Padding="24">
             <Border
                 Style="{StaticResource DoorkingCardBorderStyle}"
-                MaxWidth="460"
+                Width="440"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
                 Padding="24">

@@ -193,6 +193,12 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             }
 
             Activate();
+
+            var hwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+            if (hwnd != IntPtr.Zero)
+            {
+                _ = SetForegroundWindow(hwnd);
+            }
         });
     }
 
@@ -383,4 +389,8 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
 }

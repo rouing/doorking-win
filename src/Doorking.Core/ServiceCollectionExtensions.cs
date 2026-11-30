@@ -65,6 +65,11 @@ public static class ServiceCollectionExtensions
         services.TryAddTransient<ResidentPortalViewModel>();
         services.TryAddTransient<StaffGateViewModel>();
         services.TryAddTransient<AccountSettingsViewModel>();
+        services.TryAddTransient<InsightsViewModel>();
+        services.TryAddTransient<HistoryViewModel>();
+        services.TryAddTransient<SchedulesViewModel>();
+        services.TryAddTransient<BoardSettingsViewModel>();
+        services.TryAddTransient<SystemSettingsViewModel>();
 
         return services;
     }

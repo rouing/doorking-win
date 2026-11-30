@@ -19,6 +19,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" Spacing="4">
@@ -33,8 +34,22 @@
             </StackPanel>
 
             <Button
-                x:Name="RefreshGatesButton"
+                x:Name="AddGateButton"
                 Grid.Column="1"
+                AutomationProperties.AutomationId="GatePickerAddGateButton"
+                Style="{StaticResource AccentButtonStyle}"
+                VerticalAlignment="Center"
+                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                Click="OnAddGateClick">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <SymbolIcon Symbol="Add" />
+                    <TextBlock Text="Add Gate" />
+                </StackPanel>
+            </Button>
+
+            <Button
+                x:Name="RefreshGatesButton"
+                Grid.Column="2"
                 AutomationProperties.AutomationId="GatePickerRefreshButton"
                 VerticalAlignment="Center"
                 IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
@@ -47,21 +62,29 @@
 
             <Button
                 x:Name="SignOutButton"
-                Grid.Column="2"
+                Grid.Column="3"
                 AutomationProperties.AutomationId="GatePickerSignOutButton"
                 Content="Sign Out"
                 VerticalAlignment="Center"
                 Click="OnSignOutClick" />
         </Grid>
 
-        <!-- Error Banner -->
-        <InfoBar
-            Grid.Row="1"
-            Severity="Error"
-            IsClosable="True"
-            IsOpen="{x:Bind HasError, Mode=OneWay}"
-            Message="{x:Bind ErrorText, Mode=OneWay}"
-            Closed="OnErrorClosed" />
+        <!-- Banners -->
+        <StackPanel Grid.Row="1" Spacing="8">
+            <InfoBar
+                Severity="Error"
+                IsClosable="True"
+                IsOpen="{x:Bind HasError, Mode=OneWay}"
+                Message="{x:Bind ErrorText, Mode=OneWay}"
+                Closed="OnErrorClosed" />
+
+            <InfoBar
+                Severity="Success"
+                IsClosable="True"
+                IsOpen="{x:Bind HasBanner, Mode=OneWay}"
+                Message="{x:Bind BannerText, Mode=OneWay}"
+                Closed="OnBannerClosed" />
+        </StackPanel>
 
         <!-- Gate List -->
         <Grid Grid.Row="2">

@@ -79,12 +79,179 @@ public static class XamlHelpers
     public static string FormatSendChangeSummary(string label, string change) =>
         string.IsNullOrWhiteSpace(change) ? label : $"{label} ({change})";
 
-    public static string FormatFallback(string? value, string fallback) =>
-        string.IsNullOrWhiteSpace(value) ? fallback : value;
+    public static string FormatFallback(string? value, string? fallback) =>
+        string.IsNullOrWhiteSpace(value) ? (fallback ?? string.Empty) : value;
+
+    public static string SafeText(string? value) => value ?? string.Empty;
 
     public static string FormatLocalDateTime(string? iso) =>
         TimestampFormatter.FormatLocalDateTime(iso);
 
     public static string FormatLocalDate(string? iso) =>
         TimestampFormatter.FormatLocalDate(iso);
+
+    public static string FormatLocalDateTimeOrFallback(string? iso, string fallback)
+    {
+        var formatted = TimestampFormatter.FormatLocalDateTime(iso);
+        return string.IsNullOrWhiteSpace(formatted) ? fallback : formatted;
+    }
+
+    public static string FormatLocalDateOrFallback(string? iso, string fallback)
+    {
+        var formatted = TimestampFormatter.FormatLocalDate(iso);
+        return string.IsNullOrWhiteSpace(formatted) ? fallback : formatted;
+    }
+
+    public static string FormatCount(int value) => value.ToString(CultureInfo.CurrentCulture);
+
+    public static string FormatStringList(IReadOnlyList<string>? items, string fallback) =>
+        items is { Count: > 0 } ? string.Join(", ", items) : fallback;
+
+    public static string FormatDays(IReadOnlyList<int>? days)
+    {
+        if (days is null || days.Count == 0)
+        {
+            return "No days";
+        }
+
+        var unique = days.Where(d => d is >= 0 and <= 6).Distinct().OrderBy(d => d).ToList();
+        if (unique.Count == 7)
+        {
+            return "Every day";
+        }
+
+        if (unique.SequenceEqual([1, 2, 3, 4, 5]))
+        {
+            return "Weekdays";
+        }
+
+        if (unique.SequenceEqual([0, 6]))
+        {
+            return "Weekends";
+        }
+
+        string[] names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        return string.Join(", ", unique.Select(d => names[d]));
+    }
+
+    public static string FormatScheduleActions(IReadOnlyList<string>? actions)
+    {
+        if (actions is null || actions.Count == 0)
+        {
+            return "No actions";
+        }
+
+        return string.Join(", ", actions.Select(static action => action switch
+        {
+            "pull_residents" => "Pull Residents",
+            "pull_transactions" => "Pull Transactions",
+            "pull_snapshots" => "Pull Snapshots",
+            "send_changes" => "Send Changes",
+            _ => action,
+        }));
+    }
+
+    public static string FormatPullStats(int residentsCount, int cardsCount) =>
+        string.Format(CultureInfo.CurrentCulture, "{0} residents · {1} cards", residentsCount, cardsCount);
+
+    public static string FormatUnitCode(string? code) =>
+        string.IsNullOrWhiteSpace(code) ? "—" : $"#{code}";
+
+    public static string FormatResidentDisplay(string? name, string? directoryCode, string? username)
+    {
+        var parts = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(directoryCode))
+        {
+            parts.Add($"#{directoryCode}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            parts.Add(name);
+        }
+
+        if (!string.IsNullOrWhiteSpace(username))
+        {
+            parts.Add($"({username})");
+        }
+
+        return parts.Count > 0 ? string.Join(" ", parts) : "Resident";
+    }
+
+    public static string FormatFieldDiff(string field, string? from, string? to)
+    {
+        var fromDisplay = string.IsNullOrEmpty(from) ? "(empty)" : from;
+        var toDisplay = string.IsNullOrEmpty(to) ? "(empty)" : to;
+        return $"{field}: {fromDisplay} → {toDisplay}";
+    }
+
+    public static string FormatRevertedBy(HistoryRevertedByDto? revertedBy)
+    {
+        if (revertedBy is null)
+        {
+            return string.Empty;
+        }
+
+        var localTime = TimestampFormatter.FormatLocalDateTime(revertedBy.Time);
+        return string.IsNullOrWhiteSpace(localTime)
+            ? $"Reverted by {revertedBy.User}"
+            : $"Reverted by {revertedBy.User} on {localTime}";
+    }
+
+    public static Visibility RevertedByToVisibility(HistoryRevertedByDto? revertedBy) =>
+        revertedBy is null ? Visibility.Collapsed : Visibility.Visible;
+
+    public static bool IsPendingStatus(string? status) =>
+        string.Equals(status, "pending", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(status, "open", StringComparison.OrdinalIgnoreCase);
+
+    public static Visibility IsPendingToVisibility(string? status) =>
+        IsPendingStatus(status) ? Visibility.Visible : Visibility.Collapsed;
+
+    public static string FormatUnknownCardStats(int uses, int admits, int denies) =>
+        string.Format(CultureInfo.CurrentCulture, "{0} uses ({1} admits, {2} denies)", uses, admits, denies);
+
+    public static string FormatEntryCodeStats(int uses, int distinctDays, int offHoursUses) =>
+        string.Format(CultureInfo.CurrentCulture, "{0} uses · {1} day(s) · {2} off-hours", uses, distinctDays, offHoursUses);
+
+    public static string FormatAuditDayCounts(int admits, int denies) =>
+        string.Format(CultureInfo.CurrentCulture, "{0} admits · {1} denies", admits, denies);
+
+    public static string FormatConflictSummary(string? gate, string? mine)
+    {
+        var gateText = string.IsNullOrWhiteSpace(gate) ? "(empty)" : gate;
+        var mineText = string.IsNullOrWhiteSpace(mine) ? "(empty)" : mine;
+        return $"Gate: {gateText}  |  Working copy: {mineText}";
+    }
+
+    public static string FormatPrefixedLocalDateTime(string prefix, string? iso, string fallback) =>
+        $"{prefix}: {FormatLocalDateTimeOrFallback(iso, fallback)}";
+
+    public static string FormatPrefixedLocalDate(string prefix, string? iso, string fallback) =>
+        $"{prefix}: {FormatLocalDateOrFallback(iso, fallback)}";
+
+    public static string FormatGateUserMeta(string? email, string? lastSignIn, IReadOnlyList<string>? ssoProviders)
+    {
+        var parts = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(email))
+        {
+            parts.Add(email);
+        }
+
+        parts.Add($"SSO: {FormatStringList(ssoProviders, "Password only")}");
+        parts.Add($"Last sign-in: {FormatLocalDateTimeOrFallback(lastSignIn, "Never")}");
+        return string.Join(" · ", parts);
+    }
+
+    public static string FormatApiKeyMeta(string? createdAt, string? expiresAt, string? lastUsedAt, IReadOnlyList<string>? scopes)
+    {
+        var parts = new List<string>(4)
+        {
+            $"Scopes: {FormatStringList(scopes, "All role scopes")}",
+            $"Created: {FormatLocalDateTimeOrFallback(createdAt, "—")}",
+            $"Expires: {FormatLocalDateTimeOrFallback(expiresAt, "Never")}",
+            $"Last used: {FormatLocalDateTimeOrFallback(lastUsedAt, "Never")}",
+        };
+        return string.Join(" · ", parts);
+    }
 }

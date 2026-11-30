@@ -13,6 +13,10 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace Doorking.WinUI.Views;
 
+public sealed record PortalRelayToggleItem(string GatePhone, int Relay, string Label, bool IsShown);
+
+public sealed record PortalGateRelaysGroupItem(string GatePhone, string GateTitle, IReadOnlyList<PortalRelayToggleItem> Relays);
+
 public sealed partial class AccountSettingsControl : UserControl, INotifyPropertyChanged
 {
     private readonly AccountSettingsViewModel _vm;
@@ -46,6 +50,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     public ObservableCollection<PasskeyInfoDto> PasskeyItems { get; } = [];
     public ObservableCollection<BiometricKeyInfoDto> BiometricKeyItems { get; } = [];
     public ObservableCollection<AiClientSessionDto> AiClientItems { get; } = [];
+    public ObservableCollection<PortalGateRelaysGroupItem> PortalRelayGroups { get; } = [];
 
     public bool IsBusy
     {
@@ -56,13 +61,13 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     public string ProfileUsername
     {
         get => _profileUsername;
-        private set => SetField(ref _profileUsername, value);
+        private set => SetField(ref _profileUsername, value ?? string.Empty);
     }
 
     public string ProfileSubtitle
     {
         get => _profileSubtitle;
-        private set => SetField(ref _profileSubtitle, value);
+        private set => SetField(ref _profileSubtitle, value ?? string.Empty);
     }
 
     public int SelectedThemeIndex
@@ -86,7 +91,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     public string WindowsHelloDescription
     {
         get => _windowsHelloDescription;
-        private set => SetField(ref _windowsHelloDescription, value);
+        private set => SetField(ref _windowsHelloDescription, value ?? string.Empty);
     }
 
     public string ErrorText
@@ -196,6 +201,20 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             UiDispatcherHelper.SyncCollection(PasskeyItems, _vm.Passkeys);
             UiDispatcherHelper.SyncCollection(BiometricKeyItems, _vm.BiometricKeys);
             UiDispatcherHelper.SyncCollection(AiClientItems, _vm.AiClients);
+
+            var relayGroups = _vm.PortalRelays
+                .Select(gate => new PortalGateRelaysGroupItem(
+                    gate.Phone,
+                    XamlHelpers.FormatGateDisplayName(gate.SiteName, gate.Phone),
+                    gate.Relays
+                        .Select(r => new PortalRelayToggleItem(
+                            gate.Phone,
+                            r.Relay,
+                            XamlHelpers.FormatRelayLabel(r.Relay, r.Name),
+                            !r.Hidden))
+                        .ToList()))
+                .ToList();
+            UiDispatcherHelper.SyncCollection(PortalRelayGroups, relayGroups);
         }
         finally
         {
@@ -249,6 +268,21 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
 
         _vm.WindowsHelloLockEnabled = desired;
         await _vm.SavePreferencesAsync();
+    }
+
+    private async void OnPortalRelayToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing)
+        {
+            return;
+        }
+
+        if (sender is ToggleSwitch { Tag: PortalRelayToggleItem item } toggle)
+        {
+            var hidden = !toggle.IsOn;
+            await _vm.SetRelayHiddenAsync(item.GatePhone, item.Relay, hidden);
+            SyncFromVm();
+        }
     }
 
     private async void OnDeletePasskeyClick(object sender, RoutedEventArgs e)

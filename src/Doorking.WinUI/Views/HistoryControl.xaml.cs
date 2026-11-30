@@ -1,0 +1,310 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using Doorking.Core.Models;
+using Doorking.Core.ViewModels;
+using Doorking.WinUI.Helpers;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+
+namespace Doorking.WinUI.Views;
+
+public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
+{
+    private readonly HistoryViewModel _vm;
+
+    private string _loadedPhone = string.Empty;
+    private string _activeTab = "events";
+    private bool _isBusy;
+    private string _errorText = string.Empty;
+    private string _bannerText = string.Empty;
+
+    public HistoryControl()
+    {
+        _vm = App.CurrentApp.Services.GetRequiredService<HistoryViewModel>();
+        InitializeComponent();
+
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public ObservableCollection<HistoryEventDto> EventItems { get; } = [];
+    public ObservableCollection<PullArchiveEntryDto> PullItems { get; } = [];
+    public ObservableCollection<GateUserDto> UserItems { get; } = [];
+
+    public bool IsEventsTab => string.Equals(_activeTab, "events", StringComparison.Ordinal);
+    public bool IsPullsTab => string.Equals(_activeTab, "pulls", StringComparison.Ordinal);
+    public bool IsUsersTab => string.Equals(_activeTab, "users", StringComparison.Ordinal);
+
+    public bool IsBusy
+    {
+        get => _isBusy;
+        private set => SetField(ref _isBusy, value);
+    }
+
+    public string ErrorText
+    {
+        get => _errorText;
+        private set
+        {
+            if (SetField(ref _errorText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasError));
+            }
+        }
+    }
+
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
+
+    public string BannerText
+    {
+        get => _bannerText;
+        private set
+        {
+            if (SetField(ref _bannerText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasBanner));
+            }
+        }
+    }
+
+    public bool HasBanner => !string.IsNullOrWhiteSpace(BannerText);
+
+    public async Task EnsureLoadedAsync(string gatePhone)
+    {
+        if (string.IsNullOrWhiteSpace(gatePhone))
+        {
+            return;
+        }
+
+        if (string.Equals(_loadedPhone, gatePhone, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _loadedPhone = gatePhone;
+        await _vm.LoadAsync(gatePhone);
+        SyncFromVm();
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        _vm.PropertyChanged += OnVmPropertyChanged;
+        SyncFromVm();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        _vm.PropertyChanged -= OnVmPropertyChanged;
+    }
+
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm);
+
+    private void SyncFromVm()
+    {
+        IsBusy = _vm.IsLoading || _vm.IsBusy;
+        ErrorText = _vm.ErrorMessage ?? string.Empty;
+        BannerText = _vm.BannerMessage ?? string.Empty;
+
+        UiDispatcherHelper.SyncCollection(EventItems, _vm.Events);
+        UiDispatcherHelper.SyncCollection(PullItems, _vm.PastPulls);
+        UiDispatcherHelper.SyncCollection(UserItems, _vm.GateUsers);
+    }
+
+    private void OnTabSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (sender.SelectedItem is SelectorBarItem { Tag: string tag })
+        {
+            _activeTab = tag;
+            OnPropertyChanged(nameof(IsEventsTab));
+            OnPropertyChanged(nameof(IsPullsTab));
+            OnPropertyChanged(nameof(IsUsersTab));
+        }
+    }
+
+    private async void OnRefreshClick(object sender, RoutedEventArgs e)
+    {
+        await _vm.LoadAsync();
+        SyncFromVm();
+    }
+
+    private async void OnRevertEventClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: HistoryEventDto ev })
+        {
+            return;
+        }
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "Revert Change",
+            Content = new TextBlock
+            {
+                Text = $"Revert \"{ev.Summary}\" in the working copy? You will still need to send changes to the gate to apply the revert.",
+                TextWrapping = TextWrapping.Wrap,
+            },
+            PrimaryButtonText = "Revert",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        AutomationProperties.SetAutomationId(dialog, "RevertHistoryConfirmDialog");
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        await _vm.RevertEventAsync(ev.Id);
+        SyncFromVm();
+    }
+
+    private async void OnDiffPullClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: PullArchiveEntryDto pull })
+        {
+            return;
+        }
+
+        var diff = await _vm.DiffPullAsync(pull.Id);
+        SyncFromVm();
+        if (diff is null)
+        {
+            return;
+        }
+
+        var listStack = new StackPanel { Spacing = 8, MinWidth = 460 };
+        if (diff.Changes.Count == 0)
+        {
+            listStack.Children.Add(new TextBlock
+            {
+                Text = "No differences between this archived pull and the current working copy.",
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+        else
+        {
+            foreach (var change in diff.Changes)
+            {
+                var itemStack = new StackPanel { Spacing = 4 };
+                var titleBlock = new TextBlock
+                {
+                    Text = XamlHelpers.FormatSendChangeSummary(change.Label, change.Change),
+                    TextWrapping = TextWrapping.Wrap,
+                };
+                if (Application.Current.Resources.TryGetValue("BodyStrongTextBlockStyle", out var strongStyleObj)
+                    && strongStyleObj is Style strongStyle)
+                {
+                    titleBlock.Style = strongStyle;
+                }
+
+                itemStack.Children.Add(titleBlock);
+
+                foreach (var field in change.Fields)
+                {
+                    var fieldBlock = new TextBlock
+                    {
+                        Text = XamlHelpers.FormatFieldDiff(field.Field, field.From, field.To),
+                        TextWrapping = TextWrapping.Wrap,
+                    };
+                    if (Application.Current.Resources.TryGetValue("CaptionTextBlockStyle", out var captionStyleObj)
+                        && captionStyleObj is Style captionStyle)
+                    {
+                        fieldBlock.Style = captionStyle;
+                    }
+
+                    itemStack.Children.Add(fieldBlock);
+                }
+
+                var border = new Border { Padding = new Thickness(10, 8), Child = itemStack };
+                if (Application.Current.Resources.TryGetValue("DoorkingCardBorderStyle", out var cardStyleObj)
+                    && cardStyleObj is Style cardStyle)
+                {
+                    border.Style = cardStyle;
+                }
+
+                listStack.Children.Add(border);
+            }
+        }
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = $"Pull Diff · {XamlHelpers.FormatLocalDateTime(pull.PulledAt)}",
+            Content = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                MaxHeight = 460,
+                Content = listStack,
+            },
+            CloseButtonText = "Close",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        AutomationProperties.SetAutomationId(dialog, "PullDiffDialog");
+        await dialog.ShowAsync();
+    }
+
+    private async void OnRestorePullClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: PullArchiveEntryDto pull })
+        {
+            return;
+        }
+
+        var localTime = XamlHelpers.FormatLocalDateTime(pull.PulledAt);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "Restore Archived Pull",
+            Content = new TextBlock
+            {
+                Text = $"Restore the archived pull from {localTime} ({pull.ResidentsCount} residents) into the working copy? You can preview and send it to the gate afterward.",
+                TextWrapping = TextWrapping.Wrap,
+            },
+            PrimaryButtonText = "Restore",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        AutomationProperties.SetAutomationId(dialog, "RestorePullConfirmDialog");
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        await _vm.RestorePullAsync(pull.Id);
+        SyncFromVm();
+    }
+
+    private void OnErrorClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _vm.ErrorMessage = null;
+        ErrorText = string.Empty;
+    }
+
+    private void OnBannerClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _vm.BannerMessage = null;
+        BannerText = string.Empty;
+    }
+
+    private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+        {
+            return false;
+        }
+
+        field = value;
+        OnPropertyChanged(propertyName);
+        return true;
+    }
+
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+}

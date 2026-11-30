@@ -76,16 +76,18 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
 
     public bool CanSwitchGate => _shellVm.Session?.IsResidentOnly != true;
 
+    public bool CanSwitchPortalMode => _shellVm.CanSwitchPortalMode;
+
     public string GateTitle
     {
         get => _gateTitle;
-        private set => SetField(ref _gateTitle, value);
+        private set => SetField(ref _gateTitle, value ?? string.Empty);
     }
 
     public string UnitSubtitle
     {
         get => _unitSubtitle;
-        private set => SetField(ref _unitSubtitle, value);
+        private set => SetField(ref _unitSubtitle, value ?? string.Empty);
     }
 
     public int SelectedUnitIndex
@@ -115,7 +117,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
     public string NewRequestNote
     {
         get => _newRequestNote;
-        set => SetField(ref _newRequestNote, value);
+        set => SetField(ref _newRequestNote, value ?? string.Empty);
     }
 
     public string ErrorText
@@ -236,6 +238,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
         base.OnNavigatedTo(e);
 
         _vm.PropertyChanged += OnVmPropertyChanged;
+        _shellVm.PropertyChanged += OnShellVmPropertyChanged;
 
         var phone = _shellVm.ActiveGate?.PhoneNumber ?? string.Empty;
         if (!string.IsNullOrWhiteSpace(phone))
@@ -253,12 +256,20 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
         _cooldownTimer.Stop();
         _vm.StopLiveUpdates();
         _vm.PropertyChanged -= OnVmPropertyChanged;
+        _shellVm.PropertyChanged -= OnShellVmPropertyChanged;
         _vm.Dispose();
         base.OnNavigatedFrom(e);
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm);
+
+    private void OnShellVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
+        {
+            OnPropertyChanged(nameof(CanSwitchGate));
+            OnPropertyChanged(nameof(CanSwitchPortalMode));
+        });
 
     private void SyncFromVm()
     {
@@ -406,6 +417,11 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
     private async void OnSwitchGateClick(object sender, RoutedEventArgs e)
     {
         await _shellVm.CloseGateAsync();
+    }
+
+    private void OnSwitchToStaffClick(object sender, RoutedEventArgs e)
+    {
+        _shellVm.SwitchToStaffMode();
     }
 
     private async void OnSignOutClick(object sender, RoutedEventArgs e)

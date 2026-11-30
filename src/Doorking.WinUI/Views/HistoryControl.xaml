@@ -1,0 +1,331 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Doorking.WinUI.Views.HistoryControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:models="using:Doorking.Core.Models"
+    xmlns:helpers="using:Doorking.WinUI.Helpers">
+
+    <Grid RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header & SelectorBar -->
+        <Grid Grid.Row="0" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <SelectorBar
+                x:Name="HistorySelectorBar"
+                Grid.Column="0"
+                AutomationProperties.AutomationId="HistorySelectorBar"
+                SelectionChanged="OnTabSelectionChanged">
+                <SelectorBarItem
+                    x:Name="HistoryTabEvents"
+                    AutomationProperties.AutomationId="HistoryTabEvents"
+                    Text="Change History"
+                    Tag="events"
+                    IsSelected="True" />
+                <SelectorBarItem
+                    x:Name="HistoryTabPulls"
+                    AutomationProperties.AutomationId="HistoryTabPulls"
+                    Text="Past Pulls"
+                    Tag="pulls" />
+                <SelectorBarItem
+                    x:Name="HistoryTabUsers"
+                    AutomationProperties.AutomationId="HistoryTabUsers"
+                    Text="Gate Users"
+                    Tag="users" />
+            </SelectorBar>
+
+            <ProgressRing
+                Grid.Column="1"
+                IsActive="{x:Bind IsBusy, Mode=OneWay}"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsBusy), Mode=OneWay}"
+                Width="24"
+                Height="24"
+                VerticalAlignment="Center" />
+
+            <Button
+                x:Name="HistoryRefreshButton"
+                Grid.Column="2"
+                AutomationProperties.AutomationId="HistoryRefreshButton"
+                VerticalAlignment="Center"
+                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                Click="OnRefreshClick">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <SymbolIcon Symbol="Refresh" />
+                    <TextBlock Text="Refresh" />
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <!-- Feedback Banners -->
+        <StackPanel Grid.Row="1" Spacing="8">
+            <InfoBar
+                Severity="Error"
+                IsClosable="True"
+                IsOpen="{x:Bind HasError, Mode=OneWay}"
+                Message="{x:Bind ErrorText, Mode=OneWay}"
+                Closed="OnErrorClosed" />
+
+            <InfoBar
+                Severity="Success"
+                IsClosable="True"
+                IsOpen="{x:Bind HasBanner, Mode=OneWay}"
+                Message="{x:Bind BannerText, Mode=OneWay}"
+                Closed="OnBannerClosed" />
+        </StackPanel>
+
+        <!-- Tab Content Host -->
+        <Grid Grid.Row="2">
+            <!-- Tab 0: Change History -->
+            <Grid Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsEventsTab), Mode=OneWay}">
+                <ListView
+                    x:Name="HistoryEventsListView"
+                    AutomationProperties.AutomationId="HistoryEventsListView"
+                    ItemsSource="{x:Bind EventItems}"
+                    SelectionMode="None">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Margin" Value="0,4" />
+                            <Setter Property="Padding" Value="0" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="models:HistoryEventDto">
+                            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                                <StackPanel Spacing="8">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0" Spacing="2">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Text="{x:Bind Action}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                <TextBlock Text="{x:Bind User}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(Time)}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                            <TextBlock Text="{x:Bind Summary}" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" />
+                                        </StackPanel>
+
+                                        <Border
+                                            Grid.Column="1"
+                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                            VerticalAlignment="Top"
+                                            Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(Result)}">
+                                            <TextBlock Text="{x:Bind helpers:XamlHelpers.SafeText(Result)}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                        </Border>
+
+                                        <Button
+                                            Grid.Column="2"
+                                            AutomationProperties.AutomationId="HistoryRevertButton"
+                                            Content="Revert"
+                                            VerticalAlignment="Top"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Revertible)}"
+                                            Tag="{x:Bind}"
+                                            Click="OnRevertEventClick" />
+                                    </Grid>
+
+                                    <TextBlock
+                                        Text="{x:Bind helpers:XamlHelpers.SafeText(Error)}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource DangerAccentBrush}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(Error)}" />
+
+                                    <TextBlock
+                                        Text="{x:Bind helpers:XamlHelpers.FormatRevertedBy(RevertedBy)}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource WarningAccentBrush}"
+                                        Visibility="{x:Bind helpers:XamlHelpers.RevertedByToVisibility(RevertedBy)}" />
+
+                                    <!-- Field Diffs -->
+                                    <ItemsRepeater
+                                        ItemsSource="{x:Bind Details}"
+                                        Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(Details.Count)}">
+                                        <ItemsRepeater.Layout>
+                                            <StackLayout Spacing="6" />
+                                        </ItemsRepeater.Layout>
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="models:HistoryDetailDto">
+                                                <Border
+                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                    Padding="10,6">
+                                                    <StackPanel Spacing="4">
+                                                        <TextBlock
+                                                            Text="{x:Bind helpers:XamlHelpers.FormatSendChangeSummary(Label, Change)}"
+                                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                        <ItemsRepeater
+                                                            ItemsSource="{x:Bind Fields}"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(Fields.Count)}">
+                                                            <ItemsRepeater.Layout>
+                                                                <StackLayout Spacing="2" />
+                                                            </ItemsRepeater.Layout>
+                                                            <ItemsRepeater.ItemTemplate>
+                                                                <DataTemplate x:DataType="models:SendFieldChangeDto">
+                                                                    <TextBlock
+                                                                        Text="{x:Bind helpers:XamlHelpers.FormatFieldDiff(Field, From, To)}"
+                                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                                                        TextWrapping="Wrap" />
+                                                                </DataTemplate>
+                                                            </ItemsRepeater.ItemTemplate>
+                                                        </ItemsRepeater>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+
+                <TextBlock
+                    Text="No history events recorded yet."
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Foreground="{ThemeResource SubtleTextBrush}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(EventItems.Count), Mode=OneWay}" />
+            </Grid>
+
+            <!-- Tab 1: Past Pulls -->
+            <Grid Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsPullsTab), Mode=OneWay}">
+                <ListView
+                    x:Name="HistoryPullsListView"
+                    AutomationProperties.AutomationId="HistoryPullsListView"
+                    ItemsSource="{x:Bind PullItems}"
+                    SelectionMode="None">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Margin" Value="0,4" />
+                            <Setter Property="Padding" Value="0" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="models:PullArchiveEntryDto">
+                            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                        <TextBlock
+                                            Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(PulledAt)}"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock
+                                                Text="{x:Bind helpers:XamlHelpers.FormatFallback(Actor, 'Scheduled')}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}" />
+                                            <TextBlock
+                                                Text="{x:Bind helpers:XamlHelpers.FormatPullStats(ResidentsCount, CardsCount)}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}" />
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <Button
+                                        Grid.Column="1"
+                                        AutomationProperties.AutomationId="HistoryDiffPullButton"
+                                        Content="Compare Diff"
+                                        VerticalAlignment="Center"
+                                        Tag="{x:Bind}"
+                                        Click="OnDiffPullClick" />
+
+                                    <Button
+                                        Grid.Column="2"
+                                        AutomationProperties.AutomationId="HistoryRestorePullButton"
+                                        Content="Restore"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        VerticalAlignment="Center"
+                                        Tag="{x:Bind}"
+                                        Click="OnRestorePullClick" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+
+                <TextBlock
+                    Text="No archived gate pulls found."
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Foreground="{ThemeResource SubtleTextBrush}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(PullItems.Count), Mode=OneWay}" />
+            </Grid>
+
+            <!-- Tab 2: Gate Users -->
+            <Grid Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsUsersTab), Mode=OneWay}">
+                <ListView
+                    x:Name="HistoryUsersListView"
+                    AutomationProperties.AutomationId="HistoryUsersListView"
+                    ItemsSource="{x:Bind UserItems}"
+                    SelectionMode="None">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Margin" Value="0,4" />
+                            <Setter Property="Padding" Value="0" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="models:GateUserDto">
+                            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" Spacing="4">
+                                        <TextBlock Text="{x:Bind Username}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock
+                                            Text="{x:Bind helpers:XamlHelpers.FormatGateUserMeta(Email, LastSignIn, SsoProviders)}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+
+                                    <Border
+                                        Grid.Column="1"
+                                        Style="{StaticResource StatusBadgeBorderStyle}"
+                                        VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind Role}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    </Border>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+
+                <TextBlock
+                    Text="No users found for this gate."
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Foreground="{ThemeResource SubtleTextBrush}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(UserItems.Count), Mode=OneWay}" />
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

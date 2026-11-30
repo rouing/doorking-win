@@ -35,10 +35,17 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     public partial AppScreen CurrentScreen { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSwitchPortalMode))]
     public partial SessionResponse? Session { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSwitchPortalMode))]
     public partial GateInfoDto? ActiveGate { get; set; }
+
+    public bool CanSwitchPortalMode =>
+        Session?.HasPortalUnit == true
+        && Session?.IsResidentOnly != true
+        && ActiveGate is not null;
 
     [ObservableProperty]
     public partial AppThemePreference Theme { get; set; }
@@ -56,6 +63,31 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     public partial string? PendingInviteToken { get; set; }
 
     public event EventHandler<string>? SsoCallbackReceived;
+    public event EventHandler<string>? DeepLinkFailed;
+
+    [RelayCommand]
+    public void SwitchToPortalMode()
+    {
+        if (!CanSwitchPortalMode)
+        {
+            return;
+        }
+
+        ErrorMessage = null;
+        CurrentScreen = AppScreen.ResidentPortal;
+    }
+
+    [RelayCommand]
+    public void SwitchToStaffMode()
+    {
+        if (Session?.IsResidentOnly == true || ActiveGate is null)
+        {
+            return;
+        }
+
+        ErrorMessage = null;
+        CurrentScreen = AppScreen.StaffConsole;
+    }
 
     [RelayCommand]
     public async Task InitializeAsync(CancellationToken ct = default)
@@ -251,6 +283,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
             case DeepLinkResult.Invalid invalid:
                 ErrorMessage = invalid.Reason;
+                DeepLinkFailed?.Invoke(this, invalid.Reason);
                 break;
         }
 

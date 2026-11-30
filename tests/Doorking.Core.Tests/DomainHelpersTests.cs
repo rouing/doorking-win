@@ -155,6 +155,100 @@ public sealed class DomainHelpersTests
     }
 
     [Fact]
+    public void DeepLinkParser_HandlesSsoCallbackErrorWithDecodedMessage()
+    {
+        var result = DeepLinkParser.Parse(
+            new Uri("doorking://sso/callback?error=Account+is+not+linked%3A+contact+admin"));
+
+        var invalid = Assert.IsType<DeepLinkResult.Invalid>(result);
+        Assert.Equal("Account is not linked: contact admin", invalid.Reason);
+
+        var percentOnly = DeepLinkParser.Parse(
+            new Uri("doorking://sso/callback?error=Access%20denied"));
+        var invalidPercent = Assert.IsType<DeepLinkResult.Invalid>(percentOnly);
+        Assert.Equal("Access denied", invalidPercent.Reason);
+    }
+
+    [Fact]
+    public void CsvResidentImporter_ParsesSimpleAndDoorKingCsvFormats()
+    {
+        const string simpleCsv =
+            "directoryCode,name,phone,entryCode,cards,type,note\n"
+            + "101,\"Smith, Alice\",(555) 234-5678,4829,\"10001, 10002; 10003 10004\",Resident,\"Line 1\nLine 2\"\n"
+            + "205,Acme Delivery,5559876543,7391,20001,Vendor,Back gate\n";
+
+        var simpleRows = CsvResidentImporter.Parse(simpleCsv);
+        Assert.Equal(2, simpleRows.Count);
+
+        var alice = simpleRows[0];
+        Assert.Equal("101", alice.DirectoryCode);
+        Assert.Equal("Smith, Alice", alice.Name);
+        Assert.Equal("555", alice.AreaCode);
+        Assert.Equal("2345678", alice.Phone);
+        Assert.Equal("4829", alice.EntryCode);
+        Assert.Equal(["10001", "10002", "10003", "10004"], alice.Cards);
+        Assert.Equal("Resident", alice.Type);
+        Assert.False(alice.Vendor);
+        Assert.Equal("Line 1\nLine 2", alice.Note);
+
+        var vendor = simpleRows[1];
+        Assert.Equal("205", vendor.DirectoryCode);
+        Assert.Equal("Vendor", vendor.Type);
+        Assert.True(vendor.Vendor);
+        Assert.Equal(["20001"], vendor.Cards);
+
+        const string doorKingShortCsv =
+            "DC,N,AC,P,EC,SL,H,FL,ER,DEVICE1,DEVICE2\n"
+            + "301,Jones Bob,212,5550199,6194,5,Y,4,2,30001,\"30002; 30003 30001\"\n";
+
+        var dkRows = CsvResidentImporter.Parse(doorKingShortCsv);
+        var bob = Assert.Single(dkRows);
+        Assert.Equal("301", bob.DirectoryCode);
+        Assert.Equal("Jones Bob", bob.Name);
+        Assert.Equal("212", bob.AreaCode);
+        Assert.Equal("5550199", bob.Phone);
+        Assert.Equal("6194", bob.EntryCode);
+        Assert.Equal("5", bob.SecurityLevel);
+        Assert.True(bob.Hidden);
+        Assert.Equal("4", bob.Floor);
+        Assert.Equal("2", bob.ElevatorRef);
+        Assert.Equal(["30001", "30002", "30003"], bob.Cards);
+
+        // Round-trip from CsvResidentExporter
+        var exported = CsvResidentExporter.Export([
+            new ResidentRowDto
+            {
+                DirectoryCode = "401",
+                Name = "Cara \"C\"",
+                Type = "Resident",
+                Hidden = false,
+                AreaCode = "310",
+                Phone = "5550111",
+                EntryCode = "8472",
+                SecurityLevel = "2",
+                Floor = "1",
+                ElevatorRef = "0",
+                Cards = ["40001", "40002"],
+                Email = "cara@example.com",
+                Note = "North wing",
+            },
+        ]);
+
+        var roundTripped = CsvResidentImporter.Parse(exported);
+        var cara = Assert.Single(roundTripped);
+        Assert.Equal("401", cara.DirectoryCode);
+        Assert.Equal("Cara \"C\"", cara.Name);
+        Assert.Equal("310", cara.AreaCode);
+        Assert.Equal("5550111", cara.Phone);
+        Assert.Equal(["40001", "40002"], cara.Cards);
+        Assert.Equal("cara@example.com", cara.Email);
+        Assert.Equal("North wing", cara.Note);
+
+        Assert.Empty(CsvResidentImporter.Parse(string.Empty));
+        Assert.Empty(CsvResidentImporter.Parse("   \n"));
+    }
+
+    [Fact]
     public void TimestampFormatter_ConvertsUtcIsoToTargetTimezone()
     {
         var cst = TimeZoneInfo.CreateCustomTimeZone("CST-Test", TimeSpan.FromHours(-6), "CST", "CST");

@@ -19,6 +19,7 @@ public sealed partial class GatePickerViewModel : ObservableObject
     }
 
     public ObservableCollection<GateInfoDto> Gates { get; } = [];
+    public ObservableCollection<string> AddGateLog { get; } = [];
 
     [ObservableProperty]
     public partial bool IsLoading { get; set; }
@@ -27,7 +28,16 @@ public sealed partial class GatePickerViewModel : ObservableObject
     public partial bool IsRefreshing { get; set; }
 
     [ObservableProperty]
+    public partial bool IsAddingGate { get; set; }
+
+    [ObservableProperty]
+    public partial JobDto? AddGateJob { get; set; }
+
+    [ObservableProperty]
     public partial string? OpeningPhone { get; set; }
+
+    [ObservableProperty]
+    public partial string? BannerMessage { get; set; }
 
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
@@ -39,6 +49,98 @@ public sealed partial class GatePickerViewModel : ObservableObject
 
     [RelayCommand]
     public Task RefreshGatesAsync(CancellationToken ct = default) => LoadInternalAsync(initial: false, ct);
+
+    public async Task<bool> AddGateAsync(AddGateRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (IsAddingGate)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(request.PhoneNumber)
+            || string.IsNullOrWhiteSpace(request.MasterCode)
+            || string.IsNullOrWhiteSpace(request.DksUser)
+            || string.IsNullOrWhiteSpace(request.DksPassword))
+        {
+            ErrorMessage = "Gate phone number, master code, DKS username, and DKS password are required.";
+            return false;
+        }
+
+        IsAddingGate = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+        AddGateJob = null;
+        AddGateLog.Clear();
+
+        try
+        {
+            await _api.AddGateAsync(request, ct).ConfigureAwait(false);
+            BannerMessage = "Verifying gate credentials and pulling residents...";
+            await PollGateAddJobAsync(ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            IsAddingGate = false;
+            ErrorMessage = ex.Message;
+            return false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task<JobDto?> PollGateAddJobAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            var reply = await _api.GetGateAddJobAsync(ct).ConfigureAwait(false);
+            var job = reply.Job;
+            AddGateJob = job;
+
+            AddGateLog.Clear();
+            if (job is not null)
+            {
+                foreach (var line in job.Log)
+                {
+                    AddGateLog.Add(line);
+                }
+            }
+
+            if (job is null)
+            {
+                IsAddingGate = false;
+                return null;
+            }
+
+            if (string.Equals(job.State, "running", StringComparison.OrdinalIgnoreCase))
+            {
+                IsAddingGate = true;
+            }
+            else if (string.Equals(job.State, "done", StringComparison.OrdinalIgnoreCase))
+            {
+                IsAddingGate = false;
+                BannerMessage = "Gate added successfully.";
+                await LoadInternalAsync(initial: false, ct).ConfigureAwait(false);
+            }
+            else if (string.Equals(job.State, "error", StringComparison.OrdinalIgnoreCase))
+            {
+                IsAddingGate = false;
+                ErrorMessage = string.IsNullOrWhiteSpace(job.Error) ? "Failed to add gate." : job.Error;
+            }
+            else
+            {
+                IsAddingGate = false;
+            }
+
+            return job;
+        }
+        catch (Exception ex)
+        {
+            IsAddingGate = false;
+            ErrorMessage = ex.Message;
+            return null;
+        }
+    }
 
     [RelayCommand]
     public async Task OpenGateAsync(GateInfoDto? gate, CancellationToken ct = default)

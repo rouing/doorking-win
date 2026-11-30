@@ -47,9 +47,70 @@
                     <SymbolIcon Symbol="Permissions" />
                 </NavigationViewItem.Icon>
             </NavigationViewItem>
+
+            <NavigationViewItem
+                x:Name="NavInsightsItem"
+                AutomationProperties.AutomationId="NavInsightsItem"
+                Content="Insights"
+                Tag="insights">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE9D2;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
+            <NavigationViewItem
+                x:Name="NavHistoryItem"
+                AutomationProperties.AutomationId="NavHistoryItem"
+                Content="History"
+                Tag="history">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE81C;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
+            <NavigationViewItem
+                x:Name="NavSchedulesItem"
+                AutomationProperties.AutomationId="NavSchedulesItem"
+                Content="Schedules"
+                Tag="schedules">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE787;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
+            <NavigationViewItem
+                x:Name="NavBoardSettingsItem"
+                AutomationProperties.AutomationId="NavBoardSettingsItem"
+                Content="Board Settings"
+                Tag="boardsettings">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE9E9;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
+            <NavigationViewItem
+                x:Name="NavSystemSettingsItem"
+                AutomationProperties.AutomationId="NavSystemSettingsItem"
+                Content="System Settings"
+                Tag="systemsettings">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE90F;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
         </NavigationView.MenuItems>
 
         <NavigationView.FooterMenuItems>
+            <NavigationViewItem
+                x:Name="NavResidentPortalItem"
+                AutomationProperties.AutomationId="NavResidentPortalItem"
+                Content="Resident Portal"
+                Tag="residentportal"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanSwitchPortalMode), Mode=OneWay}">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE80F;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
             <NavigationViewItem
                 x:Name="NavSettingsItem"
                 AutomationProperties.AutomationId="NavSettingsItem"
@@ -138,13 +199,88 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
+                    <!-- Pending Sync Conflicts Banner -->
+                    <Border
+                        Grid.Row="0"
+                        Style="{StaticResource DoorkingCardBorderStyle}"
+                        Background="{ThemeResource WarningSurfaceBrush}"
+                        Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(ConflictItems.Count), Mode=OneWay}">
+                        <StackPanel Spacing="8">
+                            <TextBlock
+                                Text="Sync Conflicts Detected"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                Foreground="{ThemeResource WarningAccentBrush}" />
+                            <TextBlock
+                                Text="Changes on the gate conflict with your working copy. Choose which version to keep for each entry."
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}"
+                                TextWrapping="Wrap" />
+
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="160">
+                                <ItemsRepeater ItemsSource="{x:Bind ConflictItems}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="6" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="models:ConflictViewDto">
+                                            <Border
+                                                Background="{ThemeResource CardSurfaceBrush}"
+                                                BorderBrush="{ThemeResource CardBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                Padding="10,8">
+                                                <Grid ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                        <TextBlock Text="{x:Bind Label}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                        <TextBlock
+                                                            Text="{x:Bind helpers:XamlHelpers.FormatConflictSummary(Gate, Mine)}"
+                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                                            TextWrapping="Wrap" />
+                                                    </StackPanel>
+
+                                                    <Button
+                                                        Grid.Column="1"
+                                                        AutomationProperties.AutomationId="ConflictKeepGateButton"
+                                                        Content="Keep Gate"
+                                                        VerticalAlignment="Center"
+                                                        Tag="{x:Bind}"
+                                                        Click="OnConflictKeepGateClick" />
+
+                                                    <Button
+                                                        Grid.Column="2"
+                                                        AutomationProperties.AutomationId="ConflictKeepMineButton"
+                                                        Content="Keep Mine"
+                                                        Style="{StaticResource AccentButtonStyle}"
+                                                        VerticalAlignment="Center"
+                                                        Tag="{x:Bind}"
+                                                        Click="OnConflictKeepMineClick" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </ScrollViewer>
+                        </StackPanel>
+                    </Border>
+
                     <!-- Directory Toolbar -->
-                    <Grid Grid.Row="0" ColumnSpacing="8">
+                    <Grid Grid.Row="1" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
@@ -158,9 +294,18 @@
                             PlaceholderText="Search residents by name, directory code, phone, card..."
                             Text="{x:Bind DirectorySearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
 
+                        <CheckBox
+                            x:Name="ShowEmptySlotsCheckBox"
+                            Grid.Column="1"
+                            AutomationProperties.AutomationId="ShowEmptySlotsCheckBox"
+                            Content="Show empty slots"
+                            VerticalAlignment="Center"
+                            IsChecked="{x:Bind ShowEmptySlots, Mode=OneWay}"
+                            Click="OnShowEmptySlotsClick" />
+
                         <Button
                             x:Name="AddResidentButton"
-                            Grid.Column="1"
+                            Grid.Column="2"
                             AutomationProperties.AutomationId="AddResidentButton"
                             Style="{StaticResource AccentButtonStyle}"
                             IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
@@ -172,16 +317,37 @@
                         </Button>
 
                         <Button
+                            x:Name="ImportCsvButton"
+                            Grid.Column="3"
+                            AutomationProperties.AutomationId="ImportCsvButton"
+                            Content="Import CSV"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Click="OnImportCsvClick" />
+
+                        <Button
                             x:Name="ExportCsvButton"
-                            Grid.Column="2"
+                            Grid.Column="4"
                             AutomationProperties.AutomationId="ExportCsvButton"
                             Content="Export CSV"
                             IsEnabled="{x:Bind helpers:XamlHelpers.IsPositive(ResidentItems.Count), Mode=OneWay}"
                             Click="OnExportCsvClick" />
 
                         <Button
+                            x:Name="LiveCameraButton"
+                            Grid.Column="5"
+                            AutomationProperties.AutomationId="LiveCameraButton"
+                            IsEnabled="{x:Bind HasConfiguredCameras, Mode=OneWay}"
+                            ToolTipService.ToolTip="View live camera snapshots"
+                            Click="OnLiveCameraClick">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE722;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                <TextBlock Text="Live Camera" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button
                             x:Name="DirectoryRefreshButton"
-                            Grid.Column="3"
+                            Grid.Column="6"
                             AutomationProperties.AutomationId="DirectoryRefreshButton"
                             AutomationProperties.Name="Refresh Directory"
                             ToolTipService.ToolTip="Refresh directory"
@@ -193,7 +359,7 @@
 
                     <!-- Directory Table Header -->
                     <Border
-                        Grid.Row="1"
+                        Grid.Row="2"
                         Background="{ThemeResource ControlFillColorSecondaryBrush}"
                         CornerRadius="{ThemeResource ControlCornerRadius}"
                         Padding="12,8">
@@ -220,7 +386,7 @@
                     <!-- Directory ListView -->
                     <ListView
                         x:Name="DirectoryListView"
-                        Grid.Row="2"
+                        Grid.Row="3"
                         AutomationProperties.AutomationId="DirectoryListView"
                         ItemsSource="{x:Bind ResidentItems}"
                         SelectionMode="None">
@@ -674,7 +840,33 @@
                     </StackPanel>
                 </ScrollViewer>
 
-                <!-- Pane 3: Account & Settings -->
+                <!-- Pane 3: Insights -->
+                <views:InsightsControl
+                    x:Name="InsightsPaneControl"
+                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsInsightsPane), Mode=OneWay}" />
+
+                <!-- Pane 4: History -->
+                <views:HistoryControl
+                    x:Name="HistoryPaneControl"
+                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsHistoryPane), Mode=OneWay}" />
+
+                <!-- Pane 5: Schedules -->
+                <views:SchedulesControl
+                    x:Name="SchedulesPaneControl"
+                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSchedulesPane), Mode=OneWay}" />
+
+                <!-- Pane 6: Board Settings -->
+                <views:BoardSettingsControl
+                    x:Name="BoardSettingsPaneControl"
+                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsBoardSettingsPane), Mode=OneWay}" />
+
+                <!-- Pane 7: System Settings -->
+                <views:SystemSettingsControl
+                    x:Name="SystemSettingsPaneControl"
+                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSystemSettingsPane), Mode=OneWay}"
+                    GateDataDeleted="OnGateDataDeleted" />
+
+                <!-- Pane 8: Account & Settings -->
                 <views:AccountSettingsControl
                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSettingsPane), Mode=OneWay}" />
             </Grid>

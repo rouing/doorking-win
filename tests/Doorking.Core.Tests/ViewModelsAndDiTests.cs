@@ -28,6 +28,11 @@ public sealed class ViewModelsAndDiTests
         Assert.NotNull(provider.GetRequiredService<ResidentPortalViewModel>());
         Assert.NotNull(provider.GetRequiredService<StaffGateViewModel>());
         Assert.NotNull(provider.GetRequiredService<AccountSettingsViewModel>());
+        Assert.NotNull(provider.GetRequiredService<InsightsViewModel>());
+        Assert.NotNull(provider.GetRequiredService<HistoryViewModel>());
+        Assert.NotNull(provider.GetRequiredService<SchedulesViewModel>());
+        Assert.NotNull(provider.GetRequiredService<BoardSettingsViewModel>());
+        Assert.NotNull(provider.GetRequiredService<SystemSettingsViewModel>());
     }
 
     [Fact]
@@ -207,4 +212,540 @@ public sealed class ViewModelsAndDiTests
         Assert.Equal(AppThemePreference.Dark, store.Current.Theme);
         Assert.True(store.Current.WindowsHelloLockEnabled);
     }
+
+    [Fact]
+    public async Task AppShellViewModel_SwitchesStaffAndPortalModesAndSurfacesDeepLinkErrors()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "[redacted]]"));
+
+        var stub = new StubHttpMessageHandler(req => req.RequestUri!.AbsolutePath switch
+        {
+            "/api/session" => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "loggedIn": true,
+                  "user": "staff_resident",
+                  "isResidentOnly": false,
+                  "hasPortalUnit": true,
+                  "gate": { "phoneNumber": "5550100", "siteName": "North Gate", "role": "admin" }
+                }
+                """),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        using var shell = new AppShellViewModel(api, store, authHandler);
+
+        await shell.InitializeAsync();
+        Assert.Equal(AppScreen.StaffConsole, shell.CurrentScreen);
+        Assert.True(shell.CanSwitchPortalMode);
+
+        shell.SwitchToPortalMode();
+        Assert.Equal(AppScreen.ResidentPortal, shell.CurrentScreen);
+
+        shell.SwitchToStaffMode();
+        Assert.Equal(AppScreen.StaffConsole, shell.CurrentScreen);
+
+        // Resident-only user cannot switch to StaffConsole
+        await shell.ApplySessionAsync(new SessionResponse
+        {
+            LoggedIn = true,
+            User = "res_only",
+            IsResidentOnly = true,
+            HasPortalUnit = true,
+            Gate = new GateInfoDto("5550100", "North Gate", "", "resident"),
+        });
+        Assert.Equal(AppScreen.ResidentPortal, shell.CurrentScreen);
+        Assert.False(shell.CanSwitchPortalMode);
+        shell.SwitchToStaffMode();
+        Assert.Equal(AppScreen.ResidentPortal, shell.CurrentScreen);
+
+        // SSO error deep link surfaces via ErrorMessage and DeepLinkFailed event
+        string? capturedError = null;
+        shell.DeepLinkFailed += (_, reason) => capturedError = reason;
+        await shell.HandleDeepLinkAsync(new Uri("doorking://sso/callback?error=Provider+rejected+login"));
+        Assert.Equal("Provider rejected login", shell.ErrorMessage);
+        Assert.Equal("Provider rejected login", capturedError);
+    }
+
+    [Fact]
+    public async Task GatePickerViewModel_AddsGateAndPollsJobToCompletion()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "[redacted]]"));
+
+        var pollCount = 0;
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("POST", "/api/gates") => StubHttpMessageHandler.JsonResponse("""{"ok":true}""", HttpStatusCode.Accepted),
+            ("GET", "/api/gate-add") => (++pollCount) == 1
+                ? StubHttpMessageHandler.JsonResponse("""{"job":{"state":"running","what":"residents","log":["Connecting...","Pulling directory..."]}}""")
+                : StubHttpMessageHandler.JsonResponse("""{"job":{"state":"done","what":"residents","log":["Connecting...","Pulling directory...","Saved gate"]}}"""),
+            ("GET", "/api/gates") => StubHttpMessageHandler.JsonResponse(
+                """{"gates":[{"phoneNumber":"5550199","siteName":"West Gate","role":"admin"}]}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new GatePickerViewModel(api, store);
+
+        var logRef = vm.AddGateLog;
+        var started = await vm.AddGateAsync(new AddGateRequest("5550199", "1234", "dks-user", "dks-pass"));
+        Assert.True(started);
+        Assert.True(vm.IsAddingGate);
+        Assert.Same(logRef, vm.AddGateLog);
+        Assert.Equal(2, vm.AddGateLog.Count);
+
+        var doneJob = await vm.PollGateAddJobAsync();
+        Assert.Equal("done", doneJob?.State);
+        Assert.False(vm.IsAddingGate);
+        Assert.Equal(3, vm.AddGateLog.Count);
+        Assert.Single(vm.Gates);
+        Assert.Equal("5550199", vm.Gates[0].PhoneNumber);
+    }
+
+    [Fact]
+    public async Task StaffGateViewModel_HidesUnit000AndEmptySlotsResolvesConflictsAndImportsCsv()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "[redacted]]"));
+
+        var conflictResolved = false;
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            return (req.Method.Method, path) switch
+            {
+                ("GET", "/api/gates/5550100/residents") => StubHttpMessageHandler.JsonResponse(conflictResolved
+                    ? """
+                      {
+                        "rows": [
+                          { "directoryCode": "000", "name": "System", "type": "Resident" },
+                          { "directoryCode": "101", "name": "Alice", "entryCode": "4829" },
+                          { "directoryCode": "102", "name": "", "phone": "", "entryCode": "", "cards": [] }
+                        ],
+                        "dirDigits": 3,
+                        "cache": { "exists": true, "edited": true, "conflicts": [] }
+                      }
+                      """
+                    : """
+                      {
+                        "rows": [
+                          { "directoryCode": "000", "name": "System", "type": "Resident" },
+                          { "directoryCode": "101", "name": "Alice", "entryCode": "4829" },
+                          { "directoryCode": "102", "name": "", "phone": "", "entryCode": "", "cards": [] }
+                        ],
+                        "dirDigits": 3,
+                        "cache": {
+                          "exists": true,
+                          "edited": true,
+                          "conflicts": [{ "kind": "resident", "key": "101", "label": "Unit 101", "gate": "4829", "mine": "7391" }]
+                        }
+                      }
+                      """),
+                ("POST", "/api/gates/5550100/working-copy/conflicts") => Execute(() =>
+                {
+                    conflictResolved = true;
+                    return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+                }),
+                ("POST", "/api/gates/5550100/residents/import") => StubHttpMessageHandler.JsonResponse("""{"added":1,"updated":0}"""),
+                ("GET", "/api/gates/5550100/cameras") => StubHttpMessageHandler.JsonResponse(
+                    """{"settings":{"enabled":true,"channels":[{"channel":1,"name":"Entry Cam","relays":[0]}]}}"""),
+                ("GET", "/api/gates/5550100/data") => StubHttpMessageHandler.JsonResponse("""{"transactions":{"rows":[]}}"""),
+                ("GET", "/api/gates/5550100/job") => StubHttpMessageHandler.JsonResponse("""{"state":"idle"}"""),
+                _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            };
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var sse = new GateSseClient(httpClient, store);
+        using var vm = new StaffGateViewModel(api, sse);
+
+        var conflictsRef = vm.Conflicts;
+        var camerasRef = vm.ConfiguredCameras;
+        await vm.LoadAsync("5550100");
+
+        // Unit 000 and blank slot 102 hidden by default
+        Assert.Equal(3, vm.Residents.Count);
+        Assert.Single(vm.FilteredResidents);
+        Assert.Equal("101", vm.FilteredResidents[0].DirectoryCode);
+        Assert.Single(vm.ConfiguredCameras);
+        Assert.Same(camerasRef, vm.ConfiguredCameras);
+
+        // ShowEmptySlots reveals Unit 000 and blank slots
+        vm.ShowEmptySlots = true;
+        Assert.Equal(3, vm.FilteredResidents.Count);
+        vm.ShowEmptySlots = false;
+        Assert.Single(vm.FilteredResidents);
+
+        // Conflict resolution mutates Conflicts in-place
+        Assert.Same(conflictsRef, vm.Conflicts);
+        Assert.Single(vm.Conflicts);
+        await vm.DecideConflictAsync(vm.Conflicts[0], "mine");
+        Assert.Empty(vm.Conflicts);
+        Assert.Contains("Kept working copy", vm.BannerMessage);
+
+        // CSV import
+        var importReply = await vm.ImportResidentsCsvAsync("directoryCode,name,entryCode\n103,Charlie,5094\n");
+        Assert.NotNull(importReply);
+        Assert.Equal(1, importReply.Added);
+        Assert.Contains("1 added", vm.BannerMessage);
+    }
+
+    [Fact]
+    public async Task AccountSettingsViewModel_LoadsPortalRelaysAndTogglesHiddenState()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "[redacted]]"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/me") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "username": "alice",
+                  "hiddenRelays": {},
+                  "portalRelays": [{
+                    "phone": "5550100",
+                    "siteName": "North Gate",
+                    "relays": [{ "relay": 0, "name": "Main Gate", "hidden": false }, { "relay": 1, "name": "Pedestrian", "hidden": false }]
+                  }]
+                }
+                """),
+            ("PUT", "/api/me") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "username": "alice",
+                  "hiddenRelays": { "5550100": [1] }
+                }
+                """),
+            ("GET", "/api/me/passkeys") => StubHttpMessageHandler.JsonResponse("""{"passkeys":[]}"""),
+            ("GET", "/api/me/biometric-keys") => StubHttpMessageHandler.JsonResponse("""{"keys":[]}"""),
+            ("GET", "/api/me/ai-clients") => StubHttpMessageHandler.JsonResponse("""{"clients":[]}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new AccountSettingsViewModel(api, store);
+
+        var portalRelaysRef = vm.PortalRelays;
+        await vm.LoadAsync();
+        Assert.Same(portalRelaysRef, vm.PortalRelays);
+        Assert.Single(vm.PortalRelays);
+        Assert.False(vm.PortalRelays[0].Relays[1].Hidden);
+
+        await vm.SetRelayHiddenAsync("5550100", 1, true);
+        Assert.True(vm.PortalRelays[0].Relays[1].Hidden);
+        Assert.False(vm.PortalRelays[0].Relays[0].Hidden);
+        Assert.Contains("\"5550100\":[1]", stub.Requests.Last().Body);
+    }
+
+    [Fact]
+    public async Task InsightsViewModel_LoadsAuditReportsRequestsAndHandlesActions()
+    {
+        var store = new InMemorySessionStore(new SessionState(ServerUrl: "https://gate.example.com", Token: "[redacted]]"));
+        var reportResolved = false;
+        var requestReviewed = false;
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.PathAndQuery) switch
+        {
+            ("GET", "/api/gates/5550100/audit?days=30") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "days": 30,
+                  "dormant": [{ "directoryCode": "105", "name": "Dormant User" }],
+                  "unknownCards": [{ "cardNumber": "88888", "uses": 3, "denies": 3 }],
+                  "entryCodes": [{ "entryCode": "4829", "directoryCode": "101", "name": "Alice", "uses": 9, "flagged": true }],
+                  "traffic": {
+                    "totalEvents": 12,
+                    "admits": 9,
+                    "denies": 3,
+                    "byHour": [0, 1, 2],
+                    "byDay": [{ "date": "2026-11-29", "admits": 9, "denies": 3 }]
+                  }
+                }
+                """),
+            ("GET", "/api/gates/5550100/suspicious-reports") => StubHttpMessageHandler.JsonResponse(reportResolved
+                ? """{"reports":[{"id":7,"directoryCode":"101","status":"resolved","reviewNote":"Checked"}]}"""
+                : """{"reports":[{"id":7,"directoryCode":"101","status":"open"}]}"""),
+            ("POST", "/api/gates/5550100/suspicious-reports/7/resolve") => Execute(() =>
+            {
+                reportResolved = true;
+                return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+            }),
+            ("GET", "/api/gates/5550100/resident-requests") => StubHttpMessageHandler.JsonResponse(requestReviewed
+                ? """{"requests":[{"id":9,"directoryCode":"101","kind":"phone","status":"approved"}]}"""
+                : """{"requests":[{"id":9,"directoryCode":"101","kind":"phone","status":"pending"}]}"""),
+            ("POST", "/api/gates/5550100/resident-requests/9/review") => Execute(() =>
+            {
+                requestReviewed = true;
+                return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+            }),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new InsightsViewModel(api);
+
+        await vm.LoadAsync("5550100", 30);
+        Assert.Equal(30, vm.Days);
+        Assert.NotNull(vm.Audit);
+        Assert.Single(vm.Audit.Traffic.ByDay);
+        Assert.Single(vm.Dormant);
+        Assert.Single(vm.UnknownCards);
+        Assert.Single(vm.EntryCodes);
+        Assert.Single(vm.SuspiciousReports);
+        Assert.Single(vm.ResidentRequests);
+
+        await vm.ResolveReportAsync(7, "Checked");
+        Assert.Equal("resolved", vm.SuspiciousReports[0].Status);
+
+        await vm.ReviewRequestAsync(9, "approved", apply: true, reviewNote: "Applied");
+        Assert.Equal("approved", vm.ResidentRequests[0].Status);
+    }
+
+    [Fact]
+    public async Task HistoryViewModel_LoadsHistoryPullsDiffsRevertsAndRestores()
+    {
+        var store = new InMemorySessionStore(new SessionState(ServerUrl: "https://gate.example.com", Token: "[redacted]]"));
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates/5550100/history") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "events": [{ "id": "ev-1", "time": "2026-11-29T10:00:00Z", "user": "admin", "action": "edit", "summary": "Edited #101", "revertible": true }],
+                  "users": [{ "username": "admin", "role": "admin" }]
+                }
+                """),
+            ("GET", "/api/gates/5550100/pull-archive") => StubHttpMessageHandler.JsonResponse(
+                """{"pulls":[{"id":42,"pulledAt":"2026-11-28T10:00:00Z","actor":"admin","residentsCount":50,"cardsCount":60}]}"""),
+            ("GET", "/api/gates/5550100/pull-archive/42/diff") => StubHttpMessageHandler.JsonResponse(
+                """{"pull":{"id":42,"residentsCount":50},"changes":[{"key":"101","label":"Unit 101","change":"updated"}]}"""),
+            ("POST", "/api/gates/5550100/history/ev-1/revert") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            ("POST", "/api/gates/5550100/pull-archive/42/restore") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new HistoryViewModel(api);
+
+        await vm.LoadAsync("5550100");
+        Assert.Single(vm.Events);
+        Assert.Single(vm.GateUsers);
+        Assert.Single(vm.PastPulls);
+
+        var diff = await vm.DiffPullAsync(42);
+        Assert.NotNull(diff);
+        Assert.Single(diff.Changes);
+        Assert.Same(diff, vm.SelectedPullDiff);
+
+        await vm.RevertEventAsync("ev-1");
+        Assert.Contains("reverted", vm.BannerMessage, StringComparison.OrdinalIgnoreCase);
+
+        await vm.RestorePullAsync(42);
+        Assert.Null(vm.SelectedPullDiff);
+        Assert.Contains("restored", vm.BannerMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task SchedulesViewModel_SupportsFullCrudToggleAndRunNow()
+    {
+        var store = new InMemorySessionStore(new SessionState(ServerUrl: "https://gate.example.com", Token: "[redacted]]"));
+        var enabled = true;
+        var created = false;
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates/5550100/schedules") => StubHttpMessageHandler.JsonResponse(created
+                ? $$"""{"schedules":[{"id":"sch-1","days":[1,3,5],"time":"06:00","actions":["pull"],"enabled":{{(enabled ? "true" : "false")}}}]}"""
+                : """{"schedules":[]}"""),
+            ("POST", "/api/gates/5550100/schedules") => Execute(() =>
+            {
+                created = true;
+                return StubHttpMessageHandler.JsonResponse(
+                    """{"id":"sch-1","days":[1,3,5],"time":"06:00","actions":["pull"],"enabled":true}""",
+                    HttpStatusCode.Created);
+            }),
+            ("PUT", "/api/gates/5550100/schedules/sch-1") => Execute(() =>
+            {
+                enabled = !enabled;
+                return StubHttpMessageHandler.JsonResponse(
+                    $$"""{"id":"sch-1","days":[1,3,5],"time":"06:00","actions":["pull"],"enabled":{{(enabled ? "true" : "false")}}}""");
+            }),
+            ("POST", "/api/gates/5550100/schedules/sch-1/run") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            ("DELETE", "/api/gates/5550100/schedules/sch-1") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SchedulesViewModel(api);
+
+        await vm.LoadAsync("5550100");
+        Assert.Empty(vm.Schedules);
+
+        var added = await vm.CreateScheduleAsync(new ScheduleInputDto([1, 3, 5], "06:00", ["pull"], true));
+        Assert.NotNull(added);
+        Assert.Single(vm.Schedules);
+        Assert.True(vm.Schedules[0].Enabled);
+
+        await vm.ToggleEnabledAsync(vm.Schedules[0]);
+        Assert.False(vm.Schedules[0].Enabled);
+
+        await vm.RunNowAsync("sch-1");
+        Assert.Contains("queued", vm.BannerMessage, StringComparison.OrdinalIgnoreCase);
+
+        await vm.DeleteScheduleAsync("sch-1");
+        Assert.Empty(vm.Schedules);
+    }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_FiltersGroupsTracksDraftsAndSavesChanges()
+    {
+        var store = new InMemorySessionStore(new SessionState(ServerUrl: "https://gate.example.com", Token: "[redacted]]"));
+        var talkTime = "1:00";
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates/5550100/settings") => StubHttpMessageHandler.JsonResponse($$"""
+                {
+                  "pulled": "2026-11-29T10:00:00Z",
+                  "saved": "2026-11-29T10:05:00Z",
+                  "fields": [
+                    { "key": "talkTime", "group": "System", "name": "Talk Time", "offset": 10, "size": 1, "value": "{{talkTime}}", "gate": "1:00", "editable": true },
+                    { "key": "greeting", "group": "Display", "name": "Greeting", "offset": 20, "size": 16, "value": "WELCOME", "gate": "WELCOME", "editable": true }
+                  ]
+                }
+                """),
+            ("PUT", "/api/gates/5550100/settings") => Execute(() =>
+            {
+                talkTime = "1:30";
+                return StubHttpMessageHandler.JsonResponse("""{"changedBlocks":[0]}""");
+            }),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new BoardSettingsViewModel(api);
+
+        await vm.LoadAsync("5550100");
+        Assert.Equal(["System", "Display"], vm.Groups);
+        Assert.Equal("System", vm.SelectedGroup);
+        Assert.Single(vm.VisibleFields);
+        Assert.Equal("talkTime", vm.VisibleFields[0].Key);
+
+        vm.SelectedGroup = "Display";
+        Assert.Single(vm.VisibleFields);
+        Assert.Equal("greeting", vm.VisibleFields[0].Key);
+
+        vm.SetDraftValue("talkTime", "1:30");
+        Assert.Equal(1, vm.PendingDraftCount);
+        Assert.Equal("1:30", vm.DraftValues["talkTime"]);
+
+        // Setting back to original removes the draft
+        vm.SetDraftValue("talkTime", "1:00");
+        Assert.Equal(0, vm.PendingDraftCount);
+
+        vm.SetDraftValue("talkTime", "1:30");
+        vm.DiscardDrafts();
+        Assert.Equal(0, vm.PendingDraftCount);
+
+        vm.SetDraftValue("talkTime", "1:30");
+        var saveReply = await vm.SaveDraftsAsync();
+        Assert.NotNull(saveReply);
+        Assert.Equal([0], saveReply.ChangedBlocks);
+        Assert.Equal(0, vm.PendingDraftCount);
+        Assert.Equal("1:30", vm.AllFields[0].Value);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_LoadsAndManagesUsersPrefsApiKeysWebhooksAndDataDelete()
+    {
+        var store = new InMemorySessionStore(new SessionState(ServerUrl: "https://gate.example.com", Token: "[redacted]]"));
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates/5550100/login") => StubHttpMessageHandler.JsonResponse("""{"dksUser":"dks_admin","dksPasswordSet":true}"""),
+            ("PUT", "/api/gates/5550100/login") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            ("GET", "/api/gates/5550100/users") => StubHttpMessageHandler.JsonResponse("""{"users":[{"username":"admin","role":"admin"}]}"""),
+            ("POST", "/api/gates/5550100/share") => StubHttpMessageHandler.JsonResponse(
+                """{"users":[{"username":"admin","role":"admin"},{"username":"bob","role":"editor"}]}"""),
+            ("DELETE", "/api/gates/5550100/users/bob") => StubHttpMessageHandler.JsonResponse(
+                """{"users":[{"username":"admin","role":"admin"}]}"""),
+            ("GET", "/api/gates/5550100/prefs") => StubHttpMessageHandler.JsonResponse(
+                """{"adminPhone":"5550101","residentPortal":{"enabled":false,"buzzEnabled":false}}"""),
+            ("PUT", "/api/gates/5550100/prefs") => StubHttpMessageHandler.JsonResponse(
+                """{"adminPhone":"5550101","residentPortal":{"enabled":true,"buzzEnabled":true,"buzzRelays":[0]}}"""),
+            ("GET", "/api/gates/5550100/cameras") => StubHttpMessageHandler.JsonResponse(
+                """{"settings":{"enabled":true,"serial":"CAM123","channels":[{"channel":1,"name":"Front"}]}}"""),
+            ("GET", "/api/gates/5550100/api-keys") => StubHttpMessageHandler.JsonResponse(
+                """{"apiKeys":[{"id":"key-1","name":"Home Assistant","role":"readonly"}]}"""),
+            ("POST", "/api/gates/5550100/api-keys") => StubHttpMessageHandler.JsonResponse(
+                """{"key":"dks_secret_once","apiKey":{"id":"key-2","name":"CI","role":"editor"}}"""),
+            ("DELETE", "/api/gates/5550100/api-keys/key-1") => StubHttpMessageHandler.JsonResponse("""{"apiKeys":[]}"""),
+            ("GET", "/api/gates/5550100/webhooks") => StubHttpMessageHandler.JsonResponse(
+                """{"webhooks":[{"id":"wh-1","name":"Alerts","url":"https://hooks.example.com/dk","events":["pull.completed"]}],"availableEvents":["pull.completed","relay.changed"]}"""),
+            ("POST", "/api/gates/5550100/webhooks") => StubHttpMessageHandler.JsonResponse(
+                """{"webhook":{"id":"wh-2","name":"Ops","url":"https://hooks.example.com/ops","events":["relay.changed"]},"secret":"whsec_123"}"""),
+            ("POST", "/api/gates/5550100/webhooks/wh-1/test") => StubHttpMessageHandler.JsonResponse(
+                """{"ok":true,"status":200}"""),
+            ("DELETE", "/api/gates/5550100/webhooks/wh-1") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            ("GET", "/api/gates/5550100/login-audit") => StubHttpMessageHandler.JsonResponse(
+                """{"entries":[{"id":1,"username":"admin","method":"password","outcome":"success","ip":"127.0.0.1"}]}"""),
+            ("POST", "/api/gates/5550100/delete-data") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SystemSettingsViewModel(api);
+
+        await vm.LoadAsync("5550100");
+        Assert.Equal("dks_admin", vm.GateLogin?.DksUser);
+        Assert.Single(vm.GateUsers);
+        Assert.Equal("CAM123", vm.Cameras?.Serial);
+        Assert.Single(vm.ApiKeys);
+        Assert.Single(vm.Webhooks);
+        Assert.Equal(2, vm.AvailableWebhookEvents.Count);
+        Assert.Single(vm.LoginAudit);
+
+        await vm.SaveGateLoginAsync(new GateLoginUpdateRequest("dks_admin", "newpass", "1234"));
+        Assert.Null(vm.ErrorMessage);
+
+        await vm.ShareGateAsync("bob", "editor");
+        Assert.Equal(2, vm.GateUsers.Count);
+
+        await vm.RemoveGateUserAsync("bob");
+        Assert.Single(vm.GateUsers);
+
+        await vm.SavePortalPrefsAsync(new ResidentPortalPrefsDto { Enabled = true, BuzzEnabled = true, BuzzRelays = [0] });
+        Assert.True(vm.Prefs?.ResidentPortal?.Enabled);
+
+        var createdKey = await vm.CreateApiKeyAsync(new CreateApiKeyRequest("CI", "editor", 90));
+        Assert.Equal("dks_secret_once", createdKey?.Key);
+
+        await vm.RevokeApiKeyAsync("key-1");
+        Assert.Empty(vm.ApiKeys);
+
+        var createdHook = await vm.CreateWebhookAsync(new CreateWebhookRequest("Ops", "https://hooks.example.com/ops", ["relay.changed"]));
+        Assert.Equal("whsec_123", createdHook?.Secret);
+
+        var testReply = await vm.TestWebhookAsync("wh-1");
+        Assert.True(testReply?.Ok);
+
+        await vm.DeleteWebhookAsync("wh-1");
+        Assert.Empty(vm.Webhooks);
+
+        var deleted = await vm.DeleteGateDataAsync();
+        Assert.True(deleted);
+    }
+
+    private static HttpResponseMessage Execute(Func<HttpResponseMessage> action) => action();
 }

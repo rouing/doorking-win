@@ -48,6 +48,11 @@ public static partial class DeepLinkParser
         if (string.Equals(host, "sso", StringComparison.OrdinalIgnoreCase)
             && string.Equals(path, "/callback", StringComparison.OrdinalIgnoreCase))
         {
+            if (query.TryGetValue("error", out var rawError) && !string.IsNullOrWhiteSpace(rawError))
+            {
+                return new DeepLinkResult.Invalid(rawError.Trim());
+            }
+
             if (!query.TryGetValue("code", out var code) || !SsoCodeRegex().IsMatch(code))
             {
                 return new DeepLinkResult.Invalid("Missing or invalid SSO callback code.");

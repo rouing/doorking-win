@@ -950,3 +950,607 @@ public sealed record InstructionsPdfRequest
     public string? Code { get; set; }
     public string? AdminPhone { get; set; }
 }
+
+public sealed record AddGateRequest
+{
+    public AddGateRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public AddGateRequest(
+        string phoneNumber,
+        string masterCode,
+        string dksUser,
+        string dksPassword,
+        GateConfigDto? gateConfig = null)
+    {
+        PhoneNumber = phoneNumber;
+        MasterCode = masterCode;
+        DksUser = dksUser;
+        DksPassword = dksPassword;
+        GateConfig = gateConfig ?? new();
+    }
+
+    public string PhoneNumber { get; set; } = string.Empty;
+    public string MasterCode { get; set; } = string.Empty;
+    public string DksUser { get; set; } = string.Empty;
+    public string DksPassword { get; set; } = string.Empty;
+    public GateConfigDto GateConfig { get; set; } = new();
+}
+
+public sealed record GateAddStatusReply
+{
+    public JobDto? Job { get; set; }
+}
+
+public sealed record ConflictDecisionRequest
+{
+    public ConflictDecisionRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public ConflictDecisionRequest(string kind, string key, string choice)
+    {
+        Kind = kind;
+        Key = key;
+        Choice = choice;
+    }
+
+    public string Kind { get; set; } = string.Empty;
+    public string Key { get; set; } = string.Empty;
+    public string Choice { get; set; } = string.Empty;
+}
+
+public sealed record ResidentImportRequest
+{
+    public ResidentImportRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public ResidentImportRequest(List<ResidentEditRequest> rows, string mode = "merge", bool? dryRun = null)
+    {
+        Rows = rows ?? [];
+        Mode = mode;
+        DryRun = dryRun;
+    }
+
+    public List<ResidentEditRequest> Rows { get; set; } = [];
+    public string Mode { get; set; } = "merge";
+    public bool? DryRun { get; set; }
+}
+
+public sealed record ResidentImportErrorDto
+{
+    public int Row { get; set; }
+    public string DirectoryCode { get; set; } = string.Empty;
+    public string Error { get; set; } = string.Empty;
+}
+
+public sealed record ResidentImportReply
+{
+    public int Added { get; set; }
+    public int Updated { get; set; }
+    public int Skipped { get; set; }
+    public bool DryRun { get; set; }
+    public IReadOnlyList<ResidentImportErrorDto> Errors { get; set; } = [];
+    public IReadOnlyList<SendChangeDto> Changes { get; set; } = [];
+}
+
+public sealed record DeviceRangeDto
+{
+    public string Name { get; set; } = string.Empty;
+    public string From { get; set; } = string.Empty;
+    public string To { get; set; } = string.Empty;
+}
+
+public sealed record ResidentPortalPrefsDto
+{
+    public bool Enabled { get; set; }
+    public bool BuzzEnabled { get; set; }
+    public List<int> BuzzRelays { get; set; } = [];
+    public int PulseSeconds { get; set; } = 2;
+    public int MaxRerollsPerDay { get; set; } = 1;
+    public bool AutoSendReroll { get; set; }
+    public bool ShowSnapshots { get; set; } = true;
+    public bool AllowRequests { get; set; } = true;
+    public bool RequirePasskeyForBuzz { get; set; }
+}
+
+public sealed record GateTrackerDto
+{
+    public bool Enabled { get; set; }
+    public bool Tracker1 { get; set; }
+    public bool Tracker2 { get; set; }
+}
+
+public sealed record GatePrefsDto
+{
+    public Dictionary<string, string> RelayLabels { get; set; } = [];
+    public List<DeviceRangeDto> DeviceAssociation { get; set; } = [];
+    public GateConfigDto? GateConfig { get; set; }
+    public GateTrackerDto? Tracker { get; set; }
+    public string AdminPhone { get; set; } = string.Empty;
+    public bool RequireStrongAdmin { get; set; }
+    public ResidentPortalPrefsDto? ResidentPortal { get; set; }
+}
+
+public sealed record CameraChannelDto
+{
+    public int Channel { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public List<int> Relays { get; set; } = [];
+}
+
+public sealed record CameraSettingsDto
+{
+    public bool Enabled { get; set; } = true;
+    public string Serial { get; set; } = string.Empty;
+    public string Username { get; set; } = string.Empty;
+    public string Mode { get; set; } = "snapshots";
+    public int ClockOffset { get; set; }
+    public int Frames { get; set; } = 3;
+    public int FramesAfter { get; set; }
+    public int ClipTries { get; set; } = 2;
+    public string Events { get; set; } = "access";
+    public int BackfillHours { get; set; } = 24;
+    public int KeepDays { get; set; }
+    public List<CameraChannelDto> Channels { get; set; } = [];
+}
+
+public sealed record CameraSettingsReply
+{
+    public CameraSettingsDto? Settings { get; set; }
+}
+
+public sealed record SnapshotMinuteDto
+{
+    public string Status { get; set; } = string.Empty;
+    public IReadOnlyList<string> Files { get; set; } = [];
+    public string? Error { get; set; }
+    public string At { get; set; } = string.Empty;
+}
+
+public sealed record SnapshotProgressDto
+{
+    public int Minutes { get; set; }
+    public int MinutesDone { get; set; }
+    public int Frames { get; set; }
+    public int FramesDone { get; set; }
+    public string? Current { get; set; }
+}
+
+public sealed record SnapshotRunDto
+{
+    public string State { get; set; } = "done";
+    public string? Minute { get; set; }
+    public string? Error { get; set; }
+    public bool Stopping { get; set; }
+    public SnapshotProgressDto? Progress { get; set; }
+}
+
+public sealed record SnapshotsReply
+{
+    public Dictionary<string, SnapshotMinuteDto> Snapshots { get; set; } = [];
+    public SnapshotRunDto? Run { get; set; }
+}
+
+public sealed record PullArchiveEntryDto
+{
+    public long Id { get; set; }
+    public string PulledAt { get; set; } = string.Empty;
+    public string Actor { get; set; } = string.Empty;
+    public int ResidentsCount { get; set; }
+    public int CardsCount { get; set; }
+}
+
+public sealed record PullArchiveReply
+{
+    public IReadOnlyList<PullArchiveEntryDto> Pulls { get; set; } = [];
+}
+
+public sealed record PullArchiveDiffReply
+{
+    public PullArchiveEntryDto Pull { get; set; } = new();
+    public IReadOnlyList<SendChangeDto> Changes { get; set; } = [];
+}
+
+public sealed record HistoryDetailDto
+{
+    public string Key { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string Change { get; set; } = string.Empty;
+    public IReadOnlyList<SendFieldChangeDto> Fields { get; set; } = [];
+}
+
+public sealed record HistoryRevertedByDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string User { get; set; } = string.Empty;
+    public string Time { get; set; } = string.Empty;
+}
+
+public sealed record HistoryEventDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Time { get; set; } = string.Empty;
+    public string User { get; set; } = string.Empty;
+    public string Action { get; set; } = string.Empty;
+    public string Summary { get; set; } = string.Empty;
+    public string? Result { get; set; }
+    public string? Error { get; set; }
+    public IReadOnlyList<HistoryDetailDto> Details { get; set; } = [];
+    public bool Revertible { get; set; }
+    public HistoryRevertedByDto? RevertedBy { get; set; }
+}
+
+public sealed record GateUserDto
+{
+    public string Username { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+    public string PendingEmail { get; set; } = string.Empty;
+    public string Phone { get; set; } = string.Empty;
+    public bool Invited { get; set; }
+    public string Role { get; set; } = "readonly";
+    public string GrantedBy { get; set; } = string.Empty;
+    public string GrantedAt { get; set; } = string.Empty;
+    public string? LastSignIn { get; set; }
+    public IReadOnlyList<string> SsoProviders { get; set; } = [];
+}
+
+public sealed record HistoryReply
+{
+    public IReadOnlyList<HistoryEventDto> Events { get; set; } = [];
+    public IReadOnlyList<GateUserDto> Users { get; set; } = [];
+}
+
+public sealed record DormantEntryDto
+{
+    public string DirectoryCode { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Type { get; set; } = "Resident";
+    public string EntryCode { get; set; } = string.Empty;
+    public IReadOnlyList<string> Cards { get; set; } = [];
+    public string? LastSeen { get; set; }
+    public int TotalEvents { get; set; }
+}
+
+public sealed record UnknownCardActivityDto
+{
+    public string CardNumber { get; set; } = string.Empty;
+    public int Uses { get; set; }
+    public int Admits { get; set; }
+    public int Denies { get; set; }
+    public string LastSeen { get; set; } = string.Empty;
+}
+
+public sealed record EntryCodeUsageDto
+{
+    public string EntryCode { get; set; } = string.Empty;
+    public string DirectoryCode { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public int Uses { get; set; }
+    public int DistinctDays { get; set; }
+    public int OffHoursUses { get; set; }
+    public bool Flagged { get; set; }
+}
+
+public sealed record AuditDayBucketDto
+{
+    public string Date { get; set; } = string.Empty;
+    public int Admits { get; set; }
+    public int Denies { get; set; }
+}
+
+public sealed record AuditTrafficDto
+{
+    public int TotalEvents { get; set; }
+    public int Admits { get; set; }
+    public int Denies { get; set; }
+    public int Holds { get; set; }
+    public int OpenCycles { get; set; }
+    public IReadOnlyList<int> ByHour { get; set; } = [];
+    public IReadOnlyList<AuditDayBucketDto> ByDay { get; set; } = [];
+}
+
+public sealed record AccessAuditReply
+{
+    public int Days { get; set; } = 90;
+    public IReadOnlyList<DormantEntryDto> Dormant { get; set; } = [];
+    public IReadOnlyList<UnknownCardActivityDto> UnknownCards { get; set; } = [];
+    public IReadOnlyList<EntryCodeUsageDto> EntryCodes { get; set; } = [];
+    public AuditTrafficDto Traffic { get; set; } = new();
+}
+
+public sealed record SuspiciousReportDto
+{
+    public long Id { get; set; }
+    public string DirectoryCode { get; set; } = string.Empty;
+    public string? ResidentName { get; set; }
+    public string Username { get; set; } = string.Empty;
+    public string TxSummary { get; set; } = string.Empty;
+    public string Note { get; set; } = string.Empty;
+    public string Status { get; set; } = "open";
+    public string CreatedAt { get; set; } = string.Empty;
+    public string? ReviewNote { get; set; }
+}
+
+public sealed record SuspiciousReportsReply
+{
+    public IReadOnlyList<SuspiciousReportDto> Reports { get; set; } = [];
+}
+
+public sealed record ResolveReportRequest
+{
+    public ResolveReportRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public ResolveReportRequest(string reviewNote = "")
+    {
+        ReviewNote = reviewNote;
+    }
+
+    public string ReviewNote { get; set; } = string.Empty;
+}
+
+public sealed record ReviewResidentRequestBody
+{
+    public ReviewResidentRequestBody()
+    {
+    }
+
+    [JsonConstructor]
+    public ReviewResidentRequestBody(string decision, bool apply = false, string reviewNote = "")
+    {
+        Decision = decision;
+        Apply = apply;
+        ReviewNote = reviewNote;
+    }
+
+    public string Decision { get; set; } = string.Empty;
+    public bool Apply { get; set; }
+    public string ReviewNote { get; set; } = string.Empty;
+}
+
+public sealed record ScheduleInputDto
+{
+    public ScheduleInputDto()
+    {
+    }
+
+    [JsonConstructor]
+    public ScheduleInputDto(List<int> days, string time, List<string> actions, bool enabled = true)
+    {
+        Days = days ?? [];
+        Time = time;
+        Actions = actions ?? [];
+        Enabled = enabled;
+    }
+
+    public List<int> Days { get; set; } = [];
+    public string Time { get; set; } = string.Empty;
+    public List<string> Actions { get; set; } = [];
+    public bool Enabled { get; set; } = true;
+}
+
+public sealed record ScheduleDto
+{
+    public string Id { get; set; } = string.Empty;
+    public IReadOnlyList<int> Days { get; set; } = [];
+    public string Time { get; set; } = string.Empty;
+    public IReadOnlyList<string> Actions { get; set; } = [];
+    public bool Enabled { get; set; } = true;
+    public string User { get; set; } = string.Empty;
+    public string? LastRun { get; set; }
+    public string? LastResult { get; set; }
+    public string? LastError { get; set; }
+    public string? NextRun { get; set; }
+    public bool Queued { get; set; }
+}
+
+public sealed record SchedulesReply
+{
+    public IReadOnlyList<ScheduleDto> Schedules { get; set; } = [];
+}
+
+public sealed record GateSettingRowDto
+{
+    public string Key { get; set; } = string.Empty;
+    public string Group { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public int Offset { get; set; }
+    public int Size { get; set; }
+    public string Value { get; set; } = string.Empty;
+    public string Gate { get; set; } = string.Empty;
+    public bool Editable { get; set; }
+    public bool Secret { get; set; }
+    public string? Note { get; set; }
+    public int? MaxLength { get; set; }
+}
+
+public sealed record SettingsReply
+{
+    public string Pulled { get; set; } = string.Empty;
+    public string Saved { get; set; } = string.Empty;
+    public IReadOnlyList<GateSettingRowDto> Fields { get; set; } = [];
+}
+
+public sealed record SettingsSaveReply
+{
+    public IReadOnlyList<int> ChangedBlocks { get; set; } = [];
+}
+
+public sealed record GateLoginDto
+{
+    public string DksUser { get; set; } = string.Empty;
+    public bool DksPasswordSet { get; set; }
+}
+
+public sealed record GateLoginUpdateRequest
+{
+    public GateLoginUpdateRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public GateLoginUpdateRequest(string dksUser, string dksPassword = "", string masterCode = "")
+    {
+        DksUser = dksUser;
+        DksPassword = dksPassword;
+        MasterCode = masterCode;
+    }
+
+    public string DksUser { get; set; } = string.Empty;
+    public string DksPassword { get; set; } = string.Empty;
+    public string MasterCode { get; set; } = string.Empty;
+}
+
+public sealed record GateUsersReply
+{
+    public IReadOnlyList<GateUserDto> Users { get; set; } = [];
+}
+
+public sealed record ShareGateRequest
+{
+    public ShareGateRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public ShareGateRequest(string username, string role)
+    {
+        Username = username;
+        Role = role;
+    }
+
+    public string Username { get; set; } = string.Empty;
+    public string Role { get; set; } = string.Empty;
+}
+
+public sealed record ApiKeyInfoDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Role { get; set; } = "readonly";
+    public IReadOnlyList<string>? Scopes { get; set; }
+    public string CreatedBy { get; set; } = string.Empty;
+    public string CreatedAt { get; set; } = string.Empty;
+    public string? ExpiresAt { get; set; }
+    public string? LastUsedAt { get; set; }
+}
+
+public sealed record ApiKeysReply
+{
+    public IReadOnlyList<ApiKeyInfoDto> ApiKeys { get; set; } = [];
+}
+
+public sealed record CreateApiKeyRequest
+{
+    public CreateApiKeyRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public CreateApiKeyRequest(string name, string role = "readonly", int expiresDays = 0, IReadOnlyList<string>? scopes = null)
+    {
+        Name = name;
+        Role = role;
+        ExpiresDays = expiresDays;
+        Scopes = scopes;
+    }
+
+    public string Name { get; set; } = string.Empty;
+    public string Role { get; set; } = "readonly";
+    public int ExpiresDays { get; set; }
+    public IReadOnlyList<string>? Scopes { get; set; }
+}
+
+public sealed record CreateApiKeyResponse
+{
+    public string Key { get; set; } = string.Empty;
+    public ApiKeyInfoDto ApiKey { get; set; } = new();
+}
+
+public sealed record WebhookInfoDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Url { get; set; } = string.Empty;
+    public IReadOnlyList<string> Events { get; set; } = [];
+    public bool Enabled { get; set; } = true;
+    public string CreatedBy { get; set; } = string.Empty;
+    public string CreatedAt { get; set; } = string.Empty;
+}
+
+public sealed record WebhooksReply
+{
+    public IReadOnlyList<WebhookInfoDto> Webhooks { get; set; } = [];
+    public IReadOnlyList<string> AvailableEvents { get; set; } = [];
+}
+
+public sealed record CreateWebhookRequest
+{
+    public CreateWebhookRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public CreateWebhookRequest(string name, string url, List<string> events, bool enabled = true)
+    {
+        Name = name;
+        Url = url;
+        Events = events ?? [];
+        Enabled = enabled;
+    }
+
+    public string Name { get; set; } = string.Empty;
+    public string Url { get; set; } = string.Empty;
+    public List<string> Events { get; set; } = [];
+    public bool Enabled { get; set; } = true;
+}
+
+public sealed record CreateWebhookResponse
+{
+    public WebhookInfoDto Webhook { get; set; } = new();
+    public string Secret { get; set; } = string.Empty;
+}
+
+public sealed record WebhookTestReply
+{
+    public bool Ok { get; set; }
+    public int Status { get; set; }
+    public string? Error { get; set; }
+}
+
+public sealed record LoginAuditEntryDto
+{
+    public long Id { get; set; }
+    public string? Username { get; set; }
+    public string Identifier { get; set; } = string.Empty;
+    public string? Role { get; set; }
+    public string Method { get; set; } = string.Empty;
+    public string Outcome { get; set; } = string.Empty;
+    public string? Reason { get; set; }
+    public string Ip { get; set; } = string.Empty;
+    public string CreatedAt { get; set; } = string.Empty;
+}
+
+public sealed record LoginAuditReply
+{
+    public IReadOnlyList<LoginAuditEntryDto> Entries { get; set; } = [];
+}
+
+public sealed record UpdateMeRequest
+{
+    public string? Email { get; set; }
+    public string? Phone { get; set; }
+    public bool? Dark { get; set; }
+    public bool? NotifyAccess { get; set; }
+    public bool? NotifyAlerts { get; set; }
+    public Dictionary<string, List<int>>? HiddenRelays { get; set; }
+    public string? Password { get; set; }
+}

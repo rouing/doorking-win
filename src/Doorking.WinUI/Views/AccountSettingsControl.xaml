@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:CommunityToolkit.WinUI.Controls"
     xmlns:models="using:Doorking.Core.Models"
+    xmlns:views="using:Doorking.WinUI.Views"
     xmlns:helpers="using:Doorking.WinUI.Helpers">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -74,6 +75,67 @@
                     IsEnabled="{x:Bind IsWindowsHelloAvailable, Mode=OneWay}"
                     Toggled="OnWindowsHelloToggled" />
             </controls:SettingsCard>
+
+            <!-- Visible Gate Relays -->
+            <TextBlock Text="Visible Gate Relays" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock
+                        Text="Choose which relays appear in your Resident Portal quick-buzz controls."
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource SubtleTextBrush}"
+                        TextWrapping="Wrap" />
+
+                    <TextBlock
+                        Text="No portal relays available for your account."
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Foreground="{ThemeResource SubtleTextBrush}"
+                        Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(PortalRelayGroups.Count), Mode=OneWay}" />
+
+                    <ItemsRepeater ItemsSource="{x:Bind PortalRelayGroups}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="12" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="views:PortalGateRelaysGroupItem">
+                                <StackPanel Spacing="8">
+                                    <TextBlock
+                                        Text="{x:Bind GateTitle}"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <ItemsRepeater ItemsSource="{x:Bind Relays}">
+                                        <ItemsRepeater.Layout>
+                                            <StackLayout Spacing="6" />
+                                        </ItemsRepeater.Layout>
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="views:PortalRelayToggleItem">
+                                                <Grid ColumnSpacing="12" Padding="0,2">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock
+                                                        Grid.Column="0"
+                                                        Text="{x:Bind Label}"
+                                                        Style="{StaticResource BodyTextBlockStyle}"
+                                                        VerticalAlignment="Center" />
+                                                    <ToggleSwitch
+                                                        Grid.Column="1"
+                                                        AutomationProperties.AutomationId="AccountPortalRelayToggleSwitch"
+                                                        OnContent="Shown"
+                                                        OffContent="Hidden"
+                                                        IsOn="{x:Bind IsShown}"
+                                                        Tag="{x:Bind}"
+                                                        Toggled="OnPortalRelayToggled" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </StackPanel>
+            </Border>
 
             <!-- Passkeys -->
             <TextBlock Text="Passkeys" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />

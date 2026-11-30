@@ -7,6 +7,7 @@ using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
 
@@ -20,6 +21,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
     private bool _isLoading;
     private bool _isBusy;
     private string _errorText = string.Empty;
+    private string _bannerText = string.Empty;
 
     public GatePickerPage()
     {
@@ -66,6 +68,20 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
 
+    public string BannerText
+    {
+        get => _bannerText;
+        private set
+        {
+            if (SetField(ref _bannerText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasBanner));
+            }
+        }
+    }
+
+    public bool HasBanner => !string.IsNullOrWhiteSpace(BannerText);
+
     public bool IsEmptyState => !IsLoading && GateItems.Count == 0;
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
@@ -108,10 +124,253 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
     private void SyncFromVm()
     {
         IsLoading = _vm.IsLoading;
-        IsBusy = _vm.IsLoading || _vm.IsRefreshing || !string.IsNullOrWhiteSpace(_vm.OpeningPhone);
+        IsBusy = _vm.IsLoading || _vm.IsRefreshing || _vm.IsAddingGate || !string.IsNullOrWhiteSpace(_vm.OpeningPhone);
         ErrorText = _vm.ErrorMessage ?? string.Empty;
+        BannerText = _vm.BannerMessage ?? string.Empty;
         UiDispatcherHelper.SyncCollection(GateItems, _vm.Gates);
         OnPropertyChanged(nameof(IsEmptyState));
+    }
+
+    private async void OnAddGateClick(object sender, RoutedEventArgs e)
+    {
+        var phoneBox = new TextBox
+        {
+            Header = "Gate Phone Number",
+            PlaceholderText = "e.g. 5551234567",
+        };
+        AutomationProperties.SetAutomationId(phoneBox, "AddGatePhoneBox");
+
+        var masterCodeBox = new PasswordBox
+        {
+            Header = "Master Code",
+            PlaceholderText = "4-digit DoorKing master code",
+        };
+        AutomationProperties.SetAutomationId(masterCodeBox, "AddGateMasterCodeBox");
+
+        var dksUserBox = new TextBox
+        {
+            Header = "DKS Cloud Username",
+            PlaceholderText = "Enter DKS Cloud username",
+        };
+        AutomationProperties.SetAutomationId(dksUserBox, "AddGateDksUserBox");
+
+        var dksPasswordBox = new PasswordBox
+        {
+            Header = "DKS Cloud Password",
+            PlaceholderText = "Enter DKS Cloud password",
+        };
+        AutomationProperties.SetAutomationId(dksPasswordBox, "AddGateDksPasswordBox");
+
+        var siteNameBox = new TextBox
+        {
+            Header = "Site Name (optional)",
+            PlaceholderText = "e.g. Main Entrance",
+        };
+        AutomationProperties.SetAutomationId(siteNameBox, "AddGateSiteNameBox");
+
+        var validationText = new TextBlock
+        {
+            Text = string.Empty,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+        };
+        if (Application.Current.Resources.TryGetValue("DangerAccentBrush", out var dangerBrushObj)
+            && dangerBrushObj is Microsoft.UI.Xaml.Media.Brush dangerBrush)
+        {
+            validationText.Foreground = dangerBrush;
+        }
+
+        var progressRing = new ProgressRing
+        {
+            IsActive = false,
+            Width = 20,
+            Height = 20,
+            Visibility = Visibility.Collapsed,
+        };
+
+        var statusLabel = new TextBlock
+        {
+            Text = string.Empty,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+
+        var progressRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Visibility = Visibility.Collapsed,
+        };
+        progressRow.Children.Add(progressRing);
+        progressRow.Children.Add(statusLabel);
+
+        var logTextBlock = new TextBlock
+        {
+            Text = string.Empty,
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+        };
+        if (Application.Current.Resources.TryGetValue("CaptionTextBlockStyle", out var captionStyleObj)
+            && captionStyleObj is Style captionStyle)
+        {
+            logTextBlock.Style = captionStyle;
+        }
+
+        var logBorder = new Border
+        {
+            Padding = new Thickness(12),
+            MaxHeight = 160,
+            Visibility = Visibility.Collapsed,
+            Child = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = logTextBlock,
+            },
+        };
+        if (Application.Current.Resources.TryGetValue("DoorkingCardBorderStyle", out var cardStyleObj)
+            && cardStyleObj is Style cardStyle)
+        {
+            logBorder.Style = cardStyle;
+        }
+
+        var formStack = new StackPanel { Spacing = 12, MinWidth = 420 };
+        formStack.Children.Add(phoneBox);
+        formStack.Children.Add(masterCodeBox);
+        formStack.Children.Add(dksUserBox);
+        formStack.Children.Add(dksPasswordBox);
+        formStack.Children.Add(siteNameBox);
+        formStack.Children.Add(validationText);
+        formStack.Children.Add(progressRow);
+        formStack.Children.Add(logBorder);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "Add Gate",
+            Content = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                MaxHeight = 560,
+                Content = formStack,
+            },
+            PrimaryButtonText = "Add Gate",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        AutomationProperties.SetAutomationId(dialog, "AddGateDialog");
+
+        using var pollCts = new CancellationTokenSource();
+        dialog.Closed += (_, _) =>
+        {
+            try
+            {
+                pollCts.Cancel();
+            }
+            catch
+            {
+                // Ignore cancellation exceptions when dialog closes.
+            }
+        };
+
+        void SetInputsEnabled(bool enabled)
+        {
+            phoneBox.IsEnabled = enabled;
+            masterCodeBox.IsEnabled = enabled;
+            dksUserBox.IsEnabled = enabled;
+            dksPasswordBox.IsEnabled = enabled;
+            siteNameBox.IsEnabled = enabled;
+            dialog.IsPrimaryButtonEnabled = enabled;
+        }
+
+        void RefreshLogOnUi()
+        {
+            var lines = _vm.AddGateLog.ToList();
+            if (lines.Count > 0)
+            {
+                logTextBlock.Text = string.Join(Environment.NewLine, lines);
+                logBorder.Visibility = Visibility.Visible;
+            }
+        }
+
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            var phone = phoneBox.Text.Trim();
+            var masterCode = masterCodeBox.Password.Trim();
+            var dksUser = dksUserBox.Text.Trim();
+            var dksPassword = dksPasswordBox.Password;
+            var siteName = siteNameBox.Text.Trim();
+
+            if (string.IsNullOrWhiteSpace(phone)
+                || string.IsNullOrWhiteSpace(masterCode)
+                || string.IsNullOrWhiteSpace(dksUser)
+                || string.IsNullOrWhiteSpace(dksPassword))
+            {
+                validationText.Text = "Gate phone number, master code, DKS username, and DKS password are required.";
+                validationText.Visibility = Visibility.Visible;
+                args.Cancel = true;
+                return;
+            }
+
+            validationText.Visibility = Visibility.Collapsed;
+            var deferral = args.GetDeferral();
+            try
+            {
+                SetInputsEnabled(false);
+                progressRow.Visibility = Visibility.Visible;
+                progressRing.IsActive = true;
+                progressRing.Visibility = Visibility.Visible;
+                statusLabel.Text = "Verifying credentials and pulling gate data...";
+                statusLabel.Visibility = Visibility.Visible;
+
+                var request = new AddGateRequest(
+                    phoneNumber: phone,
+                    masterCode: masterCode,
+                    dksUser: dksUser,
+                    dksPassword: dksPassword,
+                    gateConfig: new GateConfigDto { SiteName = siteName });
+
+                var started = await _vm.AddGateAsync(request, pollCts.Token);
+                RefreshLogOnUi();
+
+                if (!started)
+                {
+                    validationText.Text = _vm.ErrorMessage ?? "Failed to start adding gate.";
+                    validationText.Visibility = Visibility.Visible;
+                    SetInputsEnabled(true);
+                    args.Cancel = true;
+                    return;
+                }
+
+                while (_vm.IsAddingGate && !pollCts.IsCancellationRequested)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1.5), pollCts.Token);
+                    await _vm.PollGateAddJobAsync(pollCts.Token);
+                    RefreshLogOnUi();
+                }
+
+                if (!string.IsNullOrWhiteSpace(_vm.ErrorMessage))
+                {
+                    validationText.Text = _vm.ErrorMessage;
+                    validationText.Visibility = Visibility.Visible;
+                    SetInputsEnabled(true);
+                    args.Cancel = true;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                args.Cancel = true;
+            }
+            finally
+            {
+                progressRing.IsActive = false;
+                progressRing.Visibility = Visibility.Collapsed;
+                deferral.Complete();
+            }
+        };
+
+        await dialog.ShowAsync();
+        SyncFromVm();
     }
 
     private async void OnOpenGateClick(object sender, RoutedEventArgs e)
@@ -136,6 +395,12 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
     {
         _vm.ErrorMessage = null;
         ErrorText = string.Empty;
+    }
+
+    private void OnBannerClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _vm.BannerMessage = null;
+        BannerText = string.Empty;
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

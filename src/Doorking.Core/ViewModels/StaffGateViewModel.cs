@@ -28,6 +28,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<ResidentRowDto> Residents { get; } = [];
     public ObservableCollection<ResidentRowDto> FilteredResidents { get; } = [];
+    public ObservableCollection<ConflictViewDto> Conflicts { get; } = [];
+    public ObservableCollection<CameraChannelDto> ConfiguredCameras { get; } = [];
     public ObservableCollection<TransactionRowDto> Transactions { get; } = [];
     public ObservableCollection<TransactionRowDto> VisibleTransactions { get; } = [];
     public ObservableCollection<RelayDto> Relays { get; } = [];
@@ -38,6 +40,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     public partial string SearchQuery { get; set; }
+
+    [ObservableProperty]
+    public partial bool ShowEmptySlots { get; set; }
 
     [ObservableProperty]
     public partial int DirDigits { get; set; }
@@ -88,6 +93,26 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     public partial string? ErrorMessage { get; set; }
 
     partial void OnSearchQueryChanged(string value) => ApplyResidentFilter();
+
+    partial void OnShowEmptySlotsChanged(bool value) => ApplyResidentFilter();
+
+    public static bool IsVisibleDirectoryRow(ResidentRowDto row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+
+        var code = (row.DirectoryCode ?? string.Empty).Trim();
+        if (code.Length > 0 && code.All(static ch => ch == '0'))
+        {
+            return false;
+        }
+
+        var hasAnyContent = !string.IsNullOrWhiteSpace(row.Name)
+            || !string.IsNullOrWhiteSpace(row.Phone)
+            || !string.IsNullOrWhiteSpace(row.EntryCode)
+            || (row.Cards is { Count: > 0 });
+
+        return hasAnyContent;
+    }
 
     [RelayCommand]
     public Task LoadAsync(string? phone = null, CancellationToken ct = default)
@@ -436,6 +461,86 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         return EntryCodeHelper.GenerateSafeEntryCode(used);
     }
 
+    public async Task DecideConflictAsync(
+        ConflictViewDto? conflict,
+        string choice,
+        CancellationToken ct = default)
+    {
+        if (IsEditBusy
+            || conflict is null
+            || string.IsNullOrWhiteSpace(GatePhone)
+            || string.IsNullOrWhiteSpace(choice))
+        {
+            return;
+        }
+
+        IsEditBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            await _api.DecideConflictAsync(
+                GatePhone,
+                new ConflictDecisionRequest(conflict.Kind, conflict.Key, choice),
+                ct).ConfigureAwait(false);
+            BannerMessage = string.Equals(choice, "gate", StringComparison.OrdinalIgnoreCase)
+                ? $"Accepted gate value for {conflict.Label}."
+                : $"Kept working copy value for {conflict.Label}.";
+            await RefreshResidentsAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsEditBusy = false;
+        }
+    }
+
+    public async Task<ResidentImportReply?> ImportResidentsCsvAsync(
+        string csvText,
+        string mode = "merge",
+        CancellationToken ct = default)
+    {
+        if (IsEditBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return null;
+        }
+
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        var parsedRows = CsvResidentImporter.Parse(csvText);
+        if (parsedRows.Count == 0)
+        {
+            ErrorMessage = "No valid resident rows found in CSV.";
+            return null;
+        }
+
+        IsEditBusy = true;
+        try
+        {
+            var reply = await _api.ImportResidentsAsync(
+                GatePhone,
+                new ResidentImportRequest(parsedRows, mode),
+                ct).ConfigureAwait(false);
+            BannerMessage = $"Imported {reply.Added} added, {reply.Updated} updated.";
+            await RefreshResidentsAsync(ct).ConfigureAwait(false);
+            return reply;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            return null;
+        }
+        finally
+        {
+            IsEditBusy = false;
+        }
+    }
+
     public string ExportResidentsCsv() => CsvResidentExporter.Export(Residents);
 
     public async Task<byte[]?> DownloadResidentInstructionsPdfAsync(
@@ -517,8 +622,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             var residentsTask = SafeCallAsync(() => _api.GetResidentsAsync(GatePhone, ct));
             var txTask = SafeCallAsync(() => _api.GetTransactionsAsync(GatePhone, null, ct));
             var jobTask = SafeCallAsync(() => _api.GetJobAsync(GatePhone, ct));
+            var camerasTask = SafeCallAsync(() => _api.GetCamerasAsync(GatePhone, ct));
 
-            await Task.WhenAll(residentsTask, txTask, jobTask).ConfigureAwait(false);
+            await Task.WhenAll(residentsTask, txTask, jobTask, camerasTask).ConfigureAwait(false);
 
             if (residentsTask.Result is not null)
             {
@@ -535,6 +641,15 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 }
 
                 RebuildVisibleTransactions();
+            }
+
+            ConfiguredCameras.Clear();
+            if (camerasTask.Result?.Settings?.Channels is { } channels)
+            {
+                foreach (var channel in channels)
+                {
+                    ConfiguredCameras.Add(channel);
+                }
             }
 
             CurrentJob = jobTask.Result;
@@ -569,6 +684,12 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             Residents.Add(row);
         }
 
+        Conflicts.Clear();
+        foreach (var conflict in reply.Cache.Conflicts)
+        {
+            Conflicts.Add(conflict);
+        }
+
         ApplyResidentFilter();
     }
 
@@ -579,6 +700,11 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         foreach (var row in Residents)
         {
+            if (!ShowEmptySlots && !IsVisibleDirectoryRow(row))
+            {
+                continue;
+            }
+
             if (query.Length == 0
                 || (row.Name?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
                 || (row.DirectoryCode?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
