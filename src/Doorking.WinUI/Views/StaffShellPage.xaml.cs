@@ -893,7 +893,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             var content = new StackPanel { Spacing = 12, MinWidth = 420 };
             content.Children.Add(new TextBlock
             {
-                Text = $"Selected file: {file.Name}",
+                Text = $"Selected file: {Path.GetFileName(file.Path)}",
                 TextWrapping = TextWrapping.Wrap,
             });
             content.Children.Add(modeCombo);
