@@ -93,6 +93,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private readonly DialogService _dialogService;
 
     private string _activePane = "directory";
+    private string _lastTraySignature = string.Empty;
     private string _directorySearchText = string.Empty;
     private string _transactionSearchText = string.Empty;
     private bool _showEmptySlots;
@@ -431,7 +432,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm);
+        UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, SyncFromVm);
 
     private void OnShellVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         UiDispatcherHelper.RunOnUi(DispatcherQueue, () => OnPropertyChanged(nameof(CanSwitchPortalMode)));
@@ -631,6 +632,13 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private void UpdateTrayQuickBuzzItems()
     {
         var openable = _vm.GetOpenableRelays();
+        var signature = string.Join("|", openable.Select(r => $"{r}:{_vm.GetRelayDisplayName(r)}"));
+        if (string.Equals(signature, _lastTraySignature, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastTraySignature = signature;
         var entries = openable
             .Select(relay => new TrayQuickBuzzEntry(
                 _vm.GetRelayDisplayName(relay),

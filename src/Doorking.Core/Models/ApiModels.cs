@@ -505,6 +505,7 @@ public sealed record TransactionRowDto
     public string? Source { get; set; }
     public string? TxKey { get; set; }
     public bool? Reported { get; set; }
+    public IReadOnlyList<string> SnapshotFiles { get; set; } = [];
 }
 
 public sealed record TransactionsPageDto

@@ -13,7 +13,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace Doorking.WinUI.Views;
 
-public sealed class PortalRelayToggleItem
+public sealed class PortalRelayToggleItem : IEquatable<PortalRelayToggleItem>
 {
     public PortalRelayToggleItem(string gatePhone, int relay, string label, bool isShown)
     {
@@ -27,9 +27,20 @@ public sealed class PortalRelayToggleItem
     public int Relay { get; }
     public string Label { get; }
     public bool IsShown { get; }
+
+    public bool Equals(PortalRelayToggleItem? other) =>
+        other is not null
+        && string.Equals(GatePhone, other.GatePhone, StringComparison.Ordinal)
+        && Relay == other.Relay
+        && string.Equals(Label, other.Label, StringComparison.Ordinal)
+        && IsShown == other.IsShown;
+
+    public override bool Equals(object? obj) => Equals(obj as PortalRelayToggleItem);
+
+    public override int GetHashCode() => HashCode.Combine(GatePhone, Relay, Label, IsShown);
 }
 
-public sealed class PortalGateRelaysGroupItem
+public sealed class PortalGateRelaysGroupItem : IEquatable<PortalGateRelaysGroupItem>
 {
     public PortalGateRelaysGroupItem(string gatePhone, string gateTitle, IReadOnlyList<PortalRelayToggleItem> relays)
     {
@@ -41,6 +52,16 @@ public sealed class PortalGateRelaysGroupItem
     public string GatePhone { get; }
     public string GateTitle { get; }
     public IReadOnlyList<PortalRelayToggleItem> Relays { get; }
+
+    public bool Equals(PortalGateRelaysGroupItem? other) =>
+        other is not null
+        && string.Equals(GatePhone, other.GatePhone, StringComparison.Ordinal)
+        && string.Equals(GateTitle, other.GateTitle, StringComparison.Ordinal)
+        && Relays.SequenceEqual(other.Relays);
+
+    public override bool Equals(object? obj) => Equals(obj as PortalGateRelaysGroupItem);
+
+    public override int GetHashCode() => HashCode.Combine(GatePhone, GateTitle, Relays.Count);
 }
 
 public sealed partial class AccountSettingsControl : UserControl, INotifyPropertyChanged
@@ -183,7 +204,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm);
+        UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, SyncFromVm);
 
     private void OnPasswordChanged(object? sender, EventArgs e)
     {

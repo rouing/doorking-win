@@ -38,6 +38,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
     private bool _isRequestBusy;
     private bool _isCodeRevealed;
     private int _cooldownRemaining;
+    private string _lastTraySignature = string.Empty;
     private string _newRequestNote = string.Empty;
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
@@ -267,7 +268,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm);
+        UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, SyncFromVm);
 
     private void OnShellVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
@@ -352,6 +353,13 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
 
     private void UpdateTrayQuickBuzzItems()
     {
+        var signature = string.Join("|", RelayItems.Select(r => $"{r.Relay}:{r.Name}"));
+        if (string.Equals(signature, _lastTraySignature, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastTraySignature = signature;
         var entries = RelayItems
             .Select(relay => new TrayQuickBuzzEntry(
                 XamlHelpers.FormatRelayLabel(relay.Relay, relay.Name),

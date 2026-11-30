@@ -531,7 +531,8 @@
 
             <!-- Section 3: Account Settings -->
             <views:AccountSettingsControl
-                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsAccountSection), Mode=OneWay}" />
+                x:Name="PortalAccountSettingsControl"
+                x:Load="{x:Bind IsAccountSection, Mode=OneWay}" />
         </Grid>
     </Grid>
 </Page>
