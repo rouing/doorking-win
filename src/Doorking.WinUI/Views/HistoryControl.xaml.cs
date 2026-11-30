@@ -221,7 +221,7 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
                     itemStack.Children.Add(fieldBlock);
                 }
 
-                var border = new Border { Padding = new Thickness(10, 8), Child = itemStack };
+                var border = new Border { Padding = new Thickness(10, 8, 10, 8), Child = itemStack };
                 if (Application.Current.Resources.TryGetValue("DoorkingCardBorderStyle", out var cardStyleObj)
                     && cardStyleObj is Style cardStyle)
                 {
