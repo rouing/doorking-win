@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
+using Doorking.WinUI.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -38,6 +40,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     ];
 
     private readonly SystemSettingsViewModel _vm;
+    private readonly DialogService _dialogService;
+    private readonly HashSet<int> _selectedPortalBuzzRelays = [];
 
     private string _loadedPhone = string.Empty;
     private string _activeSection = "general";
@@ -57,7 +61,9 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     public SystemSettingsControl()
     {
-        _vm = App.CurrentApp.Services.GetRequiredService<SystemSettingsViewModel>();
+        var services = App.CurrentApp.Services;
+        _vm = services.GetRequiredService<SystemSettingsViewModel>();
+        _dialogService = services.GetRequiredService<DialogService>();
         InitializeComponent();
 
         Loaded += OnLoaded;
@@ -235,13 +241,56 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 PortalAllowRequests = portal.AllowRequests;
                 PortalAutoSendReroll = portal.AutoSendReroll;
                 PortalMaxRerollsPerDay = portal.MaxRerollsPerDay;
+
+                _selectedPortalBuzzRelays.Clear();
+                if (portal.BuzzRelays is not null)
+                {
+                    foreach (var relay in portal.BuzzRelays)
+                    {
+                        _selectedPortalBuzzRelays.Add(relay);
+                    }
+                }
             }
+
+            RebuildPortalBuzzRelayCheckBoxes();
         }
 
         UiDispatcherHelper.SyncCollection(GateUserItems, _vm.GateUsers);
         UiDispatcherHelper.SyncCollection(ApiKeyItems, _vm.ApiKeys);
         UiDispatcherHelper.SyncCollection(WebhookItems, _vm.Webhooks);
         UiDispatcherHelper.SyncCollection(LoginAuditItems, _vm.LoginAudit);
+    }
+
+    private void RebuildPortalBuzzRelayCheckBoxes()
+    {
+        PortalBuzzRelaysPanel.Children.Clear();
+        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker);
+        var labels = _vm.Prefs?.RelayLabels;
+
+        if (openable.Count == 0)
+        {
+            PortalBuzzRelaysPanel.Children.Add(new TextBlock
+            {
+                Text = "No openable relays available for this gate.",
+                TextWrapping = TextWrapping.Wrap,
+            });
+            return;
+        }
+
+        foreach (var relay in openable)
+        {
+            var relayIndex = relay;
+            var label = RelayHelper.GetRelayLabel(relayIndex, labels);
+            var box = new CheckBox
+            {
+                Content = $"{label} (Relay {relayIndex})",
+                IsChecked = _selectedPortalBuzzRelays.Contains(relayIndex),
+            };
+            AutomationProperties.SetAutomationId(box, $"SysPortalBuzzRelay_{relayIndex}");
+            box.Checked += (_, _) => _selectedPortalBuzzRelays.Add(relayIndex);
+            box.Unchecked += (_, _) => _selectedPortalBuzzRelays.Remove(relayIndex);
+            PortalBuzzRelaysPanel.Children.Add(box);
+        }
     }
 
     private void OnSectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -258,90 +307,106 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        await _vm.LoadAsync();
-        SyncFromVm(syncFormFields: true);
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.LoadAsync();
+            SyncFromVm(syncFormFields: true);
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnRefreshClick");
     }
 
     private async void OnSaveGateLoginClick(object sender, RoutedEventArgs e)
     {
-        var user = DksUser.Trim();
-        if (string.IsNullOrWhiteSpace(user))
+        await UiErrorGuard.RunAsync(async () =>
         {
-            ErrorText = "DKS Cloud username is required.";
-            return;
-        }
+            var user = DksUser.Trim();
+            if (string.IsNullOrWhiteSpace(user))
+            {
+                ErrorText = "DKS Cloud username is required.";
+                return;
+            }
 
-        var request = new GateLoginUpdateRequest(
-            dksUser: user,
-            dksPassword: DksPasswordBox.Password,
-            masterCode: MasterCodePasswordBox.Password.Trim());
+            var request = new GateLoginUpdateRequest(
+                dksUser: user,
+                dksPassword: DksPasswordBox.Password,
+                masterCode: MasterCodePasswordBox.Password.Trim());
 
-        await _vm.SaveGateLoginAsync(request);
-        if (string.IsNullOrWhiteSpace(_vm.ErrorMessage))
-        {
-            DksPasswordBox.Password = string.Empty;
-            MasterCodePasswordBox.Password = string.Empty;
-        }
+            await _vm.SaveGateLoginAsync(request);
+            if (string.IsNullOrWhiteSpace(_vm.ErrorMessage))
+            {
+                DksPasswordBox.Password = string.Empty;
+                MasterCodePasswordBox.Password = string.Empty;
+            }
 
-        SyncFromVm(syncFormFields: true);
+            SyncFromVm(syncFormFields: true);
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnSaveGateLoginClick");
     }
 
     private async void OnShareGateClick(object sender, RoutedEventArgs e)
     {
-        var usernameBox = new TextBox
+        await UiErrorGuard.RunAsync(async () =>
         {
-            Header = "Username",
-            PlaceholderText = "Enter existing DoorKing username",
-        };
-        AutomationProperties.SetAutomationId(usernameBox, "ShareGateUsernameBox");
-
-        var roleCombo = new ComboBox
-        {
-            Header = "Role",
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            SelectedIndex = 2,
-        };
-        roleCombo.Items.Add(new ComboBoxItem { Content = "Admin", Tag = "admin" });
-        roleCombo.Items.Add(new ComboBoxItem { Content = "Editor", Tag = "editor" });
-        roleCombo.Items.Add(new ComboBoxItem { Content = "Read-Only", Tag = "readonly" });
-        AutomationProperties.SetAutomationId(roleCombo, "ShareGateRoleComboBox");
-
-        var validationText = CreateValidationTextBlock();
-
-        var form = new StackPanel { Spacing = 12, MinWidth = 380 };
-        form.Children.Add(usernameBox);
-        form.Children.Add(roleCombo);
-        form.Children.Add(validationText);
-
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = "Share Gate",
-            Content = form,
-            PrimaryButtonText = "Share",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-        };
-        AutomationProperties.SetAutomationId(dialog, "ShareGateDialog");
-
-        dialog.PrimaryButtonClick += (_, args) =>
-        {
-            if (string.IsNullOrWhiteSpace(usernameBox.Text))
+            var usernameBox = new TextBox
             {
-                validationText.Text = "Username is required.";
-                validationText.Visibility = Visibility.Visible;
-                args.Cancel = true;
+                Header = "Username",
+                PlaceholderText = "Enter existing DoorKing username",
+            };
+            AutomationProperties.SetAutomationId(usernameBox, "ShareGateUsernameBox");
+
+            var roleCombo = new ComboBox
+            {
+                Header = "Role",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                SelectedIndex = 2,
+            };
+            roleCombo.Items.Add(new ComboBoxItem { Content = "Admin", Tag = "admin" });
+            roleCombo.Items.Add(new ComboBoxItem { Content = "Editor", Tag = "editor" });
+            roleCombo.Items.Add(new ComboBoxItem { Content = "Read-Only", Tag = "readonly" });
+            AutomationProperties.SetAutomationId(roleCombo, "ShareGateRoleComboBox");
+
+            var validationText = CreateValidationTextBlock();
+
+            var form = new StackPanel { Spacing = 12, MinWidth = 380 };
+            form.Children.Add(usernameBox);
+            form.Children.Add(roleCombo);
+            form.Children.Add(validationText);
+
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Share Gate",
+                        Content = form,
+                        PrimaryButtonText = "Share",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Primary,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "ShareGateDialog");
+
+                    dialog.PrimaryButtonClick += (_, args) =>
+                    {
+                        if (string.IsNullOrWhiteSpace(usernameBox.Text))
+                        {
+                            validationText.Text = "Username is required.";
+                            validationText.Visibility = Visibility.Visible;
+                            args.Cancel = true;
+                        }
+                    };
+
+                    return dialog;
+                });
+
+            if (result != ContentDialogResult.Primary)
+            {
+                return;
             }
-        };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return;
-        }
-
-        var role = (roleCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "readonly";
-        await _vm.ShareGateAsync(usernameBox.Text.Trim(), role);
-        SyncFromVm(syncFormFields: false);
+            var role = (roleCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "readonly";
+            await _vm.ShareGateAsync(usernameBox.Text.Trim(), role);
+            SyncFromVm(syncFormFields: false);
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnShareGateClick");
     }
 
     private async void OnRemoveGateUserClick(object sender, RoutedEventArgs e)
@@ -351,144 +416,167 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             return;
         }
 
-        if (!await ConfirmActionAsync("Remove Gate User", $"Remove \"{user.Username}\" ({user.Role}) from this gate?", "Remove"))
+        await UiErrorGuard.RunAsync(async () =>
         {
-            return;
-        }
+            if (!await ConfirmActionAsync("Remove Gate User", $"Remove \"{user.Username}\" ({user.Role}) from this gate?", "Remove"))
+            {
+                return;
+            }
 
-        await _vm.RemoveGateUserAsync(user.Username);
-        SyncFromVm(syncFormFields: false);
+            await _vm.RemoveGateUserAsync(user.Username);
+            SyncFromVm(syncFormFields: false);
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnRemoveGateUserClick");
     }
 
     private async void OnSavePortalPrefsClick(object sender, RoutedEventArgs e)
     {
-        var existing = _vm.Prefs?.ResidentPortal ?? new ResidentPortalPrefsDto();
-        var updated = existing with
+        await UiErrorGuard.RunAsync(async () =>
         {
-            Enabled = PortalEnabled,
-            BuzzEnabled = PortalBuzzEnabled,
-            RequirePasskeyForBuzz = PortalRequirePasskeyForBuzz,
-            ShowSnapshots = PortalShowSnapshots,
-            AllowRequests = PortalAllowRequests,
-            AutoSendReroll = PortalAutoSendReroll,
-            MaxRerollsPerDay = Math.Clamp((int)Math.Round(PortalMaxRerollsPerDay), 0, 20),
-        };
+            var existing = _vm.Prefs?.ResidentPortal ?? new ResidentPortalPrefsDto();
+            var openableSet = new HashSet<int>(RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker));
+            var buzzRelays = _selectedPortalBuzzRelays
+                .Where(openableSet.Contains)
+                .OrderBy(static r => r)
+                .ToList();
 
-        await _vm.SavePortalPrefsAsync(updated);
-        SyncFromVm(syncFormFields: true);
+            var updated = existing with
+            {
+                Enabled = PortalEnabled,
+                BuzzEnabled = PortalBuzzEnabled,
+                BuzzRelays = buzzRelays,
+                RequirePasskeyForBuzz = PortalRequirePasskeyForBuzz,
+                ShowSnapshots = PortalShowSnapshots,
+                AllowRequests = PortalAllowRequests,
+                AutoSendReroll = PortalAutoSendReroll,
+                MaxRerollsPerDay = Math.Clamp((int)Math.Round(PortalMaxRerollsPerDay), 0, 20),
+            };
+
+            await _vm.SavePortalPrefsAsync(updated);
+            SyncFromVm(syncFormFields: true);
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnSavePortalPrefsClick");
     }
 
     private async void OnCreateApiKeyClick(object sender, RoutedEventArgs e)
     {
-        var nameBox = new TextBox
+        await UiErrorGuard.RunAsync(async () =>
         {
-            Header = "Key Name",
-            PlaceholderText = "e.g. Nightly Sync Script",
-        };
-        AutomationProperties.SetAutomationId(nameBox, "CreateApiKeyNameBox");
-
-        var roleCombo = new ComboBox
-        {
-            Header = "Role",
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            SelectedIndex = 0,
-        };
-        roleCombo.Items.Add(new ComboBoxItem { Content = "Read-Only", Tag = "readonly" });
-        roleCombo.Items.Add(new ComboBoxItem { Content = "Editor", Tag = "editor" });
-        roleCombo.Items.Add(new ComboBoxItem { Content = "Admin", Tag = "admin" });
-        AutomationProperties.SetAutomationId(roleCombo, "CreateApiKeyRoleComboBox");
-
-        var expiryBox = new NumberBox
-        {
-            Header = "Expires In Days (0 = never)",
-            Minimum = 0,
-            Maximum = 3650,
-            Value = 0,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
-        };
-        AutomationProperties.SetAutomationId(expiryBox, "CreateApiKeyExpiryBox");
-
-        var scopesStack = new StackPanel { Spacing = 4 };
-        var scopeCheckBoxes = new List<(string Scope, CheckBox Box)>(DefaultApiKeyScopes.Length);
-        foreach (var scope in DefaultApiKeyScopes)
-        {
-            var box = new CheckBox
+            var nameBox = new TextBox
             {
-                Content = scope,
-                IsChecked = false,
+                Header = "Key Name",
+                PlaceholderText = "e.g. Nightly Sync Script",
             };
-            var safeId = scope.Replace(":", "_", StringComparison.Ordinal);
-            AutomationProperties.SetAutomationId(box, $"CreateApiKeyScope_{safeId}");
-            scopeCheckBoxes.Add((scope, box));
-            scopesStack.Children.Add(box);
-        }
+            AutomationProperties.SetAutomationId(nameBox, "CreateApiKeyNameBox");
 
-        var validationText = CreateValidationTextBlock();
-
-        var form = new StackPanel { Spacing = 12, MinWidth = 420 };
-        form.Children.Add(nameBox);
-        form.Children.Add(roleCombo);
-        form.Children.Add(expiryBox);
-        form.Children.Add(new TextBlock { Text = "Granular Scopes (optional — leave all unchecked for full role access)", TextWrapping = TextWrapping.Wrap });
-        form.Children.Add(scopesStack);
-        form.Children.Add(validationText);
-
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = "Create API Key",
-            Content = new ScrollViewer
+            var roleCombo = new ComboBox
             {
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                MaxHeight = 520,
-                Content = form,
-            },
-            PrimaryButtonText = "Create Key",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-        };
-        AutomationProperties.SetAutomationId(dialog, "CreateApiKeyDialog");
+                Header = "Role",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                SelectedIndex = 0,
+            };
+            roleCombo.Items.Add(new ComboBoxItem { Content = "Read-Only", Tag = "readonly" });
+            roleCombo.Items.Add(new ComboBoxItem { Content = "Editor", Tag = "editor" });
+            roleCombo.Items.Add(new ComboBoxItem { Content = "Admin", Tag = "admin" });
+            AutomationProperties.SetAutomationId(roleCombo, "CreateApiKeyRoleComboBox");
 
-        dialog.PrimaryButtonClick += (_, args) =>
-        {
-            if (string.IsNullOrWhiteSpace(nameBox.Text))
+            var expiryBox = new NumberBox
             {
-                validationText.Text = "API key name is required.";
-                validationText.Visibility = Visibility.Visible;
-                args.Cancel = true;
+                Header = "Expires In Days (0 = never)",
+                Minimum = 0,
+                Maximum = 3650,
+                Value = 0,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            };
+            AutomationProperties.SetAutomationId(expiryBox, "CreateApiKeyExpiryBox");
+
+            var scopesStack = new StackPanel { Spacing = 4 };
+            var scopeCheckBoxes = new List<(string Scope, CheckBox Box)>(DefaultApiKeyScopes.Length);
+            foreach (var scope in DefaultApiKeyScopes)
+            {
+                var box = new CheckBox
+                {
+                    Content = scope,
+                    IsChecked = false,
+                };
+                var safeId = scope.Replace(":", "_", StringComparison.Ordinal);
+                AutomationProperties.SetAutomationId(box, $"CreateApiKeyScope_{safeId}");
+                scopeCheckBoxes.Add((scope, box));
+                scopesStack.Children.Add(box);
             }
-        };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return;
-        }
+            var validationText = CreateValidationTextBlock();
 
-        var role = (roleCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "readonly";
-        var expiresDays = double.IsNaN(expiryBox.Value) ? 0 : Math.Max(0, (int)Math.Round(expiryBox.Value));
-        var selectedScopes = scopeCheckBoxes
-            .Where(s => s.Box.IsChecked == true)
-            .Select(s => s.Scope)
-            .ToList();
+            var form = new StackPanel { Spacing = 12, MinWidth = 420 };
+            form.Children.Add(nameBox);
+            form.Children.Add(roleCombo);
+            form.Children.Add(expiryBox);
+            form.Children.Add(new TextBlock { Text = "Granular Scopes (optional — leave all unchecked for full role access)", TextWrapping = TextWrapping.Wrap });
+            form.Children.Add(scopesStack);
+            form.Children.Add(validationText);
 
-        var request = new CreateApiKeyRequest(
-            name: nameBox.Text.Trim(),
-            role: role,
-            expiresDays: expiresDays,
-            scopes: selectedScopes.Count > 0 ? selectedScopes : null);
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Create API Key",
+                        Content = new ScrollViewer
+                        {
+                            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                            MaxHeight = 520,
+                            Content = form,
+                        },
+                        PrimaryButtonText = "Create Key",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Primary,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "CreateApiKeyDialog");
 
-        var created = await _vm.CreateApiKeyAsync(request);
-        SyncFromVm(syncFormFields: false);
+                    dialog.PrimaryButtonClick += (_, args) =>
+                    {
+                        if (string.IsNullOrWhiteSpace(nameBox.Text))
+                        {
+                            validationText.Text = "API key name is required.";
+                            validationText.Visibility = Visibility.Visible;
+                            args.Cancel = true;
+                        }
+                    };
 
-        if (created is not null && !string.IsNullOrWhiteSpace(created.Key))
-        {
-            await ShowOneTimeSecretDialogAsync(
-                title: "API Key Created",
-                warning: "Copy this API key now. For security, it will not be shown again.",
-                label: "API Key",
-                secretValue: created.Key,
-                dialogId: "ApiKeyCreatedDialog");
-        }
+                    return dialog;
+                });
+
+            if (result != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            var role = (roleCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "readonly";
+            var expiresDays = double.IsNaN(expiryBox.Value) ? 0 : Math.Max(0, (int)Math.Round(expiryBox.Value));
+            var selectedScopes = scopeCheckBoxes
+                .Where(s => s.Box.IsChecked == true)
+                .Select(s => s.Scope)
+                .ToList();
+
+            var request = new CreateApiKeyRequest(
+                name: nameBox.Text.Trim(),
+                role: role,
+                expiresDays: expiresDays,
+                scopes: selectedScopes.Count > 0 ? selectedScopes : null);
+
+            var created = await _vm.CreateApiKeyAsync(request);
+            SyncFromVm(syncFormFields: false);
+
+            if (created is not null && !string.IsNullOrWhiteSpace(created.Key))
+            {
+                await ShowOneTimeSecretDialogAsync(
+                    title: "API Key Created",
+                    warning: "Copy this API key now. For security, it will not be shown again.",
+                    label: "API Key",
+                    secretValue: created.Key,
+                    dialogId: "ApiKeyCreatedDialog");
+            }
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnCreateApiKeyClick");
     }
 
     private async void OnRevokeApiKeyClick(object sender, RoutedEventArgs e)
@@ -498,137 +586,153 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             return;
         }
 
-        if (!await ConfirmActionAsync("Revoke API Key", $"Revoke API key \"{key.Name}\"? Any integration using it will immediately stop working.", "Revoke"))
+        await UiErrorGuard.RunAsync(async () =>
         {
-            return;
-        }
+            if (!await ConfirmActionAsync("Revoke API Key", $"Revoke API key \"{key.Name}\"? Any integration using it will immediately stop working.", "Revoke"))
+            {
+                return;
+            }
 
-        await _vm.RevokeApiKeyAsync(key.Id);
-        SyncFromVm(syncFormFields: false);
+            await _vm.RevokeApiKeyAsync(key.Id);
+            SyncFromVm(syncFormFields: false);
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnRevokeApiKeyClick");
     }
 
     private async void OnCreateWebhookClick(object sender, RoutedEventArgs e)
     {
-        var nameBox = new TextBox
+        await UiErrorGuard.RunAsync(async () =>
         {
-            Header = "Webhook Name",
-            PlaceholderText = "e.g. Security Alerts",
-        };
-        AutomationProperties.SetAutomationId(nameBox, "CreateWebhookNameBox");
-
-        var urlBox = new TextBox
-        {
-            Header = "Endpoint URL",
-            PlaceholderText = "https://hooks.example.com/doorking",
-        };
-        AutomationProperties.SetAutomationId(urlBox, "CreateWebhookUrlBox");
-
-        var availableEvents = _vm.AvailableWebhookEvents.Count > 0
-            ? _vm.AvailableWebhookEvents.ToList()
-            : [.. FallbackWebhookEvents];
-
-        var eventsStack = new StackPanel { Spacing = 4 };
-        var eventCheckBoxes = new List<(string EventName, CheckBox Box)>(availableEvents.Count);
-        foreach (var ev in availableEvents)
-        {
-            var box = new CheckBox
+            var nameBox = new TextBox
             {
-                Content = ev,
-                IsChecked = false,
+                Header = "Webhook Name",
+                PlaceholderText = "e.g. Security Alerts",
             };
-            var safeId = new string(ev.Where(char.IsLetterOrDigit).ToArray());
-            AutomationProperties.SetAutomationId(box, $"CreateWebhookEvent_{safeId}");
-            eventCheckBoxes.Add((ev, box));
-            eventsStack.Children.Add(box);
-        }
+            AutomationProperties.SetAutomationId(nameBox, "CreateWebhookNameBox");
 
-        var validationText = CreateValidationTextBlock();
-
-        var form = new StackPanel { Spacing = 12, MinWidth = 420 };
-        form.Children.Add(nameBox);
-        form.Children.Add(urlBox);
-        form.Children.Add(new TextBlock { Text = "Subscribed Events" });
-        form.Children.Add(eventsStack);
-        form.Children.Add(validationText);
-
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = "Create Outbound Webhook",
-            Content = new ScrollViewer
+            var urlBox = new TextBox
             {
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                MaxHeight = 520,
-                Content = form,
-            },
-            PrimaryButtonText = "Create Webhook",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-        };
-        AutomationProperties.SetAutomationId(dialog, "CreateWebhookDialog");
+                Header = "Endpoint URL",
+                PlaceholderText = "https://hooks.example.com/doorking",
+            };
+            AutomationProperties.SetAutomationId(urlBox, "CreateWebhookUrlBox");
 
-        dialog.PrimaryButtonClick += (_, args) =>
-        {
-            var name = nameBox.Text.Trim();
-            var url = urlBox.Text.Trim();
-            var anyEvent = eventCheckBoxes.Any(c => c.Box.IsChecked == true);
+            var availableEvents = _vm.AvailableWebhookEvents.Count > 0
+                ? _vm.AvailableWebhookEvents.ToList()
+                : [.. FallbackWebhookEvents];
 
-            if (string.IsNullOrWhiteSpace(name))
+            var eventsStack = new StackPanel { Spacing = 4 };
+            var eventCheckBoxes = new List<(string EventName, CheckBox Box)>(availableEvents.Count);
+            foreach (var ev in availableEvents)
             {
-                validationText.Text = "Webhook name is required.";
-                validationText.Visibility = Visibility.Visible;
-                args.Cancel = true;
+                var box = new CheckBox
+                {
+                    Content = ev,
+                    IsChecked = false,
+                };
+                var safeId = new string(ev.Where(char.IsLetterOrDigit).ToArray());
+                AutomationProperties.SetAutomationId(box, $"CreateWebhookEvent_{safeId}");
+                eventCheckBoxes.Add((ev, box));
+                eventsStack.Children.Add(box);
+            }
+
+            var validationText = CreateValidationTextBlock();
+
+            var form = new StackPanel { Spacing = 12, MinWidth = 420 };
+            form.Children.Add(nameBox);
+            form.Children.Add(urlBox);
+            form.Children.Add(new TextBlock { Text = "Subscribed Events" });
+            form.Children.Add(eventsStack);
+            form.Children.Add(validationText);
+
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Create Outbound Webhook",
+                        Content = new ScrollViewer
+                        {
+                            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                            MaxHeight = 520,
+                            Content = form,
+                        },
+                        PrimaryButtonText = "Create Webhook",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Primary,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "CreateWebhookDialog");
+
+                    dialog.PrimaryButtonClick += (_, args) =>
+                    {
+                        var name = nameBox.Text.Trim();
+                        var url = urlBox.Text.Trim();
+                        var anyEvent = eventCheckBoxes.Any(c => c.Box.IsChecked == true);
+
+                        if (string.IsNullOrWhiteSpace(name))
+                        {
+                            validationText.Text = "Webhook name is required.";
+                            validationText.Visibility = Visibility.Visible;
+                            args.Cancel = true;
+                            return;
+                        }
+
+                        if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed)
+                            || (parsed.Scheme != Uri.UriSchemeHttps && parsed.Scheme != Uri.UriSchemeHttp))
+                        {
+                            validationText.Text = "Enter a valid HTTP or HTTPS webhook URL.";
+                            validationText.Visibility = Visibility.Visible;
+                            args.Cancel = true;
+                            return;
+                        }
+
+                        if (!anyEvent)
+                        {
+                            validationText.Text = "Select at least one event.";
+                            validationText.Visibility = Visibility.Visible;
+                            args.Cancel = true;
+                        }
+                    };
+
+                    return dialog;
+                });
+
+            if (result != ContentDialogResult.Primary)
+            {
                 return;
             }
 
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed)
-                || (parsed.Scheme != Uri.UriSchemeHttps && parsed.Scheme != Uri.UriSchemeHttp))
+            var selectedEvents = eventCheckBoxes
+                .Where(c => c.Box.IsChecked == true)
+                .Select(c => c.EventName)
+                .ToList();
+
+            var created = await _vm.CreateWebhookAsync(
+                new CreateWebhookRequest(nameBox.Text.Trim(), urlBox.Text.Trim(), selectedEvents, enabled: true));
+            SyncFromVm(syncFormFields: false);
+
+            if (created is not null && !string.IsNullOrWhiteSpace(created.Secret))
             {
-                validationText.Text = "Enter a valid HTTP or HTTPS webhook URL.";
-                validationText.Visibility = Visibility.Visible;
-                args.Cancel = true;
-                return;
+                await ShowOneTimeSecretDialogAsync(
+                    title: "Webhook Created",
+                    warning: "Save this HMAC signing secret now to verify incoming webhook payloads. It will not be shown again.",
+                    label: "Signing Secret",
+                    secretValue: created.Secret,
+                    dialogId: "WebhookCreatedDialog");
             }
-
-            if (!anyEvent)
-            {
-                validationText.Text = "Select at least one event.";
-                validationText.Visibility = Visibility.Visible;
-                args.Cancel = true;
-            }
-        };
-
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return;
-        }
-
-        var selectedEvents = eventCheckBoxes
-            .Where(c => c.Box.IsChecked == true)
-            .Select(c => c.EventName)
-            .ToList();
-
-        var created = await _vm.CreateWebhookAsync(
-            new CreateWebhookRequest(nameBox.Text.Trim(), urlBox.Text.Trim(), selectedEvents, enabled: true));
-        SyncFromVm(syncFormFields: false);
-
-        if (created is not null && !string.IsNullOrWhiteSpace(created.Secret))
-        {
-            await ShowOneTimeSecretDialogAsync(
-                title: "Webhook Created",
-                warning: "Save this HMAC signing secret now to verify incoming webhook payloads. It will not be shown again.",
-                label: "Signing Secret",
-                secretValue: created.Secret,
-                dialogId: "WebhookCreatedDialog");
-        }
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnCreateWebhookClick");
     }
 
     private async void OnTestWebhookClick(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: WebhookInfoDto webhook })
         {
-            await _vm.TestWebhookAsync(webhook.Id);
-            SyncFromVm(syncFormFields: false);
+            await UiErrorGuard.RunAsync(async () =>
+            {
+                await _vm.TestWebhookAsync(webhook.Id);
+                SyncFromVm(syncFormFields: false);
+            }, msg => ErrorText = msg, "SystemSettingsControl.OnTestWebhookClick");
         }
     }
 
@@ -639,67 +743,80 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             return;
         }
 
-        if (!await ConfirmActionAsync("Delete Webhook", $"Delete outbound webhook \"{webhook.Name}\"?", "Delete"))
+        await UiErrorGuard.RunAsync(async () =>
         {
-            return;
-        }
+            if (!await ConfirmActionAsync("Delete Webhook", $"Delete outbound webhook \"{webhook.Name}\"?", "Delete"))
+            {
+                return;
+            }
 
-        await _vm.DeleteWebhookAsync(webhook.Id);
-        SyncFromVm(syncFormFields: false);
+            await _vm.DeleteWebhookAsync(webhook.Id);
+            SyncFromVm(syncFormFields: false);
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnDeleteWebhookClick");
     }
 
     private async void OnDeleteGateDataClick(object sender, RoutedEventArgs e)
     {
-        var confirmBox = new TextBox
+        await UiErrorGuard.RunAsync(async () =>
         {
-            Header = "Type DELETE to confirm",
-            PlaceholderText = "DELETE",
-        };
-        AutomationProperties.SetAutomationId(confirmBox, "DeleteGateDataConfirmBox");
-
-        var validationText = CreateValidationTextBlock();
-
-        var content = new StackPanel { Spacing = 12, MinWidth = 420 };
-        content.Children.Add(new TextBlock
-        {
-            Text = "This will permanently delete all local server data for this gate (residents cache, transactions, pull archives, schedules, and history). Your physical DoorKing board is unaffected.",
-            TextWrapping = TextWrapping.Wrap,
-        });
-        content.Children.Add(confirmBox);
-        content.Children.Add(validationText);
-
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = "Delete Local Gate Data",
-            Content = content,
-            PrimaryButtonText = "Delete Permanently",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        AutomationProperties.SetAutomationId(dialog, "DeleteGateDataDialog");
-
-        dialog.PrimaryButtonClick += (_, args) =>
-        {
-            if (!string.Equals(confirmBox.Text.Trim(), "DELETE", StringComparison.Ordinal))
+            var confirmBox = new TextBox
             {
-                validationText.Text = "Type DELETE in all caps to confirm.";
-                validationText.Visibility = Visibility.Visible;
-                args.Cancel = true;
+                Header = "Type DELETE to confirm",
+                PlaceholderText = "DELETE",
+            };
+            AutomationProperties.SetAutomationId(confirmBox, "DeleteGateDataConfirmBox");
+
+            var validationText = CreateValidationTextBlock();
+
+            var content = new StackPanel { Spacing = 12, MinWidth = 420 };
+            content.Children.Add(new TextBlock
+            {
+                Text = "This will permanently delete all local server data for this gate (residents cache, transactions, pull archives, schedules, and history). Your physical DoorKing board is unaffected.",
+                TextWrapping = TextWrapping.Wrap,
+            });
+            content.Children.Add(confirmBox);
+            content.Children.Add(validationText);
+
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Delete Local Gate Data",
+                        Content = content,
+                        PrimaryButtonText = "Delete Permanently",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Close,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "DeleteGateDataDialog");
+
+                    dialog.PrimaryButtonClick += (_, args) =>
+                    {
+                        if (!string.Equals(confirmBox.Text.Trim(), "DELETE", StringComparison.Ordinal))
+                        {
+                            validationText.Text = "Type DELETE in all caps to confirm.";
+                            validationText.Visibility = Visibility.Visible;
+                            args.Cancel = true;
+                        }
+                    };
+
+                    return dialog;
+                });
+
+            if (result != ContentDialogResult.Primary)
+            {
+                return;
             }
-        };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return;
-        }
-
-        var deleted = await _vm.DeleteGateDataAsync();
-        SyncFromVm(syncFormFields: false);
-        if (deleted)
-        {
-            GateDataDeleted?.Invoke(this, EventArgs.Empty);
-        }
+            var deleted = await _vm.DeleteGateDataAsync();
+            SyncFromVm(syncFormFields: false);
+            if (deleted)
+            {
+                GateDataDeleted?.Invoke(this, EventArgs.Empty);
+            }
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnDeleteGateDataClick");
     }
 
     private async Task ShowOneTimeSecretDialogAsync(
@@ -747,35 +864,46 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         content.Children.Add(copyButton);
         content.Children.Add(copiedText);
 
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = title,
-            Content = content,
-            CloseButtonText = "Done",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        AutomationProperties.SetAutomationId(dialog, dialogId);
-        await dialog.ShowAsync();
+        await _dialogService.ShowAsync(
+            () => XamlRoot,
+            root =>
+            {
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = root,
+                    Title = title,
+                    Content = content,
+                    CloseButtonText = "Done",
+                    DefaultButton = ContentDialogButton.Close,
+                };
+                AutomationProperties.SetAutomationId(dialog, dialogId);
+                return dialog;
+            });
     }
 
     private async Task<bool> ConfirmActionAsync(string title, string message, string primaryButtonText)
     {
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = title,
-            Content = new TextBlock
+        var result = await _dialogService.ShowAsync(
+            () => XamlRoot,
+            root =>
             {
-                Text = message,
-                TextWrapping = TextWrapping.Wrap,
-            },
-            PrimaryButtonText = primaryButtonText,
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        AutomationProperties.SetAutomationId(dialog, "SystemSettingsConfirmDialog");
-        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = root,
+                    Title = title,
+                    Content = new TextBlock
+                    {
+                        Text = message,
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    PrimaryButtonText = primaryButtonText,
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Close,
+                };
+                AutomationProperties.SetAutomationId(dialog, "SystemSettingsConfirmDialog");
+                return dialog;
+            });
+        return result == ContentDialogResult.Primary;
     }
 
     private static TextBlock CreateValidationTextBlock()

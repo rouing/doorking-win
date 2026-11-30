@@ -43,7 +43,7 @@
                 MinWidth="180"
                 VerticalAlignment="Center"
                 ItemsSource="{x:Bind UnitItems}"
-                SelectedIndex="{x:Bind SelectedUnitIndex, Mode=TwoWay}"
+                SelectedIndex="{x:Bind SelectedUnitIndex, Mode=OneWay}"
                 Visibility="{x:Bind helpers:XamlHelpers.GreaterThanOneToVisibility(UnitItems.Count), Mode=OneWay}"
                 SelectionChanged="OnUnitSelectionChanged">
                 <ComboBox.ItemTemplate>
@@ -164,7 +164,7 @@
             <ScrollViewer
                 VerticalScrollBarVisibility="Auto"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsGateSection), Mode=OneWay}">
-                <StackPanel Spacing="16" MaxWidth="920" HorizontalAlignment="Stretch" Padding="0,0,0,24">
+                <StackPanel Spacing="16" HorizontalAlignment="Stretch" Padding="0,0,0,24">
                     <!-- Buzz Me In Hero Card -->
                     <Border Style="{StaticResource DoorkingCardBorderStyle}">
                         <StackPanel Spacing="16">

@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using Doorking.Core.Models;
 using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
+using Doorking.WinUI.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -15,6 +16,7 @@ namespace Doorking.WinUI.Views;
 public sealed partial class SchedulesControl : UserControl, INotifyPropertyChanged
 {
     private readonly SchedulesViewModel _vm;
+    private readonly DialogService _dialogService;
 
     private string _loadedPhone = string.Empty;
     private bool _isSyncing;
@@ -24,7 +26,9 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
 
     public SchedulesControl()
     {
-        _vm = App.CurrentApp.Services.GetRequiredService<SchedulesViewModel>();
+        var services = App.CurrentApp.Services;
+        _vm = services.GetRequiredService<SchedulesViewModel>();
+        _dialogService = services.GetRequiredService<DialogService>();
         InitializeComponent();
 
         Loaded += OnLoaded;
@@ -118,20 +122,23 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        await _vm.LoadAsync();
-        SyncFromVm();
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.LoadAsync();
+            SyncFromVm();
+        }, msg => ErrorText = msg, "SchedulesControl.OnRefreshClick");
     }
 
     private async void OnAddScheduleClick(object sender, RoutedEventArgs e)
     {
-        await ShowScheduleEditorDialogAsync(existing: null);
+        await UiErrorGuard.RunAsync(() => ShowScheduleEditorDialogAsync(existing: null), msg => ErrorText = msg, "SchedulesControl.OnAddScheduleClick");
     }
 
     private async void OnEditScheduleClick(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: ScheduleDto schedule })
         {
-            await ShowScheduleEditorDialogAsync(existing: schedule);
+            await UiErrorGuard.RunAsync(() => ShowScheduleEditorDialogAsync(existing: schedule), msg => ErrorText = msg, "SchedulesControl.OnEditScheduleClick");
         }
     }
 
@@ -149,8 +156,11 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
                 return;
             }
 
-            await _vm.ToggleEnabledAsync(schedule);
-            SyncFromVm();
+            await UiErrorGuard.RunAsync(async () =>
+            {
+                await _vm.ToggleEnabledAsync(schedule);
+                SyncFromVm();
+            }, msg => ErrorText = msg, "SchedulesControl.OnScheduleToggled");
         }
     }
 
@@ -158,8 +168,11 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
     {
         if (sender is Button { Tag: ScheduleDto schedule })
         {
-            await _vm.RunNowAsync(schedule.Id);
-            SyncFromVm();
+            await UiErrorGuard.RunAsync(async () =>
+            {
+                await _vm.RunNowAsync(schedule.Id);
+                SyncFromVm();
+            }, msg => ErrorText = msg, "SchedulesControl.OnRunNowClick");
         }
     }
 
@@ -170,28 +183,37 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
             return;
         }
 
-        var dialog = new ContentDialog
+        await UiErrorGuard.RunAsync(async () =>
         {
-            XamlRoot = XamlRoot,
-            Title = "Delete Schedule",
-            Content = new TextBlock
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Delete Schedule",
+                        Content = new TextBlock
+                        {
+                            Text = $"Delete the {XamlHelpers.FormatDays(schedule.Days)} at {schedule.Time} schedule?",
+                            TextWrapping = TextWrapping.Wrap,
+                        },
+                        PrimaryButtonText = "Delete",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Close,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "DeleteScheduleConfirmDialog");
+                    return dialog;
+                });
+
+            if (result != ContentDialogResult.Primary)
             {
-                Text = $"Delete the {XamlHelpers.FormatDays(schedule.Days)} at {schedule.Time} schedule?",
-                TextWrapping = TextWrapping.Wrap,
-            },
-            PrimaryButtonText = "Delete",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        AutomationProperties.SetAutomationId(dialog, "DeleteScheduleConfirmDialog");
+                return;
+            }
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return;
-        }
-
-        await _vm.DeleteScheduleAsync(schedule.Id);
-        SyncFromVm();
+            await _vm.DeleteScheduleAsync(schedule.Id);
+            SyncFromVm();
+        }, msg => ErrorText = msg, "SchedulesControl.OnDeleteScheduleClick");
     }
 
     private async Task ShowScheduleEditorDialogAsync(ScheduleDto? existing)
@@ -336,7 +358,8 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
                 enabled: enabledCheckBox.IsChecked == true);
         };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || builtInput is null)
+        var result = await _dialogService.ShowAsync(() => XamlRoot, _ => dialog);
+        if (result != ContentDialogResult.Primary || builtInput is null)
         {
             return;
         }

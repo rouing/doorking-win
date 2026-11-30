@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using Doorking.Core.Models;
 using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
+using Doorking.WinUI.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -17,6 +18,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 {
     private readonly AppShellViewModel _shellVm;
     private readonly GatePickerViewModel _vm;
+    private readonly DialogService _dialogService;
 
     private bool _isLoading;
     private bool _isBusy;
@@ -28,6 +30,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         var services = App.CurrentApp.Services;
         _shellVm = services.GetRequiredService<AppShellViewModel>();
         _vm = services.GetRequiredService<GatePickerViewModel>();
+        _dialogService = services.GetRequiredService<DialogService>();
 
         InitializeComponent();
     }
@@ -88,11 +91,14 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
     {
         base.OnNavigatedTo(e);
 
-        _vm.PropertyChanged += OnVmPropertyChanged;
-        _vm.Gates.CollectionChanged += OnGatesCollectionChanged;
-        _vm.GateOpened += OnGateOpened;
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            _vm.PropertyChanged += OnVmPropertyChanged;
+            _vm.Gates.CollectionChanged += OnGatesCollectionChanged;
+            _vm.GateOpened += OnGateOpened;
 
-        await _vm.LoadGatesAsync();
+            await _vm.LoadGatesAsync();
+        }, msg => ErrorText = msg, "GatePickerPage.OnNavigatedTo");
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -115,9 +121,9 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
     private void OnGateOpened(object? sender, GateInfoDto gate)
     {
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, async () =>
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
         {
-            await _shellVm.OpenGateAsync(gate);
+            _ = UiErrorGuard.RunAsync(() => _shellVm.OpenGateAsync(gate), msg => ErrorText = msg, "GatePickerPage.OnGateOpened");
         });
     }
 
@@ -132,6 +138,11 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
     }
 
     private async void OnAddGateClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(ShowAddGateDialogAsync, msg => ErrorText = msg, "GatePickerPage.OnAddGateClick");
+    }
+
+    private async Task ShowAddGateDialogAsync()
     {
         var phoneBox = new TextBox
         {
@@ -246,7 +257,6 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
         var dialog = new ContentDialog
         {
-            XamlRoot = XamlRoot,
             Title = "Add Gate",
             Content = new ScrollViewer
             {
@@ -295,27 +305,27 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
         dialog.PrimaryButtonClick += async (_, args) =>
         {
-            var phone = phoneBox.Text.Trim();
-            var masterCode = masterCodeBox.Password.Trim();
-            var dksUser = dksUserBox.Text.Trim();
-            var dksPassword = dksPasswordBox.Password;
-            var siteName = siteNameBox.Text.Trim();
-
-            if (string.IsNullOrWhiteSpace(phone)
-                || string.IsNullOrWhiteSpace(masterCode)
-                || string.IsNullOrWhiteSpace(dksUser)
-                || string.IsNullOrWhiteSpace(dksPassword))
-            {
-                validationText.Text = "Gate phone number, master code, DKS username, and DKS password are required.";
-                validationText.Visibility = Visibility.Visible;
-                args.Cancel = true;
-                return;
-            }
-
-            validationText.Visibility = Visibility.Collapsed;
             var deferral = args.GetDeferral();
             try
             {
+                var phone = phoneBox.Text.Trim();
+                var masterCode = masterCodeBox.Password.Trim();
+                var dksUser = dksUserBox.Text.Trim();
+                var dksPassword = dksPasswordBox.Password;
+                var siteName = siteNameBox.Text.Trim();
+
+                if (string.IsNullOrWhiteSpace(phone)
+                    || string.IsNullOrWhiteSpace(masterCode)
+                    || string.IsNullOrWhiteSpace(dksUser)
+                    || string.IsNullOrWhiteSpace(dksPassword))
+                {
+                    validationText.Text = "Gate phone number, master code, DKS username, and DKS password are required.";
+                    validationText.Visibility = Visibility.Visible;
+                    args.Cancel = true;
+                    return;
+                }
+
+                validationText.Visibility = Visibility.Collapsed;
                 SetInputsEnabled(false);
                 progressRow.Visibility = Visibility.Visible;
                 progressRing.IsActive = true;
@@ -361,6 +371,14 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             {
                 args.Cancel = true;
             }
+            catch (Exception ex)
+            {
+                App.WriteCrashLog("GatePickerPage.AddGatePrimaryButtonClick", ex);
+                validationText.Text = ex.Message;
+                validationText.Visibility = Visibility.Visible;
+                SetInputsEnabled(true);
+                args.Cancel = true;
+            }
             finally
             {
                 progressRing.IsActive = false;
@@ -369,7 +387,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             }
         };
 
-        await dialog.ShowAsync();
+        await _dialogService.ShowAsync(() => XamlRoot, _ => dialog);
         SyncFromVm();
     }
 
@@ -377,18 +395,18 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
     {
         if (sender is Button { Tag: GateInfoDto gate })
         {
-            await _vm.OpenGateAsync(gate);
+            await UiErrorGuard.RunAsync(() => _vm.OpenGateAsync(gate), msg => ErrorText = msg, "GatePickerPage.OnOpenGateClick");
         }
     }
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        await _vm.RefreshGatesAsync();
+        await UiErrorGuard.RunAsync(() => _vm.RefreshGatesAsync(), msg => ErrorText = msg, "GatePickerPage.OnRefreshClick");
     }
 
     private async void OnSignOutClick(object sender, RoutedEventArgs e)
     {
-        await _shellVm.SignOutAsync();
+        await UiErrorGuard.RunAsync(() => _shellVm.SignOutAsync(), msg => ErrorText = msg, "GatePickerPage.OnSignOutClick");
     }
 
     private void OnErrorClosed(InfoBar sender, InfoBarClosedEventArgs args)

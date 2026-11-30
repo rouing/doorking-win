@@ -3,7 +3,6 @@
     x:Class="Doorking.WinUI.Views.BoardSettingsControl"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:views="using:Doorking.WinUI.Views"
     xmlns:helpers="using:Doorking.WinUI.Helpers">
 
     <Grid RowSpacing="12">
@@ -88,16 +87,54 @@
             </Button>
         </Grid>
 
-        <!-- Group SelectorBar (populated dynamically from _vm.Groups) -->
+        <!-- Fixed 7-Tab SelectorBar -->
         <SelectorBar
-            x:Name="GroupSelectorBar"
+            x:Name="SectionSelectorBar"
             Grid.Row="1"
-            AutomationProperties.AutomationId="BoardSettingsGroupSelectorBar"
-            SelectionChanged="OnGroupSelectionChanged" />
+            AutomationProperties.AutomationId="BoardSettingsSectionSelectorBar"
+            SelectionChanged="OnSectionSelectionChanged">
+            <SelectorBarItem
+                x:Name="TabFacilityCodes"
+                AutomationProperties.AutomationId="BoardTabFacilityCodes"
+                Text="Facility Codes"
+                Tag="facility"
+                IsSelected="True" />
+            <SelectorBarItem
+                x:Name="TabHolidays"
+                AutomationProperties.AutomationId="BoardTabHolidays"
+                Text="Holidays"
+                Tag="holidays" />
+            <SelectorBarItem
+                x:Name="TabSecurity"
+                AutomationProperties.AutomationId="BoardTabSecurity"
+                Text="Security"
+                Tag="security" />
+            <SelectorBarItem
+                x:Name="TabHoldOpen"
+                AutomationProperties.AutomationId="BoardTabHoldOpen"
+                Text="Hold Open"
+                Tag="holdopen" />
+            <SelectorBarItem
+                x:Name="TabDisplay"
+                AutomationProperties.AutomationId="BoardTabDisplay"
+                Text="Display"
+                Tag="display" />
+            <SelectorBarItem
+                x:Name="TabApb"
+                AutomationProperties.AutomationId="BoardTabApb"
+                Text="Anti-Pass Back"
+                Tag="apb" />
+            <SelectorBarItem
+                x:Name="TabSystem"
+                AutomationProperties.AutomationId="BoardTabSystem"
+                Text="System"
+                Tag="system" />
+        </SelectorBar>
 
         <!-- Feedback Banners -->
         <StackPanel Grid.Row="2" Spacing="8">
             <InfoBar
+                x:Name="ErrorInfoBar"
                 Severity="Error"
                 IsClosable="True"
                 IsOpen="{x:Bind HasError, Mode=OneWay}"
@@ -105,6 +142,7 @@
                 Closed="OnErrorClosed" />
 
             <InfoBar
+                x:Name="BannerInfoBar"
                 Severity="Success"
                 IsClosable="True"
                 IsOpen="{x:Bind HasBanner, Mode=OneWay}"
@@ -112,83 +150,679 @@
                 Closed="OnBannerClosed" />
         </StackPanel>
 
-        <!-- Settings List -->
+        <!-- Structured Section Host -->
         <Grid Grid.Row="3">
-            <ListView
-                x:Name="BoardSettingsListView"
-                AutomationProperties.AutomationId="BoardSettingsListView"
-                ItemsSource="{x:Bind FieldItems}"
-                SelectionMode="None">
-                <ListView.ItemContainerStyle>
-                    <Style TargetType="ListViewItem">
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                        <Setter Property="Margin" Value="0,4" />
-                        <Setter Property="Padding" Value="0" />
-                    </Style>
-                </ListView.ItemContainerStyle>
-                <ListView.ItemTemplate>
-                    <DataTemplate x:DataType="views:BoardSettingRowItem">
+            <!-- Empty state when settings have not been pulled -->
+            <Border
+                Style="{StaticResource DoorkingCardBorderStyle}"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsEmptyState), Mode=OneWay}">
+                <StackPanel Spacing="6" HorizontalAlignment="Center">
+                    <TextBlock Text="No Board Settings Loaded" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+                    <TextBlock
+                        Text="Pull residents or settings from the gate controller first to edit board settings."
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Foreground="{ThemeResource SubtleTextBrush}"
+                        TextWrapping="Wrap"
+                        TextAlignment="Center" />
+                </StackPanel>
+            </Border>
+
+            <!-- Active Section ScrollViewer -->
+            <ScrollViewer
+                VerticalScrollBarVisibility="Auto"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasFields), Mode=OneWay}">
+                <StackPanel Spacing="16" HorizontalAlignment="Stretch" Padding="0,0,0,24">
+
+                    <!-- Section 1: Facility Codes -->
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsFacilitySection), Mode=OneWay}">
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
-                            <Grid ColumnSpacing="16">
+                            <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="260" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
                                 <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="Facility Codes" Style="{StaticResource SubtitleTextBlockStyle}" />
                                         <Border
+                                            x:Name="FacilityEnabledModifiedBadge"
                                             Style="{StaticResource StatusBadgeBorderStyle}"
-                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsModified), Mode=OneWay}">
-                                            <TextBlock
-                                                Text="Modified"
-                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                Foreground="{ThemeResource WarningAccentBrush}" />
+                                            Visibility="Collapsed">
+                                            <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
                                         </Border>
-                                        <Border
-                                            Style="{StaticResource StatusBadgeBorderStyle}"
-                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsReadOnly)}">
-                                            <TextBlock
-                                                Text="Read-only"
-                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                Foreground="{ThemeResource SubtleTextBrush}" />
+                                    </StackPanel>
+                                    <TextBlock
+                                        Text="When enabled, cards and transmitters must match one of the configured 0–255 facility codes."
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <ToggleSwitch
+                                    x:Name="FacilityEnabledToggle"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="BoardFacilityEnabledToggle"
+                                    OnContent="Enabled"
+                                    OffContent="Disabled"
+                                    VerticalAlignment="Center"
+                                    Toggled="OnFacilityEnabledToggled" />
+
+                                <Button
+                                    x:Name="ClearFacilityCodesButton"
+                                    Grid.Column="2"
+                                    AutomationProperties.AutomationId="BoardClearFacilityCodesButton"
+                                    Content="Clear All"
+                                    VerticalAlignment="Center"
+                                    Click="OnClearFacilityCodesClick" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Hidden completely when facilityEnabled != "Yes" -->
+                        <Border
+                            x:Name="FacilityCodesGridBorder"
+                            Style="{StaticResource DoorkingCardBorderStyle}"
+                            Visibility="Collapsed">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="Allowed Facility Codes (0–255)" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <Grid x:Name="FacilityCodesGrid" ColumnSpacing="16" RowSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Section 2: Holidays -->
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsHolidaysSection), Mode=OneWay}">
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Text="Holidays for Security Levels" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                            <Border
+                                                x:Name="HolidaysForSecurityModifiedBadge"
+                                                Style="{StaticResource StatusBadgeBorderStyle}"
+                                                Visibility="Collapsed">
+                                                <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock
+                                            Text="Use Time Zone 4 (HOL) of every Security Level as the Holiday schedule on configured holiday dates."
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+
+                                    <ToggleSwitch
+                                        x:Name="HolidaysForSecurityToggle"
+                                        Grid.Column="1"
+                                        AutomationProperties.AutomationId="BoardHolidaysForSecurityToggle"
+                                        OnContent="Enabled"
+                                        OffContent="Disabled"
+                                        VerticalAlignment="Center"
+                                        Toggled="OnHolidaysForSecurityToggled" />
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <ComboBox
+                                        x:Name="HolidayYearComboBox"
+                                        AutomationProperties.AutomationId="BoardHolidayYearCombo"
+                                        MinWidth="120"
+                                        VerticalAlignment="Center"
+                                        SelectionChanged="OnHolidayYearSelectionChanged" />
+
+                                    <Button
+                                        x:Name="FillUsHolidaysButton"
+                                        AutomationProperties.AutomationId="BoardFillUsHolidaysButton"
+                                        Content="Fill US Holidays"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        VerticalAlignment="Center"
+                                        Click="OnFillUsHolidaysClick" />
+
+                                    <Button
+                                        x:Name="ClearHolidaysButton"
+                                        AutomationProperties.AutomationId="BoardClearHolidaysButton"
+                                        Content="Clear Holidays"
+                                        VerticalAlignment="Center"
+                                        Click="OnClearHolidaysClick" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Holiday Dates (32 Slots)" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <StackPanel x:Name="HolidaysPanel" Spacing="8" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Section 3: Security -->
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSecuritySection), Mode=OneWay}">
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="Security Levels" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                    <TextBlock
+                                        Text="Configure up to 4 time zones per security level (Levels 02–30) specifying permitted hours, days, and relays."
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <ComboBox
+                                    x:Name="SecurityLevelComboBox"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="BoardSecurityLevelCombo"
+                                    MinWidth="220"
+                                    VerticalAlignment="Center"
+                                    SelectionChanged="OnSecurityLevelSelectionChanged" />
+                            </Grid>
+                        </Border>
+
+                        <StackPanel x:Name="SecurityTzPanel" Spacing="12" />
+                    </StackPanel>
+
+                    <!-- Section 4: Hold Open -->
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsHoldOpenSection), Mode=OneWay}">
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="Hold Open Schedules" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                    <TextBlock
+                                        Text="Automatically hold selected openable relays open during scheduled windows (Rows #1–#7 and Holiday)."
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <Button
+                                    x:Name="ClearAllHoldOpenButton"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="BoardClearAllHoldOpenButton"
+                                    Content="Clear All Hold Open"
+                                    VerticalAlignment="Center"
+                                    Click="OnClearAllHoldOpenClick" />
+                            </Grid>
+                        </Border>
+
+                        <StackPanel x:Name="HoldOpenPanel" Spacing="12" />
+                    </StackPanel>
+
+                    <!-- Section 5: Display -->
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDisplaySection), Mode=OneWay}">
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="LCD Display Mode" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                    <TextBlock
+                                        Text="Select your controller's display type. Auto-detected from current board settings."
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <SelectorBar
+                                    x:Name="DisplayModeSelectorBar"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="BoardDisplayModeSelectorBar"
+                                    VerticalAlignment="Center"
+                                    SelectionChanged="OnDisplayModeSelectionChanged">
+                                    <SelectorBarItem
+                                        x:Name="DisplayMode2LineItem"
+                                        AutomationProperties.AutomationId="BoardDisplayMode2Line"
+                                        Text="2-Line Display"
+                                        Tag="2line" />
+                                    <SelectorBarItem
+                                        x:Name="DisplayMode8LineItem"
+                                        AutomationProperties.AutomationId="BoardDisplayMode8Line"
+                                        Text="8-Line Display"
+                                        Tag="8line" />
+                                </SelectorBar>
+                            </Grid>
+                        </Border>
+
+                        <!-- 2-Line Display Group (hidden when 8-Line active) -->
+                        <Border
+                            x:Name="DisplayTwoLinePanel"
+                            Style="{StaticResource DoorkingCardBorderStyle}"
+                            Visibility="Collapsed">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="2-Line Display Messages" Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                                <StackPanel Spacing="4">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="System Message" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                        <Border x:Name="SystemMessageModifiedBadge" Grid.Column="1" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
+                                            <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                        </Border>
+                                        <TextBlock x:Name="SystemMessageCountText" Grid.Column="2" Text="0 / 27" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <TextBox
+                                        x:Name="SystemMessageTextBox"
+                                        AutomationProperties.AutomationId="BoardSystemMessageBox"
+                                        MaxLength="27"
+                                        PlaceholderText="Up to 27 characters"
+                                        TextChanged="OnTwoLineDisplayTextChanged" />
+                                </StackPanel>
+
+                                <StackPanel Spacing="4">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="System Instruction" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                        <Border x:Name="SystemInstructionModifiedBadge" Grid.Column="1" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
+                                            <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                        </Border>
+                                        <TextBlock x:Name="SystemInstructionCountText" Grid.Column="2" Text="0 / 52" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <TextBox
+                                        x:Name="SystemInstructionTextBox"
+                                        AutomationProperties.AutomationId="BoardSystemInstructionBox"
+                                        MaxLength="52"
+                                        PlaceholderText="Up to 52 characters"
+                                        TextChanged="OnTwoLineDisplayTextChanged" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 8-Line Display Group (hidden when 2-Line active) -->
+                        <StackPanel
+                            x:Name="DisplayEightLinePanel"
+                            Spacing="12"
+                            Visibility="Collapsed">
+                            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                                <StackPanel Spacing="10">
+                                    <TextBlock Text="User Message (Lines 1–4)" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <StackPanel x:Name="DisplayUserLinesPanel" Spacing="10" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                                <StackPanel Spacing="10">
+                                    <TextBlock Text="Instructions (Lines 5–8)" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <StackPanel x:Name="DisplayInstructionLinesPanel" Spacing="10" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- Section 6: Anti-Pass Back -->
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsApbSection), Mode=OneWay}">
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="True Anti-Pass Back Mode" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                        <Border x:Name="ApbModeModifiedBadge" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
+                                            <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock
+                                        Text="Prevent tailgating or pass-back card sharing by tracking entry and exit relay state."
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <ComboBox
+                                    x:Name="ApbModeComboBox"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="BoardApbModeCombo"
+                                    MinWidth="160"
+                                    VerticalAlignment="Center"
+                                    SelectionChanged="OnApbModeSelectionChanged">
+                                    <ComboBoxItem Content="Off" Tag="Off" />
+                                    <ComboBoxItem Content="Passive" Tag="Passive" />
+                                    <ComboBoxItem Content="Active" Tag="Active" />
+                                    <ComboBoxItem Content="Trap" Tag="Trap" />
+                                </ComboBox>
+                            </Grid>
+                        </Border>
+
+                        <!-- ALL other APB cards hidden when apbMode == "Off" -->
+                        <StackPanel x:Name="ApbDetailsPanel" Spacing="12" Visibility="Collapsed">
+                            <!-- Entry & Exit Relays -->
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Border Grid.Column="0" Style="{StaticResource DoorkingCardBorderStyle}">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="Entry Relays (In)" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                            <Border x:Name="ApbRelaysInModifiedBadge" Grid.Column="1" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
+                                                <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                            </Border>
+                                            <TextBlock x:Name="ApbRelaysInCountText" Grid.Column="2" Text="0 / 10" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
+                                        </Grid>
+                                        <StackPanel x:Name="ApbRelaysInPanel" Spacing="4" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Grid.Column="1" Style="{StaticResource DoorkingCardBorderStyle}">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="Exit Relays (Out)" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                            <Border x:Name="ApbRelaysOutModifiedBadge" Grid.Column="1" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
+                                                <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                            </Border>
+                                            <TextBlock x:Name="ApbRelaysOutCountText" Grid.Column="2" Text="0 / 10" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
+                                        </Grid>
+                                        <StackPanel x:Name="ApbRelaysOutPanel" Spacing="4" />
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+
+                            <!-- Counter Reset -->
+                            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                                <StackPanel Spacing="12">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="Facility Counter Reset" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <Border x:Name="ApbCounterModifiedBadge" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
+                                            <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
                                         </Border>
                                     </StackPanel>
 
-                                    <TextBlock
-                                        Text="{x:Bind Note}"
-                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                        Foreground="{ThemeResource SubtleTextBrush}"
-                                        TextWrapping="Wrap"
-                                        Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(Note)}" />
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
 
-                                    <TextBlock
-                                        Text="{x:Bind GateValueCaption}"
-                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                        Foreground="{ThemeResource SubtleTextBrush}" />
+                                        <ComboBox
+                                            x:Name="ApbCounterEveryComboBox"
+                                            Grid.Column="0"
+                                            AutomationProperties.AutomationId="BoardApbCounterEveryCombo"
+                                            Header="Record Facility Counter Every"
+                                            HorizontalAlignment="Stretch"
+                                            SelectionChanged="OnApbCounterEverySelectionChanged">
+                                            <ComboBoxItem Content="Off" Tag="Off" />
+                                            <ComboBoxItem Content="15 Mins" Tag="15 Mins" />
+                                            <ComboBoxItem Content="30 Mins" Tag="30 Mins" />
+                                            <ComboBoxItem Content="Hour" Tag="Hour" />
+                                        </ComboBox>
+
+                                        <NumberBox
+                                            x:Name="ApbCounterResetNumberBox"
+                                            Grid.Column="1"
+                                            AutomationProperties.AutomationId="BoardApbCounterResetBox"
+                                            Header="Reset Facility Counter To (0–65535)"
+                                            PlaceholderText="Blank = unset"
+                                            Minimum="0"
+                                            Maximum="65535"
+                                            SpinButtonPlacementMode="Inline"
+                                            ValueChanged="OnApbCounterResetValueChanged" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Re-Sync -->
+                            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                                <StackPanel Spacing="12">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Text="Re-Sync Devices" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                <Border x:Name="ApbResyncModifiedBadge" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
+                                                    <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock
+                                                Text="Reset anti-pass back state for all devices or specific unit slots."
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}"
+                                                TextWrapping="Wrap" />
+                                        </StackPanel>
+
+                                        <ToggleSwitch
+                                            x:Name="ApbResyncAllToggle"
+                                            Grid.Column="1"
+                                            AutomationProperties.AutomationId="BoardApbResyncAllToggle"
+                                            OnContent="Yes"
+                                            OffContent="No"
+                                            VerticalAlignment="Center"
+                                            Toggled="OnApbResyncAllToggled" />
+                                    </Grid>
+
+                                    <!-- Hidden when apbResyncAll != "Yes" -->
+                                    <StackPanel x:Name="ApbResyncSlotsContainer" Spacing="8" Visibility="Collapsed">
+                                        <TextBlock
+                                            Text="Re-Sync Unit Slots (optional, up to 5 device IDs 1–65535)"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}" />
+                                        <Grid x:Name="ApbResyncSlotsGrid" ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                        </Grid>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Scheduled Re-Sync -->
+                            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                                <StackPanel Spacing="12">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Text="Scheduled Re-Sync All" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                <Border x:Name="ApbScheduleModifiedBadge" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
+                                                    <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock
+                                                Text="Automatically re-sync anti-pass back state at a scheduled time on selected days."
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}"
+                                                TextWrapping="Wrap" />
+                                        </StackPanel>
+
+                                        <ToggleSwitch
+                                            x:Name="ApbScheduleEnabledToggle"
+                                            Grid.Column="1"
+                                            AutomationProperties.AutomationId="BoardApbScheduleEnabledToggle"
+                                            OnContent="Enabled"
+                                            OffContent="Disabled"
+                                            VerticalAlignment="Center"
+                                            Toggled="OnApbScheduleEnabledToggled" />
+                                    </Grid>
+
+                                    <!-- Hidden when apbScheduleEnabled != "Yes" -->
+                                    <StackPanel x:Name="ApbScheduleDetailsPanel" Spacing="12" Visibility="Collapsed">
+                                        <TimePicker
+                                            x:Name="ApbScheduleTimePicker"
+                                            AutomationProperties.AutomationId="BoardApbScheduleTimePicker"
+                                            Header="Re-Sync Time"
+                                            ClockIdentifier="12HourClock"
+                                            SelectedTimeChanged="OnApbScheduleTimeChanged" />
+
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="Days of Week" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                            <StackPanel x:Name="ApbScheduleDaysPanel" Orientation="Horizontal" Spacing="6" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- Section 7: System -->
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSystemSection), Mode=OneWay}">
+                        <!-- Editable System Settings -->
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Controller Calling &amp; Dialing" Style="{StaticResource SubtitleTextBlockStyle}" />
+
+                                <!-- Talk Time -->
+                                <StackPanel Spacing="6">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="Talk Time (m:ss)" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                        <Border x:Name="TalkTimeModifiedBadge" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
+                                            <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                        </Border>
+                                    </StackPanel>
+
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="220" />
+                                            <ColumnDefinition Width="220" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <ComboBox
+                                            x:Name="TalkTimePresetComboBox"
+                                            Grid.Column="0"
+                                            AutomationProperties.AutomationId="BoardTalkTimePresetCombo"
+                                            Header="Preset"
+                                            HorizontalAlignment="Stretch"
+                                            SelectionChanged="OnTalkTimePresetSelectionChanged">
+                                            <ComboBoxItem Content="Off / 0:00" Tag="0" />
+                                            <ComboBoxItem Content="0:30" Tag="30" />
+                                            <ComboBoxItem Content="1:00" Tag="60" />
+                                            <ComboBoxItem Content="1:30" Tag="90" />
+                                            <ComboBoxItem Content="2:00" Tag="120" />
+                                            <ComboBoxItem Content="3:00" Tag="180" />
+                                            <ComboBoxItem Content="4:00" Tag="240" />
+                                            <ComboBoxItem Content="4:14" Tag="254" />
+                                            <ComboBoxItem Content="Custom…" Tag="custom" />
+                                            <ComboBoxItem Content="Unset" Tag="unset" />
+                                        </ComboBox>
+
+                                        <NumberBox
+                                            x:Name="TalkTimeSecondsNumberBox"
+                                            Grid.Column="1"
+                                            AutomationProperties.AutomationId="BoardTalkTimeSecondsBox"
+                                            Header="Seconds (0–254)"
+                                            PlaceholderText="Blank = unset"
+                                            Minimum="0"
+                                            Maximum="254"
+                                            SpinButtonPlacementMode="Inline"
+                                            ValueChanged="OnTalkTimeSecondsValueChanged" />
+                                    </Grid>
                                 </StackPanel>
 
-                                <TextBox
-                                    Grid.Column="1"
-                                    AutomationProperties.AutomationId="BoardSettingValueTextBox"
-                                    Text="{x:Bind CurrentValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                    IsReadOnly="{x:Bind IsReadOnly}"
-                                    MaxLength="{x:Bind MaxLength}"
-                                    VerticalAlignment="Center" />
-                            </Grid>
-                        </Border>
-                    </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
+                                <!-- Outside Line Digit -->
+                                <StackPanel Spacing="6">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="Outside Line Digit" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                        <Border x:Name="OutsideLineModifiedBadge" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
+                                            <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                        </Border>
+                                    </StackPanel>
 
-            <TextBlock
-                Text="No board settings available in this group. Pull settings from the gate first."
-                Style="{StaticResource BodyTextBlockStyle}"
-                Foreground="{ThemeResource SubtleTextBrush}"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center"
-                Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(FieldItems.Count), Mode=OneWay}" />
+                                    <ComboBox
+                                        x:Name="OutsideLineDigitComboBox"
+                                        AutomationProperties.AutomationId="BoardOutsideLineDigitCombo"
+                                        MinWidth="220"
+                                        SelectionChanged="OnOutsideLineDigitSelectionChanged">
+                                        <ComboBoxItem Content="None" Tag="" />
+                                        <ComboBoxItem Content="0" Tag="0" />
+                                        <ComboBoxItem Content="1" Tag="1" />
+                                        <ComboBoxItem Content="2" Tag="2" />
+                                        <ComboBoxItem Content="3" Tag="3" />
+                                        <ComboBoxItem Content="4" Tag="4" />
+                                        <ComboBoxItem Content="5" Tag="5" />
+                                        <ComboBoxItem Content="6" Tag="6" />
+                                        <ComboBoxItem Content="7" Tag="7" />
+                                        <ComboBoxItem Content="8" Tag="8" />
+                                        <ComboBoxItem Content="9" Tag="9" />
+                                    </ComboBox>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Read-Only Hardware & Diagnostics -->
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Hardware &amp; Diagnostics (Read-Only)" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <StackPanel x:Name="SystemReadOnlyPanel" Spacing="8" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                </StackPanel>
+            </ScrollViewer>
         </Grid>
     </Grid>
 </UserControl>

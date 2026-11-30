@@ -9,7 +9,7 @@
     xmlns:helpers="using:Doorking.WinUI.Helpers">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Spacing="16" MaxWidth="860" HorizontalAlignment="Stretch" Padding="0,0,0,24">
+        <StackPanel Spacing="16" HorizontalAlignment="Stretch" Padding="0,0,0,24">
             <InfoBar
                 Severity="Error"
                 IsClosable="True"
@@ -52,7 +52,7 @@
                     x:Name="ThemeComboBox"
                     AutomationProperties.AutomationId="ThemePreferenceComboBox"
                     MinWidth="160"
-                    SelectedIndex="{x:Bind SelectedThemeIndex, Mode=TwoWay}"
+                    SelectedIndex="{x:Bind SelectedThemeIndex, Mode=OneWay}"
                     SelectionChanged="OnThemeSelectionChanged">
                     <ComboBoxItem Content="System" />
                     <ComboBoxItem Content="Light" />
@@ -71,7 +71,7 @@
                     AutomationProperties.AutomationId="WindowsHelloLockToggleSwitch"
                     OnContent="On"
                     OffContent="Off"
-                    IsOn="{x:Bind WindowsHelloLockEnabled, Mode=TwoWay}"
+                    IsOn="{x:Bind WindowsHelloLockEnabled, Mode=OneWay}"
                     IsEnabled="{x:Bind IsWindowsHelloAvailable, Mode=OneWay}"
                     Toggled="OnWindowsHelloToggled" />
             </controls:SettingsCard>

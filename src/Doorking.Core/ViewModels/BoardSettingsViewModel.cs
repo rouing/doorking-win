@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 
@@ -25,6 +26,11 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     public ObservableCollection<GateSettingRowDto> VisibleFields { get; } = [];
 
     public IReadOnlyDictionary<string, string> DraftValues => _draftValues;
+
+    public bool IsEightLineDisplayPreferred => DisplayModeHelper.PreferEightLineDisplay(AllFields);
+
+    [ObservableProperty]
+    public partial GatePrefsDto? Prefs { get; set; }
 
     [ObservableProperty]
     public partial string GatePhone { get; set; }
@@ -73,7 +79,12 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
         try
         {
-            var reply = await _api.GetSettingsAsync(GatePhone, ct).ConfigureAwait(false);
+            var settingsTask = _api.GetSettingsAsync(GatePhone, ct);
+            var prefsTask = SafeCallAsync(() => _api.GetPrefsAsync(GatePhone, ct));
+            await Task.WhenAll(settingsTask, prefsTask).ConfigureAwait(false);
+
+            var reply = settingsTask.Result;
+            Prefs = prefsTask.Result;
             PulledAt = reply.Pulled;
             SavedAt = reply.Saved;
 
@@ -105,6 +116,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             }
 
             RebuildVisibleFields();
+            OnPropertyChanged(nameof(IsEightLineDisplayPreferred));
         }
         catch (Exception ex)
         {
@@ -113,6 +125,98 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         finally
         {
             IsLoading = false;
+        }
+    }
+
+    public bool HasField(string key) => GetField(key) is not null;
+
+    public GateSettingRowDto? GetField(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return null;
+        }
+
+        foreach (var field in AllFields)
+        {
+            if (string.Equals(field.Key, key, StringComparison.Ordinal))
+            {
+                return field;
+            }
+        }
+
+        return null;
+    }
+
+    public void ClearFacilityCodes()
+    {
+        foreach (var field in AllFields)
+        {
+            if (!field.Editable || !string.Equals(field.Group, "Facility Codes", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var cleared = string.Equals(field.Key, "facilityEnabled", StringComparison.Ordinal)
+                ? "No"
+                : string.Empty;
+            SetDraftValue(field.Key, cleared);
+        }
+    }
+
+    public void FillUsHolidays(int year)
+    {
+        var holidays = HolidayHelper.GetUsHolidays(year);
+        var slotIndex = 0;
+        foreach (var field in AllFields)
+        {
+            if (!field.Editable
+                || !string.Equals(field.Group, "Holidays", StringComparison.Ordinal)
+                || string.Equals(field.Key, "holidaysForSecurity", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var value = slotIndex < holidays.Count ? holidays[slotIndex].MonthDay : string.Empty;
+            SetDraftValue(field.Key, value);
+            slotIndex++;
+        }
+    }
+
+    public void ClearHolidays()
+    {
+        foreach (var field in AllFields)
+        {
+            if (!field.Editable
+                || !string.Equals(field.Group, "Holidays", StringComparison.Ordinal)
+                || string.Equals(field.Key, "holidaysForSecurity", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            SetDraftValue(field.Key, string.Empty);
+        }
+    }
+
+    public void ClearHoldOpen()
+    {
+        foreach (var field in AllFields)
+        {
+            if (!field.Editable || !string.Equals(field.Group, "Hold Open", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (field.Key.EndsWith("Begin", StringComparison.Ordinal)
+                || field.Key.EndsWith("End", StringComparison.Ordinal)
+                || field.Key.EndsWith("Days", StringComparison.Ordinal))
+            {
+                SetDraftValue(field.Key, string.Empty);
+            }
+            else if (field.Key.StartsWith("holdOpenRelay", StringComparison.Ordinal))
+            {
+                SetDraftValue(field.Key, "00000000");
+            }
         }
     }
 
@@ -201,6 +305,19 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             {
                 VisibleFields.Add(field);
             }
+        }
+    }
+
+    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action)
+        where T : class
+    {
+        try
+        {
+            return await action().ConfigureAwait(false);
+        }
+        catch
+        {
+            return null;
         }
     }
 }

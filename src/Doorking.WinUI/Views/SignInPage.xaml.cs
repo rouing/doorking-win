@@ -157,27 +157,30 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     {
         base.OnNavigatedTo(e);
 
-        _vm.PropertyChanged += OnSignInVmPropertyChanged;
-        _vm.SsoProviders.CollectionChanged += OnSsoProvidersChanged;
-        _vm.SignedIn += OnSignedIn;
-        _vm.SsoLaunchRequested += OnSsoLaunchRequested;
-        _accountVm.PropertyChanged += OnAccountVmPropertyChanged;
-        _accountVm.PasswordChanged += OnForcedPasswordChanged;
-        _shellVm.SsoCallbackReceived += OnShellSsoCallbackReceived;
-        _shellVm.DeepLinkFailed += OnShellDeepLinkFailed;
-        _shellVm.PropertyChanged += OnShellPropertyChanged;
-
-        IsForcedPasswordChangeMode = e.Parameter is AppScreen screen && screen == AppScreen.ForcedPasswordChange;
-        SyncFromVm();
-
-        if (!IsForcedPasswordChangeMode)
+        await UiErrorGuard.RunAsync(async () =>
         {
-            await TryLoadPendingInviteAsync();
-            if (!IsInviteMode && !string.IsNullOrWhiteSpace(_vm.ServerUrl))
+            _vm.PropertyChanged += OnSignInVmPropertyChanged;
+            _vm.SsoProviders.CollectionChanged += OnSsoProvidersChanged;
+            _vm.SignedIn += OnSignedIn;
+            _vm.SsoLaunchRequested += OnSsoLaunchRequested;
+            _accountVm.PropertyChanged += OnAccountVmPropertyChanged;
+            _accountVm.PasswordChanged += OnForcedPasswordChanged;
+            _shellVm.SsoCallbackReceived += OnShellSsoCallbackReceived;
+            _shellVm.DeepLinkFailed += OnShellDeepLinkFailed;
+            _shellVm.PropertyChanged += OnShellPropertyChanged;
+
+            IsForcedPasswordChangeMode = e.Parameter is AppScreen screen && screen == AppScreen.ForcedPasswordChange;
+            SyncFromVm();
+
+            if (!IsForcedPasswordChangeMode)
             {
-                await _vm.LoadServerInfoAsync();
+                await TryLoadPendingInviteAsync();
+                if (!IsInviteMode && !string.IsNullOrWhiteSpace(_vm.ServerUrl))
+                {
+                    await _vm.LoadServerInfoAsync();
+                }
             }
-        }
+        }, msg => ErrorText = msg, "SignInPage.OnNavigatedTo");
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -229,7 +232,10 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     {
         if (e.PropertyName == nameof(AppShellViewModel.PendingInviteToken))
         {
-            UiDispatcherHelper.RunOnUi(DispatcherQueue, async () => await TryLoadPendingInviteAsync());
+            UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
+            {
+                _ = UiErrorGuard.RunAsync(TryLoadPendingInviteAsync, msg => ErrorText = msg, "SignInPage.OnShellPropertyChanged");
+            });
         }
         else if (e.PropertyName == nameof(AppShellViewModel.CurrentScreen))
         {
@@ -242,9 +248,9 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
 
     private void OnShellSsoCallbackReceived(object? sender, string code)
     {
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, async () =>
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
         {
-            await _vm.CompleteSsoCallbackAsync(code);
+            _ = UiErrorGuard.RunAsync(() => _vm.CompleteSsoCallbackAsync(code), msg => ErrorText = msg, "SignInPage.OnShellSsoCallbackReceived");
         });
     }
 
@@ -259,35 +265,44 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
 
     private void OnSignedIn(object? sender, SessionResponse session)
     {
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, async () =>
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
         {
-            SignInPasswordBox.Password = string.Empty;
-            InvitePasswordBox.Password = string.Empty;
-            InviteConfirmPasswordBox.Password = string.Empty;
-            await _shellVm.ApplySessionAsync(session);
+            _ = UiErrorGuard.RunAsync(async () =>
+            {
+                SignInPasswordBox.Password = string.Empty;
+                InvitePasswordBox.Password = string.Empty;
+                InviteConfirmPasswordBox.Password = string.Empty;
+                await _shellVm.ApplySessionAsync(session);
+            }, msg => ErrorText = msg, "SignInPage.OnSignedIn");
         });
     }
 
     private void OnSsoLaunchRequested(object? sender, string url)
     {
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, async () =>
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
         {
-            if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            _ = UiErrorGuard.RunAsync(async () =>
             {
-                await Launcher.LaunchUriAsync(uri);
-                BannerText = "Finish signing in in your browser to return to DoorKing Gate Manager.";
-            }
+                if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
+                {
+                    await Launcher.LaunchUriAsync(uri);
+                    BannerText = "Finish signing in in your browser to return to DoorKing Gate Manager.";
+                }
+            }, msg => ErrorText = msg, "SignInPage.OnSsoLaunchRequested");
         });
     }
 
     private void OnForcedPasswordChanged(object? sender, EventArgs e)
     {
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, async () =>
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
         {
-            ForcedCurrentPasswordBox.Password = string.Empty;
-            ForcedNewPasswordBox.Password = string.Empty;
-            ForcedConfirmPasswordBox.Password = string.Empty;
-            await _shellVm.InitializeAsync();
+            _ = UiErrorGuard.RunAsync(async () =>
+            {
+                ForcedCurrentPasswordBox.Password = string.Empty;
+                ForcedNewPasswordBox.Password = string.Empty;
+                ForcedConfirmPasswordBox.Password = string.Empty;
+                await _shellVm.InitializeAsync();
+            }, msg => ErrorText = msg, "SignInPage.OnForcedPasswordChanged");
         });
     }
 
@@ -319,8 +334,11 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
 
     private async void OnCheckServerClick(object sender, RoutedEventArgs e)
     {
-        BannerText = string.Empty;
-        await _vm.LoadServerInfoAsync();
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            BannerText = string.Empty;
+            await _vm.LoadServerInfoAsync();
+        }, msg => ErrorText = msg, "SignInPage.OnCheckServerClick");
     }
 
     private void OnSignInPasswordChanged(object sender, RoutedEventArgs e)
@@ -332,47 +350,59 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     {
         if (e.Key == VirtualKey.Enter && !IsBusy)
         {
-            _vm.Password = SignInPasswordBox.Password;
-            await _vm.SignInAsync();
+            await UiErrorGuard.RunAsync(async () =>
+            {
+                _vm.Password = SignInPasswordBox.Password;
+                await _vm.SignInAsync();
+            }, msg => ErrorText = msg, "SignInPage.OnSignInPasswordKeyDown");
         }
     }
 
     private async void OnSignInClick(object sender, RoutedEventArgs e)
     {
-        BannerText = string.Empty;
-        _vm.Password = SignInPasswordBox.Password;
-        await _vm.SignInAsync();
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            BannerText = string.Empty;
+            _vm.Password = SignInPasswordBox.Password;
+            await _vm.SignInAsync();
+        }, msg => ErrorText = msg, "SignInPage.OnSignInClick");
     }
 
     private async void OnSsoProviderClick(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: string providerId })
         {
-            BannerText = string.Empty;
-            await _vm.StartSsoAsync(providerId);
+            await UiErrorGuard.RunAsync(async () =>
+            {
+                BannerText = string.Empty;
+                await _vm.StartSsoAsync(providerId);
+            }, msg => ErrorText = msg, "SignInPage.OnSsoProviderClick");
         }
     }
 
     private async void OnAcceptInviteClick(object sender, RoutedEventArgs e)
     {
-        BannerText = string.Empty;
-        var password = InvitePasswordBox.Password;
-        var confirm = InviteConfirmPasswordBox.Password;
-
-        if (string.IsNullOrWhiteSpace(password) || password.Length < 12)
+        await UiErrorGuard.RunAsync(async () =>
         {
-            ErrorText = "Password must be at least 12 characters.";
-            return;
-        }
+            BannerText = string.Empty;
+            var password = InvitePasswordBox.Password;
+            var confirm = InviteConfirmPasswordBox.Password;
 
-        if (!string.Equals(password, confirm, StringComparison.Ordinal))
-        {
-            ErrorText = "Passwords do not match.";
-            return;
-        }
+            if (string.IsNullOrWhiteSpace(password) || password.Length < 12)
+            {
+                ErrorText = "Password must be at least 12 characters.";
+                return;
+            }
 
-        _vm.Password = password;
-        await _vm.AcceptInviteAsync();
+            if (!string.Equals(password, confirm, StringComparison.Ordinal))
+            {
+                ErrorText = "Passwords do not match.";
+                return;
+            }
+
+            _vm.Password = password;
+            await _vm.AcceptInviteAsync();
+        }, msg => ErrorText = msg, "SignInPage.OnAcceptInviteClick");
     }
 
     private void OnCancelInviteClick(object sender, RoutedEventArgs e)
@@ -387,15 +417,18 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
 
     private async void OnForcedUpdatePasswordClick(object sender, RoutedEventArgs e)
     {
-        _accountVm.CurrentPassword = ForcedCurrentPasswordBox.Password;
-        _accountVm.NewPassword = ForcedNewPasswordBox.Password;
-        _accountVm.ConfirmNewPassword = ForcedConfirmPasswordBox.Password;
-        await _accountVm.ChangePasswordAsync();
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            _accountVm.CurrentPassword = ForcedCurrentPasswordBox.Password;
+            _accountVm.NewPassword = ForcedNewPasswordBox.Password;
+            _accountVm.ConfirmNewPassword = ForcedConfirmPasswordBox.Password;
+            await _accountVm.ChangePasswordAsync();
+        }, msg => ErrorText = msg, "SignInPage.OnForcedUpdatePasswordClick");
     }
 
     private async void OnForcedSignOutClick(object sender, RoutedEventArgs e)
     {
-        await _shellVm.SignOutAsync();
+        await UiErrorGuard.RunAsync(() => _shellVm.SignOutAsync(), msg => ErrorText = msg, "SignInPage.OnForcedSignOutClick");
     }
 
     private void OnErrorInfoBarClosed(InfoBar sender, InfoBarClosedEventArgs args)

@@ -254,6 +254,20 @@ public sealed class DoorkingApiClient
             $"api/gates/{EscapeSegment(phone)}/residents/{EscapeSegment(directoryCode)}",
             ct);
 
+    public async Task SaveResidentNoteAsync(
+        string phone,
+        string code,
+        string note,
+        CancellationToken ct = default)
+    {
+        await SendAndExpectOkAsync(
+            HttpMethod.Put,
+            $"api/gates/{EscapeSegment(phone)}/residents/{EscapeSegment(code)}/note",
+            new ResidentNoteRequest(note ?? string.Empty),
+            DoorkingJsonContext.Default.ResidentNoteRequest,
+            ct).ConfigureAwait(false);
+    }
+
     public async Task<byte[]> DownloadResidentInstructionsPdfAsync(
         string phone,
         InstructionsPdfRequest request,

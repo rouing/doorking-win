@@ -4,6 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:models="using:Doorking.Core.Models"
+    xmlns:vm="using:Doorking.Core.ViewModels"
     xmlns:views="using:Doorking.WinUI.Views"
     xmlns:helpers="using:Doorking.WinUI.Helpers">
 
@@ -192,12 +193,11 @@
 
             <!-- Content Panes -->
             <Grid Grid.Row="2">
-                <!-- Pane 0: Directory (Tabular Header + ListView, NO outer ScrollViewer) -->
+                <!-- Pane 0: Directory (Tabular Header + ListView + Clickable Resident Detail Panel) -->
                 <Grid
                     RowSpacing="12"
                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDirectoryPane), Mode=OneWay}">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
@@ -357,100 +357,416 @@
                         </Button>
                     </Grid>
 
-                    <!-- Directory Table Header -->
-                    <Border
-                        Grid.Row="2"
-                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                        CornerRadius="{ThemeResource ControlCornerRadius}"
-                        Padding="12,8">
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="72" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="96" />
-                                <ColumnDefinition Width="120" />
-                                <ColumnDefinition Width="84" />
-                                <ColumnDefinition Width="140" />
-                                <ColumnDefinition Width="124" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Dir #" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <TextBlock Grid.Column="1" Text="Name" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <TextBlock Grid.Column="2" Text="Type" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <TextBlock Grid.Column="3" Text="Phone" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <TextBlock Grid.Column="4" Text="Entry" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <TextBlock Grid.Column="5" Text="Cards" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <TextBlock Grid.Column="6" Text="Actions" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        </Grid>
-                    </Border>
+                    <!-- Directory Split Area: Left Table + Right Resident Detail Panel -->
+                    <Grid Grid.Row="2" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
 
-                    <!-- Directory ListView -->
-                    <ListView
-                        x:Name="DirectoryListView"
-                        Grid.Row="3"
-                        AutomationProperties.AutomationId="DirectoryListView"
-                        ItemsSource="{x:Bind ResidentItems}"
-                        SelectionMode="None">
-                        <ListView.ItemContainerStyle>
-                            <Style TargetType="ListViewItem">
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                <Setter Property="Padding" Value="12,6" />
-                            </Style>
-                        </ListView.ItemContainerStyle>
-                        <ListView.ItemTemplate>
-                            <DataTemplate x:DataType="models:ResidentRowDto">
+                        <!-- Left: Directory Table Header + ListView -->
+                        <Grid Grid.Column="0" RowSpacing="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <Border
+                                Grid.Row="0"
+                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                Padding="12,8">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="72" />
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="96" />
-                                        <ColumnDefinition Width="120" />
-                                        <ColumnDefinition Width="84" />
-                                        <ColumnDefinition Width="140" />
+                                        <ColumnDefinition Width="88" />
+                                        <ColumnDefinition Width="116" />
+                                        <ColumnDefinition Width="76" />
                                         <ColumnDefinition Width="124" />
+                                        <ColumnDefinition Width="120" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Dir #" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Grid.Column="1" Text="Name" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Grid.Column="2" Text="Type" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Grid.Column="3" Text="Phone" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Grid.Column="4" Text="Entry" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Grid.Column="5" Text="Cards" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Grid.Column="6" Text="Actions" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                </Grid>
+                            </Border>
+
+                            <ListView
+                                x:Name="DirectoryListView"
+                                Grid.Row="1"
+                                AutomationProperties.AutomationId="DirectoryListView"
+                                ItemsSource="{x:Bind ResidentItems}"
+                                SelectionMode="Single"
+                                SelectionChanged="OnResidentSelectionChanged">
+                                <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="Padding" Value="12,6" />
+                                    </Style>
+                                </ListView.ItemContainerStyle>
+                                <ListView.ItemTemplate>
+                                    <DataTemplate x:DataType="models:ResidentRowDto">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="72" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="88" />
+                                                <ColumnDefinition Width="116" />
+                                                <ColumnDefinition Width="76" />
+                                                <ColumnDefinition Width="124" />
+                                                <ColumnDefinition Width="120" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <TextBlock Grid.Column="0" Text="{x:Bind DirectoryCode}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Text="{x:Bind Name}" Style="{StaticResource BodyTextBlockStyle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="2" Text="{x:Bind Type}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="3" Text="{x:Bind Phone}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="4" Text="{x:Bind EntryCode}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="5" Text="{x:Bind helpers:XamlHelpers.FormatCardsList(Cards)}" Style="{StaticResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+
+                                            <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                <Button
+                                                    AutomationProperties.AutomationId="EditResidentRowButton"
+                                                    AutomationProperties.Name="Edit Resident"
+                                                    ToolTipService.ToolTip="Edit resident"
+                                                    Padding="8,6"
+                                                    Tag="{x:Bind}"
+                                                    Click="OnEditResidentClick">
+                                                    <SymbolIcon Symbol="Edit" />
+                                                </Button>
+
+                                                <Button
+                                                    AutomationProperties.AutomationId="PdfResidentRowButton"
+                                                    AutomationProperties.Name="Save Instructions PDF"
+                                                    ToolTipService.ToolTip="Save instructions PDF"
+                                                    Padding="8,6"
+                                                    Tag="{x:Bind}"
+                                                    Click="OnResidentPdfClick">
+                                                    <SymbolIcon Symbol="Document" />
+                                                </Button>
+
+                                                <Button
+                                                    AutomationProperties.AutomationId="DeleteResidentRowButton"
+                                                    AutomationProperties.Name="Delete Resident"
+                                                    ToolTipService.ToolTip="Delete resident"
+                                                    Padding="8,6"
+                                                    Tag="{x:Bind}"
+                                                    Click="OnDeleteResidentClick">
+                                                    <SymbolIcon Symbol="Delete" />
+                                                </Button>
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </Grid>
+
+                        <!-- Right: Clickable Resident Detail Panel -->
+                        <Border
+                            x:Name="ResidentDetailPanel"
+                            Grid.Column="1"
+                            Width="380"
+                            Style="{StaticResource DoorkingCardBorderStyle}"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasSelectedResident), Mode=OneWay}">
+                            <Grid RowSpacing="12">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+
+                                <!-- Detail Header -->
+                                <Grid Grid.Row="0" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
-                                    <TextBlock Grid.Column="0" Text="{x:Bind DirectoryCode}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="1" Text="{x:Bind Name}" Style="{StaticResource BodyTextBlockStyle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="2" Text="{x:Bind Type}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="3" Text="{x:Bind Phone}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="4" Text="{x:Bind EntryCode}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="5" Text="{x:Bind helpers:XamlHelpers.FormatCardsList(Cards)}" Style="{StaticResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="0" Spacing="6">
+                                        <TextBlock
+                                            Text="{x:Bind SelectedResidentName, Mode=OneWay}"
+                                            Style="{StaticResource SubtitleTextBlockStyle}"
+                                            TextWrapping="Wrap" />
 
-                                    <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                        <Button
-                                            AutomationProperties.AutomationId="EditResidentRowButton"
-                                            AutomationProperties.Name="Edit Resident"
-                                            ToolTipService.ToolTip="Edit resident"
-                                            Padding="8,6"
-                                            Tag="{x:Bind}"
-                                            Click="OnEditResidentClick">
-                                            <SymbolIcon Symbol="Edit" />
-                                        </Button>
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Border Style="{StaticResource StatusBadgeBorderStyle}">
+                                                <TextBlock
+                                                    Text="{x:Bind SelectedResidentCodeLabel, Mode=OneWay}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}" />
+                                            </Border>
 
-                                        <Button
-                                            AutomationProperties.AutomationId="PdfResidentRowButton"
-                                            AutomationProperties.Name="Save Instructions PDF"
-                                            ToolTipService.ToolTip="Save instructions PDF"
-                                            Padding="8,6"
-                                            Tag="{x:Bind}"
-                                            Click="OnResidentPdfClick">
-                                            <SymbolIcon Symbol="Document" />
-                                        </Button>
+                                            <Border Style="{StaticResource StatusBadgeBorderStyle}">
+                                                <TextBlock
+                                                    Text="{x:Bind SelectedResidentType, Mode=OneWay}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}" />
+                                            </Border>
 
-                                        <Button
-                                            AutomationProperties.AutomationId="DeleteResidentRowButton"
-                                            AutomationProperties.Name="Delete Resident"
-                                            ToolTipService.ToolTip="Delete resident"
-                                            Padding="8,6"
-                                            Tag="{x:Bind}"
-                                            Click="OnDeleteResidentClick">
-                                            <SymbolIcon Symbol="Delete" />
-                                        </Button>
+                                            <Border
+                                                Style="{StaticResource StatusBadgeBorderStyle}"
+                                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SelectedResidentHidden), Mode=OneWay}">
+                                                <TextBlock
+                                                    Text="Hidden"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource WarningAccentBrush}" />
+                                            </Border>
+                                        </StackPanel>
                                     </StackPanel>
+
+                                    <Button
+                                        x:Name="CloseResidentDetailButton"
+                                        Grid.Column="1"
+                                        AutomationProperties.AutomationId="CloseResidentDetailButton"
+                                        AutomationProperties.Name="Close Resident Details"
+                                        ToolTipService.ToolTip="Close details"
+                                        VerticalAlignment="Top"
+                                        Padding="8,6"
+                                        Click="OnCloseResidentDetailClick">
+                                        <FontIcon Glyph="&#xE711;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                    </Button>
                                 </Grid>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
+
+                                <!-- Detail Body (ScrollViewer with ItemsRepeaters — NO nested ListView!) -->
+                                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                                    <StackPanel Spacing="14" Padding="0,0,4,8">
+                                        <!-- Contact & Resident Portal -->
+                                        <StackPanel Spacing="6">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="72" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="Phone" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                                <TextBlock Grid.Column="1" Text="{x:Bind SelectedResidentPhone, Mode=OneWay}" Style="{StaticResource BodyTextBlockStyle}" IsTextSelectionEnabled="True" />
+                                            </Grid>
+
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="72" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="Email" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                                <TextBlock Grid.Column="1" Text="{x:Bind SelectedResidentEmail, Mode=OneWay}" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                            </Grid>
+
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="72" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="Portal" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
+                                                <Border Grid.Column="1" Style="{StaticResource StatusBadgeBorderStyle}" HorizontalAlignment="Left">
+                                                    <TextBlock Text="{x:Bind SelectedResidentPortalStatus, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                </Border>
+                                            </Grid>
+                                        </StackPanel>
+
+                                        <!-- Entry Code -->
+                                        <Border
+                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            Padding="12">
+                                            <StackPanel Spacing="8">
+                                                <TextBlock Text="Entry Code" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <TextBlock
+                                                        Grid.Column="0"
+                                                        Text="{x:Bind SelectedResidentEntryCodeDisplay, Mode=OneWay}"
+                                                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                        VerticalAlignment="Center"
+                                                        IsTextSelectionEnabled="True" />
+
+                                                    <Button
+                                                        x:Name="DetailRevealEntryCodeButton"
+                                                        Grid.Column="1"
+                                                        AutomationProperties.AutomationId="DetailRevealEntryCodeButton"
+                                                        Content="{x:Bind DetailRevealCodeButtonText, Mode=OneWay}"
+                                                        IsEnabled="{x:Bind SelectedResidentHasEntryCode, Mode=OneWay}"
+                                                        Click="OnDetailToggleRevealCodeClick" />
+
+                                                    <Button
+                                                        x:Name="DetailCopyEntryCodeButton"
+                                                        Grid.Column="2"
+                                                        AutomationProperties.AutomationId="DetailCopyEntryCodeButton"
+                                                        Content="Copy"
+                                                        IsEnabled="{x:Bind SelectedResidentHasEntryCode, Mode=OneWay}"
+                                                        Click="OnDetailCopyCodeClick" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Assigned Cards / Remotes -->
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="Assigned Cards &amp; Remotes" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                            <TextBlock
+                                                Text="No cards or remotes assigned."
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}"
+                                                Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(SelectedResidentCards.Count), Mode=OneWay}" />
+
+                                            <ItemsRepeater ItemsSource="{x:Bind SelectedResidentCards}">
+                                                <ItemsRepeater.Layout>
+                                                    <StackLayout Spacing="4" />
+                                                </ItemsRepeater.Layout>
+                                                <ItemsRepeater.ItemTemplate>
+                                                    <DataTemplate x:DataType="views:ResidentCardDisplayItem">
+                                                        <Border
+                                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                            Padding="10,6">
+                                                            <Grid ColumnSpacing="8">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Grid.Column="0" Text="{x:Bind CardNumber}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                                <TextBlock Grid.Column="1" Text="{x:Bind DeviceName}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                                            </Grid>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsRepeater.ItemTemplate>
+                                            </ItemsRepeater>
+                                        </StackPanel>
+
+                                        <!-- Editable Note -->
+                                        <StackPanel Spacing="8">
+                                            <TextBox
+                                                x:Name="DetailNoteTextBox"
+                                                AutomationProperties.AutomationId="DetailNoteTextBox"
+                                                Header="Note"
+                                                PlaceholderText="Add a note for this resident..."
+                                                AcceptsReturn="True"
+                                                TextWrapping="Wrap"
+                                                MinHeight="68"
+                                                Text="{x:Bind SelectedResidentNote, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                                            <Button
+                                                x:Name="DetailSaveNoteButton"
+                                                AutomationProperties.AutomationId="DetailSaveNoteButton"
+                                                Content="Save Note"
+                                                Style="{StaticResource AccentButtonStyle}"
+                                                HorizontalAlignment="Left"
+                                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                                Click="OnDetailSaveNoteClick" />
+                                        </StackPanel>
+
+                                        <!-- Quick Actions -->
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button
+                                                x:Name="DetailEditResidentButton"
+                                                AutomationProperties.AutomationId="DetailEditResidentButton"
+                                                Content="Edit"
+                                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                                Click="OnDetailEditResidentClick" />
+
+                                            <Button
+                                                x:Name="DetailPdfResidentButton"
+                                                AutomationProperties.AutomationId="DetailPdfResidentButton"
+                                                Content="Instructions PDF"
+                                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                                Click="OnDetailPdfResidentClick" />
+
+                                            <Button
+                                                x:Name="DetailDeleteResidentButton"
+                                                AutomationProperties.AutomationId="DetailDeleteResidentButton"
+                                                Content="Delete"
+                                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                                Click="OnDetailDeleteResidentClick" />
+                                        </StackPanel>
+
+                                        <!-- Recent Transactions -->
+                                        <StackPanel Spacing="8">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="Recent Transactions" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                                <Border Grid.Column="1" Style="{StaticResource StatusBadgeBorderStyle}">
+                                                    <TextBlock Text="{x:Bind SelectedResidentTxCountText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                </Border>
+                                            </Grid>
+
+                                            <TextBlock
+                                                Text="No recent transactions found for this resident."
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}"
+                                                Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(SelectedResidentTransactions.Count), Mode=OneWay}" />
+
+                                            <ItemsRepeater ItemsSource="{x:Bind SelectedResidentTransactions}">
+                                                <ItemsRepeater.Layout>
+                                                    <StackLayout Spacing="6" />
+                                                </ItemsRepeater.Layout>
+                                                <ItemsRepeater.ItemTemplate>
+                                                    <DataTemplate x:DataType="views:ResidentTransactionDisplayItem">
+                                                        <Border
+                                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                            Padding="10,8">
+                                                            <StackPanel Spacing="4">
+                                                                <Grid ColumnSpacing="8">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <TextBlock
+                                                                        Grid.Column="0"
+                                                                        Text="{x:Bind DateTimeText}"
+                                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                                        Foreground="{ThemeResource SubtleTextBrush}" />
+                                                                    <Border
+                                                                        Grid.Column="1"
+                                                                        Style="{StaticResource StatusBadgeBorderStyle}"
+                                                                        Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(Access)}">
+                                                                        <TextBlock Text="{x:Bind Access}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                                    </Border>
+                                                                </Grid>
+
+                                                                <TextBlock
+                                                                    Text="{x:Bind Headline}"
+                                                                    Style="{StaticResource BodyTextBlockStyle}"
+                                                                    TextWrapping="Wrap" />
+
+                                                                <Grid ColumnSpacing="8">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <TextBlock
+                                                                        Grid.Column="0"
+                                                                        Text="{x:Bind RelayDisplay}"
+                                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                                                        VerticalAlignment="Center" />
+                                                                    <Button
+                                                                        Grid.Column="1"
+                                                                        AutomationProperties.AutomationId="DetailViewMediaButton"
+                                                                        Content="View Media"
+                                                                        Padding="8,4"
+                                                                        Tag="{x:Bind Row}"
+                                                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasCamera)}"
+                                                                        Click="OnViewTransactionMediaClick" />
+                                                                </Grid>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsRepeater.ItemTemplate>
+                                            </ItemsRepeater>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Grid>
+                        </Border>
+                    </Grid>
                 </Grid>
 
                 <!-- Pane 1: Transactions (Tabular Header + ListView, NO outer ScrollViewer) -->
@@ -588,7 +904,7 @@
                 <ScrollViewer
                     VerticalScrollBarVisibility="Auto"
                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsGateControlPane), Mode=OneWay}">
-                    <StackPanel Spacing="16" MaxWidth="960" HorizontalAlignment="Stretch" Padding="0,0,0,24">
+                    <StackPanel Spacing="16" HorizontalAlignment="Stretch" Padding="0,0,0,24">
                         <!-- Live Relays -->
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
                             <StackPanel Spacing="12">
@@ -619,14 +935,14 @@
                                     Text="Click Check Relays to query live relay states from the controller."
                                     Style="{StaticResource BodyTextBlockStyle}"
                                     Foreground="{ThemeResource SubtleTextBrush}"
-                                    Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(RelayItems.Count), Mode=OneWay}" />
+                                    Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(VisibleRelayItems.Count), Mode=OneWay}" />
 
-                                <ItemsRepeater ItemsSource="{x:Bind RelayItems}">
+                                <ItemsRepeater ItemsSource="{x:Bind VisibleRelayItems}">
                                     <ItemsRepeater.Layout>
                                         <StackLayout Spacing="8" />
                                     </ItemsRepeater.Layout>
                                     <ItemsRepeater.ItemTemplate>
-                                        <DataTemplate x:DataType="models:RelayDto">
+                                        <DataTemplate x:DataType="vm:RelayDisplayItem">
                                             <Border
                                                 Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                                 CornerRadius="{ThemeResource ControlCornerRadius}"
@@ -638,36 +954,60 @@
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
 
-                                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <TextBlock
+                                                                Text="{x:Bind Name}"
+                                                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                                VerticalAlignment="Center" />
+                                                            <TextBlock
+                                                                Text="{x:Bind helpers:XamlHelpers.FormatRelayNumber(Relay)}"
+                                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                                Foreground="{ThemeResource SubtleTextBrush}"
+                                                                VerticalAlignment="Center" />
+                                                        </StackPanel>
+
                                                         <TextBlock
-                                                            Text="{x:Bind helpers:XamlHelpers.FormatRelayLabel(Relay, Name)}"
-                                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                            Text="{x:Bind TrackerNote}"
+                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                            Foreground="{ThemeResource WarningAccentBrush}"
+                                                            TextWrapping="Wrap"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsTrackerCommandRelay)}" />
+                                                    </StackPanel>
+
+                                                    <Border
+                                                        Grid.Column="1"
+                                                        Style="{StaticResource StatusBadgeBorderStyle}"
+                                                        VerticalAlignment="Center">
                                                         <TextBlock
                                                             Text="{x:Bind State}"
-                                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                                            Foreground="{ThemeResource SubtleTextBrush}" />
-                                                    </StackPanel>
+                                                            Style="{StaticResource CaptionTextBlockStyle}" />
+                                                    </Border>
 
                                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                                         <Button
                                                             AutomationProperties.AutomationId="PulseRelayButton"
                                                             Content="Pulse"
                                                             Style="{StaticResource AccentButtonStyle}"
+                                                            IsEnabled="{x:Bind CanControl}"
                                                             Tag="{x:Bind}"
                                                             Click="OnPulseRelayClick" />
                                                         <Button
                                                             AutomationProperties.AutomationId="Hold15RelayButton"
                                                             Content="Hold 15m"
+                                                            IsEnabled="{x:Bind CanControl}"
                                                             Tag="{x:Bind}"
                                                             Click="OnHold15RelayClick" />
                                                         <Button
                                                             AutomationProperties.AutomationId="HoldOpenRelayButton"
                                                             Content="Hold Open"
+                                                            IsEnabled="{x:Bind CanControl}"
                                                             Tag="{x:Bind}"
                                                             Click="OnHoldOpenRelayClick" />
                                                         <Button
                                                             AutomationProperties.AutomationId="ReleaseRelayButton"
                                                             Content="Release"
+                                                            IsEnabled="{x:Bind CanControl}"
                                                             Tag="{x:Bind}"
                                                             Click="OnReleaseRelayClick" />
                                                     </StackPanel>
@@ -687,22 +1027,27 @@
                                             <StackLayout Spacing="6" />
                                         </ItemsRepeater.Layout>
                                         <ItemsRepeater.ItemTemplate>
-                                            <DataTemplate x:DataType="models:RelayTimerDto">
+                                            <DataTemplate x:DataType="views:RelayTimerDisplayItem">
                                                 <Grid ColumnSpacing="12">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock
-                                                        Grid.Column="0"
-                                                        Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(ReleaseAt)}"
-                                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                                        VerticalAlignment="Center" />
+                                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                        <TextBlock
+                                                            Text="{x:Bind RelayName}"
+                                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                        <TextBlock
+                                                            Text="{x:Bind ReleaseAtText}"
+                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                                            VerticalAlignment="Center" />
+                                                    </StackPanel>
                                                     <Button
                                                         Grid.Column="1"
                                                         AutomationProperties.AutomationId="CancelRelayTimerButton"
                                                         Content="Cancel Timer"
-                                                        Tag="{x:Bind}"
+                                                        Tag="{x:Bind Timer}"
                                                         Click="OnCancelRelayTimerClick" />
                                                 </Grid>
                                             </DataTemplate>

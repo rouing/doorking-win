@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using Doorking.Core.Models;
 using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
+using Doorking.WinUI.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -15,6 +16,7 @@ namespace Doorking.WinUI.Views;
 public sealed partial class InsightsControl : UserControl, INotifyPropertyChanged
 {
     private readonly InsightsViewModel _vm;
+    private readonly DialogService _dialogService;
 
     private string _loadedPhone = string.Empty;
     private bool _isSyncingPeriod;
@@ -33,7 +35,9 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
 
     public InsightsControl()
     {
-        _vm = App.CurrentApp.Services.GetRequiredService<InsightsViewModel>();
+        var services = App.CurrentApp.Services;
+        _vm = services.GetRequiredService<InsightsViewModel>();
+        _dialogService = services.GetRequiredService<DialogService>();
         InitializeComponent();
 
         Loaded += OnLoaded;
@@ -222,19 +226,29 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
 
     private async void OnPeriodSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isSyncingPeriod || string.IsNullOrWhiteSpace(_vm.GatePhone))
+        if (_isSyncingPeriod
+            || PeriodComboBox.SelectedIndex < 0
+            || PeriodComboBox.SelectedIndex == SelectedPeriodIndex
+            || string.IsNullOrWhiteSpace(_vm.GatePhone))
         {
             return;
         }
 
-        await _vm.LoadAsync(_vm.GatePhone, GetSelectedDays());
-        SyncFromVm();
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            SelectedPeriodIndex = PeriodComboBox.SelectedIndex;
+            await _vm.LoadAsync(_vm.GatePhone, GetSelectedDays());
+            SyncFromVm();
+        }, msg => ErrorText = msg, "InsightsControl.OnPeriodSelectionChanged");
     }
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        await _vm.RefreshAsync();
-        SyncFromVm();
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.RefreshAsync();
+            SyncFromVm();
+        }, msg => ErrorText = msg, "InsightsControl.OnRefreshClick");
     }
 
     private void OnAuditTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -256,42 +270,51 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
             return;
         }
 
-        var noteBox = new TextBox
+        await UiErrorGuard.RunAsync(async () =>
         {
-            Header = "Resolution Note (optional)",
-            PlaceholderText = "Add a review note for the audit trail",
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            MinHeight = 80,
-        };
-        AutomationProperties.SetAutomationId(noteBox, "ResolveReportNoteBox");
+            var noteBox = new TextBox
+            {
+                Header = "Resolution Note (optional)",
+                PlaceholderText = "Add a review note for the audit trail",
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                MinHeight = 80,
+            };
+            AutomationProperties.SetAutomationId(noteBox, "ResolveReportNoteBox");
 
-        var content = new StackPanel { Spacing = 12, MinWidth = 400 };
-        content.Children.Add(new TextBlock
-        {
-            Text = report.TxSummary ?? string.Empty,
-            TextWrapping = TextWrapping.Wrap,
-        });
-        content.Children.Add(noteBox);
+            var content = new StackPanel { Spacing = 12, MinWidth = 400 };
+            content.Children.Add(new TextBlock
+            {
+                Text = report.TxSummary ?? string.Empty,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            content.Children.Add(noteBox);
 
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = "Resolve Suspicious Report",
-            Content = content,
-            PrimaryButtonText = "Resolve",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-        };
-        AutomationProperties.SetAutomationId(dialog, "ResolveReportDialog");
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Resolve Suspicious Report",
+                        Content = content,
+                        PrimaryButtonText = "Resolve",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Primary,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "ResolveReportDialog");
+                    return dialog;
+                });
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return;
-        }
+            if (result != ContentDialogResult.Primary)
+            {
+                return;
+            }
 
-        await _vm.ResolveReportAsync(report.Id, noteBox.Text.Trim());
-        SyncFromVm();
+            await _vm.ResolveReportAsync(report.Id, noteBox.Text.Trim());
+            SyncFromVm();
+        }, msg => ErrorText = msg, "InsightsControl.OnResolveReportClick");
     }
 
     private async void OnReviewRequestClick(object sender, RoutedEventArgs e)
@@ -301,67 +324,76 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
             return;
         }
 
-        var decisionCombo = new ComboBox
+        await UiErrorGuard.RunAsync(async () =>
         {
-            Header = "Decision",
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            SelectedIndex = 0,
-        };
-        decisionCombo.Items.Add(new ComboBoxItem { Content = "Approve & Apply to Working Copy", Tag = "approve_apply" });
-        decisionCombo.Items.Add(new ComboBoxItem { Content = "Approve (without auto-apply)", Tag = "approve" });
-        decisionCombo.Items.Add(new ComboBoxItem { Content = "Deny Request", Tag = "deny" });
-        AutomationProperties.SetAutomationId(decisionCombo, "ReviewRequestDecisionComboBox");
+            var decisionCombo = new ComboBox
+            {
+                Header = "Decision",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                SelectedIndex = 0,
+            };
+            decisionCombo.Items.Add(new ComboBoxItem { Content = "Approve & Apply to Working Copy", Tag = "approve_apply" });
+            decisionCombo.Items.Add(new ComboBoxItem { Content = "Approve (without auto-apply)", Tag = "approve" });
+            decisionCombo.Items.Add(new ComboBoxItem { Content = "Deny Request", Tag = "deny" });
+            AutomationProperties.SetAutomationId(decisionCombo, "ReviewRequestDecisionComboBox");
 
-        var noteBox = new TextBox
-        {
-            Header = "Review Note (optional)",
-            PlaceholderText = "Message or internal note for this decision",
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            MinHeight = 80,
-        };
-        AutomationProperties.SetAutomationId(noteBox, "ReviewRequestNoteBox");
+            var noteBox = new TextBox
+            {
+                Header = "Review Note (optional)",
+                PlaceholderText = "Message or internal note for this decision",
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                MinHeight = 80,
+            };
+            AutomationProperties.SetAutomationId(noteBox, "ReviewRequestNoteBox");
 
-        var content = new StackPanel { Spacing = 12, MinWidth = 420 };
-        content.Children.Add(new TextBlock
-        {
-            Text = $"{XamlHelpers.FormatResidentDisplay(request.ResidentName, request.DirectoryCode, request.Username)} · {request.Kind}",
-            TextWrapping = TextWrapping.Wrap,
-        });
-        if (!string.IsNullOrWhiteSpace(request.Note))
-        {
+            var content = new StackPanel { Spacing = 12, MinWidth = 420 };
             content.Children.Add(new TextBlock
             {
-                Text = request.Note,
+                Text = $"{XamlHelpers.FormatResidentDisplay(request.ResidentName, request.DirectoryCode, request.Username)} · {request.Kind}",
                 TextWrapping = TextWrapping.Wrap,
             });
-        }
+            if (!string.IsNullOrWhiteSpace(request.Note))
+            {
+                content.Children.Add(new TextBlock
+                {
+                    Text = request.Note,
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
 
-        content.Children.Add(decisionCombo);
-        content.Children.Add(noteBox);
+            content.Children.Add(decisionCombo);
+            content.Children.Add(noteBox);
 
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = "Review Resident Request",
-            Content = content,
-            PrimaryButtonText = "Submit Decision",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-        };
-        AutomationProperties.SetAutomationId(dialog, "ReviewRequestDialog");
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Review Resident Request",
+                        Content = content,
+                        PrimaryButtonText = "Submit Decision",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Primary,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "ReviewRequestDialog");
+                    return dialog;
+                });
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return;
-        }
+            if (result != ContentDialogResult.Primary)
+            {
+                return;
+            }
 
-        var tag = (decisionCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "approve_apply";
-        var decision = tag == "deny" ? "denied" : "approved";
-        var apply = tag == "approve_apply";
+            var tag = (decisionCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "approve_apply";
+            var decision = tag == "deny" ? "denied" : "approved";
+            var apply = tag == "approve_apply";
 
-        await _vm.ReviewRequestAsync(request.Id, decision, apply, noteBox.Text.Trim());
-        SyncFromVm();
+            await _vm.ReviewRequestAsync(request.Id, decision, apply, noteBox.Text.Trim());
+            SyncFromVm();
+        }, msg => ErrorText = msg, "InsightsControl.OnReviewRequestClick");
     }
 
     private void OnErrorClosed(InfoBar sender, InfoBarClosedEventArgs args)

@@ -87,4 +87,28 @@ public sealed class DoorkingApiClientTests
         Assert.Equal(new Uri("https://gate.example.com/api/session"), api.ResolveUrl("api/session"));
         Assert.Equal(new Uri("https://gate.example.com/api/session"), api.ResolveUrl("/api/session"));
     }
+
+    [Fact]
+    public async Task SaveResidentNoteAsync_SendsPutRequestWithNoteBody()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "tok_test"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("PUT", "/api/gates/5550100/residents/101/note") => StubHttpMessageHandler.JsonResponse("""{"note":"Issued remote"}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+
+        await api.SaveResidentNoteAsync("5550100", "101", "Issued remote");
+
+        var sent = Assert.Single(stub.Requests);
+        Assert.Equal(HttpMethod.Put, sent.Method);
+        Assert.Equal("/api/gates/5550100/residents/101/note", sent.RequestUri!.AbsolutePath);
+        Assert.Contains("\"note\":\"Issued remote\"", sent.Body);
+    }
 }

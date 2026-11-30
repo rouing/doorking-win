@@ -95,7 +95,7 @@
             <ScrollViewer
                 VerticalScrollBarVisibility="Auto"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsGeneralSection), Mode=OneWay}">
-                <StackPanel Spacing="12" MaxWidth="920" HorizontalAlignment="Stretch" Padding="0,0,0,24">
+                <StackPanel Spacing="12" HorizontalAlignment="Stretch" Padding="0,0,0,24">
                     <!-- Gate Login (DKS Cloud) -->
                     <TextBlock Text="Gate Login (DKS Cloud)" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <controls:SettingsExpander
@@ -233,7 +233,7 @@
             <ScrollViewer
                 VerticalScrollBarVisibility="Auto"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsPortalSection), Mode=OneWay}">
-                <StackPanel Spacing="12" MaxWidth="920" HorizontalAlignment="Stretch" Padding="0,0,0,24">
+                <StackPanel Spacing="12" HorizontalAlignment="Stretch" Padding="0,0,0,24">
                     <TextBlock Text="Resident Portal Settings" Style="{StaticResource SubtitleTextBlockStyle}" />
 
                     <controls:SettingsCard
@@ -247,73 +247,98 @@
                             IsOn="{x:Bind PortalEnabled, Mode=TwoWay}" />
                     </controls:SettingsCard>
 
-                    <controls:SettingsCard
-                        Header="Allow Remote Gate Buzz"
-                        Description="Permit residents to pulse configured relays from the portal.">
-                        <ToggleSwitch
-                            x:Name="PortalBuzzEnabledToggle"
-                            AutomationProperties.AutomationId="SysPortalBuzzEnabledToggle"
-                            OnContent="Enabled"
-                            OffContent="Disabled"
-                            IsOn="{x:Bind PortalBuzzEnabled, Mode=TwoWay}" />
-                    </controls:SettingsCard>
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(PortalEnabled), Mode=OneWay}">
+                        <controls:SettingsCard
+                            Header="Allow Remote Gate Buzz"
+                            Description="Permit residents to pulse configured relays from the portal.">
+                            <ToggleSwitch
+                                x:Name="PortalBuzzEnabledToggle"
+                                AutomationProperties.AutomationId="SysPortalBuzzEnabledToggle"
+                                OnContent="Enabled"
+                                OffContent="Disabled"
+                                IsOn="{x:Bind PortalBuzzEnabled, Mode=TwoWay}" />
+                        </controls:SettingsCard>
 
-                    <controls:SettingsCard
-                        Header="Require Passkey for Buzz"
-                        Description="Require strong passkey or biometric step-up verification before buzzing the gate.">
-                        <ToggleSwitch
-                            x:Name="PortalRequirePasskeyToggle"
-                            AutomationProperties.AutomationId="SysPortalRequirePasskeyToggle"
-                            OnContent="Required"
-                            OffContent="Optional"
-                            IsOn="{x:Bind PortalRequirePasskeyForBuzz, Mode=TwoWay}" />
-                    </controls:SettingsCard>
+                        <StackPanel
+                            Spacing="12"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(PortalBuzzEnabled), Mode=OneWay}">
+                            <controls:SettingsCard
+                                Header="Require Passkey for Buzz"
+                                Description="Require strong passkey or biometric step-up verification before buzzing the gate.">
+                                <ToggleSwitch
+                                    x:Name="PortalRequirePasskeyToggle"
+                                    AutomationProperties.AutomationId="SysPortalRequirePasskeyToggle"
+                                    OnContent="Required"
+                                    OffContent="Optional"
+                                    IsOn="{x:Bind PortalRequirePasskeyForBuzz, Mode=TwoWay}" />
+                            </controls:SettingsCard>
 
-                    <controls:SettingsCard
-                        Header="Show Camera Snapshots"
-                        Description="Display captured camera frames and clips on resident activity entries.">
-                        <ToggleSwitch
-                            x:Name="PortalShowSnapshotsToggle"
-                            AutomationProperties.AutomationId="SysPortalShowSnapshotsToggle"
-                            OnContent="Shown"
-                            OffContent="Hidden"
-                            IsOn="{x:Bind PortalShowSnapshots, Mode=TwoWay}" />
-                    </controls:SettingsCard>
+                            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                                <StackPanel Spacing="10">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="Buzz Relays" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock
+                                            Text="Choose which openable relays residents may buzz open from the portal."
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
 
-                    <controls:SettingsCard
-                        Header="Allow Resident Requests"
-                        Description="Allow residents to submit card, phone, and code change requests to management.">
-                        <ToggleSwitch
-                            x:Name="PortalAllowRequestsToggle"
-                            AutomationProperties.AutomationId="SysPortalAllowRequestsToggle"
-                            OnContent="Allowed"
-                            OffContent="Disabled"
-                            IsOn="{x:Bind PortalAllowRequests, Mode=TwoWay}" />
-                    </controls:SettingsCard>
+                                    <StackPanel
+                                        x:Name="PortalBuzzRelaysPanel"
+                                        Spacing="4" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
 
-                    <controls:SettingsCard
-                        Header="Auto-Send Code Rerolls"
-                        Description="Automatically push newly rerolled resident entry codes to the gate controller.">
-                        <ToggleSwitch
-                            x:Name="PortalAutoSendRerollToggle"
-                            AutomationProperties.AutomationId="SysPortalAutoSendRerollToggle"
-                            OnContent="Auto-send"
-                            OffContent="Working copy only"
-                            IsOn="{x:Bind PortalAutoSendReroll, Mode=TwoWay}" />
-                    </controls:SettingsCard>
+                        <controls:SettingsCard
+                            Header="Show Camera Snapshots"
+                            Description="Display captured camera frames and clips on resident activity entries.">
+                            <ToggleSwitch
+                                x:Name="PortalShowSnapshotsToggle"
+                                AutomationProperties.AutomationId="SysPortalShowSnapshotsToggle"
+                                OnContent="Shown"
+                                OffContent="Hidden"
+                                IsOn="{x:Bind PortalShowSnapshots, Mode=TwoWay}" />
+                        </controls:SettingsCard>
 
-                    <controls:SettingsCard
-                        Header="Max Rerolls Per Day"
-                        Description="Maximum number of times a resident can regenerate their entry code per day (0 disables rerolling).">
-                        <NumberBox
-                            x:Name="PortalMaxRerollsBox"
-                            AutomationProperties.AutomationId="SysPortalMaxRerollsBox"
-                            Minimum="0"
-                            Maximum="20"
-                            SpinButtonPlacementMode="Inline"
-                            Value="{x:Bind PortalMaxRerollsPerDay, Mode=TwoWay}"
-                            MinWidth="140" />
-                    </controls:SettingsCard>
+                        <controls:SettingsCard
+                            Header="Allow Resident Requests"
+                            Description="Allow residents to submit card, phone, and code change requests to management.">
+                            <ToggleSwitch
+                                x:Name="PortalAllowRequestsToggle"
+                                AutomationProperties.AutomationId="SysPortalAllowRequestsToggle"
+                                OnContent="Allowed"
+                                OffContent="Disabled"
+                                IsOn="{x:Bind PortalAllowRequests, Mode=TwoWay}" />
+                        </controls:SettingsCard>
+
+                        <controls:SettingsCard
+                            Header="Auto-Send Code Rerolls"
+                            Description="Automatically push newly rerolled resident entry codes to the gate controller.">
+                            <ToggleSwitch
+                                x:Name="PortalAutoSendRerollToggle"
+                                AutomationProperties.AutomationId="SysPortalAutoSendRerollToggle"
+                                OnContent="Auto-send"
+                                OffContent="Working copy only"
+                                IsOn="{x:Bind PortalAutoSendReroll, Mode=TwoWay}" />
+                        </controls:SettingsCard>
+
+                        <controls:SettingsCard
+                            Header="Max Rerolls Per Day"
+                            Description="Maximum number of times a resident can regenerate their entry code per day (0 disables rerolling).">
+                            <NumberBox
+                                x:Name="PortalMaxRerollsBox"
+                                AutomationProperties.AutomationId="SysPortalMaxRerollsBox"
+                                Minimum="0"
+                                Maximum="20"
+                                SpinButtonPlacementMode="Inline"
+                                Value="{x:Bind PortalMaxRerollsPerDay, Mode=TwoWay}"
+                                MinWidth="140" />
+                        </controls:SettingsCard>
+                    </StackPanel>
 
                     <Button
                         x:Name="SavePortalPrefsButton"
@@ -330,7 +355,7 @@
             <ScrollViewer
                 VerticalScrollBarVisibility="Auto"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsIntegrationsSection), Mode=OneWay}">
-                <StackPanel Spacing="12" MaxWidth="920" HorizontalAlignment="Stretch" Padding="0,0,0,24">
+                <StackPanel Spacing="12" HorizontalAlignment="Stretch" Padding="0,0,0,24">
                     <!-- API Keys -->
                     <TextBlock Text="API Keys" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <controls:SettingsCard

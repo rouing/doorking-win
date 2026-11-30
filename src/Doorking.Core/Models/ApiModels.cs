@@ -444,6 +444,21 @@ public sealed record ResidentEditRequest
     public bool? PortalEnabled { get; set; }
 }
 
+public sealed record ResidentNoteRequest
+{
+    public ResidentNoteRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public ResidentNoteRequest(string note)
+    {
+        Note = note ?? string.Empty;
+    }
+
+    public string Note { get; set; } = string.Empty;
+}
+
 public sealed record ConflictViewDto
 {
     public string Kind { get; set; } = string.Empty;

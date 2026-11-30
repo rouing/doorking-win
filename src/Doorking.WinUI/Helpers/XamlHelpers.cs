@@ -70,6 +70,9 @@ public static class XamlHelpers
             ? string.Format(CultureInfo.CurrentCulture, "Relay {0}", relay)
             : name;
 
+    public static string FormatRelayNumber(int relay) =>
+        string.Format(CultureInfo.CurrentCulture, "Relay {0}", relay);
+
     public static string FormatGateDisplayName(string? siteName, string phoneNumber) =>
         string.IsNullOrWhiteSpace(siteName) ? phoneNumber : siteName;
 

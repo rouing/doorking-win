@@ -294,4 +294,197 @@ public sealed class DomainHelpersTests
         Assert.Equal("Never", TimestampFormatter.FormatLocalDate("  Never  ", cst, enUs));
         Assert.Equal("2026-99-99T99:99:99Z", TimestampFormatter.FormatLocalDateTime("2026-99-99T99:99:99Z", cst, enUs));
     }
+
+    [Fact]
+    public void RelayHelper_ComputesTrackerAndOpenableRelaysAndLabels()
+    {
+        // Null or disabled tracker => base relays 0..2, no command relays.
+        Assert.Equal([0, 1, 2], RelayHelper.GetTrackerRelays(null));
+        Assert.Equal([0, 1, 2], RelayHelper.GetOpenableRelays(null));
+        Assert.False(RelayHelper.IsTrackerCommandRelay(1, null));
+        Assert.False(RelayHelper.IsTrackerCommandRelay(2, null));
+
+        var disabledTracker = new GateTrackerDto { Enabled = false, Tracker1 = true, Tracker2 = true };
+        Assert.Equal([0, 1, 2], RelayHelper.GetTrackerRelays(disabledTracker));
+        Assert.Equal([0, 1, 2], RelayHelper.GetOpenableRelays(disabledTracker));
+        Assert.False(RelayHelper.IsTrackerCommandRelay(1, disabledTracker));
+        Assert.False(RelayHelper.IsTrackerCommandRelay(2, disabledTracker));
+
+        // Tracker 2 enabled => 0..10 visible, relay 2 is command relay (excluded from openable).
+        var tracker2Only = new GateTrackerDto { Enabled = true, Tracker1 = false, Tracker2 = true };
+        Assert.Equal([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], RelayHelper.GetTrackerRelays(tracker2Only));
+        Assert.Equal([0, 1, 3, 4, 5, 6, 7, 8, 9, 10], RelayHelper.GetOpenableRelays(tracker2Only));
+        Assert.False(RelayHelper.IsTrackerCommandRelay(1, tracker2Only));
+        Assert.True(RelayHelper.IsTrackerCommandRelay(2, tracker2Only));
+        Assert.Contains("3-10", RelayHelper.GetTrackerCommandNote(2, tracker2Only));
+
+        // Tracker 1 enabled => 0,1,2,11..18 visible, relay 1 is command relay.
+        var tracker1Only = new GateTrackerDto { Enabled = true, Tracker1 = true, Tracker2 = false };
+        Assert.Equal([0, 1, 2, 11, 12, 13, 14, 15, 16, 17, 18], RelayHelper.GetTrackerRelays(tracker1Only));
+        Assert.Equal([0, 2, 11, 12, 13, 14, 15, 16, 17, 18], RelayHelper.GetOpenableRelays(tracker1Only));
+        Assert.True(RelayHelper.IsTrackerCommandRelay(1, tracker1Only));
+        Assert.False(RelayHelper.IsTrackerCommandRelay(2, tracker1Only));
+        Assert.Contains("11-18", RelayHelper.GetTrackerCommandNote(1, tracker1Only));
+
+        // Both enabled => 0..18 visible, relays 1 & 2 excluded from openable.
+        var bothTrackers = new GateTrackerDto { Enabled = true, Tracker1 = true, Tracker2 = true };
+        Assert.Equal(Enumerable.Range(0, 19).ToArray(), RelayHelper.GetTrackerRelays(bothTrackers));
+        Assert.Equal([0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], RelayHelper.GetOpenableRelays(bothTrackers));
+
+        // Relay labels
+        var labels = new Dictionary<string, string> { ["0"] = "  Main Gate  ", ["1"] = "   " };
+        Assert.Equal("Main Gate", RelayHelper.GetRelayLabel(0, labels, "Fallback"));
+        Assert.Equal("Pedestrian", RelayHelper.GetRelayLabel(1, labels, "  Pedestrian "));
+        Assert.Equal("Relay 1", RelayHelper.GetRelayLabel(1, labels, "relay 1"));
+        Assert.Equal("Relay 2", RelayHelper.GetRelayLabel(2, labels, "Relay"));
+        Assert.Equal("Relay 3", RelayHelper.GetRelayLabel(3, null, null));
+    }
+
+    [Fact]
+    public void DeviceAssociationHelper_ResolvesCustomAndDefaultRanges()
+    {
+        Assert.Single(DeviceAssociationHelper.DefaultRanges);
+        Assert.Equal("Cards", DeviceAssociationHelper.GetDeviceName(null, "00001"));
+        Assert.Equal("Cards", DeviceAssociationHelper.GetDeviceName([], "65535"));
+        Assert.Equal("Card", DeviceAssociationHelper.GetDeviceName(null, "99999"));
+        Assert.Equal("Card", DeviceAssociationHelper.GetDeviceName(null, "not-a-card"));
+        Assert.Equal("Card", DeviceAssociationHelper.GetDeviceName(null, ""));
+
+        var custom = new[]
+        {
+            new DeviceRangeDto { Name = "Clickers", From = "10000", To = "19999" },
+            new DeviceRangeDto { Name = "Key Fobs", From = "20000", To = "29999" },
+        };
+        Assert.Equal("Clickers", DeviceAssociationHelper.GetDeviceName(custom, "10000"));
+        Assert.Equal("Clickers", DeviceAssociationHelper.GetDeviceName(custom, "15432"));
+        Assert.Equal("Key Fobs", DeviceAssociationHelper.GetDeviceName(custom, "29999"));
+        Assert.Equal("Card", DeviceAssociationHelper.GetDeviceName(custom, "05000"));
+    }
+
+    [Fact]
+    public void HolidayHelper_ComputesAll11UsFederalHolidaysAccurately()
+    {
+        var holidays2026 = HolidayHelper.GetUsHolidays(2026);
+        Assert.Equal(11, holidays2026.Count);
+        Assert.Equal(
+            [
+                ("New Year's Day", "1/1"),
+                ("MLK Day", "1/19"),
+                ("Presidents' Day", "2/16"),
+                ("Memorial Day", "5/25"),
+                ("Juneteenth", "6/19"),
+                ("Independence Day", "7/4"),
+                ("Labor Day", "9/7"),
+                ("Columbus Day", "10/12"),
+                ("Veterans Day", "11/11"),
+                ("Thanksgiving", "11/26"),
+                ("Christmas Day", "12/25"),
+            ],
+            holidays2026.Select(h => (h.Name, h.MonthDay)).ToArray());
+
+        var holidays2027 = HolidayHelper.GetUsHolidays(2027);
+        Assert.Equal("5/31", holidays2027.Single(h => h.Name == "Memorial Day").MonthDay);
+        Assert.Equal("11/25", holidays2027.Single(h => h.Name == "Thanksgiving").MonthDay);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => HolidayHelper.GetUsHolidays(0));
+    }
+
+    [Fact]
+    public void DisplayModeHelper_IgnoresFactoryDefaultsAndSelectsActiveLayout()
+    {
+        var factoryEightLine = new List<GateSettingRowDto>
+        {
+            new() { Key = "displayLine1", Group = DisplayModeHelper.EightLineGroupName, Value = "This Space is" },
+            new() { Key = "displayLine2", Group = DisplayModeHelper.EightLineGroupName, Value = "For   Your User" },
+            new() { Key = "displayLine3", Group = DisplayModeHelper.EightLineGroupName, Value = "Programmable" },
+            new() { Key = "displayLine4", Group = DisplayModeHelper.EightLineGroupName, Value = "Message" },
+            new() { Key = "displayLine5", Group = DisplayModeHelper.EightLineGroupName, Value = "Use A-Z to find name" },
+            new() { Key = "displayLine6", Group = DisplayModeHelper.EightLineGroupName, Value = "Or number-enter code" },
+            new() { Key = "displayLine7", Group = DisplayModeHelper.EightLineGroupName, Value = "Or push call-if busy" },
+            new() { Key = "displayLine8", Group = DisplayModeHelper.EightLineGroupName, Value = "Press # - try again." },
+        };
+
+        // 2-Line customized + 8-Line factory placeholders => prefer 2-Line (false)
+        var twoLineCustom = new List<GateSettingRowDto>(factoryEightLine)
+        {
+            new() { Key = "systemMessage", Group = DisplayModeHelper.TwoLineGroupName, Value = "WELCOME TO OAK RIDGE" },
+            new() { Key = "systemInstruction", Group = DisplayModeHelper.TwoLineGroupName, Value = "Push A-Z to find name or No. enter code or push call" },
+        };
+        Assert.False(DisplayModeHelper.PreferEightLineDisplay(twoLineCustom));
+
+        // 8-Line customized + 2-Line factory default => prefer 8-Line (true)
+        var eightLineCustom = new List<GateSettingRowDto>
+        {
+            new() { Key = "displayLine1", Group = DisplayModeHelper.EightLineGroupName, Value = "WELCOME RESIDENTS" },
+            new() { Key = "systemMessage", Group = DisplayModeHelper.TwoLineGroupName, Value = "" },
+            new() { Key = "systemInstruction", Group = DisplayModeHelper.TwoLineGroupName, Value = "Push A-Z to find name or No. enter code or push call" },
+        };
+        Assert.True(DisplayModeHelper.PreferEightLineDisplay(eightLineCustom));
+
+        // Neither customized, 2-Line blank, 8-Line non-blank => prefer 8-Line (true)
+        var onlyEightPopulated = new List<GateSettingRowDto>(factoryEightLine)
+        {
+            new() { Key = "systemMessage", Group = DisplayModeHelper.TwoLineGroupName, Value = "" },
+            new() { Key = "systemInstruction", Group = DisplayModeHelper.TwoLineGroupName, Value = "" },
+        };
+        Assert.True(DisplayModeHelper.PreferEightLineDisplay(onlyEightPopulated));
+
+        // Empty / null => false
+        Assert.False(DisplayModeHelper.PreferEightLineDisplay([]));
+        Assert.False(DisplayModeHelper.PreferEightLineDisplay(null));
+    }
+
+    [Fact]
+    public void BoardFieldCodec_ParsesAndFormatsAllBoardSettingFieldEncodings()
+    {
+        // Hold time
+        Assert.Equal(new TimeSpan(8, 30, 0), BoardFieldCodec.ParseHoldTime("08:30"));
+        Assert.Equal(new TimeSpan(8, 5, 0), BoardFieldCodec.ParseHoldTime("8:05"));
+        Assert.Equal(new TimeSpan(23, 59, 0), BoardFieldCodec.ParseHoldTime("23:59"));
+        Assert.Null(BoardFieldCodec.ParseHoldTime(""));
+        Assert.Null(BoardFieldCodec.ParseHoldTime("24:00"));
+        Assert.Null(BoardFieldCodec.ParseHoldTime("12:60"));
+        Assert.Equal("08:05", BoardFieldCodec.FormatHoldTime(new TimeSpan(8, 5, 0)));
+        Assert.Equal(string.Empty, BoardFieldCodec.FormatHoldTime(null));
+
+        // Day mask (Sun..Sat)
+        var weekdays = BoardFieldCodec.ParseDayMask("0111110");
+        Assert.Equal([false, true, true, true, true, true, false], weekdays);
+        Assert.Equal("0111110", BoardFieldCodec.FormatDayMask(weekdays));
+        Assert.Equal(string.Empty, BoardFieldCodec.FormatDayMask([false, false, false, false, false, false, false]));
+        Assert.Equal([false, false, false, false, false, false, false], BoardFieldCodec.ParseDayMask(null));
+
+        // 19-bit relay mask
+        var relayMask = BoardFieldCodec.FormatRelayMask([0, 2, 18, -1, 19]);
+        Assert.Equal(19, relayMask.Length);
+        Assert.Equal("1010000000000000001", relayMask);
+        Assert.Equal(new HashSet<int>([0, 2, 18]), BoardFieldCodec.ParseRelayMask(relayMask));
+        Assert.Empty(BoardFieldCodec.ParseRelayMask(null));
+
+        // APB comma-separated relay list (sorted, max 10)
+        Assert.Equal(new HashSet<int>([0, 5, 12]), BoardFieldCodec.ParseRelayList("12, 0, 5, 5, 99, bad"));
+        Assert.Equal("0,1,2,3,4,5,6,7,8,9", BoardFieldCodec.FormatRelayList([12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0]));
+        Assert.Equal(string.Empty, BoardFieldCodec.FormatRelayList([]));
+
+        // 8-bit hold-open relay mask (rows 1..7 + Hol)
+        var holdRows = BoardFieldCodec.ParseHoldOpenRelayMask("10000001");
+        Assert.Equal([true, false, false, false, false, false, false, true], holdRows);
+        Assert.Equal("10000001", BoardFieldCodec.FormatHoldOpenRelayMask(holdRows));
+        Assert.Equal("00000000", BoardFieldCodec.FormatHoldOpenRelayMask(null));
+
+        // Month/Day
+        Assert.Equal((12, 25), BoardFieldCodec.ParseMonthDay("12/25"));
+        Assert.Equal((2, 29), BoardFieldCodec.ParseMonthDay("2/29"));
+        Assert.Null(BoardFieldCodec.ParseMonthDay("2/30"));
+        Assert.Null(BoardFieldCodec.ParseMonthDay("13/1"));
+        Assert.Null(BoardFieldCodec.ParseMonthDay(""));
+        Assert.Equal("7/4", BoardFieldCodec.FormatMonthDay(7, 4));
+        Assert.Equal(string.Empty, BoardFieldCodec.FormatMonthDay(2, 30));
+
+        // APB re-sync 5 slots
+        Assert.Equal(["1001", "", "2002", "", ""], BoardFieldCodec.ParseResyncSlots("1001, , 2002,,"));
+        Assert.Equal(["", "", "", "", ""], BoardFieldCodec.ParseResyncSlots(""));
+        Assert.Equal("1001,,2002,,", BoardFieldCodec.FormatResyncSlots(["1001", "", "2002"]));
+        Assert.Equal(string.Empty, BoardFieldCodec.FormatResyncSlots(["", " ", ""]));
+    }
 }

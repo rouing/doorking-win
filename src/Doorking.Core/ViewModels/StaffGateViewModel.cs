@@ -7,6 +7,43 @@ using Doorking.Core.Network;
 
 namespace Doorking.Core.ViewModels;
 
+/// <summary>
+/// Presentation row for a single visible gate relay (get-only class for WinUI XAML codegen compatibility).
+/// </summary>
+public sealed class RelayDisplayItem
+{
+    public RelayDisplayItem(
+        int relay,
+        string name,
+        string state,
+        string code,
+        bool isTrackerCommandRelay,
+        string trackerNote)
+    {
+        Relay = relay;
+        Name = name ?? string.Empty;
+        State = state ?? string.Empty;
+        Code = code ?? string.Empty;
+        IsTrackerCommandRelay = isTrackerCommandRelay;
+        TrackerNote = trackerNote ?? string.Empty;
+        CanControl = !isTrackerCommandRelay;
+    }
+
+    public int Relay { get; }
+
+    public string Name { get; }
+
+    public string State { get; }
+
+    public string Code { get; }
+
+    public bool IsTrackerCommandRelay { get; }
+
+    public string TrackerNote { get; }
+
+    public bool CanControl { get; }
+}
+
 public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 {
     private readonly DoorkingApiClient _api;
@@ -33,7 +70,11 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     public ObservableCollection<TransactionRowDto> Transactions { get; } = [];
     public ObservableCollection<TransactionRowDto> VisibleTransactions { get; } = [];
     public ObservableCollection<RelayDto> Relays { get; } = [];
+    public ObservableCollection<RelayDisplayItem> VisibleRelays { get; } = [];
     public ObservableCollection<RelayTimerDto> RelayTimers { get; } = [];
+
+    [ObservableProperty]
+    public partial GatePrefsDto? Prefs { get; set; }
 
     [ObservableProperty]
     public partial string GatePhone { get; set; }
@@ -95,6 +136,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     partial void OnSearchQueryChanged(string value) => ApplyResidentFilter();
 
     partial void OnShowEmptySlotsChanged(bool value) => ApplyResidentFilter();
+
+    partial void OnPrefsChanged(GatePrefsDto? value) => RebuildVisibleRelays();
 
     public static bool IsVisibleDirectoryRow(ResidentRowDto row)
     {
@@ -397,7 +440,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 new SetRelayRequest(relay, active, holdMinutes),
                 ct).ConfigureAwait(false);
             ApplyRelaysReply(reply);
-            BannerMessage = active ? $"Relay {relay} held open." : $"Relay {relay} released.";
+            var label = GetRelayDisplayName(relay);
+            BannerMessage = active ? $"{label} held open." : $"{label} released.";
         }
         catch (Exception ex)
         {
@@ -430,7 +474,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 RelayTimers.Add(timer);
             }
 
-            BannerMessage = $"Auto-release timer cancelled for relay {relay}.";
+            BannerMessage = $"Auto-release timer cancelled for {GetRelayDisplayName(relay)}.";
         }
         catch (Exception ex)
         {
@@ -440,6 +484,94 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         {
             IsRelaysBusy = false;
         }
+    }
+
+    public IReadOnlyList<int> GetOpenableRelays() => RelayHelper.GetOpenableRelays(Prefs?.Tracker);
+
+    public string GetRelayDisplayName(int relay)
+    {
+        string? fallbackName = null;
+        foreach (var item in Relays)
+        {
+            if (item.Relay == relay)
+            {
+                fallbackName = item.Name;
+                break;
+            }
+        }
+
+        return RelayHelper.GetRelayLabel(relay, Prefs?.RelayLabels, fallbackName);
+    }
+
+    public string GetCardDeviceName(string cardNumber) =>
+        DeviceAssociationHelper.GetDeviceName(Prefs?.DeviceAssociation, cardNumber);
+
+    public async Task SaveResidentNoteAsync(
+        string directoryCode,
+        string note,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directoryCode);
+        if (IsEditBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return;
+        }
+
+        IsEditBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            await _api.SaveResidentNoteAsync(GatePhone, directoryCode, note ?? string.Empty, ct).ConfigureAwait(false);
+            BannerMessage = string.IsNullOrWhiteSpace(note)
+                ? $"Cleared note for #{directoryCode}."
+                : $"Saved note for #{directoryCode}.";
+            await RefreshResidentsAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsEditBusy = false;
+        }
+    }
+
+    public IReadOnlyList<TransactionRowDto> GetRecentTransactionsForResident(
+        string directoryCode,
+        int maxCount = 25)
+    {
+        if (string.IsNullOrWhiteSpace(directoryCode) || maxCount <= 0)
+        {
+            return [];
+        }
+
+        var target = directoryCode.Trim();
+        var targetNormalized = NormalizeDirectoryCode(target);
+        var result = new List<TransactionRowDto>(Math.Min(maxCount, VisibleTransactions.Count));
+
+        foreach (var tx in VisibleTransactions)
+        {
+            var txCode = (tx.DirectoryCode ?? string.Empty).Trim();
+            if (txCode.Length == 0)
+            {
+                continue;
+            }
+
+            if (string.Equals(txCode, target, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(NormalizeDirectoryCode(txCode), targetNormalized, StringComparison.OrdinalIgnoreCase))
+            {
+                result.Add(tx);
+                if (result.Count >= maxCount)
+                {
+                    break;
+                }
+            }
+        }
+
+        return result;
     }
 
     public string GenerateSafeEntryCode()
@@ -623,8 +755,18 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             var txTask = SafeCallAsync(() => _api.GetTransactionsAsync(GatePhone, null, ct));
             var jobTask = SafeCallAsync(() => _api.GetJobAsync(GatePhone, ct));
             var camerasTask = SafeCallAsync(() => _api.GetCamerasAsync(GatePhone, ct));
+            var prefsTask = SafeCallAsync(() => _api.GetPrefsAsync(GatePhone, ct));
 
-            await Task.WhenAll(residentsTask, txTask, jobTask, camerasTask).ConfigureAwait(false);
+            await Task.WhenAll(residentsTask, txTask, jobTask, camerasTask, prefsTask).ConfigureAwait(false);
+
+            if (prefsTask.Result is not null)
+            {
+                Prefs = prefsTask.Result;
+            }
+            else if (initial)
+            {
+                Prefs = null;
+            }
 
             if (residentsTask.Result is not null)
             {
@@ -738,11 +880,54 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             Relays.Add(relay);
         }
 
+        RebuildVisibleRelays();
+
         RelayTimers.Clear();
         foreach (var timer in reply.Timers)
         {
             RelayTimers.Add(timer);
         }
+    }
+
+    private void RebuildVisibleRelays()
+    {
+        VisibleRelays.Clear();
+        if (Relays.Count == 0)
+        {
+            return;
+        }
+
+        var tracker = Prefs?.Tracker;
+        var labels = Prefs?.RelayLabels;
+        var allowedOrder = RelayHelper.GetTrackerRelays(tracker);
+        var byRelay = new Dictionary<int, RelayDto>(Relays.Count);
+        foreach (var relay in Relays)
+        {
+            byRelay[relay.Relay] = relay;
+        }
+
+        foreach (var relayIndex in allowedOrder)
+        {
+            if (!byRelay.TryGetValue(relayIndex, out var dto))
+            {
+                continue;
+            }
+
+            var isCommand = RelayHelper.IsTrackerCommandRelay(relayIndex, tracker);
+            VisibleRelays.Add(new RelayDisplayItem(
+                relay: dto.Relay,
+                name: RelayHelper.GetRelayLabel(dto.Relay, labels, dto.Name),
+                state: dto.State,
+                code: dto.Code,
+                isTrackerCommandRelay: isCommand,
+                trackerNote: RelayHelper.GetTrackerCommandNote(relayIndex, tracker)));
+        }
+    }
+
+    private static string NormalizeDirectoryCode(string code)
+    {
+        var trimmed = code.TrimStart('0');
+        return trimmed.Length == 0 ? "0" : trimmed;
     }
 
     private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action)

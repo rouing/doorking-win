@@ -2,6 +2,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.Json;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
+using Doorking.WinUI.Helpers;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -24,10 +25,12 @@ public sealed class MediaPreviewService
     ];
 
     private readonly DoorkingApiClient _api;
+    private readonly DialogService _dialogService;
 
-    public MediaPreviewService(DoorkingApiClient api)
+    public MediaPreviewService(DoorkingApiClient api, DialogService dialogService)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
+        _dialogService = dialogService ?? throw new ArgumentNullException(nameof(dialogService));
     }
 
     public async Task ShowTransactionMediaAsync(
@@ -209,10 +212,13 @@ public sealed class MediaPreviewService
 
             fileSelector.SelectionChanged += async (_, _) =>
             {
-                if (fileSelector.SelectedItem is string selected && !string.IsNullOrWhiteSpace(selected))
+                await UiErrorGuard.RunAsync(async () =>
                 {
-                    await LoadSelectedFileAsync(selected);
-                }
+                    if (fileSelector.SelectedItem is string selected && !string.IsNullOrWhiteSpace(selected))
+                    {
+                        await LoadSelectedFileAsync(selected);
+                    }
+                }, context: "MediaPreviewService.FileSelectionChanged");
             };
 
             var dialog = new ContentDialog
@@ -227,13 +233,16 @@ public sealed class MediaPreviewService
 
             dialog.Opened += async (_, _) =>
             {
-                if (files.Count > 0)
+                await UiErrorGuard.RunAsync(async () =>
                 {
-                    await LoadSelectedFileAsync(files[0]);
-                }
+                    if (files.Count > 0)
+                    {
+                        await LoadSelectedFileAsync(files[0]);
+                    }
+                }, context: "MediaPreviewService.DialogOpened");
             };
 
-            await dialog.ShowAsync();
+            await _dialogService.ShowAsync(xamlRoot, dialog, ct);
         }
         finally
         {
@@ -351,7 +360,7 @@ public sealed class MediaPreviewService
             : $"api/gates/{escapedPhone}/snapshots/{escapedMinute}/{escapedFile}";
     }
 
-    private static async Task ShowErrorDialogAsync(XamlRoot xamlRoot, string title, string message)
+    private Task ShowErrorDialogAsync(XamlRoot xamlRoot, string title, string message)
     {
         var dialog = new ContentDialog
         {
@@ -366,6 +375,6 @@ public sealed class MediaPreviewService
             DefaultButton = ContentDialogButton.Close,
         };
         AutomationProperties.SetAutomationId(dialog, "MediaPreviewErrorDialog");
-        await dialog.ShowAsync();
+        return _dialogService.ShowAsync(xamlRoot, dialog);
     }
 }

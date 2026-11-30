@@ -28,6 +28,7 @@ namespace Doorking.Core.Models;
 [JsonSerializable(typeof(NativeSsoExchangeRequest))]
 [JsonSerializable(typeof(ResidentRowDto))]
 [JsonSerializable(typeof(ResidentEditRequest))]
+[JsonSerializable(typeof(ResidentNoteRequest))]
 [JsonSerializable(typeof(ConflictViewDto))]
 [JsonSerializable(typeof(WorkingCopyCacheDto))]
 [JsonSerializable(typeof(ResidentsReply))]

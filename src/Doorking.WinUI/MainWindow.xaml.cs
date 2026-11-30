@@ -19,7 +19,18 @@ using Windows.Graphics;
 
 namespace Doorking.WinUI;
 
-public sealed record TrayQuickBuzzEntry(string Label, Func<Task> InvokeAsync);
+public sealed class TrayQuickBuzzEntry
+{
+    public TrayQuickBuzzEntry(string label, Func<Task> invokeAsync)
+    {
+        Label = label ?? string.Empty;
+        InvokeAsync = invokeAsync ?? throw new ArgumentNullException(nameof(invokeAsync));
+    }
+
+    public string Label { get; }
+
+    public Func<Task> InvokeAsync { get; }
+}
 
 public sealed partial class MainWindow : Window, INotifyPropertyChanged
 {
@@ -124,14 +135,21 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     public void HandleRedirectedActivation(Uri? uri)
     {
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, async () =>
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
         {
-            BringToFront();
-            if (uri is not null)
+            _ = UiErrorGuard.RunAsync(async () =>
             {
-                await _shellVm.HandleDeepLinkAsync(uri);
-                SyncShellStateOnUi();
-            }
+                BringToFront();
+                if (uri is not null)
+                {
+                    await _shellVm.HandleDeepLinkAsync(uri);
+                    SyncShellStateOnUi();
+                }
+            }, msg =>
+            {
+                ShellErrorMessage = msg;
+                HasShellError = true;
+            }, "MainWindow.HandleRedirectedActivation");
         });
     }
 
@@ -139,45 +157,56 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     {
         UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
         {
-            foreach (var existing in _dynamicTrayItems)
+            try
             {
-                TrayMenuFlyout.Items.Remove(existing);
-            }
-
-            _dynamicTrayItems.Clear();
-
-            if (entries.Count == 0)
-            {
-                TrayBuzzSeparator.Visibility = Visibility.Collapsed;
-                return;
-            }
-
-            TrayBuzzSeparator.Visibility = Visibility.Visible;
-            var insertIndex = TrayMenuFlyout.Items.IndexOf(TrayBuzzSeparator) + 1;
-
-            for (var i = 0; i < entries.Count; i++)
-            {
-                var entry = entries[i];
-                var item = new MenuFlyoutItem
+                if (TrayMenuFlyout.IsOpen)
                 {
-                    Text = $"Quick Buzz · {entry.Label}",
-                };
-                AutomationProperties.SetAutomationId(item, $"TrayQuickBuzzItem_{i}");
-                item.Click += async (_, _) =>
-                {
-                    try
-                    {
-                        await entry.InvokeAsync();
-                    }
-                    catch (Exception ex)
-                    {
-                        ShellErrorMessage = ex.Message;
-                        HasShellError = true;
-                    }
-                };
+                    return;
+                }
 
-                TrayMenuFlyout.Items.Insert(insertIndex + i, item);
-                _dynamicTrayItems.Add(item);
+                foreach (var existing in _dynamicTrayItems)
+                {
+                    TrayMenuFlyout.Items.Remove(existing);
+                }
+
+                _dynamicTrayItems.Clear();
+
+                if (entries.Count == 0)
+                {
+                    TrayBuzzSeparator.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                TrayBuzzSeparator.Visibility = Visibility.Visible;
+                var insertIndex = TrayMenuFlyout.Items.IndexOf(TrayBuzzSeparator) + 1;
+
+                for (var i = 0; i < entries.Count; i++)
+                {
+                    var entry = entries[i];
+                    var item = new MenuFlyoutItem
+                    {
+                        Text = $"Quick Buzz · {entry.Label}",
+                    };
+                    AutomationProperties.SetAutomationId(item, $"TrayQuickBuzzItem_{i}");
+                    item.Click += async (_, _) =>
+                    {
+                        await UiErrorGuard.RunAsync(
+                            () => entry.InvokeAsync(),
+                            msg =>
+                            {
+                                ShellErrorMessage = msg;
+                                HasShellError = true;
+                            },
+                            "MainWindow.TrayQuickBuzzClick");
+                    };
+
+                    TrayMenuFlyout.Items.Insert(insertIndex + i, item);
+                    _dynamicTrayItems.Add(item);
+                }
+            }
+            catch (Exception ex)
+            {
+                App.WriteCrashLog("MainWindow.UpdateTrayQuickBuzz", ex);
             }
         });
     }
@@ -334,14 +363,24 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private async void OnHelloUnlockClick(object sender, RoutedEventArgs e)
     {
-        await TryUnlockWithWindowsHelloAsync();
+        await UiErrorGuard.RunAsync(
+            TryUnlockWithWindowsHelloAsync,
+            msg => HelloErrorMessage = msg,
+            "MainWindow.OnHelloUnlockClick");
     }
 
     private async void OnHelloSignOutClick(object sender, RoutedEventArgs e)
     {
-        IsHelloLocked = false;
-        HelloErrorMessage = string.Empty;
-        await _shellVm.SignOutAsync();
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            IsHelloLocked = false;
+            HelloErrorMessage = string.Empty;
+            await _shellVm.SignOutAsync();
+        }, msg =>
+        {
+            ShellErrorMessage = msg;
+            HasShellError = true;
+        }, "MainWindow.OnHelloSignOutClick");
     }
 
     private void OnShellErrorBarClosed(InfoBar sender, InfoBarClosedEventArgs args)

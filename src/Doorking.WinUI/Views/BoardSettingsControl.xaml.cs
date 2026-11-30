@@ -1,105 +1,69 @@
-using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Doorking.Core.Domain;
-using Doorking.Core.Models;
 using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 
 namespace Doorking.WinUI.Views;
 
-public sealed class BoardSettingRowItem : INotifyPropertyChanged
-{
-    private readonly Action<string, string> _onValueChanged;
-    private string _currentValue;
-
-    public BoardSettingRowItem(
-        GateSettingRowDto dto,
-        string effectiveValue,
-        Action<string, string> onValueChanged)
-    {
-        Key = dto.Key ?? string.Empty;
-        Name = string.IsNullOrWhiteSpace(dto.Name) ? Key : dto.Name;
-        Note = dto.Note ?? string.Empty;
-        GateValue = dto.Gate ?? string.Empty;
-        OriginalValue = dto.Value ?? string.Empty;
-        Editable = dto.Editable;
-        MaxLength = dto.MaxLength is > 0 ? dto.MaxLength.Value : 0;
-        _currentValue = effectiveValue ?? string.Empty;
-        _onValueChanged = onValueChanged;
-    }
-
-    public event PropertyChangedEventHandler? PropertyChanged;
-
-    public string Key { get; }
-    public string Name { get; }
-    public string Note { get; }
-    public string GateValue { get; }
-    public string OriginalValue { get; }
-    public bool Editable { get; }
-    public bool IsReadOnly => !Editable;
-    public int MaxLength { get; }
-
-    public string GateValueCaption =>
-        string.IsNullOrWhiteSpace(GateValue)
-            ? "Last pulled gate value: (empty)"
-            : $"Last pulled gate value: {GateValue}";
-
-    public bool IsModified => !string.Equals(_currentValue, OriginalValue, StringComparison.Ordinal);
-
-    public string CurrentValue
-    {
-        get => _currentValue;
-        set
-        {
-            var safe = value ?? string.Empty;
-            if (string.Equals(_currentValue, safe, StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            _currentValue = safe;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CurrentValue)));
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsModified)));
-            _onValueChanged(Key, safe);
-        }
-    }
-
-    public void ResetToOriginal()
-    {
-        if (string.Equals(_currentValue, OriginalValue, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        _currentValue = OriginalValue;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CurrentValue)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsModified)));
-    }
-}
-
 public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyChanged
 {
+    private static readonly string[] DayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    private static readonly string[] MonthLabels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    private static readonly string[] HoldOpenRowFieldLabels = ["1", "2", "3", "4", "5", "6", "7", "Hol"];
+    private static readonly string[] HoldOpenRowDisplayTitles = ["Row #1", "Row #2", "Row #3", "Row #4", "Row #5", "Row #6", "Row #7", "HOL (Holiday)"];
+    private static readonly int[] TalkTimePresetValues = [0, 30, 60, 90, 120, 180, 240, 254];
+    private static readonly (string Key, string Label, bool IsTimestamp, bool IsSecret)[] SystemReadOnlySpecs =
+    [
+        ("dialType", "Dial Type", false, false),
+        ("multipleSystems", "Multiple Systems", false, false),
+        ("systemMemory", "System Memory", false, false),
+        ("memoryChips", "Memory Chips", false, false),
+        ("downloadStamp1", "Last Download Stamp 1", true, false),
+        ("downloadStamp2", "Last Download Stamp 2", true, false),
+        ("masterCode", "Master Code", false, true),
+    ];
+
     private readonly BoardSettingsViewModel _vm;
 
     private string _loadedPhone = string.Empty;
-    private bool _isSyncingGroups;
-    private List<string> _renderedGroups = [];
+    private string _activeSection = "facility";
+    private bool _isSyncingUi;
+    private bool _displayModeInitialized;
+    private bool _isEightLineDisplay;
+    private int _selectedHolidayYear = DateTime.Now.Year;
+    private int _selectedSecurityLevel = 2;
+
     private bool _isBusy;
     private int _pendingDraftCount;
     private string _syncTimestampsText = string.Empty;
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
 
+    private readonly NumberBox[] _facilityCodeBoxes = new NumberBox[10];
+    private readonly Border[] _facilityCodeModifiedBadges = new Border[10];
+
+    private readonly TextBox[] _eightLineTextBoxes = new TextBox[8];
+    private readonly TextBlock[] _eightLineCountTexts = new TextBlock[8];
+    private readonly Border[] _eightLineModifiedBadges = new Border[8];
+
+    private readonly NumberBox[] _apbResyncSlotBoxes = new NumberBox[BoardFieldCodec.ResyncSlotCount];
+    private readonly ToggleButton[] _apbScheduleDayButtons = new ToggleButton[BoardFieldCodec.DayCount];
+    private readonly List<(int Relay, CheckBox Box)> _apbRelaysInBoxes = [];
+    private readonly List<(int Relay, CheckBox Box)> _apbRelaysOutBoxes = [];
+
     public BoardSettingsControl()
     {
         _vm = App.CurrentApp.Services.GetRequiredService<BoardSettingsViewModel>();
         InitializeComponent();
+
+        BuildStaticControls();
 
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -107,7 +71,16 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public ObservableCollection<BoardSettingRowItem> FieldItems { get; } = [];
+    public bool IsFacilitySection => string.Equals(_activeSection, "facility", StringComparison.Ordinal);
+    public bool IsHolidaysSection => string.Equals(_activeSection, "holidays", StringComparison.Ordinal);
+    public bool IsSecuritySection => string.Equals(_activeSection, "security", StringComparison.Ordinal);
+    public bool IsHoldOpenSection => string.Equals(_activeSection, "holdopen", StringComparison.Ordinal);
+    public bool IsDisplaySection => string.Equals(_activeSection, "display", StringComparison.Ordinal);
+    public bool IsApbSection => string.Equals(_activeSection, "apb", StringComparison.Ordinal);
+    public bool IsSystemSection => string.Equals(_activeSection, "system", StringComparison.Ordinal);
+
+    public bool HasFields => _vm.AllFields.Count > 0;
+    public bool IsEmptyState => !IsBusy && _vm.AllFields.Count == 0;
 
     public bool IsBusy
     {
@@ -117,6 +90,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             if (SetField(ref _isBusy, value))
             {
                 OnPropertyChanged(nameof(CanSaveDrafts));
+                OnPropertyChanged(nameof(IsEmptyState));
             }
         }
     }
@@ -136,7 +110,6 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
     }
 
     public bool HasPendingDrafts => PendingDraftCount > 0;
-
     public bool CanSaveDrafts => PendingDraftCount > 0 && !IsBusy;
 
     public string PendingDraftsBadgeText =>
@@ -189,14 +162,15 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         }
 
         _loadedPhone = gatePhone;
+        _displayModeInitialized = false;
         await _vm.LoadAsync(gatePhone);
-        SyncFromVm(rebuildFields: true);
+        SyncFromVm(rebuildDynamicSections: true);
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _vm.PropertyChanged += OnVmPropertyChanged;
-        SyncFromVm(rebuildFields: true);
+        SyncFromVm(rebuildDynamicSections: true);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -206,19 +180,217 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        var shouldRebuild = e.PropertyName is nameof(BoardSettingsViewModel.SelectedGroup)
-            or nameof(BoardSettingsViewModel.IsLoading)
+        var shouldRebuild = e.PropertyName is nameof(BoardSettingsViewModel.IsLoading)
+            or nameof(BoardSettingsViewModel.Prefs)
             or nameof(BoardSettingsViewModel.PulledAt)
             or nameof(BoardSettingsViewModel.SavedAt);
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, () => SyncFromVm(rebuildFields: shouldRebuild));
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () => SyncFromVm(rebuildDynamicSections: shouldRebuild));
     }
 
-    private void SyncFromVm(bool rebuildFields)
+    private void BuildStaticControls()
+    {
+        // Facility Codes: 10 NumberBox inputs in 2-column grid (5 rows)
+        for (var r = 0; r < 5; r++)
+        {
+            FacilityCodesGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+
+        for (var i = 0; i < 10; i++)
+        {
+            var slot = i + 1;
+            var key = $"facilityCode{slot}";
+
+            var headerGrid = new Grid { ColumnSpacing = 8 };
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var label = CreateStyledTextBlock($"Facility Code #{slot}", "BodyStrongTextBlockStyle");
+            label.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(label, 0);
+            headerGrid.Children.Add(label);
+
+            var modBadge = CreateModifiedBadge();
+            Grid.SetColumn(modBadge, 1);
+            headerGrid.Children.Add(modBadge);
+
+            var box = new NumberBox
+            {
+                Minimum = 0,
+                Maximum = 255,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+                PlaceholderText = "Blank = unset",
+                Value = double.NaN,
+            };
+            AutomationProperties.SetAutomationId(box, $"BoardFacilityCodeBox_{slot}");
+            box.ValueChanged += (_, args) =>
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                var formatted = double.IsNaN(args.NewValue)
+                    ? string.Empty
+                    : Math.Clamp((int)Math.Round(args.NewValue), 0, 255).ToString(CultureInfo.InvariantCulture);
+                UpdateDraft(key, formatted);
+                modBadge.Visibility = IsFieldModified(key) ? Visibility.Visible : Visibility.Collapsed;
+            };
+
+            var cell = new StackPanel { Spacing = 4 };
+            cell.Children.Add(headerGrid);
+            cell.Children.Add(box);
+
+            Grid.SetRow(cell, i / 2);
+            Grid.SetColumn(cell, i % 2);
+            FacilityCodesGrid.Children.Add(cell);
+
+            _facilityCodeBoxes[i] = box;
+            _facilityCodeModifiedBadges[i] = modBadge;
+        }
+
+        // Holiday Year ComboBox
+        var currentYear = DateTime.Now.Year;
+        _selectedHolidayYear = currentYear;
+        for (var offset = 0; offset < 3; offset++)
+        {
+            var yr = currentYear + offset;
+            HolidayYearComboBox.Items.Add(new ComboBoxItem
+            {
+                Content = yr.ToString(CultureInfo.InvariantCulture),
+                Tag = yr,
+            });
+        }
+
+        HolidayYearComboBox.SelectedIndex = 0;
+
+        // 8-Line Display inputs
+        for (var i = 0; i < 8; i++)
+        {
+            var lineNum = i + 1;
+            var key = $"displayLine{lineNum}";
+            var title = i < 4
+                ? $"User Message Line {lineNum}"
+                : $"Instructions Line {lineNum - 4}";
+
+            var headerGrid = new Grid { ColumnSpacing = 8 };
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var label = CreateStyledTextBlock(title, "BodyStrongTextBlockStyle");
+            label.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(label, 0);
+            headerGrid.Children.Add(label);
+
+            var modBadge = CreateModifiedBadge();
+            Grid.SetColumn(modBadge, 1);
+            headerGrid.Children.Add(modBadge);
+
+            var countText = CreateStyledTextBlock("0 / 20", "CaptionTextBlockStyle", subtle: true);
+            countText.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(countText, 2);
+            headerGrid.Children.Add(countText);
+
+            var textBox = new TextBox
+            {
+                MaxLength = 20,
+                PlaceholderText = "Up to 20 characters",
+            };
+            AutomationProperties.SetAutomationId(textBox, $"BoardDisplayLineBox_{lineNum}");
+            var capturedIdx = i;
+            textBox.TextChanged += (_, _) =>
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                var text = textBox.Text ?? string.Empty;
+                UpdateDraft(key, text);
+                _eightLineCountTexts[capturedIdx].Text = $"{text.Length} / 20";
+                _eightLineModifiedBadges[capturedIdx].Visibility = IsFieldModified(key) ? Visibility.Visible : Visibility.Collapsed;
+            };
+
+            var row = new StackPanel { Spacing = 4 };
+            row.Children.Add(headerGrid);
+            row.Children.Add(textBox);
+
+            if (i < 4)
+            {
+                DisplayUserLinesPanel.Children.Add(row);
+            }
+            else
+            {
+                DisplayInstructionLinesPanel.Children.Add(row);
+            }
+
+            _eightLineTextBoxes[i] = textBox;
+            _eightLineCountTexts[i] = countText;
+            _eightLineModifiedBadges[i] = modBadge;
+        }
+
+        // APB Re-Sync 5 NumberBox unit slots
+        for (var i = 0; i < BoardFieldCodec.ResyncSlotCount; i++)
+        {
+            var slotNum = i + 1;
+            var box = new NumberBox
+            {
+                Header = $"Slot {slotNum}",
+                PlaceholderText = "Blank",
+                Minimum = 1,
+                Maximum = 65535,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+                Value = double.NaN,
+            };
+            AutomationProperties.SetAutomationId(box, $"BoardApbResyncSlot_{slotNum}");
+            box.ValueChanged += (_, _) =>
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                CommitApbResyncSlots();
+            };
+
+            Grid.SetColumn(box, i);
+            ApbResyncSlotsGrid.Children.Add(box);
+            _apbResyncSlotBoxes[i] = box;
+        }
+
+        // APB Scheduled Re-Sync 7 Day ToggleButtons
+        for (var d = 0; d < BoardFieldCodec.DayCount; d++)
+        {
+            var btn = new ToggleButton
+            {
+                Content = DayLabels[d],
+                MinWidth = 52,
+            };
+            AutomationProperties.SetAutomationId(btn, $"BoardApbScheduleDay_{d}");
+            btn.Click += (_, _) =>
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                CommitApbScheduleDays();
+            };
+
+            ApbScheduleDaysPanel.Children.Add(btn);
+            _apbScheduleDayButtons[d] = btn;
+        }
+    }
+
+    private void SyncFromVm(bool rebuildDynamicSections)
     {
         IsBusy = _vm.IsLoading || _vm.IsSaving;
         PendingDraftCount = _vm.PendingDraftCount;
         ErrorText = _vm.ErrorMessage ?? string.Empty;
         BannerText = _vm.BannerMessage ?? string.Empty;
+
+        OnPropertyChanged(nameof(HasFields));
+        OnPropertyChanged(nameof(IsEmptyState));
 
         var timeParts = new List<string>(2);
         var pulled = TimestampFormatter.FormatLocalDateTime(_vm.PulledAt);
@@ -235,113 +407,1447 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
         SyncTimestampsText = string.Join(" · ", timeParts);
 
-        SyncGroupSelectorBar();
-
-        if (rebuildFields)
+        if (!_displayModeInitialized && _vm.AllFields.Count > 0)
         {
-            RebuildFieldItems();
+            _isEightLineDisplay = _vm.IsEightLineDisplayPreferred;
+            _displayModeInitialized = true;
+        }
+
+        if (rebuildDynamicSections && _vm.AllFields.Count > 0)
+        {
+            SyncAllSectionsFromVm();
         }
     }
 
-    private void SyncGroupSelectorBar()
+    private void SyncAllSectionsFromVm()
     {
-        var groups = _vm.Groups.ToList();
-        if (groups.SequenceEqual(_renderedGroups, StringComparer.Ordinal))
+        _isSyncingUi = true;
+        try
+        {
+            SyncFacilitySection();
+            RebuildHolidaysSection();
+            RebuildSecurityLevelCombo();
+            RebuildSecurityTzSection();
+            RebuildHoldOpenSection();
+            SyncDisplaySection();
+            SyncApbSection();
+            SyncSystemSection();
+        }
+        finally
+        {
+            _isSyncingUi = false;
+        }
+    }
+
+    // =========================================================================
+    // Section 1: Facility Codes
+    // =========================================================================
+
+    private void SyncFacilitySection()
+    {
+        var enabled = IsYes(_vm.GetEffectiveValue("facilityEnabled"));
+        FacilityEnabledToggle.IsOn = enabled;
+        FacilityEnabledModifiedBadge.Visibility = IsFieldModified("facilityEnabled") ? Visibility.Visible : Visibility.Collapsed;
+        FacilityCodesGridBorder.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+
+        for (var i = 0; i < 10; i++)
+        {
+            var key = $"facilityCode{i + 1}";
+            var raw = _vm.GetEffectiveValue(key);
+            _facilityCodeBoxes[i].Value = int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
+                ? parsed
+                : double.NaN;
+            _facilityCodeModifiedBadges[i].Visibility = IsFieldModified(key) ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void OnFacilityEnabledToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingUi)
         {
             return;
         }
 
-        _isSyncingGroups = true;
+        var isOn = FacilityEnabledToggle.IsOn;
+        UpdateDraft("facilityEnabled", isOn ? "Yes" : "No");
+        FacilityEnabledModifiedBadge.Visibility = IsFieldModified("facilityEnabled") ? Visibility.Visible : Visibility.Collapsed;
+        FacilityCodesGridBorder.Visibility = isOn ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnClearFacilityCodesClick(object sender, RoutedEventArgs e)
+    {
+        _vm.ClearFacilityCodes();
+        PendingDraftCount = _vm.PendingDraftCount;
+        _isSyncingUi = true;
         try
         {
-            _renderedGroups = groups;
-            GroupSelectorBar.Items.Clear();
+            SyncFacilitySection();
+        }
+        finally
+        {
+            _isSyncingUi = false;
+        }
+    }
 
-            SelectorBarItem? selectedItem = null;
-            foreach (var group in groups)
+    // =========================================================================
+    // Section 2: Holidays
+    // =========================================================================
+
+    private void RebuildHolidaysSection()
+    {
+        var holSec = IsYes(_vm.GetEffectiveValue("holidaysForSecurity"));
+        HolidaysForSecurityToggle.IsOn = holSec;
+        HolidaysForSecurityModifiedBadge.Visibility = IsFieldModified("holidaysForSecurity") ? Visibility.Visible : Visibility.Collapsed;
+
+        HolidaysPanel.Children.Clear();
+        var usHolidays = HolidayHelper.GetUsHolidays(_selectedHolidayYear);
+
+        for (var i = 1; i <= 32; i++)
+        {
+            var slot = i;
+            var key = $"holiday{slot}";
+            var effective = _vm.GetEffectiveValue(key);
+            var parsed = BoardFieldCodec.ParseMonthDay(effective);
+
+            var rowGrid = new Grid { ColumnSpacing = 8 };
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var slotLabel = CreateStyledTextBlock($"Holiday #{slot}", "BodyStrongTextBlockStyle");
+            slotLabel.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(slotLabel, 0);
+            rowGrid.Children.Add(slotLabel);
+
+            var presetCombo = new ComboBox
             {
-                var item = new SelectorBarItem
-                {
-                    Text = group,
-                    Tag = group,
-                };
-                var safeId = new string(group.Where(char.IsLetterOrDigit).ToArray());
-                AutomationProperties.SetAutomationId(item, $"BoardSettingsGroup_{safeId}");
-                GroupSelectorBar.Items.Add(item);
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            AutomationProperties.SetAutomationId(presetCombo, $"BoardHolidayPreset_{slot}");
+            presetCombo.Items.Add(new ComboBoxItem { Content = "— None —", Tag = string.Empty });
+            foreach (var h in usHolidays)
+            {
+                presetCombo.Items.Add(new ComboBoxItem { Content = $"{h.Name} ({h.MonthDay})", Tag = h.MonthDay });
+            }
 
-                if (string.Equals(group, _vm.SelectedGroup, StringComparison.Ordinal))
+            presetCombo.Items.Add(new ComboBoxItem { Content = "Custom date…", Tag = "custom" });
+
+            var monthCombo = new ComboBox
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            AutomationProperties.SetAutomationId(monthCombo, $"BoardHolidayMonth_{slot}");
+            for (var m = 1; m <= 12; m++)
+            {
+                monthCombo.Items.Add(new ComboBoxItem { Content = MonthLabels[m - 1], Tag = m });
+            }
+
+            var dayCombo = new ComboBox
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            AutomationProperties.SetAutomationId(dayCombo, $"BoardHolidayDay_{slot}");
+
+            var modBadge = CreateModifiedBadge();
+            modBadge.VerticalAlignment = VerticalAlignment.Center;
+            modBadge.Visibility = IsFieldModified(key) ? Visibility.Visible : Visibility.Collapsed;
+
+            void PopulateDaysForMonth(int month, int selectedDay)
+            {
+                var maxDays = DateTime.DaysInMonth(2024, Math.Clamp(month, 1, 12));
+                dayCombo.Items.Clear();
+                for (var d = 1; d <= maxDays; d++)
                 {
-                    selectedItem = item;
+                    dayCombo.Items.Add(new ComboBoxItem { Content = d.ToString(CultureInfo.InvariantCulture), Tag = d });
+                }
+
+                dayCombo.SelectedIndex = Math.Clamp(selectedDay, 1, maxDays) - 1;
+            }
+
+            // Initialize selection
+            if (parsed is { } md)
+            {
+                var matchedIndex = -1;
+                var formatted = BoardFieldCodec.FormatMonthDay(md.Month, md.Day);
+                for (var hIdx = 0; hIdx < usHolidays.Count; hIdx++)
+                {
+                    if (string.Equals(usHolidays[hIdx].MonthDay, formatted, StringComparison.Ordinal))
+                    {
+                        matchedIndex = hIdx + 1;
+                        break;
+                    }
+                }
+
+                presetCombo.SelectedIndex = matchedIndex >= 0 ? matchedIndex : presetCombo.Items.Count - 1;
+                monthCombo.SelectedIndex = md.Month - 1;
+                PopulateDaysForMonth(md.Month, md.Day);
+                monthCombo.Visibility = Visibility.Visible;
+                dayCombo.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                presetCombo.SelectedIndex = 0;
+                monthCombo.SelectedIndex = 0;
+                PopulateDaysForMonth(1, 1);
+                monthCombo.Visibility = Visibility.Collapsed;
+                dayCombo.Visibility = Visibility.Collapsed;
+            }
+
+            var rowLocalSync = false;
+
+            presetCombo.SelectionChanged += (_, _) =>
+            {
+                if (_isSyncingUi || rowLocalSync)
+                {
+                    return;
+                }
+
+                var tag = (presetCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? string.Empty;
+                rowLocalSync = true;
+                try
+                {
+                    if (string.IsNullOrEmpty(tag))
+                    {
+                        monthCombo.Visibility = Visibility.Collapsed;
+                        dayCombo.Visibility = Visibility.Collapsed;
+                        UpdateDraft(key, string.Empty);
+                    }
+                    else if (string.Equals(tag, "custom", StringComparison.Ordinal))
+                    {
+                        monthCombo.Visibility = Visibility.Visible;
+                        dayCombo.Visibility = Visibility.Visible;
+                        var m = (monthCombo.SelectedItem as ComboBoxItem)?.Tag is int mv ? mv : 1;
+                        var d = (dayCombo.SelectedItem as ComboBoxItem)?.Tag is int dv ? dv : 1;
+                        UpdateDraft(key, BoardFieldCodec.FormatMonthDay(m, d));
+                    }
+                    else if (BoardFieldCodec.ParseMonthDay(tag) is { } presetMd)
+                    {
+                        monthCombo.Visibility = Visibility.Visible;
+                        dayCombo.Visibility = Visibility.Visible;
+                        monthCombo.SelectedIndex = presetMd.Month - 1;
+                        PopulateDaysForMonth(presetMd.Month, presetMd.Day);
+                        UpdateDraft(key, BoardFieldCodec.FormatMonthDay(presetMd.Month, presetMd.Day));
+                    }
+
+                    modBadge.Visibility = IsFieldModified(key) ? Visibility.Visible : Visibility.Collapsed;
+                }
+                finally
+                {
+                    rowLocalSync = false;
+                }
+            };
+
+            void OnMonthOrDayChanged(bool repopulateDays)
+            {
+                if (_isSyncingUi || rowLocalSync)
+                {
+                    return;
+                }
+
+                rowLocalSync = true;
+                try
+                {
+                    var m = (monthCombo.SelectedItem as ComboBoxItem)?.Tag is int mv ? mv : 1;
+                    var currentDay = (dayCombo.SelectedItem as ComboBoxItem)?.Tag is int dv ? dv : 1;
+                    if (repopulateDays)
+                    {
+                        PopulateDaysForMonth(m, currentDay);
+                        currentDay = (dayCombo.SelectedItem as ComboBoxItem)?.Tag is int clamped ? clamped : 1;
+                    }
+
+                    var formatted = BoardFieldCodec.FormatMonthDay(m, currentDay);
+                    UpdateDraft(key, formatted);
+
+                    var matchedIndex = -1;
+                    for (var hIdx = 0; hIdx < usHolidays.Count; hIdx++)
+                    {
+                        if (string.Equals(usHolidays[hIdx].MonthDay, formatted, StringComparison.Ordinal))
+                        {
+                            matchedIndex = hIdx + 1;
+                            break;
+                        }
+                    }
+
+                    presetCombo.SelectedIndex = matchedIndex >= 0 ? matchedIndex : presetCombo.Items.Count - 1;
+                    modBadge.Visibility = IsFieldModified(key) ? Visibility.Visible : Visibility.Collapsed;
+                }
+                finally
+                {
+                    rowLocalSync = false;
                 }
             }
 
-            if (selectedItem is not null)
+            monthCombo.SelectionChanged += (_, _) => OnMonthOrDayChanged(repopulateDays: true);
+            dayCombo.SelectionChanged += (_, _) => OnMonthOrDayChanged(repopulateDays: false);
+
+            Grid.SetColumn(presetCombo, 1);
+            Grid.SetColumn(monthCombo, 2);
+            Grid.SetColumn(dayCombo, 3);
+            Grid.SetColumn(modBadge, 4);
+
+            rowGrid.Children.Add(presetCombo);
+            rowGrid.Children.Add(monthCombo);
+            rowGrid.Children.Add(dayCombo);
+            rowGrid.Children.Add(modBadge);
+
+            HolidaysPanel.Children.Add(rowGrid);
+        }
+    }
+
+    private void OnHolidaysForSecurityToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        UpdateDraft("holidaysForSecurity", HolidaysForSecurityToggle.IsOn ? "Yes" : "No");
+        HolidaysForSecurityModifiedBadge.Visibility = IsFieldModified("holidaysForSecurity") ? Visibility.Visible : Visibility.Collapsed;
+
+        // Immediately update Security TZ4 label to HOL
+        _isSyncingUi = true;
+        try
+        {
+            RebuildSecurityTzSection();
+        }
+        finally
+        {
+            _isSyncingUi = false;
+        }
+    }
+
+    private void OnHolidayYearSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        if ((HolidayYearComboBox.SelectedItem as ComboBoxItem)?.Tag is int year && year != _selectedHolidayYear)
+        {
+            _selectedHolidayYear = year;
+            _isSyncingUi = true;
+            try
             {
-                GroupSelectorBar.SelectedItem = selectedItem;
+                RebuildHolidaysSection();
             }
-            else if (GroupSelectorBar.Items.Count > 0)
+            finally
             {
-                GroupSelectorBar.SelectedItem = GroupSelectorBar.Items[0];
+                _isSyncingUi = false;
+            }
+        }
+    }
+
+    private void OnFillUsHolidaysClick(object sender, RoutedEventArgs e)
+    {
+        _vm.FillUsHolidays(_selectedHolidayYear);
+        PendingDraftCount = _vm.PendingDraftCount;
+        _isSyncingUi = true;
+        try
+        {
+            RebuildHolidaysSection();
+        }
+        finally
+        {
+            _isSyncingUi = false;
+        }
+    }
+
+    private void OnClearHolidaysClick(object sender, RoutedEventArgs e)
+    {
+        _vm.ClearHolidays();
+        PendingDraftCount = _vm.PendingDraftCount;
+        _isSyncingUi = true;
+        try
+        {
+            RebuildHolidaysSection();
+        }
+        finally
+        {
+            _isSyncingUi = false;
+        }
+    }
+
+    // =========================================================================
+    // Section 3: Security Levels
+    // =========================================================================
+
+    private void RebuildSecurityLevelCombo()
+    {
+        SecurityLevelComboBox.Items.Clear();
+        var selectedIdx = 0;
+
+        for (var level = 2; level <= 30; level++)
+        {
+            var activeCount = CountActiveTimeZones(level);
+            var label = activeCount > 0
+                ? string.Create(CultureInfo.CurrentCulture, $"Level {level:D2} · {activeCount} active")
+                : string.Create(CultureInfo.CurrentCulture, $"Level {level:D2}");
+
+            SecurityLevelComboBox.Items.Add(new ComboBoxItem
+            {
+                Content = label,
+                Tag = level,
+            });
+
+            if (level == _selectedSecurityLevel)
+            {
+                selectedIdx = level - 2;
+            }
+        }
+
+        SecurityLevelComboBox.SelectedIndex = selectedIdx;
+    }
+
+    private void RefreshSecurityLevelComboLabel(int level)
+    {
+        var idx = level - 2;
+        if (idx < 0 || idx >= SecurityLevelComboBox.Items.Count)
+        {
+            return;
+        }
+
+        if (SecurityLevelComboBox.Items[idx] is ComboBoxItem item)
+        {
+            var activeCount = CountActiveTimeZones(level);
+            item.Content = activeCount > 0
+                ? string.Create(CultureInfo.CurrentCulture, $"Level {level:D2} · {activeCount} active")
+                : string.Create(CultureInfo.CurrentCulture, $"Level {level:D2}");
+        }
+    }
+
+    private int CountActiveTimeZones(int level)
+    {
+        var count = 0;
+        for (var tz = 1; tz <= 4; tz++)
+        {
+            var prefix = $"sec{level}tz{tz}";
+            var begin = _vm.GetEffectiveValue($"{prefix}Begin");
+            var end = _vm.GetEffectiveValue($"{prefix}End");
+            var days = _vm.GetEffectiveValue($"{prefix}Days");
+            var relays = BoardFieldCodec.ParseRelayMask(_vm.GetEffectiveValue($"{prefix}Relays"));
+            if (!string.IsNullOrWhiteSpace(begin)
+                || !string.IsNullOrWhiteSpace(end)
+                || days.Contains('1', StringComparison.Ordinal)
+                || relays.Count > 0)
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private void RebuildSecurityTzSection()
+    {
+        SecurityTzPanel.Children.Clear();
+
+        var level = _selectedSecurityLevel;
+        var holidaysForSecurity = IsYes(_vm.GetEffectiveValue("holidaysForSecurity"));
+        var openableRelays = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker);
+        var relayLabels = _vm.Prefs?.RelayLabels;
+
+        for (var tz = 1; tz <= 4; tz++)
+        {
+            var tzNum = tz;
+            var prefix = $"sec{level}tz{tzNum}";
+            var beginKey = $"{prefix}Begin";
+            var endKey = $"{prefix}End";
+            var daysKey = $"{prefix}Days";
+            var relaysKey = $"{prefix}Relays";
+
+            var tzTitle = tzNum == 4 && holidaysForSecurity
+                ? "HOL (Holiday Time Zone)"
+                : $"Time Zone {tzNum} (TZ{tzNum})";
+
+            var modBadge = CreateModifiedBadge();
+            void UpdateTzBadge()
+            {
+                var modified = IsFieldModified(beginKey)
+                    || IsFieldModified(endKey)
+                    || IsFieldModified(daysKey)
+                    || IsFieldModified(relaysKey);
+                modBadge.Visibility = modified ? Visibility.Visible : Visibility.Collapsed;
+                RefreshSecurityLevelComboLabel(level);
+            }
+
+            var headerGrid = new Grid { ColumnSpacing = 8 };
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var titleText = CreateStyledTextBlock(tzTitle, "BodyStrongTextBlockStyle");
+            titleText.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(titleText, 0);
+            headerGrid.Children.Add(titleText);
+
+            modBadge.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(modBadge, 1);
+            headerGrid.Children.Add(modBadge);
+
+            var clearBtn = new Button
+            {
+                Content = "Clear TZ",
+            };
+            AutomationProperties.SetAutomationId(clearBtn, $"BoardSecClearTz{tzNum}Button");
+            Grid.SetColumn(clearBtn, 2);
+            headerGrid.Children.Add(clearBtn);
+
+            // Start & End TimePickers
+            var startPicker = new TimePicker
+            {
+                Header = "Start Time",
+                ClockIdentifier = "12HourClock",
+                SelectedTime = BoardFieldCodec.ParseHoldTime(_vm.GetEffectiveValue(beginKey)),
+            };
+            AutomationProperties.SetAutomationId(startPicker, $"BoardSecTz{tzNum}StartTime");
+
+            var endPicker = new TimePicker
+            {
+                Header = "End Time",
+                ClockIdentifier = "12HourClock",
+                SelectedTime = BoardFieldCodec.ParseHoldTime(_vm.GetEffectiveValue(endKey)),
+            };
+            AutomationProperties.SetAutomationId(endPicker, $"BoardSecTz{tzNum}EndTime");
+
+            var timeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+            timeRow.Children.Add(startPicker);
+            timeRow.Children.Add(endPicker);
+
+            // 7 Day ToggleButtons
+            var currentDays = BoardFieldCodec.ParseDayMask(_vm.GetEffectiveValue(daysKey));
+            var dayButtons = new ToggleButton[BoardFieldCodec.DayCount];
+            var daysRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            for (var d = 0; d < BoardFieldCodec.DayCount; d++)
+            {
+                var dayIdx = d;
+                var btn = new ToggleButton
+                {
+                    Content = DayLabels[dayIdx],
+                    IsChecked = currentDays[dayIdx],
+                    MinWidth = 52,
+                };
+                AutomationProperties.SetAutomationId(btn, $"BoardSecTz{tzNum}Day{dayIdx}");
+                btn.Click += (_, _) =>
+                {
+                    if (_isSyncingUi)
+                    {
+                        return;
+                    }
+
+                    var mask = new bool[BoardFieldCodec.DayCount];
+                    for (var k = 0; k < BoardFieldCodec.DayCount; k++)
+                    {
+                        mask[k] = dayButtons[k].IsChecked == true;
+                    }
+
+                    UpdateDraft(daysKey, BoardFieldCodec.FormatDayMask(mask));
+                    UpdateTzBadge();
+                };
+
+                dayButtons[dayIdx] = btn;
+                daysRow.Children.Add(btn);
+            }
+
+            // Openable Relays CheckBoxes
+            var activeRelays = BoardFieldCodec.ParseRelayMask(_vm.GetEffectiveValue(relaysKey));
+            var relayBoxes = new List<(int Relay, CheckBox Box)>(openableRelays.Count);
+            var relaysGrid = BuildTwoColumnCheckBoxGrid(
+                openableRelays,
+                relayLabels,
+                activeRelays,
+                r => $"BoardSecTz{tzNum}Relay{r}",
+                (r, isChecked) =>
+                {
+                    if (_isSyncingUi)
+                    {
+                        return;
+                    }
+
+                    var mask = BoardFieldCodec.ParseRelayMask(_vm.GetEffectiveValue(relaysKey));
+                    if (isChecked)
+                    {
+                        mask.Add(r);
+                    }
+                    else
+                    {
+                        mask.Remove(r);
+                    }
+
+                    UpdateDraft(relaysKey, BoardFieldCodec.FormatRelayMask(mask));
+                    UpdateTzBadge();
+                },
+                relayBoxes);
+
+            startPicker.SelectedTimeChanged += (_, args) =>
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                UpdateDraft(beginKey, BoardFieldCodec.FormatHoldTime(args.NewTime));
+                UpdateTzBadge();
+            };
+
+            endPicker.SelectedTimeChanged += (_, args) =>
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                UpdateDraft(endKey, BoardFieldCodec.FormatHoldTime(args.NewTime));
+                UpdateTzBadge();
+            };
+
+            clearBtn.Click += (_, _) =>
+            {
+                _isSyncingUi = true;
+                try
+                {
+                    startPicker.SelectedTime = null;
+                    endPicker.SelectedTime = null;
+                    foreach (var btn in dayButtons)
+                    {
+                        btn.IsChecked = false;
+                    }
+
+                    foreach (var (_, box) in relayBoxes)
+                    {
+                        box.IsChecked = false;
+                    }
+                }
+                finally
+                {
+                    _isSyncingUi = false;
+                }
+
+                UpdateDraft(beginKey, string.Empty);
+                UpdateDraft(endKey, string.Empty);
+                UpdateDraft(daysKey, string.Empty);
+                UpdateDraft(relaysKey, BoardFieldCodec.FormatRelayMask(null));
+                UpdateTzBadge();
+            };
+
+            UpdateTzBadge();
+
+            var cardBody = new StackPanel { Spacing = 10 };
+            cardBody.Children.Add(headerGrid);
+            cardBody.Children.Add(timeRow);
+            cardBody.Children.Add(CreateStyledTextBlock("Days of Week", "CaptionTextBlockStyle", subtle: true));
+            cardBody.Children.Add(daysRow);
+            cardBody.Children.Add(CreateStyledTextBlock("Permitted Relays", "CaptionTextBlockStyle", subtle: true));
+            cardBody.Children.Add(relaysGrid);
+
+            SecurityTzPanel.Children.Add(CreateCardBorder(cardBody));
+        }
+    }
+
+    private void OnSecurityLevelSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        if ((SecurityLevelComboBox.SelectedItem as ComboBoxItem)?.Tag is int level && level != _selectedSecurityLevel)
+        {
+            _selectedSecurityLevel = level;
+            _isSyncingUi = true;
+            try
+            {
+                RebuildSecurityTzSection();
+            }
+            finally
+            {
+                _isSyncingUi = false;
+            }
+        }
+    }
+
+    // =========================================================================
+    // Section 4: Hold Open
+    // =========================================================================
+
+    private void RebuildHoldOpenSection()
+    {
+        HoldOpenPanel.Children.Clear();
+
+        var openableRelays = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker);
+        var relayLabels = _vm.Prefs?.RelayLabels;
+
+        for (var i = 0; i < BoardFieldCodec.HoldOpenRowCount; i++)
+        {
+            var rowIdx = i;
+            var fieldLabel = HoldOpenRowFieldLabels[rowIdx];
+            var beginKey = $"holdOpen{fieldLabel}Begin";
+            var endKey = $"holdOpen{fieldLabel}End";
+            var daysKey = $"holdOpen{fieldLabel}Days";
+
+            var modBadge = CreateModifiedBadge();
+            void UpdateRowBadge()
+            {
+                var modified = IsFieldModified(beginKey)
+                    || IsFieldModified(endKey)
+                    || IsFieldModified(daysKey);
+                if (!modified)
+                {
+                    foreach (var r in openableRelays)
+                    {
+                        if (IsFieldModified($"holdOpenRelay{r}"))
+                        {
+                            modified = true;
+                            break;
+                        }
+                    }
+                }
+
+                modBadge.Visibility = modified ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            var headerGrid = new Grid { ColumnSpacing = 8 };
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var titleText = CreateStyledTextBlock(HoldOpenRowDisplayTitles[rowIdx], "BodyStrongTextBlockStyle");
+            titleText.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(titleText, 0);
+            headerGrid.Children.Add(titleText);
+
+            modBadge.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(modBadge, 1);
+            headerGrid.Children.Add(modBadge);
+
+            var clearBtn = new Button
+            {
+                Content = "Clear Row",
+            };
+            AutomationProperties.SetAutomationId(clearBtn, $"BoardHoldOpenClearRow{rowIdx}Button");
+            Grid.SetColumn(clearBtn, 2);
+            headerGrid.Children.Add(clearBtn);
+
+            var startPicker = new TimePicker
+            {
+                Header = "Start Time",
+                ClockIdentifier = "12HourClock",
+                SelectedTime = BoardFieldCodec.ParseHoldTime(_vm.GetEffectiveValue(beginKey)),
+            };
+            AutomationProperties.SetAutomationId(startPicker, $"BoardHoldOpenRow{rowIdx}StartTime");
+
+            var endPicker = new TimePicker
+            {
+                Header = "End Time",
+                ClockIdentifier = "12HourClock",
+                SelectedTime = BoardFieldCodec.ParseHoldTime(_vm.GetEffectiveValue(endKey)),
+            };
+            AutomationProperties.SetAutomationId(endPicker, $"BoardHoldOpenRow{rowIdx}EndTime");
+
+            var timeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+            timeRow.Children.Add(startPicker);
+            timeRow.Children.Add(endPicker);
+
+            // 7 Day ToggleButtons
+            var currentDays = BoardFieldCodec.ParseDayMask(_vm.GetEffectiveValue(daysKey));
+            var dayButtons = new ToggleButton[BoardFieldCodec.DayCount];
+            var daysRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            for (var d = 0; d < BoardFieldCodec.DayCount; d++)
+            {
+                var dayIdx = d;
+                var btn = new ToggleButton
+                {
+                    Content = DayLabels[dayIdx],
+                    IsChecked = currentDays[dayIdx],
+                    MinWidth = 52,
+                };
+                AutomationProperties.SetAutomationId(btn, $"BoardHoldOpenRow{rowIdx}Day{dayIdx}");
+                btn.Click += (_, _) =>
+                {
+                    if (_isSyncingUi)
+                    {
+                        return;
+                    }
+
+                    var mask = new bool[BoardFieldCodec.DayCount];
+                    for (var k = 0; k < BoardFieldCodec.DayCount; k++)
+                    {
+                        mask[k] = dayButtons[k].IsChecked == true;
+                    }
+
+                    UpdateDraft(daysKey, BoardFieldCodec.FormatDayMask(mask));
+                    UpdateRowBadge();
+                };
+
+                dayButtons[dayIdx] = btn;
+                daysRow.Children.Add(btn);
+            }
+
+            // Openable Relays CheckBoxes wired to holdOpenRelay{r} bit rowIdx
+            var activeRelays = new HashSet<int>();
+            foreach (var r in openableRelays)
+            {
+                var bits = BoardFieldCodec.ParseHoldOpenRelayMask(_vm.GetEffectiveValue($"holdOpenRelay{r}"));
+                if (bits[rowIdx])
+                {
+                    activeRelays.Add(r);
+                }
+            }
+
+            var relayBoxes = new List<(int Relay, CheckBox Box)>(openableRelays.Count);
+            var relaysGrid = BuildTwoColumnCheckBoxGrid(
+                openableRelays,
+                relayLabels,
+                activeRelays,
+                r => $"BoardHoldOpenRow{rowIdx}Relay{r}",
+                (r, isChecked) =>
+                {
+                    if (_isSyncingUi)
+                    {
+                        return;
+                    }
+
+                    var relayKey = $"holdOpenRelay{r}";
+                    var bits = BoardFieldCodec.ParseHoldOpenRelayMask(_vm.GetEffectiveValue(relayKey));
+                    bits[rowIdx] = isChecked;
+                    UpdateDraft(relayKey, BoardFieldCodec.FormatHoldOpenRelayMask(bits));
+                    UpdateRowBadge();
+                },
+                relayBoxes);
+
+            startPicker.SelectedTimeChanged += (_, args) =>
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                UpdateDraft(beginKey, BoardFieldCodec.FormatHoldTime(args.NewTime));
+                UpdateRowBadge();
+            };
+
+            endPicker.SelectedTimeChanged += (_, args) =>
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                UpdateDraft(endKey, BoardFieldCodec.FormatHoldTime(args.NewTime));
+                UpdateRowBadge();
+            };
+
+            clearBtn.Click += (_, _) =>
+            {
+                _isSyncingUi = true;
+                try
+                {
+                    startPicker.SelectedTime = null;
+                    endPicker.SelectedTime = null;
+                    foreach (var btn in dayButtons)
+                    {
+                        btn.IsChecked = false;
+                    }
+
+                    foreach (var (_, box) in relayBoxes)
+                    {
+                        box.IsChecked = false;
+                    }
+                }
+                finally
+                {
+                    _isSyncingUi = false;
+                }
+
+                UpdateDraft(beginKey, string.Empty);
+                UpdateDraft(endKey, string.Empty);
+                UpdateDraft(daysKey, string.Empty);
+                foreach (var r in openableRelays)
+                {
+                    var relayKey = $"holdOpenRelay{r}";
+                    var bits = BoardFieldCodec.ParseHoldOpenRelayMask(_vm.GetEffectiveValue(relayKey));
+                    if (bits[rowIdx])
+                    {
+                        bits[rowIdx] = false;
+                        UpdateDraft(relayKey, BoardFieldCodec.FormatHoldOpenRelayMask(bits));
+                    }
+                }
+
+                UpdateRowBadge();
+            };
+
+            UpdateRowBadge();
+
+            var cardBody = new StackPanel { Spacing = 10 };
+            cardBody.Children.Add(headerGrid);
+            cardBody.Children.Add(timeRow);
+            cardBody.Children.Add(CreateStyledTextBlock("Days of Week", "CaptionTextBlockStyle", subtle: true));
+            cardBody.Children.Add(daysRow);
+            cardBody.Children.Add(CreateStyledTextBlock("Relays Held Open", "CaptionTextBlockStyle", subtle: true));
+            cardBody.Children.Add(relaysGrid);
+
+            HoldOpenPanel.Children.Add(CreateCardBorder(cardBody));
+        }
+    }
+
+    private void OnClearAllHoldOpenClick(object sender, RoutedEventArgs e)
+    {
+        _vm.ClearHoldOpen();
+        PendingDraftCount = _vm.PendingDraftCount;
+        _isSyncingUi = true;
+        try
+        {
+            RebuildHoldOpenSection();
+        }
+        finally
+        {
+            _isSyncingUi = false;
+        }
+    }
+
+    // =========================================================================
+    // Section 5: Display
+    // =========================================================================
+
+    private void SyncDisplaySection()
+    {
+        DisplayModeSelectorBar.SelectedItem = _isEightLineDisplay
+            ? DisplayMode8LineItem
+            : DisplayMode2LineItem;
+
+        DisplayTwoLinePanel.Visibility = _isEightLineDisplay ? Visibility.Collapsed : Visibility.Visible;
+        DisplayEightLinePanel.Visibility = _isEightLineDisplay ? Visibility.Visible : Visibility.Collapsed;
+
+        var sysMsg = _vm.GetEffectiveValue("systemMessage");
+        SystemMessageTextBox.Text = sysMsg;
+        SystemMessageCountText.Text = $"{sysMsg.Length} / 27";
+        SystemMessageModifiedBadge.Visibility = IsFieldModified("systemMessage") ? Visibility.Visible : Visibility.Collapsed;
+
+        var sysInst = _vm.GetEffectiveValue("systemInstruction");
+        SystemInstructionTextBox.Text = sysInst;
+        SystemInstructionCountText.Text = $"{sysInst.Length} / 52";
+        SystemInstructionModifiedBadge.Visibility = IsFieldModified("systemInstruction") ? Visibility.Visible : Visibility.Collapsed;
+
+        for (var i = 0; i < 8; i++)
+        {
+            var key = $"displayLine{i + 1}";
+            var val = _vm.GetEffectiveValue(key);
+            _eightLineTextBoxes[i].Text = val;
+            _eightLineCountTexts[i].Text = $"{val.Length} / 20";
+            _eightLineModifiedBadges[i].Visibility = IsFieldModified(key) ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void OnDisplayModeSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        if (sender.SelectedItem is SelectorBarItem { Tag: string tag })
+        {
+            _isEightLineDisplay = string.Equals(tag, "8line", StringComparison.Ordinal);
+            DisplayTwoLinePanel.Visibility = _isEightLineDisplay ? Visibility.Collapsed : Visibility.Visible;
+            DisplayEightLinePanel.Visibility = _isEightLineDisplay ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void OnTwoLineDisplayTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(sender, SystemMessageTextBox))
+        {
+            var text = SystemMessageTextBox.Text ?? string.Empty;
+            UpdateDraft("systemMessage", text);
+            SystemMessageCountText.Text = $"{text.Length} / 27";
+            SystemMessageModifiedBadge.Visibility = IsFieldModified("systemMessage") ? Visibility.Visible : Visibility.Collapsed;
+        }
+        else if (ReferenceEquals(sender, SystemInstructionTextBox))
+        {
+            var text = SystemInstructionTextBox.Text ?? string.Empty;
+            UpdateDraft("systemInstruction", text);
+            SystemInstructionCountText.Text = $"{text.Length} / 52";
+            SystemInstructionModifiedBadge.Visibility = IsFieldModified("systemInstruction") ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    // =========================================================================
+    // Section 6: Anti-Pass Back
+    // =========================================================================
+
+    private void SyncApbSection()
+    {
+        var mode = _vm.GetEffectiveValue("apbMode");
+        if (string.IsNullOrWhiteSpace(mode))
+        {
+            mode = "Off";
+        }
+
+        SelectComboItemByTag(ApbModeComboBox, mode, fallbackIndex: 0);
+        ApbModeModifiedBadge.Visibility = IsFieldModified("apbMode") ? Visibility.Visible : Visibility.Collapsed;
+
+        var isApbEnabled = !string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase);
+        ApbDetailsPanel.Visibility = isApbEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+        // Entry & Exit Relays
+        RebuildApbRelayCheckBoxes(
+            ApbRelaysInPanel,
+            _apbRelaysInBoxes,
+            "apbRelaysIn",
+            "BoardApbRelayIn",
+            ApbRelaysInCountText,
+            ApbRelaysInModifiedBadge);
+
+        RebuildApbRelayCheckBoxes(
+            ApbRelaysOutPanel,
+            _apbRelaysOutBoxes,
+            "apbRelaysOut",
+            "BoardApbRelayOut",
+            ApbRelaysOutCountText,
+            ApbRelaysOutModifiedBadge);
+
+        // Counter Reset
+        var counterEvery = _vm.GetEffectiveValue("apbCounterEvery");
+        SelectComboItemByTag(ApbCounterEveryComboBox, string.IsNullOrWhiteSpace(counterEvery) ? "Off" : counterEvery, fallbackIndex: 0);
+
+        var counterResetRaw = _vm.GetEffectiveValue("apbCounterReset");
+        ApbCounterResetNumberBox.Value = int.TryParse(counterResetRaw, NumberStyles.None, CultureInfo.InvariantCulture, out var resetVal)
+            ? resetVal
+            : double.NaN;
+        UpdateApbCounterBadge();
+
+        // Re-Sync
+        var resyncAll = IsYes(_vm.GetEffectiveValue("apbResyncAll"));
+        ApbResyncAllToggle.IsOn = resyncAll;
+        ApbResyncSlotsContainer.Visibility = resyncAll ? Visibility.Visible : Visibility.Collapsed;
+
+        var slots = BoardFieldCodec.ParseResyncSlots(_vm.GetEffectiveValue("apbResyncList"));
+        for (var i = 0; i < BoardFieldCodec.ResyncSlotCount; i++)
+        {
+            _apbResyncSlotBoxes[i].Value = int.TryParse(slots[i], NumberStyles.None, CultureInfo.InvariantCulture, out var slotVal)
+                ? slotVal
+                : double.NaN;
+        }
+
+        UpdateApbResyncBadge();
+
+        // Scheduled Re-Sync
+        var schedEnabled = IsYes(_vm.GetEffectiveValue("apbScheduleEnabled"));
+        ApbScheduleEnabledToggle.IsOn = schedEnabled;
+        ApbScheduleDetailsPanel.Visibility = schedEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+        ApbScheduleTimePicker.SelectedTime = BoardFieldCodec.ParseHoldTime(_vm.GetEffectiveValue("apbScheduleTime"));
+
+        var schedDays = BoardFieldCodec.ParseDayMask(_vm.GetEffectiveValue("apbScheduleDays"));
+        for (var d = 0; d < BoardFieldCodec.DayCount; d++)
+        {
+            _apbScheduleDayButtons[d].IsChecked = schedDays[d];
+        }
+
+        UpdateApbScheduleBadge();
+    }
+
+    private void RebuildApbRelayCheckBoxes(
+        StackPanel host,
+        List<(int Relay, CheckBox Box)> list,
+        string fieldKey,
+        string automationPrefix,
+        TextBlock countText,
+        Border modBadge)
+    {
+        host.Children.Clear();
+        list.Clear();
+
+        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker);
+        var labels = _vm.Prefs?.RelayLabels;
+        var selected = BoardFieldCodec.ParseRelayList(_vm.GetEffectiveValue(fieldKey));
+
+        void RefreshCapAndSummary()
+        {
+            var checkedCount = list.Count(x => x.Box.IsChecked == true);
+            countText.Text = $"{checkedCount} / {BoardFieldCodec.MaxApbRelays}";
+            modBadge.Visibility = IsFieldModified(fieldKey) ? Visibility.Visible : Visibility.Collapsed;
+
+            var atCap = checkedCount >= BoardFieldCodec.MaxApbRelays;
+            foreach (var (_, cb) in list)
+            {
+                cb.IsEnabled = cb.IsChecked == true || !atCap;
+            }
+        }
+
+        foreach (var relay in openable)
+        {
+            var r = relay;
+            var box = new CheckBox
+            {
+                Content = $"{RelayHelper.GetRelayLabel(r, labels)} (Relay {r})",
+                IsChecked = selected.Contains(r),
+            };
+            AutomationProperties.SetAutomationId(box, $"{automationPrefix}_{r}");
+
+            void OnChanged()
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                var current = list
+                    .Where(x => x.Box.IsChecked == true)
+                    .Select(x => x.Relay)
+                    .Take(BoardFieldCodec.MaxApbRelays)
+                    .ToList();
+                UpdateDraft(fieldKey, BoardFieldCodec.FormatRelayList(current));
+                RefreshCapAndSummary();
+            }
+
+            box.Checked += (_, _) => OnChanged();
+            box.Unchecked += (_, _) => OnChanged();
+
+            list.Add((r, box));
+            host.Children.Add(box);
+        }
+
+        RefreshCapAndSummary();
+    }
+
+    private void OnApbModeSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        var mode = (ApbModeComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "Off";
+        UpdateDraft("apbMode", mode);
+        ApbModeModifiedBadge.Visibility = IsFieldModified("apbMode") ? Visibility.Visible : Visibility.Collapsed;
+        ApbDetailsPanel.Visibility = string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
+    private void OnApbCounterEverySelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        var value = (ApbCounterEveryComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "Off";
+        UpdateDraft("apbCounterEvery", value);
+        UpdateApbCounterBadge();
+    }
+
+    private void OnApbCounterResetValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        var formatted = double.IsNaN(args.NewValue)
+            ? string.Empty
+            : Math.Clamp((int)Math.Round(args.NewValue), 0, 65535).ToString(CultureInfo.InvariantCulture);
+        UpdateDraft("apbCounterReset", formatted);
+        UpdateApbCounterBadge();
+    }
+
+    private void UpdateApbCounterBadge()
+    {
+        var modified = IsFieldModified("apbCounterEvery") || IsFieldModified("apbCounterReset");
+        ApbCounterModifiedBadge.Visibility = modified ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnApbResyncAllToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        var isOn = ApbResyncAllToggle.IsOn;
+        UpdateDraft("apbResyncAll", isOn ? "Yes" : "No");
+        ApbResyncSlotsContainer.Visibility = isOn ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!isOn)
+        {
+            _isSyncingUi = true;
+            try
+            {
+                foreach (var box in _apbResyncSlotBoxes)
+                {
+                    box.Value = double.NaN;
+                }
+            }
+            finally
+            {
+                _isSyncingUi = false;
+            }
+
+            UpdateDraft("apbResyncList", string.Empty);
+        }
+
+        UpdateApbResyncBadge();
+    }
+
+    private void CommitApbResyncSlots()
+    {
+        var slots = new string[BoardFieldCodec.ResyncSlotCount];
+        for (var i = 0; i < BoardFieldCodec.ResyncSlotCount; i++)
+        {
+            var val = _apbResyncSlotBoxes[i].Value;
+            slots[i] = double.IsNaN(val)
+                ? string.Empty
+                : Math.Clamp((int)Math.Round(val), 1, 65535).ToString(CultureInfo.InvariantCulture);
+        }
+
+        UpdateDraft("apbResyncList", BoardFieldCodec.FormatResyncSlots(slots));
+        UpdateApbResyncBadge();
+    }
+
+    private void UpdateApbResyncBadge()
+    {
+        var modified = IsFieldModified("apbResyncAll") || IsFieldModified("apbResyncList");
+        ApbResyncModifiedBadge.Visibility = modified ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnApbScheduleEnabledToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        var isOn = ApbScheduleEnabledToggle.IsOn;
+        UpdateDraft("apbScheduleEnabled", isOn ? "Yes" : "No");
+        ApbScheduleDetailsPanel.Visibility = isOn ? Visibility.Visible : Visibility.Collapsed;
+        UpdateApbScheduleBadge();
+    }
+
+    private void OnApbScheduleTimeChanged(TimePicker sender, TimePickerSelectedValueChangedEventArgs args)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        UpdateDraft("apbScheduleTime", BoardFieldCodec.FormatHoldTime(args.NewTime));
+        UpdateApbScheduleBadge();
+    }
+
+    private void CommitApbScheduleDays()
+    {
+        var mask = new bool[BoardFieldCodec.DayCount];
+        for (var d = 0; d < BoardFieldCodec.DayCount; d++)
+        {
+            mask[d] = _apbScheduleDayButtons[d].IsChecked == true;
+        }
+
+        UpdateDraft("apbScheduleDays", BoardFieldCodec.FormatDayMask(mask));
+        UpdateApbScheduleBadge();
+    }
+
+    private void UpdateApbScheduleBadge()
+    {
+        var modified = IsFieldModified("apbScheduleEnabled")
+            || IsFieldModified("apbScheduleTime")
+            || IsFieldModified("apbScheduleDays");
+        ApbScheduleModifiedBadge.Visibility = modified ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // =========================================================================
+    // Section 7: System
+    // =========================================================================
+
+    private void SyncSystemSection()
+    {
+        // Talk Time
+        var talkSeconds = ParseTalkTimeSeconds(_vm.GetEffectiveValue("talkTime"));
+        TalkTimeSecondsNumberBox.Value = talkSeconds.HasValue ? talkSeconds.Value : double.NaN;
+        SyncTalkTimePresetCombo(talkSeconds);
+        TalkTimeModifiedBadge.Visibility = IsFieldModified("talkTime") ? Visibility.Visible : Visibility.Collapsed;
+
+        // Outside Line Digit
+        var digit = _vm.GetEffectiveValue("outsideLineDigit").Trim();
+        SelectComboItemByTag(OutsideLineDigitComboBox, digit, fallbackIndex: 0);
+        OutsideLineModifiedBadge.Visibility = IsFieldModified("outsideLineDigit") ? Visibility.Visible : Visibility.Collapsed;
+
+        // Read-only hardware fields
+        SystemReadOnlyPanel.Children.Clear();
+        foreach (var (key, label, isTimestamp, isSecret) in SystemReadOnlySpecs)
+        {
+            var raw = _vm.GetEffectiveValue(key);
+            string displayValue;
+            if (isSecret)
+            {
+                displayValue = string.IsNullOrWhiteSpace(raw) ? "—" : "••••";
+            }
+            else if (isTimestamp)
+            {
+                displayValue = FormatDownloadStamp(raw);
+            }
+            else
+            {
+                displayValue = string.IsNullOrWhiteSpace(raw) ? "—" : raw.Trim();
+            }
+
+            var rowGrid = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 4, 0, 4) };
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var keyBlock = CreateStyledTextBlock(label, "BodyStrongTextBlockStyle");
+            keyBlock.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(keyBlock, 0);
+            rowGrid.Children.Add(keyBlock);
+
+            var valBlock = CreateStyledTextBlock(displayValue, "BodyTextBlockStyle", subtle: displayValue == "—");
+            valBlock.IsTextSelectionEnabled = !isSecret;
+            valBlock.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(valBlock, 1);
+            rowGrid.Children.Add(valBlock);
+
+            SystemReadOnlyPanel.Children.Add(rowGrid);
+        }
+    }
+
+    private void SyncTalkTimePresetCombo(int? seconds)
+    {
+        if (!seconds.HasValue)
+        {
+            SelectComboItemByTag(TalkTimePresetComboBox, "unset", fallbackIndex: TalkTimePresetComboBox.Items.Count - 1);
+            return;
+        }
+
+        if (Array.IndexOf(TalkTimePresetValues, seconds.Value) >= 0)
+        {
+            SelectComboItemByTag(TalkTimePresetComboBox, seconds.Value.ToString(CultureInfo.InvariantCulture), fallbackIndex: 0);
+        }
+        else
+        {
+            SelectComboItemByTag(TalkTimePresetComboBox, "custom", fallbackIndex: TalkTimePresetComboBox.Items.Count - 2);
+        }
+    }
+
+    private void OnTalkTimePresetSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        var tag = (TalkTimePresetComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? string.Empty;
+        if (string.Equals(tag, "custom", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _isSyncingUi = true;
+        try
+        {
+            if (string.Equals(tag, "unset", StringComparison.Ordinal))
+            {
+                TalkTimeSecondsNumberBox.Value = double.NaN;
+                UpdateDraft("talkTime", string.Empty);
+            }
+            else if (int.TryParse(tag, NumberStyles.None, CultureInfo.InvariantCulture, out var secs))
+            {
+                TalkTimeSecondsNumberBox.Value = secs;
+                UpdateDraft("talkTime", FormatTalkTimeSeconds(secs));
             }
         }
         finally
         {
-            _isSyncingGroups = false;
+            _isSyncingUi = false;
         }
+
+        TalkTimeModifiedBadge.Visibility = IsFieldModified("talkTime") ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void RebuildFieldItems()
+    private void OnTalkTimeSecondsValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
-        var rows = _vm.VisibleFields
-            .Select(field => new BoardSettingRowItem(
-                field,
-                _vm.GetEffectiveValue(field.Key),
-                OnFieldDraftChanged))
-            .ToList();
-        UiDispatcherHelper.SyncCollection(FieldItems, rows);
-    }
-
-    private void OnFieldDraftChanged(string key, string value)
-    {
-        _vm.SetDraftValue(key, value);
-        PendingDraftCount = _vm.PendingDraftCount;
-    }
-
-    private void OnGroupSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
-    {
-        if (_isSyncingGroups)
+        if (_isSyncingUi)
         {
             return;
         }
 
-        if (sender.SelectedItem is SelectorBarItem { Tag: string group })
+        int? secs = double.IsNaN(args.NewValue) ? null : Math.Clamp((int)Math.Round(args.NewValue), 0, 254);
+        UpdateDraft("talkTime", FormatTalkTimeSeconds(secs));
+
+        _isSyncingUi = true;
+        try
         {
-            _vm.SelectedGroup = group;
-            RebuildFieldItems();
+            SyncTalkTimePresetCombo(secs);
+        }
+        finally
+        {
+            _isSyncingUi = false;
+        }
+
+        TalkTimeModifiedBadge.Visibility = IsFieldModified("talkTime") ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnOutsideLineDigitSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        var tag = (OutsideLineDigitComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? string.Empty;
+        UpdateDraft("outsideLineDigit", tag);
+        OutsideLineModifiedBadge.Visibility = IsFieldModified("outsideLineDigit") ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // =========================================================================
+    // Top-Level Navigation & Actions
+    // =========================================================================
+
+    private void OnSectionSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (sender.SelectedItem is SelectorBarItem { Tag: string tag })
+        {
+            _activeSection = tag;
+            OnPropertyChanged(nameof(IsFacilitySection));
+            OnPropertyChanged(nameof(IsHolidaysSection));
+            OnPropertyChanged(nameof(IsSecuritySection));
+            OnPropertyChanged(nameof(IsHoldOpenSection));
+            OnPropertyChanged(nameof(IsDisplaySection));
+            OnPropertyChanged(nameof(IsApbSection));
+            OnPropertyChanged(nameof(IsSystemSection));
         }
     }
 
     private async void OnSaveDraftsClick(object sender, RoutedEventArgs e)
     {
-        await _vm.SaveDraftsAsync();
-        SyncFromVm(rebuildFields: true);
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.SaveDraftsAsync();
+            SyncFromVm(rebuildDynamicSections: true);
+        }, msg => ErrorText = msg, "BoardSettingsControl.OnSaveDraftsClick");
     }
 
     private void OnDiscardDraftsClick(object sender, RoutedEventArgs e)
     {
         _vm.DiscardDrafts();
-        foreach (var item in FieldItems)
-        {
-            item.ResetToOriginal();
-        }
-
         PendingDraftCount = _vm.PendingDraftCount;
+        SyncAllSectionsFromVm();
     }
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        await _vm.LoadAsync();
-        SyncFromVm(rebuildFields: true);
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            _displayModeInitialized = false;
+            await _vm.LoadAsync();
+            SyncFromVm(rebuildDynamicSections: true);
+        }, msg => ErrorText = msg, "BoardSettingsControl.OnRefreshClick");
     }
 
     private void OnErrorClosed(InfoBar sender, InfoBarClosedEventArgs args)
@@ -354,6 +1860,190 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
     {
         _vm.BannerMessage = null;
         BannerText = string.Empty;
+    }
+
+    // =========================================================================
+    // Helpers
+    // =========================================================================
+
+    private void UpdateDraft(string key, string value)
+    {
+        _vm.SetDraftValue(key, value);
+        PendingDraftCount = _vm.PendingDraftCount;
+    }
+
+    private bool IsFieldModified(string key) => _vm.DraftValues.ContainsKey(key);
+
+    private static bool IsYes(string? value) =>
+        string.Equals(value?.Trim(), "Yes", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(value?.Trim(), "On", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(value?.Trim(), "1", StringComparison.Ordinal)
+        || string.Equals(value?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+
+    private static int? ParseTalkTimeSeconds(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var trimmed = raw.Trim();
+        var colon = trimmed.IndexOf(':');
+        if (colon >= 0)
+        {
+            if (int.TryParse(trimmed[..colon], NumberStyles.None, CultureInfo.InvariantCulture, out var mins)
+                && int.TryParse(trimmed[(colon + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var secs)
+                && secs is >= 0 and <= 59)
+            {
+                var total = (mins * 60) + secs;
+                return total is >= 0 and <= 254 ? total : null;
+            }
+
+            return null;
+        }
+
+        return int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out var plainSecs)
+            && plainSecs is >= 0 and <= 254
+            ? plainSecs
+            : null;
+    }
+
+    private static string FormatTalkTimeSeconds(int? seconds)
+    {
+        if (!seconds.HasValue)
+        {
+            return string.Empty;
+        }
+
+        var clamped = Math.Clamp(seconds.Value, 0, 254);
+        return string.Create(CultureInfo.InvariantCulture, $"{clamped / 60}:{clamped % 60:D2}");
+    }
+
+    private static string FormatDownloadStamp(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "—";
+        }
+
+        var trimmed = raw.Trim();
+        if (trimmed.EndsWith(" UTC", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[..^4].TrimEnd() + "Z";
+        }
+
+        var formatted = TimestampFormatter.FormatLocalDateTime(trimmed);
+        return string.IsNullOrWhiteSpace(formatted) ? raw.Trim() : formatted;
+    }
+
+    private static void SelectComboItemByTag(ComboBox comboBox, string targetTag, int fallbackIndex)
+    {
+        for (var i = 0; i < comboBox.Items.Count; i++)
+        {
+            if (comboBox.Items[i] is ComboBoxItem { Tag: string tag }
+                && string.Equals(tag, targetTag, StringComparison.OrdinalIgnoreCase))
+            {
+                comboBox.SelectedIndex = i;
+                return;
+            }
+        }
+
+        if (fallbackIndex >= 0 && fallbackIndex < comboBox.Items.Count)
+        {
+            comboBox.SelectedIndex = fallbackIndex;
+        }
+    }
+
+    private static Grid BuildTwoColumnCheckBoxGrid(
+        IReadOnlyList<int> relays,
+        IReadOnlyDictionary<string, string>? relayLabels,
+        HashSet<int> checkedRelays,
+        Func<int, string> automationIdFactory,
+        Action<int, bool> onToggle,
+        List<(int Relay, CheckBox Box)> outList)
+    {
+        var grid = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var rowCount = (relays.Count + 1) / 2;
+        for (var r = 0; r < rowCount; r++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+
+        for (var i = 0; i < relays.Count; i++)
+        {
+            var relay = relays[i];
+            var box = new CheckBox
+            {
+                Content = $"{RelayHelper.GetRelayLabel(relay, relayLabels)} (Relay {relay})",
+                IsChecked = checkedRelays.Contains(relay),
+            };
+            AutomationProperties.SetAutomationId(box, automationIdFactory(relay));
+            box.Checked += (_, _) => onToggle(relay, true);
+            box.Unchecked += (_, _) => onToggle(relay, false);
+
+            Grid.SetRow(box, i / 2);
+            Grid.SetColumn(box, i % 2);
+            grid.Children.Add(box);
+            outList.Add((relay, box));
+        }
+
+        return grid;
+    }
+
+    private static TextBlock CreateStyledTextBlock(string text, string styleKey, bool subtle = false)
+    {
+        var tb = new TextBlock { Text = text ?? string.Empty };
+        if (Application.Current.Resources.TryGetValue(styleKey, out var styleObj) && styleObj is Style style)
+        {
+            tb.Style = style;
+        }
+
+        if (subtle
+            && Application.Current.Resources.TryGetValue("SubtleTextBrush", out var brushObj)
+            && brushObj is Microsoft.UI.Xaml.Media.Brush brush)
+        {
+            tb.Foreground = brush;
+        }
+
+        return tb;
+    }
+
+    private static Border CreateModifiedBadge()
+    {
+        var tb = CreateStyledTextBlock("Modified", "CaptionTextBlockStyle");
+        if (Application.Current.Resources.TryGetValue("WarningAccentBrush", out var brushObj)
+            && brushObj is Microsoft.UI.Xaml.Media.Brush brush)
+        {
+            tb.Foreground = brush;
+        }
+
+        var border = new Border
+        {
+            Child = tb,
+            Visibility = Visibility.Collapsed,
+        };
+        if (Application.Current.Resources.TryGetValue("StatusBadgeBorderStyle", out var styleObj)
+            && styleObj is Style style)
+        {
+            border.Style = style;
+        }
+
+        return border;
+    }
+
+    private static Border CreateCardBorder(UIElement child)
+    {
+        var border = new Border { Child = child };
+        if (Application.Current.Resources.TryGetValue("DoorkingCardBorderStyle", out var styleObj)
+            && styleObj is Style style)
+        {
+            border.Style = style;
+        }
+
+        return border;
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

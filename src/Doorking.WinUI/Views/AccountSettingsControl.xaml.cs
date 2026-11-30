@@ -47,6 +47,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
 {
     private readonly AccountSettingsViewModel _vm;
     private readonly WindowsHelloService _helloService;
+    private readonly DialogService _dialogService;
 
     private bool _isInitializing;
     private bool _isBusy;
@@ -64,6 +65,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         var services = App.CurrentApp.Services;
         _vm = services.GetRequiredService<AccountSettingsViewModel>();
         _helloService = services.GetRequiredService<WindowsHelloService>();
+        _dialogService = services.GetRequiredService<DialogService>();
 
         InitializeComponent();
 
@@ -150,12 +152,15 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        _vm.PropertyChanged += OnVmPropertyChanged;
-        _vm.PasswordChanged += OnPasswordChanged;
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            _vm.PropertyChanged += OnVmPropertyChanged;
+            _vm.PasswordChanged += OnPasswordChanged;
 
-        await CheckWindowsHelloCapabilitiesAsync();
-        await _vm.LoadAsync();
-        SyncFromVm();
+            await CheckWindowsHelloCapabilitiesAsync();
+            await _vm.LoadAsync();
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnLoaded");
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -250,50 +255,68 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        await _vm.LoadAsync();
-        SyncFromVm();
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.LoadAsync();
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnRefreshClick");
     }
 
     private async void OnThemeSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isInitializing)
+        if (_isInitializing || ThemeComboBox.SelectedIndex < 0 || ThemeComboBox.SelectedIndex == SelectedThemeIndex)
         {
             return;
         }
 
-        _vm.SelectedTheme = ThemeComboBox.SelectedIndex switch
+        await UiErrorGuard.RunAsync(async () =>
         {
-            1 => AppThemePreference.Light,
-            2 => AppThemePreference.Dark,
-            _ => AppThemePreference.System,
-        };
-        await _vm.SavePreferencesAsync();
+            SelectedThemeIndex = ThemeComboBox.SelectedIndex;
+            _vm.SelectedTheme = SelectedThemeIndex switch
+            {
+                1 => AppThemePreference.Light,
+                2 => AppThemePreference.Dark,
+                _ => AppThemePreference.System,
+            };
+            await _vm.SavePreferencesAsync();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnThemeSelectionChanged");
     }
 
     private async void OnWindowsHelloToggled(object sender, RoutedEventArgs e)
     {
-        if (_isInitializing)
+        if (_isInitializing || WindowsHelloToggleSwitch.IsOn == WindowsHelloLockEnabled)
         {
             return;
         }
 
-        var desired = WindowsHelloToggleSwitch.IsOn;
-        if (desired)
+        await UiErrorGuard.RunAsync(async () =>
         {
-            var verified = await _helloService.VerifyUserAsync("Confirm Windows Hello to enable app lock.");
-            if (!verified)
+            var desired = WindowsHelloToggleSwitch.IsOn;
+            if (desired)
             {
-                _isInitializing = true;
-                WindowsHelloToggleSwitch.IsOn = false;
-                WindowsHelloLockEnabled = false;
-                _isInitializing = false;
-                ErrorText = "Windows Hello verification was cancelled.";
-                return;
-            }
-        }
+                var verified = await _helloService.VerifyUserAsync("Confirm Windows Hello to enable app lock.");
+                if (!verified)
+                {
+                    _isInitializing = true;
+                    try
+                    {
+                        WindowsHelloToggleSwitch.IsOn = false;
+                        WindowsHelloLockEnabled = false;
+                    }
+                    finally
+                    {
+                        _isInitializing = false;
+                    }
 
-        _vm.WindowsHelloLockEnabled = desired;
-        await _vm.SavePreferencesAsync();
+                    ErrorText = "Windows Hello verification was cancelled.";
+                    return;
+                }
+            }
+
+            WindowsHelloLockEnabled = desired;
+            _vm.WindowsHelloLockEnabled = desired;
+            await _vm.SavePreferencesAsync();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnWindowsHelloToggled");
     }
 
     private async void OnPortalRelayToggled(object sender, RoutedEventArgs e)
@@ -305,9 +328,17 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
 
         if (sender is ToggleSwitch { Tag: PortalRelayToggleItem item } toggle)
         {
-            var hidden = !toggle.IsOn;
-            await _vm.SetRelayHiddenAsync(item.GatePhone, item.Relay, hidden);
-            SyncFromVm();
+            if (toggle.IsOn == item.IsShown)
+            {
+                return;
+            }
+
+            await UiErrorGuard.RunAsync(async () =>
+            {
+                var hidden = !toggle.IsOn;
+                await _vm.SetRelayHiddenAsync(item.GatePhone, item.Relay, hidden);
+                SyncFromVm();
+            }, msg => ErrorText = msg, "AccountSettingsControl.OnPortalRelayToggled");
         }
     }
 
@@ -318,14 +349,17 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             return;
         }
 
-        var label = XamlHelpers.FormatFallback(passkey.Name, passkey.Id);
-        if (!await ConfirmActionAsync("Remove Passkey", $"Remove passkey \"{label}\" from your account?", "Remove"))
+        await UiErrorGuard.RunAsync(async () =>
         {
-            return;
-        }
+            var label = XamlHelpers.FormatFallback(passkey.Name, passkey.Id);
+            if (!await ConfirmActionAsync("Remove Passkey", $"Remove passkey \"{label}\" from your account?", "Remove"))
+            {
+                return;
+            }
 
-        await _vm.DeletePasskeyAsync(passkey.Id);
-        SyncFromVm();
+            await _vm.DeletePasskeyAsync(passkey.Id);
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnDeletePasskeyClick");
     }
 
     private async void OnDeleteBiometricKeyClick(object sender, RoutedEventArgs e)
@@ -335,14 +369,17 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             return;
         }
 
-        var label = XamlHelpers.FormatFallback(key.Label, key.KeyId);
-        if (!await ConfirmActionAsync("Remove Biometric Key", $"Remove biometric device key \"{label}\"?", "Remove"))
+        await UiErrorGuard.RunAsync(async () =>
         {
-            return;
-        }
+            var label = XamlHelpers.FormatFallback(key.Label, key.KeyId);
+            if (!await ConfirmActionAsync("Remove Biometric Key", $"Remove biometric device key \"{label}\"?", "Remove"))
+            {
+                return;
+            }
 
-        await _vm.DeleteBiometricKeyAsync(key.Id);
-        SyncFromVm();
+            await _vm.DeleteBiometricKeyAsync(key.Id);
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnDeleteBiometricKeyClick");
     }
 
     private async void OnRevokeAiClientClick(object sender, RoutedEventArgs e)
@@ -352,42 +389,54 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             return;
         }
 
-        var label = XamlHelpers.FormatFallback(client.ClientName, client.Id);
-        if (!await ConfirmActionAsync("Revoke AI Client", $"Revoke access for \"{label}\"?", "Revoke"))
+        await UiErrorGuard.RunAsync(async () =>
         {
-            return;
-        }
+            var label = XamlHelpers.FormatFallback(client.ClientName, client.Id);
+            if (!await ConfirmActionAsync("Revoke AI Client", $"Revoke access for \"{label}\"?", "Revoke"))
+            {
+                return;
+            }
 
-        await _vm.RevokeAiClientAsync(client.Id);
-        SyncFromVm();
+            await _vm.RevokeAiClientAsync(client.Id);
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnRevokeAiClientClick");
     }
 
     private async void OnChangePasswordClick(object sender, RoutedEventArgs e)
     {
-        _vm.CurrentPassword = CurrentPasswordBox.Password;
-        _vm.NewPassword = NewPasswordBox.Password;
-        _vm.ConfirmNewPassword = ConfirmPasswordBox.Password;
-        await _vm.ChangePasswordAsync();
-        SyncFromVm();
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            _vm.CurrentPassword = CurrentPasswordBox.Password;
+            _vm.NewPassword = NewPasswordBox.Password;
+            _vm.ConfirmNewPassword = ConfirmPasswordBox.Password;
+            await _vm.ChangePasswordAsync();
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnChangePasswordClick");
     }
 
     private async Task<bool> ConfirmActionAsync(string title, string message, string primaryButtonText)
     {
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = title,
-            Content = new TextBlock
+        var result = await _dialogService.ShowAsync(
+            () => XamlRoot,
+            root =>
             {
-                Text = message,
-                TextWrapping = TextWrapping.Wrap,
-            },
-            PrimaryButtonText = primaryButtonText,
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        AutomationProperties.SetAutomationId(dialog, "AccountConfirmActionDialog");
-        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = root,
+                    Title = title,
+                    Content = new TextBlock
+                    {
+                        Text = message,
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    PrimaryButtonText = primaryButtonText,
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Close,
+                };
+                AutomationProperties.SetAutomationId(dialog, "AccountConfirmActionDialog");
+                return dialog;
+            });
+        return result == ContentDialogResult.Primary;
     }
 
     private void OnErrorClosed(InfoBar sender, InfoBarClosedEventArgs args)

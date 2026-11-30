@@ -7,7 +7,7 @@
     xmlns:helpers="using:Doorking.WinUI.Helpers">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Spacing="16" MaxWidth="1040" HorizontalAlignment="Stretch" Padding="0,0,0,24">
+        <StackPanel Spacing="16" HorizontalAlignment="Stretch" Padding="0,0,0,24">
             <!-- Header Controls -->
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
@@ -37,7 +37,7 @@
                     Grid.Column="2"
                     AutomationProperties.AutomationId="InsightsPeriodComboBox"
                     MinWidth="150"
-                    SelectedIndex="{x:Bind SelectedPeriodIndex, Mode=TwoWay}"
+                    SelectedIndex="{x:Bind SelectedPeriodIndex, Mode=OneWay}"
                     IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
                     SelectionChanged="OnPeriodSelectionChanged">
                     <ComboBoxItem Content="Last 30 days" Tag="30" />

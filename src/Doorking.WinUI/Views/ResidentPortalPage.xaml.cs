@@ -24,6 +24,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
     private readonly AppShellViewModel _shellVm;
     private readonly ResidentPortalViewModel _vm;
     private readonly MediaPreviewService _mediaPreview;
+    private readonly DialogService _dialogService;
     private readonly DispatcherQueueTimer _remaskTimer;
     private readonly DispatcherQueueTimer _cooldownTimer;
 
@@ -47,6 +48,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
         _shellVm = services.GetRequiredService<AppShellViewModel>();
         _vm = services.GetRequiredService<ResidentPortalViewModel>();
         _mediaPreview = services.GetRequiredService<MediaPreviewService>();
+        _dialogService = services.GetRequiredService<DialogService>();
 
         InitializeComponent();
 
@@ -237,17 +239,20 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
     {
         base.OnNavigatedTo(e);
 
-        _vm.PropertyChanged += OnVmPropertyChanged;
-        _shellVm.PropertyChanged += OnShellVmPropertyChanged;
-
-        var phone = _shellVm.ActiveGate?.PhoneNumber ?? string.Empty;
-        if (!string.IsNullOrWhiteSpace(phone))
+        await UiErrorGuard.RunAsync(async () =>
         {
-            await _vm.LoadAsync(phone);
-            _vm.StartLiveUpdates();
-        }
+            _vm.PropertyChanged += OnVmPropertyChanged;
+            _shellVm.PropertyChanged += OnShellVmPropertyChanged;
 
-        SyncFromVm();
+            var phone = _shellVm.ActiveGate?.PhoneNumber ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(phone))
+            {
+                await _vm.LoadAsync(phone);
+                _vm.StartLiveUpdates();
+            }
+
+            SyncFromVm();
+        }, msg => ErrorText = msg, "ResidentPortalPage.OnNavigatedTo");
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -394,29 +399,36 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
 
     private async void OnUnitSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isSyncingUnitSelection)
+        if (_isSyncingUnitSelection || UnitSelectorComboBox.SelectedIndex == SelectedUnitIndex)
         {
             return;
         }
 
         if (UnitSelectorComboBox.SelectedItem is PortalUnitSummaryDto selected)
         {
-            _isCodeRevealed = false;
-            _remaskTimer.Stop();
-            await _vm.SelectUnitAsync(selected.DirectoryCode);
-            SyncFromVm();
+            await UiErrorGuard.RunAsync(async () =>
+            {
+                SelectedUnitIndex = UnitSelectorComboBox.SelectedIndex;
+                _isCodeRevealed = false;
+                _remaskTimer.Stop();
+                await _vm.SelectUnitAsync(selected.DirectoryCode);
+                SyncFromVm();
+            }, msg => ErrorText = msg, "ResidentPortalPage.OnUnitSelectionChanged");
         }
     }
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        await _vm.RefreshAsync();
-        SyncFromVm();
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.RefreshAsync();
+            SyncFromVm();
+        }, msg => ErrorText = msg, "ResidentPortalPage.OnRefreshClick");
     }
 
     private async void OnSwitchGateClick(object sender, RoutedEventArgs e)
     {
-        await _shellVm.CloseGateAsync();
+        await UiErrorGuard.RunAsync(() => _shellVm.CloseGateAsync(), msg => ErrorText = msg, "ResidentPortalPage.OnSwitchGateClick");
     }
 
     private void OnSwitchToStaffClick(object sender, RoutedEventArgs e)
@@ -426,7 +438,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
 
     private async void OnSignOutClick(object sender, RoutedEventArgs e)
     {
-        await _shellVm.SignOutAsync();
+        await UiErrorGuard.RunAsync(() => _shellVm.SignOutAsync(), msg => ErrorText = msg, "ResidentPortalPage.OnSignOutClick");
     }
 
     private async void OnBuzzRelayClick(object sender, RoutedEventArgs e)
@@ -436,14 +448,17 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
             return;
         }
 
-        if (!_vm.Status.Available || _cooldownRemaining > 0)
+        await UiErrorGuard.RunAsync(async () =>
         {
-            ErrorText = GateStatusMessage;
-            return;
-        }
+            if (!_vm.Status.Available || _cooldownRemaining > 0)
+            {
+                ErrorText = GateStatusMessage;
+                return;
+            }
 
-        await _vm.BuzzAsync(relay);
-        SyncFromVm();
+            await _vm.BuzzAsync(relay);
+            SyncFromVm();
+        }, msg => ErrorText = msg, "ResidentPortalPage.OnBuzzRelayClick");
     }
 
     private void OnToggleRevealCodeClick(object sender, RoutedEventArgs e)
@@ -484,59 +499,71 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
 
     private async void OnRerollCodeClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new ContentDialog
+        await UiErrorGuard.RunAsync(async () =>
         {
-            XamlRoot = XamlRoot,
-            Title = "Reroll Entry Code",
-            Content = new TextBlock
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Reroll Entry Code",
+                        Content = new TextBlock
+                        {
+                            Text = "Generate a new random 4-digit keypad entry code for your unit? Your previous code will stop working once synced to the gate.",
+                            TextWrapping = TextWrapping.Wrap,
+                        },
+                        PrimaryButtonText = "Generate New Code",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Close,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "PortalRerollConfirmDialog");
+                    return dialog;
+                });
+
+            if (result != ContentDialogResult.Primary)
             {
-                Text = "Generate a new random 4-digit keypad entry code for your unit? Your previous code will stop working once synced to the gate.",
-                TextWrapping = TextWrapping.Wrap,
-            },
-            PrimaryButtonText = "Generate New Code",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        AutomationProperties.SetAutomationId(dialog, "PortalRerollConfirmDialog");
+                return;
+            }
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return;
-        }
-
-        await _vm.RerollCodeAsync();
-        SyncFromVm();
+            await _vm.RerollCodeAsync();
+            SyncFromVm();
+        }, msg => ErrorText = msg, "ResidentPortalPage.OnRerollCodeClick");
     }
 
     private async void OnSaveInstructionsPdfClick(object sender, RoutedEventArgs e)
     {
-        var bytes = await _vm.DownloadInstructionsPdfAsync();
-        if (bytes is null || bytes.Length == 0)
+        await UiErrorGuard.RunAsync(async () =>
         {
-            SyncFromVm();
-            return;
-        }
+            var bytes = await _vm.DownloadInstructionsPdfAsync();
+            if (bytes is null || bytes.Length == 0)
+            {
+                SyncFromVm();
+                return;
+            }
 
-        var window = App.CurrentApp.MainWindow;
-        if (window is null)
-        {
-            return;
-        }
+            var window = App.CurrentApp.MainWindow;
+            if (window is null)
+            {
+                return;
+            }
 
-        var picker = new FileSavePicker
-        {
-            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
-            SuggestedFileName = $"gate-instructions-{_vm.SelectedUnitCode ?? "unit"}",
-        };
-        picker.FileTypeChoices.Add("PDF Document", [".pdf"]);
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
+            var picker = new FileSavePicker
+            {
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+                SuggestedFileName = $"gate-instructions-{_vm.SelectedUnitCode ?? "unit"}",
+            };
+            picker.FileTypeChoices.Add("PDF Document", [".pdf"]);
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
 
-        var file = await picker.PickSaveFileAsync();
-        if (file is not null)
-        {
-            await FileIO.WriteBytesAsync(file, bytes);
-            BannerText = $"Saved instructions to {file.Name}.";
-        }
+            var file = await picker.PickSaveFileAsync();
+            if (file is not null)
+            {
+                await FileIO.WriteBytesAsync(file, bytes);
+                BannerText = $"Saved instructions to {file.Name}.";
+            }
+        }, msg => ErrorText = msg, "ResidentPortalPage.OnSaveInstructionsPdfClick");
     }
 
     private async void OnViewActivityMediaClick(object sender, RoutedEventArgs e)
@@ -546,13 +573,19 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
             return;
         }
 
-        if (!_vm.ShowSnapshots)
+        await UiErrorGuard.RunAsync(async () =>
         {
-            ErrorText = "Camera snapshots are disabled for this portal.";
-            return;
-        }
+            if (!_vm.ShowSnapshots)
+            {
+                ErrorText = "Camera snapshots are disabled for this portal.";
+                return;
+            }
 
-        await _mediaPreview.ShowTransactionMediaAsync(XamlRoot, _vm.GatePhone, row, isPortal: true);
+            if (XamlRoot is { } root)
+            {
+                await _mediaPreview.ShowTransactionMediaAsync(root, _vm.GatePhone, row, isPortal: true);
+            }
+        }, msg => ErrorText = msg, "ResidentPortalPage.OnViewActivityMediaClick");
     }
 
     private async void OnReportActivityClick(object sender, RoutedEventArgs e)
@@ -562,53 +595,65 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
             return;
         }
 
-        var noteBox = new TextBox
+        await UiErrorGuard.RunAsync(async () =>
         {
-            Header = "Why is this event unexpected?",
-            PlaceholderText = "Optional note for property management",
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            MinHeight = 80,
-        };
-        AutomationProperties.SetAutomationId(noteBox, "ReportActivityNoteTextBox");
+            var noteBox = new TextBox
+            {
+                Header = "Why is this event unexpected?",
+                PlaceholderText = "Optional note for property management",
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                MinHeight = 80,
+            };
+            AutomationProperties.SetAutomationId(noteBox, "ReportActivityNoteTextBox");
 
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = "Report Suspicious Activity",
-            Content = noteBox,
-            PrimaryButtonText = "Submit Report",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-        };
-        AutomationProperties.SetAutomationId(dialog, "ReportActivityDialog");
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Report Suspicious Activity",
+                        Content = noteBox,
+                        PrimaryButtonText = "Submit Report",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Primary,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "ReportActivityDialog");
+                    return dialog;
+                });
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return;
-        }
+            if (result != ContentDialogResult.Primary)
+            {
+                return;
+            }
 
-        await _vm.ReportSuspiciousActivityAsync(row, noteBox.Text.Trim());
-        SyncFromVm();
+            await _vm.ReportSuspiciousActivityAsync(row, noteBox.Text.Trim());
+            SyncFromVm();
+        }, msg => ErrorText = msg, "ResidentPortalPage.OnReportActivityClick");
     }
 
     private async void OnSubmitRequestClick(object sender, RoutedEventArgs e)
     {
-        var kind = (RequestKindComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "other";
-        var note = NewRequestNote.Trim();
-        if (string.IsNullOrWhiteSpace(note))
+        await UiErrorGuard.RunAsync(async () =>
         {
-            ErrorText = "Please enter details for your request.";
-            return;
-        }
+            var kind = (RequestKindComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "other";
+            var note = NewRequestNote.Trim();
+            if (string.IsNullOrWhiteSpace(note))
+            {
+                ErrorText = "Please enter details for your request.";
+                return;
+            }
 
-        await _vm.CreateRequestAsync(kind, note);
-        if (string.IsNullOrWhiteSpace(_vm.ErrorMessage))
-        {
-            NewRequestNote = string.Empty;
-        }
+            await _vm.CreateRequestAsync(kind, note);
+            if (string.IsNullOrWhiteSpace(_vm.ErrorMessage))
+            {
+                NewRequestNote = string.Empty;
+            }
 
-        SyncFromVm();
+            SyncFromVm();
+        }, msg => ErrorText = msg, "ResidentPortalPage.OnSubmitRequestClick");
     }
 
     private void OnErrorClosed(InfoBar sender, InfoBarClosedEventArgs args)

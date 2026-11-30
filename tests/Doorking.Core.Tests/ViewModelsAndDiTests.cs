@@ -747,5 +747,208 @@ public sealed class ViewModelsAndDiTests
         Assert.True(deleted);
     }
 
+    [Fact]
+    public async Task StaffGateViewModel_FiltersAndNamesRelaysGetsResidentTransactionsAndSavesNote()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "tok_test"));
+
+        var savedNote = "Initial note";
+        var allRelaysJson = string.Join(
+            ",",
+            Enumerable.Range(0, 19).Select(i => $$"""{"relay":{{i}},"code":"0","state":"Closed","name":""}"""));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates/5550100/prefs") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "relayLabels": { "0": "Main Gate", "3": "Pool Gate" },
+                  "tracker": { "enabled": true, "tracker1": false, "tracker2": true },
+                  "deviceAssociation": [{ "name": "Clickers", "from": "10000", "to": "19999" }]
+                }
+                """),
+            ("GET", "/api/gates/5550100/residents") => StubHttpMessageHandler.JsonResponse($$"""
+                {
+                  "rows": [
+                    { "directoryCode": "101", "name": "Alice", "entryCode": "4829", "cards": ["15000"], "note": "{{savedNote}}" }
+                  ],
+                  "dirDigits": 3,
+                  "cache": { "exists": true, "edited": false }
+                }
+                """),
+            ("PUT", "/api/gates/5550100/residents/101/note") => Execute(() =>
+            {
+                savedNote = "Gate clicker #15000";
+                return StubHttpMessageHandler.JsonResponse("""{"note":"Gate clicker #15000"}""");
+            }),
+            ("GET", "/api/gates/5550100/data") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "transactions": {
+                    "rows": [
+                      { "ts": 1700000030000, "directoryCode": "101", "name": "Alice", "eventType": "Card", "access": "Admit" },
+                      { "ts": 1700000020000, "directoryCode": "102", "name": "Bob", "eventType": "Entry Code", "access": "Admit" },
+                      { "ts": 1700000010000, "directoryCode": "0101", "name": "Alice", "eventType": "Entry Code", "access": "Admit" }
+                    ]
+                  }
+                }
+                """),
+            ("GET", "/api/gates/5550100/relays") => StubHttpMessageHandler.JsonResponse($$"""
+                {
+                  "checkedAt": "2026-11-30T10:00:00Z",
+                  "relays": [{{allRelaysJson}}],
+                  "timers": []
+                }
+                """),
+            ("GET", "/api/gates/5550100/job") => StubHttpMessageHandler.JsonResponse("""{"state":"idle"}"""),
+            ("GET", "/api/gates/5550100/cameras") => StubHttpMessageHandler.JsonResponse("""{"settings":null}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var sse = new GateSseClient(httpClient, store);
+        using var vm = new StaffGateViewModel(api, sse);
+
+        var visibleRelaysRef = vm.VisibleRelays;
+
+        await vm.LoadAsync("5550100");
+        Assert.NotNull(vm.Prefs);
+        Assert.Equal([0, 1, 3, 4, 5, 6, 7, 8, 9, 10], vm.GetOpenableRelays());
+        Assert.Equal("Main Gate", vm.GetRelayDisplayName(0));
+        Assert.Equal("Pool Gate", vm.GetRelayDisplayName(3));
+        Assert.Equal("Relay 4", vm.GetRelayDisplayName(4));
+        Assert.Equal("Clickers", vm.GetCardDeviceName("15000"));
+        Assert.Equal("Card", vm.GetCardDeviceName("50000"));
+
+        await vm.RefreshRelaysAsync();
+        Assert.Same(visibleRelaysRef, vm.VisibleRelays);
+        Assert.Equal(11, vm.VisibleRelays.Count);
+        Assert.Equal(0, vm.VisibleRelays[0].Relay);
+        Assert.Equal("Main Gate", vm.VisibleRelays[0].Name);
+        Assert.True(vm.VisibleRelays[0].CanControl);
+        Assert.False(vm.VisibleRelays[0].IsTrackerCommandRelay);
+
+        var relay2 = vm.VisibleRelays.Single(r => r.Relay == 2);
+        Assert.True(relay2.IsTrackerCommandRelay);
+        Assert.False(relay2.CanControl);
+        Assert.Contains("3-10", relay2.TrackerNote);
+
+        var relay3 = vm.VisibleRelays.Single(r => r.Relay == 3);
+        Assert.Equal("Pool Gate", relay3.Name);
+        Assert.True(relay3.CanControl);
+        Assert.DoesNotContain(vm.VisibleRelays, r => r.Relay >= 11);
+
+        // Updating Prefs reactively updates VisibleRelays in-place
+        vm.Prefs = new GatePrefsDto
+        {
+            RelayLabels = new Dictionary<string, string> { ["0"] = "South Gate" },
+            Tracker = new GateTrackerDto { Enabled = false },
+        };
+        Assert.Same(visibleRelaysRef, vm.VisibleRelays);
+        Assert.Equal(3, vm.VisibleRelays.Count);
+        Assert.Equal("South Gate", vm.VisibleRelays[0].Name);
+
+        // Resident transaction lookup matches normalized directory codes and honors maxCount
+        var aliceTx = vm.GetRecentTransactionsForResident("101");
+        Assert.Equal(2, aliceTx.Count);
+        Assert.Single(vm.GetRecentTransactionsForResident("0101", maxCount: 1));
+        Assert.Empty(vm.GetRecentTransactionsForResident("999"));
+
+        // Saving a resident note calls PUT /note and refreshes Residents
+        await vm.SaveResidentNoteAsync("101", "Gate clicker #15000");
+        Assert.Null(vm.ErrorMessage);
+        Assert.Contains("#101", vm.BannerMessage);
+        Assert.Equal("Gate clicker #15000", vm.Residents[0].Note);
+    }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_LoadsPrefsSupportsHelpersClearActionsAndUsHolidays()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "tok_test"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates/5550100/prefs") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "relayLabels": { "0": "Main Gate" },
+                  "tracker": { "enabled": true, "tracker2": true }
+                }
+                """),
+            ("GET", "/api/gates/5550100/settings") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "pulled": "2026-11-30T08:00:00Z",
+                  "saved": "2026-11-30T08:05:00Z",
+                  "fields": [
+                    { "key": "facilityEnabled", "group": "Facility Codes", "name": "Enabled", "value": "Yes", "gate": "Yes", "editable": true },
+                    { "key": "facilityCode1", "group": "Facility Codes", "name": "Code 1", "value": "123", "gate": "123", "editable": true },
+                    { "key": "holidaysForSecurity", "group": "Holidays", "name": "Holidays for SL", "value": "Yes", "gate": "Yes", "editable": true },
+                    { "key": "holiday1", "group": "Holidays", "name": "Holiday 1", "value": "3/17", "gate": "3/17", "editable": true },
+                    { "key": "holiday2", "group": "Holidays", "name": "Holiday 2", "value": "", "gate": "", "editable": true },
+                    { "key": "holiday3", "group": "Holidays", "name": "Holiday 3", "value": "", "gate": "", "editable": true },
+                    { "key": "holiday4", "group": "Holidays", "name": "Holiday 4", "value": "", "gate": "", "editable": true },
+                    { "key": "holiday5", "group": "Holidays", "name": "Holiday 5", "value": "", "gate": "", "editable": true },
+                    { "key": "holiday6", "group": "Holidays", "name": "Holiday 6", "value": "", "gate": "", "editable": true },
+                    { "key": "holiday7", "group": "Holidays", "name": "Holiday 7", "value": "", "gate": "", "editable": true },
+                    { "key": "holiday8", "group": "Holidays", "name": "Holiday 8", "value": "", "gate": "", "editable": true },
+                    { "key": "holiday9", "group": "Holidays", "name": "Holiday 9", "value": "", "gate": "", "editable": true },
+                    { "key": "holiday10", "group": "Holidays", "name": "Holiday 10", "value": "", "gate": "", "editable": true },
+                    { "key": "holiday11", "group": "Holidays", "name": "Holiday 11", "value": "", "gate": "", "editable": true },
+                    { "key": "holiday12", "group": "Holidays", "name": "Holiday 12", "value": "12/31", "gate": "12/31", "editable": true },
+                    { "key": "holdOpen1Begin", "group": "Hold Open", "name": "Row 1 begin", "value": "08:00", "gate": "08:00", "editable": true },
+                    { "key": "holdOpen1End", "group": "Hold Open", "name": "Row 1 end", "value": "17:00", "gate": "17:00", "editable": true },
+                    { "key": "holdOpen1Days", "group": "Hold Open", "name": "Row 1 days", "value": "0111110", "gate": "0111110", "editable": true },
+                    { "key": "holdOpenRelay0", "group": "Hold Open", "name": "Relay 0", "value": "10000000", "gate": "10000000", "editable": true },
+                    { "key": "displayLine1", "group": "Display (8 line)", "name": "Line 1", "value": "WELCOME TO PALM VIEW", "gate": "WELCOME TO PALM VIEW", "editable": true },
+                    { "key": "systemMessage", "group": "Display (single line)", "name": "System message", "value": "", "gate": "", "editable": true }
+                  ]
+                }
+                """),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new BoardSettingsViewModel(api);
+
+        await vm.LoadAsync("5550100");
+        Assert.NotNull(vm.Prefs);
+        Assert.Equal("Main Gate", vm.Prefs.RelayLabels["0"]);
+        Assert.True(vm.Prefs.Tracker?.Tracker2);
+        Assert.True(vm.HasField("facilityEnabled"));
+        Assert.False(vm.HasField("nonexistent"));
+        Assert.Equal("123", vm.GetField("facilityCode1")?.Value);
+        Assert.True(vm.IsEightLineDisplayPreferred);
+
+        // ClearFacilityCodes
+        vm.ClearFacilityCodes();
+        Assert.Equal("No", vm.GetEffectiveValue("facilityEnabled"));
+        Assert.Equal(string.Empty, vm.GetEffectiveValue("facilityCode1"));
+
+        // FillUsHolidays(2026) populates 11 US federal holidays, clears extra slots, leaves holidaysForSecurity intact
+        vm.FillUsHolidays(2026);
+        Assert.Equal("Yes", vm.GetEffectiveValue("holidaysForSecurity"));
+        Assert.Equal("1/1", vm.GetEffectiveValue("holiday1"));
+        Assert.Equal("5/25", vm.GetEffectiveValue("holiday4"));
+        Assert.Equal("11/26", vm.GetEffectiveValue("holiday10"));
+        Assert.Equal("12/25", vm.GetEffectiveValue("holiday11"));
+        Assert.Equal(string.Empty, vm.GetEffectiveValue("holiday12"));
+
+        // ClearHolidays clears holiday slots while preserving holidaysForSecurity
+        vm.ClearHolidays();
+        Assert.Equal("Yes", vm.GetEffectiveValue("holidaysForSecurity"));
+        Assert.Equal(string.Empty, vm.GetEffectiveValue("holiday1"));
+        Assert.Equal(string.Empty, vm.GetEffectiveValue("holiday11"));
+
+        // ClearHoldOpen clears times/days to "" and holdOpenRelay* to "00000000"
+        vm.ClearHoldOpen();
+        Assert.Equal(string.Empty, vm.GetEffectiveValue("holdOpen1Begin"));
+        Assert.Equal(string.Empty, vm.GetEffectiveValue("holdOpen1End"));
+        Assert.Equal(string.Empty, vm.GetEffectiveValue("holdOpen1Days"));
+        Assert.Equal("00000000", vm.GetEffectiveValue("holdOpenRelay0"));
+    }
+
     private static HttpResponseMessage Execute(Func<HttpResponseMessage> action) => action();
 }

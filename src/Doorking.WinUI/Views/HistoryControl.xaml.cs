@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using Doorking.Core.Models;
 using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
+using Doorking.WinUI.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -14,6 +15,7 @@ namespace Doorking.WinUI.Views;
 public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
 {
     private readonly HistoryViewModel _vm;
+    private readonly DialogService _dialogService;
 
     private string _loadedPhone = string.Empty;
     private string _activeTab = "events";
@@ -23,7 +25,9 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
 
     public HistoryControl()
     {
-        _vm = App.CurrentApp.Services.GetRequiredService<HistoryViewModel>();
+        var services = App.CurrentApp.Services;
+        _vm = services.GetRequiredService<HistoryViewModel>();
+        _dialogService = services.GetRequiredService<DialogService>();
         InitializeComponent();
 
         Loaded += OnLoaded;
@@ -129,8 +133,11 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        await _vm.LoadAsync();
-        SyncFromVm();
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.LoadAsync();
+            SyncFromVm();
+        }, msg => ErrorText = msg, "HistoryControl.OnRefreshClick");
     }
 
     private async void OnRevertEventClick(object sender, RoutedEventArgs e)
@@ -140,28 +147,37 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
             return;
         }
 
-        var dialog = new ContentDialog
+        await UiErrorGuard.RunAsync(async () =>
         {
-            XamlRoot = XamlRoot,
-            Title = "Revert Change",
-            Content = new TextBlock
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Revert Change",
+                        Content = new TextBlock
+                        {
+                            Text = $"Revert \"{ev.Summary}\" in the working copy? You will still need to send changes to the gate to apply the revert.",
+                            TextWrapping = TextWrapping.Wrap,
+                        },
+                        PrimaryButtonText = "Revert",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Close,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "RevertHistoryConfirmDialog");
+                    return dialog;
+                });
+
+            if (result != ContentDialogResult.Primary)
             {
-                Text = $"Revert \"{ev.Summary}\" in the working copy? You will still need to send changes to the gate to apply the revert.",
-                TextWrapping = TextWrapping.Wrap,
-            },
-            PrimaryButtonText = "Revert",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        AutomationProperties.SetAutomationId(dialog, "RevertHistoryConfirmDialog");
+                return;
+            }
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return;
-        }
-
-        await _vm.RevertEventAsync(ev.Id);
-        SyncFromVm();
+            await _vm.RevertEventAsync(ev.Id);
+            SyncFromVm();
+        }, msg => ErrorText = msg, "HistoryControl.OnRevertEventClick");
     }
 
     private async void OnDiffPullClick(object sender, RoutedEventArgs e)
@@ -171,82 +187,90 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
             return;
         }
 
-        var diff = await _vm.DiffPullAsync(pull.Id);
-        SyncFromVm();
-        if (diff is null)
+        await UiErrorGuard.RunAsync(async () =>
         {
-            return;
-        }
+            var diff = await _vm.DiffPullAsync(pull.Id);
+            SyncFromVm();
+            if (diff is null)
+            {
+                return;
+            }
 
-        var listStack = new StackPanel { Spacing = 8, MinWidth = 460 };
-        if (diff.Changes.Count == 0)
-        {
-            listStack.Children.Add(new TextBlock
+            var listStack = new StackPanel { Spacing = 8, MinWidth = 460 };
+            if (diff.Changes.Count == 0)
             {
-                Text = "No differences between this archived pull and the current working copy.",
-                TextWrapping = TextWrapping.Wrap,
-            });
-        }
-        else
-        {
-            foreach (var change in diff.Changes)
-            {
-                var itemStack = new StackPanel { Spacing = 4 };
-                var titleBlock = new TextBlock
+                listStack.Children.Add(new TextBlock
                 {
-                    Text = XamlHelpers.FormatSendChangeSummary(change.Label, change.Change),
+                    Text = "No differences between this archived pull and the current working copy.",
                     TextWrapping = TextWrapping.Wrap,
-                };
-                if (Application.Current.Resources.TryGetValue("BodyStrongTextBlockStyle", out var strongStyleObj)
-                    && strongStyleObj is Style strongStyle)
+                });
+            }
+            else
+            {
+                foreach (var change in diff.Changes)
                 {
-                    titleBlock.Style = strongStyle;
-                }
-
-                itemStack.Children.Add(titleBlock);
-
-                foreach (var field in change.Fields)
-                {
-                    var fieldBlock = new TextBlock
+                    var itemStack = new StackPanel { Spacing = 4 };
+                    var titleBlock = new TextBlock
                     {
-                        Text = XamlHelpers.FormatFieldDiff(field.Field, field.From, field.To),
+                        Text = XamlHelpers.FormatSendChangeSummary(change.Label, change.Change),
                         TextWrapping = TextWrapping.Wrap,
                     };
-                    if (Application.Current.Resources.TryGetValue("CaptionTextBlockStyle", out var captionStyleObj)
-                        && captionStyleObj is Style captionStyle)
+                    if (Application.Current.Resources.TryGetValue("BodyStrongTextBlockStyle", out var strongStyleObj)
+                        && strongStyleObj is Style strongStyle)
                     {
-                        fieldBlock.Style = captionStyle;
+                        titleBlock.Style = strongStyle;
                     }
 
-                    itemStack.Children.Add(fieldBlock);
-                }
+                    itemStack.Children.Add(titleBlock);
 
-                var border = new Border { Padding = new Thickness(10, 8, 10, 8), Child = itemStack };
-                if (Application.Current.Resources.TryGetValue("DoorkingCardBorderStyle", out var cardStyleObj)
-                    && cardStyleObj is Style cardStyle)
-                {
-                    border.Style = cardStyle;
-                }
+                    foreach (var field in change.Fields)
+                    {
+                        var fieldBlock = new TextBlock
+                        {
+                            Text = XamlHelpers.FormatFieldDiff(field.Field, field.From, field.To),
+                            TextWrapping = TextWrapping.Wrap,
+                        };
+                        if (Application.Current.Resources.TryGetValue("CaptionTextBlockStyle", out var captionStyleObj)
+                            && captionStyleObj is Style captionStyle)
+                        {
+                            fieldBlock.Style = captionStyle;
+                        }
 
-                listStack.Children.Add(border);
+                        itemStack.Children.Add(fieldBlock);
+                    }
+
+                    var border = new Border { Padding = new Thickness(10, 8, 10, 8), Child = itemStack };
+                    if (Application.Current.Resources.TryGetValue("DoorkingCardBorderStyle", out var cardStyleObj)
+                        && cardStyleObj is Style cardStyle)
+                    {
+                        border.Style = cardStyle;
+                    }
+
+                    listStack.Children.Add(border);
+                }
             }
-        }
 
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = $"Pull Diff · {XamlHelpers.FormatLocalDateTime(pull.PulledAt)}",
-            Content = new ScrollViewer
-            {
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                MaxHeight = 460,
-                Content = listStack,
-            },
-            CloseButtonText = "Close",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        AutomationProperties.SetAutomationId(dialog, "PullDiffDialog");
-        await dialog.ShowAsync();
+            await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = $"Pull Diff · {XamlHelpers.FormatLocalDateTime(pull.PulledAt)}",
+                        Content = new ScrollViewer
+                        {
+                            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                            MaxHeight = 460,
+                            Content = listStack,
+                        },
+                        CloseButtonText = "Close",
+                        DefaultButton = ContentDialogButton.Close,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "PullDiffDialog");
+                    return dialog;
+                });
+        }, msg => ErrorText = msg, "HistoryControl.OnDiffPullClick");
     }
 
     private async void OnRestorePullClick(object sender, RoutedEventArgs e)
@@ -256,29 +280,38 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
             return;
         }
 
-        var localTime = XamlHelpers.FormatLocalDateTime(pull.PulledAt);
-        var dialog = new ContentDialog
+        await UiErrorGuard.RunAsync(async () =>
         {
-            XamlRoot = XamlRoot,
-            Title = "Restore Archived Pull",
-            Content = new TextBlock
+            var localTime = XamlHelpers.FormatLocalDateTime(pull.PulledAt);
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Restore Archived Pull",
+                        Content = new TextBlock
+                        {
+                            Text = $"Restore the archived pull from {localTime} ({pull.ResidentsCount} residents) into the working copy? You can preview and send it to the gate afterward.",
+                            TextWrapping = TextWrapping.Wrap,
+                        },
+                        PrimaryButtonText = "Restore",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Close,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "RestorePullConfirmDialog");
+                    return dialog;
+                });
+
+            if (result != ContentDialogResult.Primary)
             {
-                Text = $"Restore the archived pull from {localTime} ({pull.ResidentsCount} residents) into the working copy? You can preview and send it to the gate afterward.",
-                TextWrapping = TextWrapping.Wrap,
-            },
-            PrimaryButtonText = "Restore",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        AutomationProperties.SetAutomationId(dialog, "RestorePullConfirmDialog");
+                return;
+            }
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return;
-        }
-
-        await _vm.RestorePullAsync(pull.Id);
-        SyncFromVm();
+            await _vm.RestorePullAsync(pull.Id);
+            SyncFromVm();
+        }, msg => ErrorText = msg, "HistoryControl.OnRestorePullClick");
     }
 
     private void OnErrorClosed(InfoBar sender, InfoBarClosedEventArgs args)
