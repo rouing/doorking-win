@@ -1,0 +1,258 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Doorking.WinUI.Views.SignInPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:models="using:Doorking.Core.Models"
+    xmlns:helpers="using:Doorking.WinUI.Helpers">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <Grid Padding="24">
+            <Border
+                Style="{StaticResource DoorkingCardBorderStyle}"
+                MaxWidth="460"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Padding="24">
+                <StackPanel Spacing="16">
+                    <!-- Brand Header -->
+                    <StackPanel Spacing="8" HorizontalAlignment="Center">
+                        <Image
+                            Source="ms-appx:///Assets/Square150x150Logo.png"
+                            Width="56"
+                            Height="56"
+                            HorizontalAlignment="Center" />
+                        <TextBlock
+                            x:Uid="SignInTitle"
+                            Text="DoorKing Gate Manager"
+                            Style="{StaticResource TitleTextBlockStyle}"
+                            HorizontalAlignment="Center"
+                            TextAlignment="Center" />
+                        <TextBlock
+                            x:Uid="SignInSubtitle"
+                            Text="Sign in to manage gates, directory entries, and access."
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            HorizontalAlignment="Center"
+                            TextAlignment="Center"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <InfoBar
+                        x:Name="ErrorInfoBar"
+                        Severity="Error"
+                        IsClosable="True"
+                        IsOpen="{x:Bind HasError, Mode=OneWay}"
+                        Message="{x:Bind ErrorText, Mode=OneWay}"
+                        Closed="OnErrorInfoBarClosed" />
+
+                    <InfoBar
+                        x:Name="SuccessInfoBar"
+                        Severity="Success"
+                        IsClosable="True"
+                        IsOpen="{x:Bind HasBanner, Mode=OneWay}"
+                        Message="{x:Bind BannerText, Mode=OneWay}" />
+
+                    <!-- Standard Sign-In Panel -->
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsStandardSignInMode), Mode=OneWay}">
+
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBox
+                                x:Name="ServerUrlTextBox"
+                                Grid.Column="0"
+                                AutomationProperties.AutomationId="SignInServerUrlTextBox"
+                                Header="Server URL"
+                                PlaceholderText="https://gate.example.com"
+                                Text="{x:Bind ServerUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                            <Button
+                                x:Name="CheckServerButton"
+                                Grid.Column="1"
+                                AutomationProperties.AutomationId="CheckServerButton"
+                                Content="Check"
+                                VerticalAlignment="Bottom"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                Click="OnCheckServerClick" />
+                        </Grid>
+
+                        <StackPanel
+                            Spacing="12"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(PasswordAllowed), Mode=OneWay}">
+                            <TextBox
+                                x:Name="UsernameTextBox"
+                                AutomationProperties.AutomationId="SignInUsernameTextBox"
+                                Header="Username"
+                                PlaceholderText="Enter your username"
+                                Text="{x:Bind Username, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                            <PasswordBox
+                                x:Name="SignInPasswordBox"
+                                AutomationProperties.AutomationId="SignInPasswordBox"
+                                Header="Password"
+                                PlaceholderText="Enter your password"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                PasswordChanged="OnSignInPasswordChanged"
+                                KeyDown="OnSignInPasswordKeyDown" />
+
+                            <Button
+                                x:Name="SignInSubmitButton"
+                                AutomationProperties.AutomationId="SignInSubmitButton"
+                                Content="Sign In"
+                                Style="{StaticResource AccentButtonStyle}"
+                                HorizontalAlignment="Stretch"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                Click="OnSignInClick" />
+                        </StackPanel>
+
+                        <!-- SSO Providers -->
+                        <StackPanel
+                            Spacing="8"
+                            Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(SsoProviderItems.Count), Mode=OneWay}">
+                            <TextBlock
+                                Text="Or continue with single sign-on"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}"
+                                HorizontalAlignment="Center"
+                                Margin="0,4,0,0" />
+
+                            <ItemsRepeater ItemsSource="{x:Bind SsoProviderItems}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="models:SsoProviderInfo">
+                                        <Button
+                                            AutomationProperties.AutomationId="SsoProviderButton"
+                                            HorizontalAlignment="Stretch"
+                                            Tag="{x:Bind Id}"
+                                            Click="OnSsoProviderClick">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <FontIcon Glyph="&#xE774;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                                <TextBlock Text="{x:Bind Name}" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- Invite Acceptance Panel -->
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsInviteMode), Mode=OneWay}">
+                        <TextBlock
+                            Text="Accept Invitation"
+                            Style="{StaticResource SubtitleTextBlockStyle}" />
+
+                        <TextBlock
+                            Text="{x:Bind InviteSummaryText, Mode=OneWay}"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            TextWrapping="Wrap" />
+
+                        <PasswordBox
+                            x:Name="InvitePasswordBox"
+                            AutomationProperties.AutomationId="InvitePasswordBox"
+                            Header="New Password (minimum 12 characters)"
+                            PlaceholderText="Choose a strong password"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                        <PasswordBox
+                            x:Name="InviteConfirmPasswordBox"
+                            AutomationProperties.AutomationId="InviteConfirmPasswordBox"
+                            Header="Confirm Password"
+                            PlaceholderText="Re-enter your password"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                        <Button
+                            x:Name="AcceptInviteButton"
+                            AutomationProperties.AutomationId="AcceptInviteButton"
+                            Content="Set Password &amp; Sign In"
+                            Style="{StaticResource AccentButtonStyle}"
+                            HorizontalAlignment="Stretch"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Click="OnAcceptInviteClick" />
+
+                        <Button
+                            x:Name="CancelInviteButton"
+                            AutomationProperties.AutomationId="CancelInviteButton"
+                            Content="Back to Sign In"
+                            HorizontalAlignment="Stretch"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Click="OnCancelInviteClick" />
+                    </StackPanel>
+
+                    <!-- Forced Password Change Panel -->
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsForcedPasswordChangeMode), Mode=OneWay}">
+                        <TextBlock
+                            Text="Password Change Required"
+                            Style="{StaticResource SubtitleTextBlockStyle}" />
+
+                        <TextBlock
+                            Text="Your account requires a new password before continuing."
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            TextWrapping="Wrap" />
+
+                        <PasswordBox
+                            x:Name="ForcedCurrentPasswordBox"
+                            AutomationProperties.AutomationId="ForcedCurrentPasswordBox"
+                            Header="Current Password"
+                            PlaceholderText="Enter current password"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                        <PasswordBox
+                            x:Name="ForcedNewPasswordBox"
+                            AutomationProperties.AutomationId="ForcedNewPasswordBox"
+                            Header="New Password (minimum 12 characters)"
+                            PlaceholderText="Enter a new strong password"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                        <PasswordBox
+                            x:Name="ForcedConfirmPasswordBox"
+                            AutomationProperties.AutomationId="ForcedConfirmPasswordBox"
+                            Header="Confirm New Password"
+                            PlaceholderText="Re-enter new password"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                        <Button
+                            x:Name="ForcedUpdatePasswordButton"
+                            AutomationProperties.AutomationId="ForcedUpdatePasswordButton"
+                            Content="Update Password"
+                            Style="{StaticResource AccentButtonStyle}"
+                            HorizontalAlignment="Stretch"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Click="OnForcedUpdatePasswordClick" />
+
+                        <Button
+                            x:Name="ForcedSignOutButton"
+                            AutomationProperties.AutomationId="ForcedSignOutButton"
+                            Content="Sign Out"
+                            HorizontalAlignment="Stretch"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Click="OnForcedSignOutClick" />
+                    </StackPanel>
+
+                    <ProgressRing
+                        IsActive="{x:Bind IsBusy, Mode=OneWay}"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsBusy), Mode=OneWay}"
+                        Width="28"
+                        Height="28"
+                        HorizontalAlignment="Center" />
+                </StackPanel>
+            </Border>
+        </Grid>
+    </ScrollViewer>
+</Page>

@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Doorking.WinUI.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:tb="using:H.NotifyIcon"
+    xmlns:helpers="using:Doorking.WinUI.Helpers"
+    Title="DoorKing Gate Manager">
+
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="RootGrid">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Custom Extended Title Bar -->
+        <Grid
+            x:Name="AppTitleBar"
+            Grid.Row="0"
+            Padding="16,0"
+            ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Image
+                Grid.Column="0"
+                Source="ms-appx:///Assets/Square44x44Logo.png"
+                Width="20"
+                Height="20"
+                VerticalAlignment="Center" />
+
+            <TextBlock
+                Grid.Column="1"
+                Text="DoorKing Gate Manager"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                VerticalAlignment="Center" />
+
+            <TextBlock
+                Grid.Column="2"
+                Text="{x:Bind ActiveGateSubtitle, Mode=OneWay}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource SubtleTextBrush}"
+                VerticalAlignment="Center"
+                TextTrimming="CharacterEllipsis"
+                Margin="8,0,0,0" />
+        </Grid>
+
+        <!-- Shell-level Error Banner -->
+        <InfoBar
+            x:Name="ShellErrorBar"
+            Grid.Row="1"
+            Margin="16,4,16,8"
+            Severity="Error"
+            IsClosable="True"
+            IsOpen="{x:Bind HasShellError, Mode=OneWay}"
+            Message="{x:Bind ShellErrorMessage, Mode=OneWay}"
+            Closed="OnShellErrorBarClosed" />
+
+        <!-- Primary Content Host -->
+        <Grid Grid.Row="2">
+            <Frame x:Name="RootFrame" />
+
+            <!-- Initial Loading Overlay -->
+            <Grid
+                x:Name="LoadingOverlay"
+                Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsLoadingScreen), Mode=OneWay}">
+                <StackPanel
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Spacing="16">
+                    <ProgressRing
+                        IsActive="{x:Bind IsLoadingScreen, Mode=OneWay}"
+                        Width="40"
+                        Height="40" />
+                    <TextBlock
+                        Text="Connecting to DoorKing..."
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Foreground="{ThemeResource SubtleTextBrush}"
+                        HorizontalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Optional Windows Hello Lock Overlay -->
+            <Grid
+                x:Name="HelloLockOverlay"
+                Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsHelloLocked), Mode=OneWay}">
+                <Border
+                    Style="{StaticResource DoorkingCardBorderStyle}"
+                    MaxWidth="420"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Padding="24">
+                    <StackPanel Spacing="16" HorizontalAlignment="Stretch">
+                        <FontIcon
+                            Glyph="&#xE72E;"
+                            FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                            FontSize="32"
+                            HorizontalAlignment="Center" />
+
+                        <TextBlock
+                            Text="DoorKing Gate Manager is Locked"
+                            Style="{StaticResource SubtitleTextBlockStyle}"
+                            HorizontalAlignment="Center"
+                            TextAlignment="Center" />
+
+                        <TextBlock
+                            Text="Verify your identity with Windows Hello to unlock your session."
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            TextWrapping="Wrap"
+                            TextAlignment="Center" />
+
+                        <TextBlock
+                            Text="{x:Bind HelloErrorMessage, Mode=OneWay}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource DangerAccentBrush}"
+                            TextWrapping="Wrap"
+                            TextAlignment="Center"
+                            Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(HelloErrorMessage), Mode=OneWay}" />
+
+                        <Button
+                            x:Name="HelloUnlockButton"
+                            AutomationProperties.AutomationId="HelloUnlockButton"
+                            Content="Unlock with Windows Hello"
+                            Style="{StaticResource AccentButtonStyle}"
+                            HorizontalAlignment="Stretch"
+                            Click="OnHelloUnlockClick" />
+
+                        <Button
+                            x:Name="HelloSignOutButton"
+                            AutomationProperties.AutomationId="HelloSignOutButton"
+                            Content="Sign Out"
+                            HorizontalAlignment="Stretch"
+                            Click="OnHelloSignOutClick" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- System Tray Icon with Quick Buzz Menu -->
+        <tb:TaskbarIcon
+            x:Name="TrayIcon"
+            ToolTipText="DoorKing Gate Manager"
+            ContextMenuMode="SecondWindow"
+            NoLeftClickDelay="True"
+            LeftClickCommand="{x:Bind ShowWindowCommand}">
+            <tb:TaskbarIcon.ContextFlyout>
+                <MenuFlyout x:Name="TrayMenuFlyout">
+                    <MenuFlyoutItem
+                        x:Name="TrayShowWindowItem"
+                        AutomationProperties.AutomationId="TrayShowWindowItem"
+                        Text="Show Window"
+                        Click="OnTrayShowWindowClick" />
+                    <MenuFlyoutSeparator x:Name="TrayBuzzSeparator" Visibility="Collapsed" />
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem
+                        x:Name="TrayExitItem"
+                        AutomationProperties.AutomationId="TrayExitItem"
+                        Text="Exit"
+                        Click="OnTrayExitClick" />
+                </MenuFlyout>
+            </tb:TaskbarIcon.ContextFlyout>
+        </tb:TaskbarIcon>
+    </Grid>
+</Window>

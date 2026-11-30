@@ -1,0 +1,523 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Doorking.WinUI.Views.ResidentPortalPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:models="using:Doorking.Core.Models"
+    xmlns:views="using:Doorking.WinUI.Views"
+    xmlns:helpers="using:Doorking.WinUI.Helpers">
+
+    <Grid Padding="24" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header Bar -->
+        <Grid Grid.Row="0" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Spacing="4">
+                <TextBlock
+                    Text="{x:Bind GateTitle, Mode=OneWay}"
+                    Style="{StaticResource TitleTextBlockStyle}" />
+                <TextBlock
+                    Text="{x:Bind UnitSubtitle, Mode=OneWay}"
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Foreground="{ThemeResource SubtleTextBrush}" />
+            </StackPanel>
+
+            <ComboBox
+                x:Name="UnitSelectorComboBox"
+                Grid.Column="1"
+                AutomationProperties.AutomationId="PortalUnitComboBox"
+                MinWidth="180"
+                VerticalAlignment="Center"
+                ItemsSource="{x:Bind UnitItems}"
+                SelectedIndex="{x:Bind SelectedUnitIndex, Mode=TwoWay}"
+                Visibility="{x:Bind helpers:XamlHelpers.GreaterThanOneToVisibility(UnitItems.Count), Mode=OneWay}"
+                SelectionChanged="OnUnitSelectionChanged">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="models:PortalUnitSummaryDto">
+                        <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatUnitLabel(DirectoryCode, Name)}" />
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+
+            <Button
+                x:Name="PortalRefreshButton"
+                Grid.Column="2"
+                AutomationProperties.AutomationId="PortalRefreshButton"
+                VerticalAlignment="Center"
+                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                Click="OnRefreshClick">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <SymbolIcon Symbol="Refresh" />
+                    <TextBlock Text="Refresh" />
+                </StackPanel>
+            </Button>
+
+            <Button
+                x:Name="PortalSwitchGateButton"
+                Grid.Column="3"
+                AutomationProperties.AutomationId="PortalSwitchGateButton"
+                Content="Switch Gate"
+                VerticalAlignment="Center"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanSwitchGate), Mode=OneWay}"
+                Click="OnSwitchGateClick" />
+
+            <Button
+                x:Name="PortalSignOutButton"
+                Grid.Column="4"
+                AutomationProperties.AutomationId="PortalSignOutButton"
+                Content="Sign Out"
+                VerticalAlignment="Center"
+                Click="OnSignOutClick" />
+        </Grid>
+
+        <!-- Section Selector -->
+        <SelectorBar
+            x:Name="PortalSelectorBar"
+            Grid.Row="1"
+            SelectionChanged="OnSectionSelectionChanged">
+            <SelectorBarItem
+                x:Name="PortalTabGate"
+                AutomationProperties.AutomationId="PortalTabGate"
+                Text="Gate"
+                Tag="gate"
+                IsSelected="True">
+                <SelectorBarItem.Icon>
+                    <FontIcon Glyph="&#xE785;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                </SelectorBarItem.Icon>
+            </SelectorBarItem>
+            <SelectorBarItem
+                x:Name="PortalTabActivity"
+                AutomationProperties.AutomationId="PortalTabActivity"
+                Text="Activity"
+                Tag="activity">
+                <SelectorBarItem.Icon>
+                    <FontIcon Glyph="&#xE81C;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                </SelectorBarItem.Icon>
+            </SelectorBarItem>
+            <SelectorBarItem
+                x:Name="PortalTabRequests"
+                AutomationProperties.AutomationId="PortalTabRequests"
+                Text="Requests"
+                Tag="requests">
+                <SelectorBarItem.Icon>
+                    <FontIcon Glyph="&#xE8F2;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                </SelectorBarItem.Icon>
+            </SelectorBarItem>
+            <SelectorBarItem
+                x:Name="PortalTabAccount"
+                AutomationProperties.AutomationId="PortalTabAccount"
+                Text="Account"
+                Tag="account">
+                <SelectorBarItem.Icon>
+                    <FontIcon Glyph="&#xE713;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                </SelectorBarItem.Icon>
+            </SelectorBarItem>
+        </SelectorBar>
+
+        <!-- Feedback Banners -->
+        <StackPanel Grid.Row="2" Spacing="8">
+            <InfoBar
+                Severity="Error"
+                IsClosable="True"
+                IsOpen="{x:Bind HasError, Mode=OneWay}"
+                Message="{x:Bind ErrorText, Mode=OneWay}"
+                Closed="OnErrorClosed" />
+
+            <InfoBar
+                Severity="Success"
+                IsClosable="True"
+                IsOpen="{x:Bind HasBanner, Mode=OneWay}"
+                Message="{x:Bind BannerText, Mode=OneWay}"
+                Closed="OnBannerClosed" />
+        </StackPanel>
+
+        <!-- Section Content Host -->
+        <Grid Grid.Row="3">
+            <!-- Section 0: Gate -->
+            <ScrollViewer
+                VerticalScrollBarVisibility="Auto"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsGateSection), Mode=OneWay}">
+                <StackPanel Spacing="16" MaxWidth="920" HorizontalAlignment="Stretch" Padding="0,0,0,24">
+                    <!-- Buzz Me In Hero Card -->
+                    <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                        <StackPanel Spacing="16">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="4">
+                                    <TextBlock Text="Buzz Me In" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                    <TextBlock
+                                        Text="{x:Bind GateStatusMessage, Mode=OneWay}"
+                                        Style="{StaticResource BodyTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}" />
+                                </StackPanel>
+                                <Border
+                                    Grid.Column="1"
+                                    Style="{StaticResource StatusBadgeBorderStyle}"
+                                    VerticalAlignment="Center">
+                                    <TextBlock
+                                        Text="{x:Bind GateStatusBadge, Mode=OneWay}"
+                                        Style="{StaticResource CaptionTextBlockStyle}" />
+                                </Border>
+                            </Grid>
+
+                            <TextBlock
+                                Text="Remote gate opening is not enabled for your unit."
+                                Style="{StaticResource BodyTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}"
+                                Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(RelayItems.Count), Mode=OneWay}" />
+
+                            <ItemsRepeater ItemsSource="{x:Bind RelayItems}">
+                                <ItemsRepeater.Layout>
+                                    <UniformGridLayout MinItemWidth="220" MinItemHeight="56" MinColumnSpacing="12" MinRowSpacing="12" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="models:BuzzRelayLabelDto">
+                                        <Button
+                                            AutomationProperties.AutomationId="PortalBuzzRelayButton"
+                                            Style="{StaticResource AccentButtonStyle}"
+                                            HorizontalAlignment="Stretch"
+                                            VerticalAlignment="Stretch"
+                                            Padding="16,12"
+                                            Tag="{x:Bind}"
+                                            Click="OnBuzzRelayClick">
+                                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                                <FontIcon Glyph="&#xE785;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                                <TextBlock
+                                                    Text="{x:Bind helpers:XamlHelpers.FormatRelayLabel(Relay, Name)}"
+                                                    Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Entry Code Card -->
+                    <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                        <StackPanel Spacing="12">
+                            <TextBlock Text="Entry Code" Style="{StaticResource SubtitleTextBlockStyle}" />
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Border
+                                    Grid.Column="0"
+                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    Padding="20,12"
+                                    VerticalAlignment="Center">
+                                    <TextBlock
+                                        Text="{x:Bind DisplayedEntryCode, Mode=OneWay}"
+                                        Style="{StaticResource TitleTextBlockStyle}"
+                                        IsTextSelectionEnabled="True" />
+                                </Border>
+
+                                <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button
+                                            x:Name="RevealCodeButton"
+                                            AutomationProperties.AutomationId="PortalRevealCodeButton"
+                                            Content="{x:Bind RevealButtonText, Mode=OneWay}"
+                                            Click="OnToggleRevealCodeClick" />
+
+                                        <Button
+                                            x:Name="CopyCodeButton"
+                                            AutomationProperties.AutomationId="PortalCopyCodeButton"
+                                            Content="Copy"
+                                            IsEnabled="{x:Bind HasEntryCode, Mode=OneWay}"
+                                            Click="OnCopyCodeClick" />
+
+                                        <Button
+                                            x:Name="RerollCodeButton"
+                                            AutomationProperties.AutomationId="PortalRerollCodeButton"
+                                            Content="Reroll Code"
+                                            IsEnabled="{x:Bind CanRerollCode, Mode=OneWay}"
+                                            Click="OnRerollCodeClick" />
+
+                                        <Button
+                                            x:Name="SavePdfButton"
+                                            AutomationProperties.AutomationId="PortalSavePdfButton"
+                                            Content="Save Instructions PDF"
+                                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsPdfBusy), Mode=OneWay}"
+                                            Click="OnSaveInstructionsPdfClick" />
+                                    </StackPanel>
+
+                                    <TextBlock
+                                        Text="{x:Bind EntryCodeCaption, Mode=OneWay}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Assigned Cards -->
+                    <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                        <StackPanel Spacing="12">
+                            <TextBlock Text="Access Cards &amp; Remotes" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock
+                                Text="No access cards or remotes assigned to this unit."
+                                Style="{StaticResource BodyTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}"
+                                Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(CardItems.Count), Mode=OneWay}" />
+
+                            <ItemsRepeater ItemsSource="{x:Bind CardItems}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="models:PortalCardDto">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="160" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{x:Bind Number}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                            <TextBlock Grid.Column="1" Text="{x:Bind Device}" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Section 1: Activity (Tabular Header + ListView, NO outer ScrollViewer) -->
+            <Grid
+                RowSpacing="8"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsActivitySection), Mode=OneWay}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border
+                    Grid.Row="0"
+                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                    Padding="12,8">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="110" />
+                            <ColumnDefinition Width="90" />
+                            <ColumnDefinition Width="180" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="Date &amp; Time" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock Grid.Column="1" Text="Event" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock Grid.Column="2" Text="Access" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock Grid.Column="3" Text="Relay" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock Grid.Column="4" Text="Actions" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    </Grid>
+                </Border>
+
+                <ListView
+                    x:Name="PortalActivityListView"
+                    Grid.Row="1"
+                    AutomationProperties.AutomationId="PortalActivityListView"
+                    ItemsSource="{x:Bind ActivityItems}"
+                    SelectionMode="None">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Padding" Value="12,8" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="models:TransactionRowDto">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="150" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="110" />
+                                    <ColumnDefinition Width="90" />
+                                    <ColumnDefinition Width="180" />
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock
+                                    Grid.Column="0"
+                                    Text="{x:Bind helpers:XamlHelpers.FormatTransactionTimestamp(Date, Time)}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    VerticalAlignment="Center" />
+
+                                <TextBlock
+                                    Grid.Column="1"
+                                    Text="{x:Bind helpers:XamlHelpers.FormatTransactionHeadline(Name, EventType, DirectoryCode, Number)}"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    TextTrimming="CharacterEllipsis"
+                                    VerticalAlignment="Center" />
+
+                                <TextBlock
+                                    Grid.Column="2"
+                                    Text="{x:Bind Access}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    VerticalAlignment="Center" />
+
+                                <TextBlock
+                                    Grid.Column="3"
+                                    Text="{x:Bind Relay}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    VerticalAlignment="Center" />
+
+                                <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <Button
+                                        AutomationProperties.AutomationId="PortalActivityMediaButton"
+                                        Content="Media"
+                                        Tag="{x:Bind}"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Camera)}"
+                                        Click="OnViewActivityMediaClick" />
+                                    <Button
+                                        AutomationProperties.AutomationId="PortalActivityReportButton"
+                                        Content="Report"
+                                        Tag="{x:Bind}"
+                                        Click="OnReportActivityClick" />
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+
+                <TextBlock
+                    Grid.Row="1"
+                    Text="No recent activity for this unit."
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Foreground="{ThemeResource SubtleTextBrush}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(ActivityItems.Count), Mode=OneWay}" />
+            </Grid>
+
+            <!-- Section 2: Requests (Form + ListView, NO outer ScrollViewer) -->
+            <Grid
+                RowSpacing="16"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsRequestsSection), Mode=OneWay}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0" Style="{StaticResource DoorkingCardBorderStyle}">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="Submit a Request" Style="{StaticResource SubtitleTextBlockStyle}" />
+
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="220" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <ComboBox
+                                x:Name="RequestKindComboBox"
+                                Grid.Column="0"
+                                AutomationProperties.AutomationId="PortalRequestKindComboBox"
+                                Header="Request Type"
+                                HorizontalAlignment="Stretch"
+                                SelectedIndex="0">
+                                <ComboBoxItem Content="New Card / Remote" Tag="new_card" />
+                                <ComboBoxItem Content="Lost / Stolen Card" Tag="lost_card" />
+                                <ComboBoxItem Content="Phone Number Change" Tag="phone_change" />
+                                <ComboBoxItem Content="Entry Code Change" Tag="code_change" />
+                                <ComboBoxItem Content="Other" Tag="other" />
+                            </ComboBox>
+
+                            <TextBox
+                                x:Name="RequestNoteTextBox"
+                                Grid.Column="1"
+                                AutomationProperties.AutomationId="PortalRequestNoteTextBox"
+                                Header="Details"
+                                PlaceholderText="Describe what you need from management"
+                                Text="{x:Bind NewRequestNote, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                            <Button
+                                x:Name="SubmitRequestButton"
+                                Grid.Column="2"
+                                AutomationProperties.AutomationId="PortalSubmitRequestButton"
+                                Content="Submit"
+                                Style="{StaticResource AccentButtonStyle}"
+                                VerticalAlignment="Bottom"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsRequestBusy), Mode=OneWay}"
+                                Click="OnSubmitRequestClick" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <ListView
+                    x:Name="PortalRequestsListView"
+                    Grid.Row="1"
+                    AutomationProperties.AutomationId="PortalRequestsListView"
+                    ItemsSource="{x:Bind RequestItems}"
+                    SelectionMode="None">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Margin" Value="0,4" />
+                            <Setter Property="Padding" Value="0" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="models:ResidentRequestDto">
+                            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" Spacing="4">
+                                        <TextBlock Text="{x:Bind Kind}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="{x:Bind Note}" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" />
+                                        <TextBlock Text="{x:Bind CreatedAt}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                    </StackPanel>
+
+                                    <Border
+                                        Grid.Column="1"
+                                        Style="{StaticResource StatusBadgeBorderStyle}"
+                                        VerticalAlignment="Top">
+                                        <TextBlock Text="{x:Bind Status}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    </Border>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+
+                <TextBlock
+                    Grid.Row="1"
+                    Text="No requests submitted yet."
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Foreground="{ThemeResource SubtleTextBrush}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(RequestItems.Count), Mode=OneWay}" />
+            </Grid>
+
+            <!-- Section 3: Account Settings -->
+            <views:AccountSettingsControl
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsAccountSection), Mode=OneWay}" />
+        </Grid>
+    </Grid>
+</Page>

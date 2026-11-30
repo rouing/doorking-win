@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+            <StaticResource x:Key="CardSurfaceBrush" ResourceKey="CardBackgroundFillColorDefaultBrush" />
+            <StaticResource x:Key="CardBorderBrush" ResourceKey="CardStrokeColorDefaultBrush" />
+            <StaticResource x:Key="SubtleTextBrush" ResourceKey="TextFillColorSecondaryBrush" />
+            <SolidColorBrush x:Key="DangerAccentBrush" Color="#FFC42B1C" />
+            <SolidColorBrush x:Key="DangerSurfaceBrush" Color="#FFFDE7E9" />
+            <SolidColorBrush x:Key="SuccessAccentBrush" Color="#FF0F7B0F" />
+            <SolidColorBrush x:Key="SuccessSurfaceBrush" Color="#FFDFF6DD" />
+            <SolidColorBrush x:Key="WarningAccentBrush" Color="#FF9D5D00" />
+            <SolidColorBrush x:Key="WarningSurfaceBrush" Color="#FFFFF4CE" />
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="Dark">
+            <StaticResource x:Key="CardSurfaceBrush" ResourceKey="CardBackgroundFillColorDefaultBrush" />
+            <StaticResource x:Key="CardBorderBrush" ResourceKey="CardStrokeColorDefaultBrush" />
+            <StaticResource x:Key="SubtleTextBrush" ResourceKey="TextFillColorSecondaryBrush" />
+            <SolidColorBrush x:Key="DangerAccentBrush" Color="#FFFF99A4" />
+            <SolidColorBrush x:Key="DangerSurfaceBrush" Color="#FF442726" />
+            <SolidColorBrush x:Key="SuccessAccentBrush" Color="#FF6CCB5F" />
+            <SolidColorBrush x:Key="SuccessSurfaceBrush" Color="#FF1E3A1E" />
+            <SolidColorBrush x:Key="WarningAccentBrush" Color="#FFFCE100" />
+            <SolidColorBrush x:Key="WarningSurfaceBrush" Color="#FF433519" />
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="HighContrast">
+            <StaticResource x:Key="CardSurfaceBrush" ResourceKey="SystemColorWindowColorBrush" />
+            <StaticResource x:Key="CardBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
+            <StaticResource x:Key="SubtleTextBrush" ResourceKey="SystemColorGrayTextColorBrush" />
+            <StaticResource x:Key="DangerAccentBrush" ResourceKey="SystemColorHotlightColorBrush" />
+            <StaticResource x:Key="DangerSurfaceBrush" ResourceKey="SystemColorWindowColorBrush" />
+            <StaticResource x:Key="SuccessAccentBrush" ResourceKey="SystemColorHighlightColorBrush" />
+            <StaticResource x:Key="SuccessSurfaceBrush" ResourceKey="SystemColorWindowColorBrush" />
+            <StaticResource x:Key="WarningAccentBrush" ResourceKey="SystemColorHotlightColorBrush" />
+            <StaticResource x:Key="WarningSurfaceBrush" ResourceKey="SystemColorWindowColorBrush" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
+    <Style x:Key="DoorkingCardBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource CardSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource CardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+        <Setter Property="Padding" Value="16" />
+    </Style>
+
+    <Style x:Key="StatusBadgeBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource ControlFillColorSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+        <Setter Property="Padding" Value="8,4" />
+    </Style>
+
+</ResourceDictionary>

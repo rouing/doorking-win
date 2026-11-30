@@ -1,0 +1,550 @@
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using Doorking.Core.Auth;
+using Doorking.Core.Models;
+
+namespace Doorking.Core.Network;
+
+/// <summary>
+/// AOT-safe HTTP client for the DoorKing Fastify REST API.
+/// </summary>
+public sealed class DoorkingApiClient
+{
+    private readonly HttpClient _httpClient;
+    private readonly ISessionStore _sessionStore;
+
+    public DoorkingApiClient(HttpClient httpClient, ISessionStore sessionStore)
+    {
+        _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+        _sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
+    }
+
+    public Uri ResolveUrl(string relativePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
+
+        if (Uri.TryCreate(relativePath, UriKind.Absolute, out var absolute)
+            && (absolute.Scheme == Uri.UriSchemeHttps || absolute.Scheme == Uri.UriSchemeHttp))
+        {
+            return absolute;
+        }
+
+        var normalizedBase = ServerUrlHelper.NormalizeServerUrl(_sessionStore.Current.ServerUrl);
+        if (string.IsNullOrEmpty(normalizedBase) || !Uri.TryCreate(normalizedBase + "/", UriKind.Absolute, out var baseUri))
+        {
+            throw new InvalidOperationException("Server URL is not configured.");
+        }
+
+        var trimmedPath = relativePath.TrimStart('/');
+        return new Uri(baseUri, trimmedPath);
+    }
+
+    // --- Session & Auth ---
+
+    public Task<SessionResponse> GetSessionAsync(CancellationToken ct = default) =>
+        SendJsonAsync(HttpMethod.Get, "api/session", DoorkingJsonContext.Default.SessionResponse, ct);
+
+    public Task<LoginResponse> SignInAsync(string user, string password, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            "api/session",
+            new LoginRequest(user, password),
+            DoorkingJsonContext.Default.LoginRequest,
+            DoorkingJsonContext.Default.LoginResponse,
+            ct);
+
+    public Task<OkResponse> SignOutAsync(CancellationToken ct = default) =>
+        SendJsonAsync(HttpMethod.Delete, "api/session", DoorkingJsonContext.Default.OkResponse, ct);
+
+    public Task<SsoStartResponse> StartSsoAsync(string provider, bool native = true, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            "api/sso/start",
+            new SsoStartRequest(provider, native),
+            DoorkingJsonContext.Default.SsoStartRequest,
+            DoorkingJsonContext.Default.SsoStartResponse,
+            ct);
+
+    public Task<LoginResponse> ExchangeNativeSsoAsync(string code, string verifier, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            "api/sso/native-exchange",
+            new NativeSsoExchangeRequest(code, verifier),
+            DoorkingJsonContext.Default.NativeSsoExchangeRequest,
+            DoorkingJsonContext.Default.LoginResponse,
+            ct);
+
+    public Task<InviteCheckResponse> CheckInviteAsync(string token, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            "api/invite/check",
+            new InviteCheckRequest(token),
+            DoorkingJsonContext.Default.InviteCheckRequest,
+            DoorkingJsonContext.Default.InviteCheckResponse,
+            ct);
+
+    public async Task<InviteCheckResponse> CheckInviteAsync(
+        string serverUrl,
+        string token,
+        CancellationToken ct = default)
+    {
+        if (!ServerUrlHelper.TryParseServerUri(serverUrl, out var baseUri) || baseUri is null)
+        {
+            throw new ArgumentException("Invalid server URL.", nameof(serverUrl));
+        }
+
+        var url = new Uri(new Uri(baseUri.ToString().TrimEnd('/') + "/"), "api/invite/check");
+        using var request = CreateJsonRequest(
+            HttpMethod.Post,
+            url,
+            new InviteCheckRequest(token),
+            DoorkingJsonContext.Default.InviteCheckRequest);
+        return await SendAndDeserializeAsync(request, DoorkingJsonContext.Default.InviteCheckResponse, ct)
+            .ConfigureAwait(false);
+    }
+
+    public Task<LoginResponse> AcceptInviteAsync(string token, string password, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            "api/invite",
+            new AcceptInviteRequest(token, password),
+            DoorkingJsonContext.Default.AcceptInviteRequest,
+            DoorkingJsonContext.Default.LoginResponse,
+            ct);
+
+    public Task<OkResponse> ChangePasswordAsync(
+        string? currentPassword,
+        string newPassword,
+        CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Put,
+            "api/me/password",
+            new ChangePasswordRequest(currentPassword, newPassword),
+            DoorkingJsonContext.Default.ChangePasswordRequest,
+            DoorkingJsonContext.Default.OkResponse,
+            ct);
+
+    public Task<StepUpResponse> ConfirmStepUpWithPasswordAsync(string password, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            "api/me/step-up",
+            new StepUpPasswordRequest(password),
+            DoorkingJsonContext.Default.StepUpPasswordRequest,
+            DoorkingJsonContext.Default.StepUpResponse,
+            ct);
+
+    // --- Gates & Account ---
+
+    public Task<GatesReply> ListGatesAsync(CancellationToken ct = default) =>
+        SendJsonAsync(HttpMethod.Get, "api/gates", DoorkingJsonContext.Default.GatesReply, ct);
+
+    public Task<OkResponse> OpenGateAsync(string phoneNumber, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Put,
+            "api/session/gate",
+            new OpenGateRequest(phoneNumber),
+            DoorkingJsonContext.Default.OpenGateRequest,
+            DoorkingJsonContext.Default.OkResponse,
+            ct);
+
+    public Task<OkResponse> CloseGateAsync(CancellationToken ct = default) =>
+        SendJsonAsync(HttpMethod.Delete, "api/session/gate", DoorkingJsonContext.Default.OkResponse, ct);
+
+    public Task<MeProfileDto> GetMeAsync(CancellationToken ct = default) =>
+        SendJsonAsync(HttpMethod.Get, "api/me", DoorkingJsonContext.Default.MeProfileDto, ct);
+
+    public Task<PasskeysReply> ListPasskeysAsync(CancellationToken ct = default) =>
+        SendJsonAsync(HttpMethod.Get, "api/me/passkeys", DoorkingJsonContext.Default.PasskeysReply, ct);
+
+    public Task<OkResponse> DeletePasskeyAsync(string id, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Delete,
+            $"api/me/passkeys/{EscapeSegment(id)}",
+            DoorkingJsonContext.Default.OkResponse,
+            ct);
+
+    public Task<BiometricKeysReply> ListBiometricKeysAsync(CancellationToken ct = default) =>
+        SendJsonAsync(HttpMethod.Get, "api/me/biometric-keys", DoorkingJsonContext.Default.BiometricKeysReply, ct);
+
+    public Task<OkResponse> DeleteBiometricKeyAsync(string id, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Delete,
+            $"api/me/biometric-keys/{EscapeSegment(id)}",
+            DoorkingJsonContext.Default.OkResponse,
+            ct);
+
+    public Task<AiClientsReply> ListAiClientsAsync(CancellationToken ct = default) =>
+        SendJsonAsync(HttpMethod.Get, "api/me/ai-clients", DoorkingJsonContext.Default.AiClientsReply, ct);
+
+    public Task<AiClientsReply> RevokeAiClientAsync(string id, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Delete,
+            $"api/me/ai-clients/{EscapeSegment(id)}",
+            DoorkingJsonContext.Default.AiClientsReply,
+            ct);
+
+    // --- Staff Gate Operations ---
+
+    public Task<ResidentsReply> GetResidentsAsync(string phone, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            $"api/gates/{EscapeSegment(phone)}/residents",
+            DoorkingJsonContext.Default.ResidentsReply,
+            ct);
+
+    public Task<OkResponse> AddResidentAsync(
+        string phone,
+        ResidentEditRequest request,
+        CancellationToken ct = default) =>
+        SendAndExpectOkAsync(
+            HttpMethod.Post,
+            $"api/gates/{EscapeSegment(phone)}/residents",
+            request,
+            DoorkingJsonContext.Default.ResidentEditRequest,
+            ct);
+
+    public Task<OkResponse> UpdateResidentAsync(
+        string phone,
+        string directoryCode,
+        ResidentEditRequest request,
+        CancellationToken ct = default) =>
+        SendAndExpectOkAsync(
+            HttpMethod.Put,
+            $"api/gates/{EscapeSegment(phone)}/residents/{EscapeSegment(directoryCode)}",
+            request,
+            DoorkingJsonContext.Default.ResidentEditRequest,
+            ct);
+
+    public Task<OkResponse> DeleteResidentAsync(
+        string phone,
+        string directoryCode,
+        CancellationToken ct = default) =>
+        SendAndExpectOkAsync(
+            HttpMethod.Delete,
+            $"api/gates/{EscapeSegment(phone)}/residents/{EscapeSegment(directoryCode)}",
+            ct);
+
+    public async Task<byte[]> DownloadResidentInstructionsPdfAsync(
+        string phone,
+        InstructionsPdfRequest request,
+        CancellationToken ct = default)
+    {
+        using var httpRequest = CreateJsonRequest(
+            HttpMethod.Post,
+            ResolveUrl($"api/gates/{EscapeSegment(phone)}/residents/instructions.pdf"),
+            request,
+            DoorkingJsonContext.Default.InstructionsPdfRequest);
+        httpRequest.Headers.Accept.Clear();
+        httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/pdf"));
+        return await SendAndReadBytesAsync(httpRequest, ct).ConfigureAwait(false);
+    }
+
+    public Task<DataReply> GetTransactionsAsync(
+        string phone,
+        long? before = null,
+        CancellationToken ct = default)
+    {
+        var path = before.HasValue
+            ? $"api/gates/{EscapeSegment(phone)}/data?before={before.Value}"
+            : $"api/gates/{EscapeSegment(phone)}/data";
+        return SendJsonAsync(HttpMethod.Get, path, DoorkingJsonContext.Default.DataReply, ct);
+    }
+
+    public Task<JobDto> GetJobAsync(string phone, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            $"api/gates/{EscapeSegment(phone)}/job",
+            DoorkingJsonContext.Default.JobDto,
+            ct);
+
+    public Task<OkResponse> StartPullAsync(string phone, string what, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            $"api/gates/{EscapeSegment(phone)}/pull",
+            new PullRequest(what),
+            DoorkingJsonContext.Default.PullRequest,
+            DoorkingJsonContext.Default.OkResponse,
+            ct);
+
+    public Task<SendPreviewDto> PreviewSendAsync(string phone, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            $"api/gates/{EscapeSegment(phone)}/send",
+            DoorkingJsonContext.Default.SendPreviewDto,
+            ct);
+
+    public Task<OkResponse> StartSendAsync(string phone, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            $"api/gates/{EscapeSegment(phone)}/send",
+            new ConfirmRequest(true),
+            DoorkingJsonContext.Default.ConfirmRequest,
+            DoorkingJsonContext.Default.OkResponse,
+            ct);
+
+    public Task<OkResponse> ResetWorkingCopyAsync(string phone, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Delete,
+            $"api/gates/{EscapeSegment(phone)}/working-copy",
+            DoorkingJsonContext.Default.OkResponse,
+            ct);
+
+    public Task<RelaysReply> GetRelaysAsync(string phone, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            $"api/gates/{EscapeSegment(phone)}/relays",
+            DoorkingJsonContext.Default.RelaysReply,
+            ct);
+
+    public Task<RelaysReply> SetRelayAsync(
+        string phone,
+        SetRelayRequest request,
+        CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Put,
+            $"api/gates/{EscapeSegment(phone)}/relays",
+            request,
+            DoorkingJsonContext.Default.SetRelayRequest,
+            DoorkingJsonContext.Default.RelaysReply,
+            ct);
+
+    public Task<RelaysReply> CancelRelayTimerAsync(string phone, int relay, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Delete,
+            $"api/gates/{EscapeSegment(phone)}/relays/{relay}/timer",
+            DoorkingJsonContext.Default.RelaysReply,
+            ct);
+
+    // --- Resident Self-Service Portal ---
+
+    public Task<PortalMeReply> GetPortalMeAsync(
+        string phone,
+        string? code = null,
+        CancellationToken ct = default)
+    {
+        var path = string.IsNullOrWhiteSpace(code)
+            ? $"api/portal/gates/{EscapeSegment(phone)}/me"
+            : $"api/portal/gates/{EscapeSegment(phone)}/me?code={Uri.EscapeDataString(code)}";
+        return SendJsonAsync(HttpMethod.Get, path, DoorkingJsonContext.Default.PortalMeReply, ct);
+    }
+
+    public Task<PortalStatusReply> GetPortalStatusAsync(string phone, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            $"api/portal/gates/{EscapeSegment(phone)}/status",
+            DoorkingJsonContext.Default.PortalStatusReply,
+            ct);
+
+    public Task<BuzzResponse> PortalBuzzAsync(
+        string phone,
+        BuzzRequest request,
+        CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            $"api/portal/gates/{EscapeSegment(phone)}/buzz",
+            request,
+            DoorkingJsonContext.Default.BuzzRequest,
+            DoorkingJsonContext.Default.BuzzResponse,
+            ct);
+
+    public Task<BuzzResponse> PortalBuzzAsync(
+        string phone,
+        int relay,
+        string? code = null,
+        CancellationToken ct = default) =>
+        PortalBuzzAsync(phone, new BuzzRequest(relay, code), ct);
+
+    public Task<PortalRerollResponse> PortalRerollCodeAsync(
+        string phone,
+        string? code = null,
+        CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            $"api/portal/gates/{EscapeSegment(phone)}/reroll-code",
+            new PortalCodeRequest(code),
+            DoorkingJsonContext.Default.PortalCodeRequest,
+            DoorkingJsonContext.Default.PortalRerollResponse,
+            ct);
+
+    public Task<PortalActivityReply> GetPortalActivityAsync(
+        string phone,
+        string? code = null,
+        CancellationToken ct = default)
+    {
+        var path = string.IsNullOrWhiteSpace(code)
+            ? $"api/portal/gates/{EscapeSegment(phone)}/activity"
+            : $"api/portal/gates/{EscapeSegment(phone)}/activity?code={Uri.EscapeDataString(code)}";
+        return SendJsonAsync(HttpMethod.Get, path, DoorkingJsonContext.Default.PortalActivityReply, ct);
+    }
+
+    public Task<OkResponse> ReportSuspiciousActivityAsync(
+        string phone,
+        PortalReportRequest request,
+        CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            $"api/portal/gates/{EscapeSegment(phone)}/activity/report",
+            request,
+            DoorkingJsonContext.Default.PortalReportRequest,
+            DoorkingJsonContext.Default.OkResponse,
+            ct);
+
+    public Task<PortalRequestsReply> GetPortalRequestsAsync(string phone, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            $"api/portal/gates/{EscapeSegment(phone)}/requests",
+            DoorkingJsonContext.Default.PortalRequestsReply,
+            ct);
+
+    public Task<OkResponse> CreatePortalRequestAsync(
+        string phone,
+        CreateResidentRequestBody request,
+        CancellationToken ct = default) =>
+        SendAndExpectOkAsync(
+            HttpMethod.Post,
+            $"api/portal/gates/{EscapeSegment(phone)}/requests",
+            request,
+            DoorkingJsonContext.Default.CreateResidentRequestBody,
+            ct);
+
+    public async Task<byte[]> DownloadPortalInstructionsPdfAsync(
+        string phone,
+        string? code = null,
+        CancellationToken ct = default)
+    {
+        using var httpRequest = CreateJsonRequest(
+            HttpMethod.Post,
+            ResolveUrl($"api/portal/gates/{EscapeSegment(phone)}/instructions.pdf"),
+            new PortalCodeRequest(code),
+            DoorkingJsonContext.Default.PortalCodeRequest);
+        httpRequest.Headers.Accept.Clear();
+        httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/pdf"));
+        return await SendAndReadBytesAsync(httpRequest, ct).ConfigureAwait(false);
+    }
+
+    public async Task<byte[]> DownloadBytesAsync(string relativeOrAbsoluteUrl, CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, ResolveUrl(relativeOrAbsoluteUrl));
+        return await SendAndReadBytesAsync(request, ct).ConfigureAwait(false);
+    }
+
+    // --- Helpers ---
+
+    private async Task<TResponse> SendJsonAsync<TResponse>(
+        HttpMethod method,
+        string relativePath,
+        JsonTypeInfo<TResponse> responseTypeInfo,
+        CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(method, ResolveUrl(relativePath));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        return await SendAndDeserializeAsync(request, responseTypeInfo, ct).ConfigureAwait(false);
+    }
+
+    private async Task<TResponse> SendJsonAsync<TRequest, TResponse>(
+        HttpMethod method,
+        string relativePath,
+        TRequest payload,
+        JsonTypeInfo<TRequest> requestTypeInfo,
+        JsonTypeInfo<TResponse> responseTypeInfo,
+        CancellationToken ct)
+    {
+        using var request = CreateJsonRequest(method, ResolveUrl(relativePath), payload, requestTypeInfo);
+        return await SendAndDeserializeAsync(request, responseTypeInfo, ct).ConfigureAwait(false);
+    }
+
+    private async Task<OkResponse> SendAndExpectOkAsync(
+        HttpMethod method,
+        string relativePath,
+        CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(method, ResolveUrl(relativePath));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, ct).ConfigureAwait(false);
+        return new OkResponse(true);
+    }
+
+    private async Task<OkResponse> SendAndExpectOkAsync<TRequest>(
+        HttpMethod method,
+        string relativePath,
+        TRequest payload,
+        JsonTypeInfo<TRequest> requestTypeInfo,
+        CancellationToken ct)
+    {
+        using var request = CreateJsonRequest(method, ResolveUrl(relativePath), payload, requestTypeInfo);
+        using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, ct).ConfigureAwait(false);
+        return new OkResponse(true);
+    }
+
+    private static HttpRequestMessage CreateJsonRequest<TRequest>(
+        HttpMethod method,
+        Uri uri,
+        TRequest payload,
+        JsonTypeInfo<TRequest> requestTypeInfo)
+    {
+        var json = JsonSerializer.Serialize(payload, requestTypeInfo);
+        var request = new HttpRequestMessage(method, uri)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        return request;
+    }
+
+    private async Task<TResponse> SendAndDeserializeAsync<TResponse>(
+        HttpRequestMessage request,
+        JsonTypeInfo<TResponse> responseTypeInfo,
+        CancellationToken ct)
+    {
+        using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, ct).ConfigureAwait(false);
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        var result = await JsonSerializer.DeserializeAsync(stream, responseTypeInfo, ct).ConfigureAwait(false);
+        return result ?? throw new JsonException($"Empty JSON response for {typeof(TResponse).Name}.");
+    }
+
+    private async Task<byte[]> SendAndReadBytesAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, ct).ConfigureAwait(false);
+        return await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        if (response.IsSuccessStatusCode)
+        {
+            return;
+        }
+
+        ApiErrorResponse? parsedError = null;
+        string? rawBody = null;
+        try
+        {
+            rawBody = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(rawBody))
+            {
+                parsedError = JsonSerializer.Deserialize(rawBody, DoorkingJsonContext.Default.ApiErrorResponse);
+            }
+        }
+        catch (JsonException)
+        {
+            // Non-JSON error body; fall back to status/text message below.
+        }
+
+        var message = !string.IsNullOrWhiteSpace(parsedError?.Error)
+            ? parsedError.Error
+            : !string.IsNullOrWhiteSpace(rawBody)
+                ? rawBody.Trim()
+                : $"Request failed with HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).";
+
+        throw new DoorkingApiException(response.StatusCode, message, parsedError);
+    }
+
+    private static string EscapeSegment(string value) => Uri.EscapeDataString(value);
+}

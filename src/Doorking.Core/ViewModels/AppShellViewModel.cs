@@ -1,0 +1,301 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Doorking.Core.Auth;
+using Doorking.Core.Domain;
+using Doorking.Core.Models;
+using Doorking.Core.Network;
+
+namespace Doorking.Core.ViewModels;
+
+public sealed partial class AppShellViewModel : ObservableObject, IDisposable
+{
+    private readonly DoorkingApiClient _api;
+    private readonly ISessionStore _sessionStore;
+    private readonly DoorkingAuthHandler _authHandler;
+    private bool _disposed;
+
+    public AppShellViewModel(
+        DoorkingApiClient api,
+        ISessionStore sessionStore,
+        DoorkingAuthHandler authHandler)
+    {
+        _api = api ?? throw new ArgumentNullException(nameof(api));
+        _sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
+        _authHandler = authHandler ?? throw new ArgumentNullException(nameof(authHandler));
+
+        CurrentScreen = AppScreen.Loading;
+        Theme = _sessionStore.Current.Theme;
+
+        _authHandler.SessionExpired += OnSessionExpired;
+        _authHandler.MustChangePasswordRequired += OnMustChangePasswordRequired;
+        _sessionStore.StateChanged += OnSessionStateChanged;
+    }
+
+    [ObservableProperty]
+    public partial AppScreen CurrentScreen { get; set; }
+
+    [ObservableProperty]
+    public partial SessionResponse? Session { get; set; }
+
+    [ObservableProperty]
+    public partial GateInfoDto? ActiveGate { get; set; }
+
+    [ObservableProperty]
+    public partial AppThemePreference Theme { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsBusy { get; set; }
+
+    [ObservableProperty]
+    public partial string? ErrorMessage { get; set; }
+
+    [ObservableProperty]
+    public partial string? PendingInviteServerUrl { get; set; }
+
+    [ObservableProperty]
+    public partial string? PendingInviteToken { get; set; }
+
+    public event EventHandler<string>? SsoCallbackReceived;
+
+    [RelayCommand]
+    public async Task InitializeAsync(CancellationToken ct = default)
+    {
+        IsBusy = true;
+        ErrorMessage = null;
+        CurrentScreen = AppScreen.Loading;
+
+        try
+        {
+            var state = await _sessionStore.LoadAsync(ct).ConfigureAwait(false);
+            Theme = state.Theme;
+
+            if (string.IsNullOrWhiteSpace(state.ServerUrl) || !state.HasToken)
+            {
+                Session = null;
+                ActiveGate = null;
+                CurrentScreen = AppScreen.SignIn;
+                return;
+            }
+
+            var session = await _api.GetSessionAsync(ct).ConfigureAwait(false);
+            await ApplySessionAsync(session, ct).ConfigureAwait(false);
+        }
+        catch (DoorkingApiException ex) when (ex.IsUnauthorized)
+        {
+            Session = null;
+            ActiveGate = null;
+            CurrentScreen = AppScreen.SignIn;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            CurrentScreen = AppScreen.SignIn;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task ApplySessionAsync(SessionResponse session, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        Session = session;
+        ErrorMessage = null;
+
+        if (!session.LoggedIn)
+        {
+            ActiveGate = null;
+            CurrentScreen = AppScreen.SignIn;
+            return;
+        }
+
+        if (session.MustChangePassword)
+        {
+            ActiveGate = null;
+            CurrentScreen = AppScreen.ForcedPasswordChange;
+            return;
+        }
+
+        if (session.Gate is not null)
+        {
+            ActiveGate = session.Gate;
+            CurrentScreen = ResolveGateScreen(session, session.Gate);
+            return;
+        }
+
+        var gatesReply = await _api.ListGatesAsync(ct).ConfigureAwait(false);
+        var lastPhone = _sessionStore.Current.LastGatePhone;
+
+        GateInfoDto? autoGate = null;
+        if (gatesReply.Gates.Count == 1)
+        {
+            autoGate = gatesReply.Gates[0];
+        }
+        else if (!string.IsNullOrWhiteSpace(lastPhone))
+        {
+            autoGate = gatesReply.Gates.FirstOrDefault(
+                g => string.Equals(g.PhoneNumber, lastPhone, StringComparison.Ordinal));
+        }
+
+        if (autoGate is not null)
+        {
+            await OpenGateAsync(autoGate, ct).ConfigureAwait(false);
+            return;
+        }
+
+        ActiveGate = null;
+        CurrentScreen = AppScreen.GatePicker;
+    }
+
+    [RelayCommand]
+    public async Task OpenGateAsync(GateInfoDto? gate, CancellationToken ct = default)
+    {
+        if (gate is null)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+
+        try
+        {
+            await _api.OpenGateAsync(gate.PhoneNumber, ct).ConfigureAwait(false);
+            var updatedState = _sessionStore.Current with { LastGatePhone = gate.PhoneNumber };
+            await _sessionStore.SaveAsync(updatedState, ct).ConfigureAwait(false);
+
+            ActiveGate = gate;
+            CurrentScreen = ResolveGateScreen(Session, gate);
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task CloseGateAsync(CancellationToken ct = default)
+    {
+        IsBusy = true;
+        ErrorMessage = null;
+
+        try
+        {
+            await _api.CloseGateAsync(ct).ConfigureAwait(false);
+            ActiveGate = null;
+            CurrentScreen = AppScreen.GatePicker;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task SignOutAsync(CancellationToken ct = default)
+    {
+        IsBusy = true;
+        ErrorMessage = null;
+
+        try
+        {
+            if (_sessionStore.Current.HasToken)
+            {
+                try
+                {
+                    await _api.SignOutAsync(ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Always clear local auth even if server sign-out fails.
+                }
+            }
+
+            await _sessionStore.ClearAuthAsync(ct).ConfigureAwait(false);
+            Session = null;
+            ActiveGate = null;
+            CurrentScreen = AppScreen.SignIn;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public Task HandleDeepLinkAsync(Uri? uri, CancellationToken ct = default)
+    {
+        _ = ct;
+        var parsed = DeepLinkParser.Parse(uri);
+        switch (parsed)
+        {
+            case DeepLinkResult.Invite invite:
+                PendingInviteServerUrl = invite.ServerUrl;
+                PendingInviteToken = invite.Token;
+                ErrorMessage = null;
+                CurrentScreen = AppScreen.SignIn;
+                break;
+
+            case DeepLinkResult.SsoCallback callback:
+                ErrorMessage = null;
+                SsoCallbackReceived?.Invoke(this, callback.Code);
+                break;
+
+            case DeepLinkResult.Invalid invalid:
+                ErrorMessage = invalid.Reason;
+                break;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static AppScreen ResolveGateScreen(SessionResponse? session, GateInfoDto gate)
+    {
+        if (session?.IsResidentOnly == true
+            || string.Equals(gate.Role, "resident", StringComparison.OrdinalIgnoreCase))
+        {
+            return AppScreen.ResidentPortal;
+        }
+
+        return AppScreen.StaffConsole;
+    }
+
+    private void OnSessionExpired(object? sender, EventArgs e)
+    {
+        Session = null;
+        ActiveGate = null;
+        ErrorMessage = "Your session expired. Please sign in again.";
+        CurrentScreen = AppScreen.SignIn;
+    }
+
+    private void OnMustChangePasswordRequired(object? sender, EventArgs e)
+    {
+        CurrentScreen = AppScreen.ForcedPasswordChange;
+    }
+
+    private void OnSessionStateChanged(object? sender, SessionState state)
+    {
+        Theme = state.Theme;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _authHandler.SessionExpired -= OnSessionExpired;
+        _authHandler.MustChangePasswordRequired -= OnMustChangePasswordRequired;
+        _sessionStore.StateChanged -= OnSessionStateChanged;
+    }
+}

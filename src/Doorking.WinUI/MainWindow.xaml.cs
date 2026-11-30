@@ -1,0 +1,366 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Windows.Input;
+using CommunityToolkit.Mvvm.Input;
+using Doorking.Core.Auth;
+using Doorking.Core.ViewModels;
+using Doorking.WinUI.Helpers;
+using Doorking.WinUI.Services;
+using Doorking.WinUI.Views;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Graphics;
+
+namespace Doorking.WinUI;
+
+public sealed record TrayQuickBuzzEntry(string Label, Func<Task> InvokeAsync);
+
+public sealed partial class MainWindow : Window, INotifyPropertyChanged
+{
+    private const int InitialWidthDip = 1200;
+    private const int InitialHeightDip = 780;
+
+    private readonly IServiceProvider _services;
+    private readonly AppShellViewModel _shellVm;
+    private readonly ISessionStore _sessionStore;
+    private readonly WindowsHelloService _helloService;
+    private readonly List<MenuFlyoutItem> _dynamicTrayItems = [];
+
+    private AppScreen? _renderedScreen;
+    private string _activeGateSubtitle = string.Empty;
+    private bool _isLoadingScreen = true;
+    private bool _isHelloLocked;
+    private string? _helloErrorMessage;
+    private string? _shellErrorMessage;
+    private bool _hasShellError;
+
+    public MainWindow(IServiceProvider services)
+    {
+        _services = services ?? throw new ArgumentNullException(nameof(services));
+        _shellVm = _services.GetRequiredService<AppShellViewModel>();
+        _sessionStore = _services.GetRequiredService<ISessionStore>();
+        _helloService = _services.GetRequiredService<WindowsHelloService>();
+
+        ShowWindowCommand = new RelayCommand(BringToFront);
+
+        InitializeComponent();
+
+        ConfigureWindowChromeAndSize();
+        ConfigureTrayIcon();
+
+        var stepUpCoordinator = _services.GetRequiredService<WinUiStepUpCoordinator>();
+        stepUpCoordinator.AttachWindow(() => RootGrid.XamlRoot, () => DispatcherQueue);
+
+        _shellVm.PropertyChanged += OnShellViewModelPropertyChanged;
+        Closed += OnWindowClosed;
+
+        ApplyTheme(_shellVm.Theme);
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public ICommand ShowWindowCommand { get; }
+
+    public string ActiveGateSubtitle
+    {
+        get => _activeGateSubtitle;
+        private set => SetField(ref _activeGateSubtitle, value);
+    }
+
+    public bool IsLoadingScreen
+    {
+        get => _isLoadingScreen;
+        private set => SetField(ref _isLoadingScreen, value);
+    }
+
+    public bool IsHelloLocked
+    {
+        get => _isHelloLocked;
+        private set => SetField(ref _isHelloLocked, value);
+    }
+
+    public string? HelloErrorMessage
+    {
+        get => _helloErrorMessage;
+        private set => SetField(ref _helloErrorMessage, value);
+    }
+
+    public string? ShellErrorMessage
+    {
+        get => _shellErrorMessage;
+        private set => SetField(ref _shellErrorMessage, value);
+    }
+
+    public bool HasShellError
+    {
+        get => _hasShellError;
+        private set => SetField(ref _hasShellError, value);
+    }
+
+    public async Task InitializeAsync(Uri? launchUri)
+    {
+        await _shellVm.InitializeAsync();
+
+        var state = _sessionStore.Current;
+        if (state.HasToken && state.WindowsHelloLockEnabled)
+        {
+            IsHelloLocked = true;
+            await TryUnlockWithWindowsHelloAsync();
+        }
+
+        if (launchUri is not null)
+        {
+            await _shellVm.HandleDeepLinkAsync(launchUri);
+        }
+
+        SyncShellStateOnUi();
+    }
+
+    public void HandleRedirectedActivation(Uri? uri)
+    {
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, async () =>
+        {
+            BringToFront();
+            if (uri is not null)
+            {
+                await _shellVm.HandleDeepLinkAsync(uri);
+                SyncShellStateOnUi();
+            }
+        });
+    }
+
+    public void UpdateTrayQuickBuzz(IReadOnlyList<TrayQuickBuzzEntry> entries)
+    {
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
+        {
+            foreach (var existing in _dynamicTrayItems)
+            {
+                TrayMenuFlyout.Items.Remove(existing);
+            }
+
+            _dynamicTrayItems.Clear();
+
+            if (entries.Count == 0)
+            {
+                TrayBuzzSeparator.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            TrayBuzzSeparator.Visibility = Visibility.Visible;
+            var insertIndex = TrayMenuFlyout.Items.IndexOf(TrayBuzzSeparator) + 1;
+
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                var item = new MenuFlyoutItem
+                {
+                    Text = $"Quick Buzz · {entry.Label}",
+                };
+                AutomationProperties.SetAutomationId(item, $"TrayQuickBuzzItem_{i}");
+                item.Click += async (_, _) =>
+                {
+                    try
+                    {
+                        await entry.InvokeAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        ShellErrorMessage = ex.Message;
+                        HasShellError = true;
+                    }
+                };
+
+                TrayMenuFlyout.Items.Insert(insertIndex + i, item);
+                _dynamicTrayItems.Add(item);
+            }
+        });
+    }
+
+    public void BringToFront()
+    {
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
+        {
+            if (AppWindow.Presenter is OverlappedPresenter presenter
+                && presenter.State == OverlappedPresenterState.Minimized)
+            {
+                presenter.Restore();
+            }
+
+            Activate();
+        });
+    }
+
+    private void ConfigureWindowChromeAndSize()
+    {
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+
+        var hwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+        var dpi = GetDpiForWindow(hwnd);
+        var scale = dpi > 0 ? dpi / 96.0 : 1.0;
+
+        var widthPx = (int)Math.Round(InitialWidthDip * scale);
+        var heightPx = (int)Math.Round(InitialHeightDip * scale);
+        AppWindow.Resize(new SizeInt32(widthPx, heightPx));
+
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
+        if (File.Exists(iconPath))
+        {
+            AppWindow.SetIcon(iconPath);
+        }
+    }
+
+    private void ConfigureTrayIcon()
+    {
+        try
+        {
+            TrayIcon.IconSource = new BitmapImage(new Uri("ms-appx:///Assets/Square44x44Logo.png"));
+        }
+        catch
+        {
+            // Keep default tray icon if image asset cannot be resolved.
+        }
+    }
+
+    private void OnShellViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncShellStateOnUi);
+    }
+
+    private void SyncShellStateOnUi()
+    {
+        ApplyTheme(_shellVm.Theme);
+
+        IsLoadingScreen = _shellVm.CurrentScreen == AppScreen.Loading;
+        ShellErrorMessage = _shellVm.ErrorMessage;
+        HasShellError = !string.IsNullOrWhiteSpace(_shellVm.ErrorMessage);
+
+        var gate = _shellVm.ActiveGate;
+        ActiveGateSubtitle = gate is not null
+            ? $"— {XamlHelpers.FormatGateDisplayName(gate.SiteName, gate.PhoneNumber)}"
+            : string.Empty;
+
+        var targetScreen = _shellVm.CurrentScreen;
+        if (targetScreen == AppScreen.Loading)
+        {
+            return;
+        }
+
+        if (_renderedScreen != targetScreen)
+        {
+            _renderedScreen = targetScreen;
+
+            if (targetScreen is AppScreen.SignIn or AppScreen.ForcedPasswordChange or AppScreen.GatePicker)
+            {
+                UpdateTrayQuickBuzz([]);
+            }
+
+            switch (targetScreen)
+            {
+                case AppScreen.SignIn:
+                case AppScreen.ForcedPasswordChange:
+                    RootFrame.Navigate(typeof(SignInPage), targetScreen);
+                    break;
+
+                case AppScreen.GatePicker:
+                    RootFrame.Navigate(typeof(GatePickerPage));
+                    break;
+
+                case AppScreen.ResidentPortal:
+                    RootFrame.Navigate(typeof(ResidentPortalPage));
+                    break;
+
+                case AppScreen.StaffConsole:
+                    RootFrame.Navigate(typeof(StaffShellPage));
+                    break;
+            }
+        }
+    }
+
+    private void ApplyTheme(AppThemePreference preference)
+    {
+        RootGrid.RequestedTheme = preference switch
+        {
+            AppThemePreference.Light => ElementTheme.Light,
+            AppThemePreference.Dark => ElementTheme.Dark,
+            _ => ElementTheme.Default,
+        };
+    }
+
+    private async Task TryUnlockWithWindowsHelloAsync()
+    {
+        HelloErrorMessage = null;
+        var verified = await _helloService.VerifyUserAsync("Verify your identity to unlock DoorKing Gate Manager.");
+        if (verified)
+        {
+            IsHelloLocked = false;
+            return;
+        }
+
+        HelloErrorMessage = "Windows Hello verification was cancelled or failed. Try again or sign out.";
+    }
+
+    private async void OnHelloUnlockClick(object sender, RoutedEventArgs e)
+    {
+        await TryUnlockWithWindowsHelloAsync();
+    }
+
+    private async void OnHelloSignOutClick(object sender, RoutedEventArgs e)
+    {
+        IsHelloLocked = false;
+        HelloErrorMessage = null;
+        await _shellVm.SignOutAsync();
+    }
+
+    private void OnShellErrorBarClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _shellVm.ErrorMessage = null;
+        HasShellError = false;
+    }
+
+    private void OnTrayShowWindowClick(object sender, RoutedEventArgs e)
+    {
+        BringToFront();
+    }
+
+    private void OnTrayExitClick(object sender, RoutedEventArgs e)
+    {
+        Close();
+    }
+
+    private void OnWindowClosed(object sender, WindowEventArgs args)
+    {
+        _shellVm.PropertyChanged -= OnShellViewModelPropertyChanged;
+        Closed -= OnWindowClosed;
+
+        try
+        {
+            TrayIcon.Dispose();
+        }
+        catch
+        {
+            // Ignore tray cleanup errors during shutdown.
+        }
+    }
+
+    private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+        {
+            return false;
+        }
+
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        return true;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hWnd);
+}

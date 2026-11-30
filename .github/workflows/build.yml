@@ -1,0 +1,117 @@
+name: Build & Package DoorKing Gate Manager
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-core:
+    name: Test Doorking.Core (.NET 10)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Run Doorking.Core unit tests
+        run: dotnet test tests/Doorking.Core.Tests/Doorking.Core.Tests.csproj -c Release --verbosity normal
+
+  build-winui:
+    name: Build & Package WinUI (${{ matrix.arch }})
+    needs: test-core
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            platform: ARM64
+          - arch: x64
+            platform: x64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Setup WinApp CLI
+        uses: microsoft/setup-winapp@v1
+
+      - name: Generate app visual assets from SVG
+        shell: pwsh
+        run: |
+          winapp manifest update-assets src/Doorking.WinUI/Assets/icon.svg --manifest src/Doorking.WinUI/Package.appxmanifest
+
+      - name: Build WinUI 3 app (Release / ${{ matrix.platform }})
+        shell: pwsh
+        run: |
+          dotnet build src/Doorking.WinUI/Doorking.WinUI.csproj -c Release -r win-${{ matrix.arch }} -p:Platform=${{ matrix.platform }}
+
+      - name: Package unsigned MSIX (${{ matrix.arch }})
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          winapp package src/Doorking.WinUI/Doorking.WinUI.csproj --arch ${{ matrix.arch }} --no-sign --quiet --output "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix"
+          if (-not (Test-Path "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix")) {
+            $msix = Get-ChildItem -Path . -Recurse -Filter *.msix | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if ($null -eq $msix) { throw "No .msix artifact produced." }
+            Copy-Item $msix.FullName "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix"
+          }
+
+      - name: Publish self-contained portable build (${{ matrix.arch }})
+        shell: pwsh
+        run: |
+          dotnet publish src/Doorking.WinUI/Doorking.WinUI.csproj `
+            -c Release `
+            -r win-${{ matrix.arch }} `
+            -p:Platform=${{ matrix.platform }} `
+            -p:WindowsPackageType=None `
+            -p:SelfContained=true `
+            -p:WindowsAppSDKSelfContained=true `
+            -o publish/win-${{ matrix.arch }}
+          Compress-Archive -Path "publish/win-${{ matrix.arch }}\*" -DestinationPath "artifacts/DoorkingGate-win-${{ matrix.arch }}-portable.zip" -Force
+
+      - name: Upload build artifacts (${{ matrix.arch }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: doorking-gate-win-${{ matrix.arch }}
+          path: |
+            artifacts/DoorkingGate-win-${{ matrix.arch }}.msix
+            artifacts/DoorkingGate-win-${{ matrix.arch }}-portable.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build-winui
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-artifacts/*.msix
+            release-artifacts/*.zip

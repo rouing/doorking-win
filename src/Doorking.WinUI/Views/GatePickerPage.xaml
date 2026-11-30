@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Doorking.WinUI.Views.GatePickerPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:models="using:Doorking.Core.Models"
+    xmlns:helpers="using:Doorking.WinUI.Helpers">
+
+    <Grid Padding="24" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Grid Grid.Row="0" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Spacing="4">
+                <TextBlock
+                    x:Uid="GatePickerTitle"
+                    Text="Select a Gate"
+                    Style="{StaticResource TitleTextBlockStyle}" />
+                <TextBlock
+                    Text="Choose a DoorKing controller to open."
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Foreground="{ThemeResource SubtleTextBrush}" />
+            </StackPanel>
+
+            <Button
+                x:Name="RefreshGatesButton"
+                Grid.Column="1"
+                AutomationProperties.AutomationId="GatePickerRefreshButton"
+                VerticalAlignment="Center"
+                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                Click="OnRefreshClick">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <SymbolIcon Symbol="Refresh" />
+                    <TextBlock Text="Refresh" />
+                </StackPanel>
+            </Button>
+
+            <Button
+                x:Name="SignOutButton"
+                Grid.Column="2"
+                AutomationProperties.AutomationId="GatePickerSignOutButton"
+                Content="Sign Out"
+                VerticalAlignment="Center"
+                Click="OnSignOutClick" />
+        </Grid>
+
+        <!-- Error Banner -->
+        <InfoBar
+            Grid.Row="1"
+            Severity="Error"
+            IsClosable="True"
+            IsOpen="{x:Bind HasError, Mode=OneWay}"
+            Message="{x:Bind ErrorText, Mode=OneWay}"
+            Closed="OnErrorClosed" />
+
+        <!-- Gate List -->
+        <Grid Grid.Row="2">
+            <ListView
+                x:Name="GateListView"
+                AutomationProperties.AutomationId="GateListView"
+                ItemsSource="{x:Bind GateItems}"
+                SelectionMode="None"
+                IsItemClickEnabled="False">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Margin" Value="0,4" />
+                        <Setter Property="Padding" Value="0" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="models:GateInfoDto">
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock
+                                        Text="{x:Bind helpers:XamlHelpers.FormatGateDisplayName(SiteName, PhoneNumber)}"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        Text="{x:Bind PhoneNumber}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}" />
+                                </StackPanel>
+
+                                <Border
+                                    Grid.Column="1"
+                                    Style="{StaticResource StatusBadgeBorderStyle}"
+                                    VerticalAlignment="Center">
+                                    <TextBlock
+                                        Text="{x:Bind Role}"
+                                        Style="{StaticResource CaptionTextBlockStyle}" />
+                                </Border>
+
+                                <Button
+                                    Grid.Column="2"
+                                    AutomationProperties.AutomationId="GateOpenButton"
+                                    Content="Open"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    VerticalAlignment="Center"
+                                    Tag="{x:Bind}"
+                                    Click="OnOpenGateClick" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+
+            <!-- Loading State -->
+            <ProgressRing
+                IsActive="{x:Bind IsLoading, Mode=OneWay}"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsLoading), Mode=OneWay}"
+                Width="36"
+                Height="36"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center" />
+
+            <!-- Empty State -->
+            <Border
+                Style="{StaticResource DoorkingCardBorderStyle}"
+                MaxWidth="420"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsEmptyState), Mode=OneWay}">
+                <StackPanel Spacing="8" HorizontalAlignment="Center">
+                    <TextBlock
+                        Text="No Gates Available"
+                        Style="{StaticResource SubtitleTextBlockStyle}"
+                        HorizontalAlignment="Center" />
+                    <TextBlock
+                        Text="Your account does not currently have access to any DoorKing gates."
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Foreground="{ThemeResource SubtleTextBrush}"
+                        TextAlignment="Center"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Page>
