@@ -83,13 +83,13 @@ public sealed class GateUserDisplayItem : IEquatable<GateUserDisplayItem>
         hash.Add(IsInvited);
         hash.Add(User.PasskeyCount);
         hash.Add(User.BiometricKeyCount);
-        hash.Add(Username, StringComparison.Ordinal);
-        hash.Add(Role, StringComparison.Ordinal);
-        hash.Add(ContactLine, StringComparison.Ordinal);
-        hash.Add(SsoBadgeText, StringComparison.Ordinal);
-        hash.Add(MfaBadgeText, StringComparison.Ordinal);
-        hash.Add(PortalUnitsLine, StringComparison.Ordinal);
-        hash.Add(LastSignInLine, StringComparison.Ordinal);
+        hash.Add(Username, StringComparer.Ordinal);
+        hash.Add(Role, StringComparer.Ordinal);
+        hash.Add(ContactLine, StringComparer.Ordinal);
+        hash.Add(SsoBadgeText, StringComparer.Ordinal);
+        hash.Add(MfaBadgeText, StringComparer.Ordinal);
+        hash.Add(PortalUnitsLine, StringComparer.Ordinal);
+        hash.Add(LastSignInLine, StringComparer.Ordinal);
         return hash.ToHashCode();
     }
 }
