@@ -1420,8 +1420,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         {
             var usernameBox = new TextBox
             {
-                Header = "Username",
-                PlaceholderText = "Enter existing DoorKing username",
+                Header = "Username or email",
+                PlaceholderText = "Enter existing DoorKing username or email",
             };
             AutomationProperties.SetAutomationId(usernameBox, "ShareGateUsernameBox");
 
@@ -1462,7 +1462,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                     {
                         if (string.IsNullOrWhiteSpace(usernameBox.Text))
                         {
-                            validationText.Text = "Username is required.";
+                            validationText.Text = "Username or email is required.";
                             validationText.Visibility = Visibility.Visible;
                             args.Cancel = true;
                         }

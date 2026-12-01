@@ -1174,6 +1174,7 @@
                                         x:Name="ResetWorkingCopyButton"
                                         AutomationProperties.AutomationId="ResetWorkingCopyButton"
                                         Content="Reset to Gate"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasWorkingCopyEdits), Mode=OneWay}"
                                         Click="OnResetWorkingCopyClick" />
                                 </StackPanel>
 

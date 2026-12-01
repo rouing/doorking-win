@@ -619,7 +619,9 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            var nextTracker = (Prefs?.Tracker ?? new GateTrackerDto()) with { Enabled = enabled };
+            var nextTracker = enabled
+                ? (Prefs?.Tracker ?? new GateTrackerDto()) with { Enabled = true }
+                : new GateTrackerDto { Enabled = false, Tracker1 = false, Tracker2 = false, PrevTime1 = null, PrevTime2 = null };
             Prefs = await _api.UpdatePrefsAsync(
                 GatePhone,
                 new GatePrefsUpdate { Tracker = nextTracker },

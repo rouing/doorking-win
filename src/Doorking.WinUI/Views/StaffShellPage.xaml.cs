@@ -2237,6 +2237,31 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         };
         AutomationProperties.SetAutomationId(emailBox, "ResidentDialogEmailBox");
 
+        var portalToggle = new ToggleSwitch
+        {
+            Header = "Enable Resident Portal",
+            IsOn = existing?.PortalEnabled == true,
+            IsEnabled = !string.IsNullOrWhiteSpace(emailBox.Text),
+            Visibility = defaultIsVendor ? Visibility.Collapsed : Visibility.Visible,
+        };
+        AutomationProperties.SetAutomationId(portalToggle, "ResidentDialogPortalToggle");
+
+        emailBox.TextChanged += (_, _) =>
+        {
+            var hasEmail = !string.IsNullOrWhiteSpace(emailBox.Text);
+            portalToggle.IsEnabled = hasEmail;
+            if (!hasEmail)
+            {
+                portalToggle.IsOn = false;
+            }
+        };
+
+        typeCombo.SelectionChanged += (_, _) =>
+        {
+            var vendorSelected = string.Equals(typeCombo.SelectedItem as string, "Vendor", StringComparison.OrdinalIgnoreCase);
+            portalToggle.Visibility = vendorSelected ? Visibility.Collapsed : Visibility.Visible;
+        };
+
         var noteBox = new TextBox
         {
             Header = "Note",
@@ -2261,6 +2286,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         formStack.Children.Add(entryRow);
         formStack.Children.Add(cardsBox);
         formStack.Children.Add(emailBox);
+        formStack.Children.Add(portalToggle);
         formStack.Children.Add(noteBox);
         formStack.Children.Add(hiddenCheckBox);
         formStack.Children.Add(validationText);
@@ -2320,6 +2346,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
                     }
 
                     var selectedType = typeCombo.SelectedItem as string ?? "Resident";
+                    var isVendor = string.Equals(selectedType, "Vendor", StringComparison.OrdinalIgnoreCase);
                     var cards = cardsBox.Text
                         .Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                         .ToList();
@@ -2329,13 +2356,14 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
                         DirectoryCode = dirCode,
                         Name = name,
                         Type = selectedType,
-                        Vendor = string.Equals(selectedType, "Vendor", StringComparison.OrdinalIgnoreCase),
+                        Vendor = isVendor,
                         Hidden = hiddenCheckBox.IsChecked == true,
                         AreaCode = areaCodeBox.Text.Trim(),
                         Phone = phoneBox.Text.Trim(),
                         EntryCode = entryCode,
                         Cards = cards,
                         Email = string.IsNullOrWhiteSpace(emailBox.Text) ? null : emailBox.Text.Trim(),
+                        PortalEnabled = !isVendor ? (portalToggle.IsOn && !string.IsNullOrWhiteSpace(emailBox.Text)) : null,
                         Note = string.IsNullOrWhiteSpace(noteBox.Text) ? null : noteBox.Text.Trim(),
                     };
                 };
