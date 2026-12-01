@@ -40,6 +40,8 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
     private bool _isCodeRevealed;
     private int _cooldownRemaining;
     private string _lastTraySignature = string.Empty;
+    private string _selectedRequestKind = "phone";
+    private string _newRequestPhone = string.Empty;
     private string _newRequestNote = string.Empty;
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
@@ -129,6 +131,15 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
     {
         get => _visibilityStatusText;
         private set => SetField(ref _visibilityStatusText, value ?? string.Empty);
+    }
+
+    public bool IsPhoneUpdateRequest =>
+        string.Equals(_selectedRequestKind, "phone", StringComparison.Ordinal);
+
+    public string NewRequestPhone
+    {
+        get => _newRequestPhone;
+        set => SetField(ref _newRequestPhone, value ?? string.Empty);
     }
 
     public string NewRequestNote
@@ -583,13 +594,13 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
                     var dialog = new ContentDialog
                     {
                         XamlRoot = root,
-                        Title = "Reroll Entry Code",
+                        Title = "Get a New Gate Code",
                         Content = new TextBlock
                         {
                             Text = "Generate a new random 4-digit keypad entry code for your unit? Your previous code will stop working once synced to the gate.",
                             TextWrapping = TextWrapping.Wrap,
                         },
-                        PrimaryButtonText = "Generate New Code",
+                        PrimaryButtonText = "Get a new gate code",
                         CloseButtonText = "Cancel",
                         DefaultButton = ContentDialogButton.Close,
                     };
@@ -708,21 +719,48 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
         }, msg => ErrorText = msg, "ResidentPortalPage.OnReportActivityClick");
     }
 
+    private void OnRequestKindSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var kind = (RequestKindComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "phone";
+        if (!string.Equals(_selectedRequestKind, kind, StringComparison.Ordinal))
+        {
+            _selectedRequestKind = kind;
+            OnPropertyChanged(nameof(IsPhoneUpdateRequest));
+        }
+    }
+
     private async void OnSubmitRequestClick(object sender, RoutedEventArgs e)
     {
         await UiErrorGuard.RunAsync(async () =>
         {
             var kind = (RequestKindComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "other";
             var note = NewRequestNote.Trim();
-            if (string.IsNullOrWhiteSpace(note))
+            Dictionary<string, string>? payload = null;
+
+            if (string.Equals(kind, "phone", StringComparison.Ordinal))
+            {
+                var phone = NewRequestPhone.Trim();
+                if (string.IsNullOrWhiteSpace(phone))
+                {
+                    ErrorText = "Please enter the new phone number.";
+                    return;
+                }
+
+                payload = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["phone"] = phone,
+                };
+            }
+            else if (string.IsNullOrWhiteSpace(note))
             {
                 ErrorText = "Please enter details for your request.";
                 return;
             }
 
-            await _vm.CreateRequestAsync(kind, note);
+            await _vm.CreateRequestAsync(kind, note, payload);
             if (string.IsNullOrWhiteSpace(_vm.ErrorMessage))
             {
+                NewRequestPhone = string.Empty;
                 NewRequestNote = string.Empty;
             }
 

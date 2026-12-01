@@ -197,4 +197,94 @@ public sealed class ModelsAndJsonTests
         Assert.Equal(2, hiddenRelays.GetProperty("5550100").GetArrayLength());
         Assert.False(doc.RootElement.TryGetProperty("email", out _));
     }
+
+    [Fact]
+    public void EnrichedGateUserAndAdminUserManagementDtos_RoundTripThroughSourceGeneratedContext()
+    {
+        const string userJson = """
+            {
+              "username": "unit101",
+              "email": "alice@example.com",
+              "pendingEmail": "alice.new@example.com",
+              "phone": "555-0101",
+              "invited": true,
+              "role": "resident",
+              "lastSignIn": "2026-11-29T18:30:00Z",
+              "ssoProviders": ["google"],
+              "passkeyCount": 2,
+              "biometricKeyCount": 1,
+              "portalUnits": ["101", "102"]
+            }
+            """;
+
+        var user = JsonSerializer.Deserialize(userJson, DoorkingJsonContext.Default.GateUserDto);
+        Assert.NotNull(user);
+        Assert.Equal("unit101", user.Username);
+        Assert.Equal("alice@example.com", user.Email);
+        Assert.Equal("alice.new@example.com", user.PendingEmail);
+        Assert.Equal("555-0101", user.Phone);
+        Assert.True(user.Invited);
+        Assert.Equal("resident", user.Role);
+        Assert.Equal(2, user.PasskeyCount);
+        Assert.Equal(1, user.BiometricKeyCount);
+        Assert.Equal(["101", "102"], user.PortalUnits);
+
+        var partialUser = JsonSerializer.Deserialize("""{"username":"bob"}""", DoorkingJsonContext.Default.GateUserDto);
+        Assert.NotNull(partialUser);
+        Assert.Equal(0, partialUser.PasskeyCount);
+        Assert.Equal(0, partialUser.BiometricKeyCount);
+        Assert.NotNull(partialUser.PortalUnits);
+        Assert.Empty(partialUser.PortalUnits);
+
+        var updateReq = new UpdateGateUserRequest(role: "editor", email: null, phone: "555-9999");
+        var updateReqJson = JsonSerializer.Serialize(updateReq, DoorkingJsonContext.Default.UpdateGateUserRequest);
+        using (var doc = JsonDocument.Parse(updateReqJson))
+        {
+            Assert.Equal("editor", doc.RootElement.GetProperty("role").GetString());
+            Assert.False(doc.RootElement.TryGetProperty("email", out _));
+            Assert.Equal("555-9999", doc.RootElement.GetProperty("phone").GetString());
+        }
+
+        var emptyResetJson = JsonSerializer.Serialize(new ForcePasswordResetRequest(), DoorkingJsonContext.Default.ForcePasswordResetRequest);
+        using (var doc = JsonDocument.Parse(emptyResetJson))
+        {
+            Assert.False(doc.RootElement.TryGetProperty("password", out _));
+        }
+
+        var tempResetJson = JsonSerializer.Serialize(new ForcePasswordResetRequest("TempPass12345!"), DoorkingJsonContext.Default.ForcePasswordResetRequest);
+        using (var doc = JsonDocument.Parse(tempResetJson))
+        {
+            Assert.Equal("TempPass12345!", doc.RootElement.GetProperty("password").GetString());
+        }
+
+        var updateReply = JsonSerializer.Deserialize(
+            """{"users":[{"username":"bob","role":"editor","passkeyCount":1,"biometricKeyCount":0,"portalUnits":[]}],"warning":"Email verification pending"}""",
+            DoorkingJsonContext.Default.UpdateGateUserReply);
+        Assert.NotNull(updateReply);
+        Assert.Single(updateReply.Users);
+        Assert.Equal("Email verification pending", updateReply.Warning);
+
+        var resetReply = JsonSerializer.Deserialize(
+            """{"users":[{"username":"bob","role":"editor"}],"resetEmailSent":true,"sessionsRevoked":3,"warning":null}""",
+            DoorkingJsonContext.Default.ForcePasswordResetReply);
+        Assert.NotNull(resetReply);
+        Assert.True(resetReply.ResetEmailSent);
+        Assert.Equal(3, resetReply.SessionsRevoked);
+        Assert.Null(resetReply.Warning);
+
+        var mfaReply = JsonSerializer.Deserialize(
+            """{"users":[{"username":"bob","passkeyCount":0,"biometricKeyCount":0}],"passkeysRemoved":2,"biometricKeysRemoved":1}""",
+            DoorkingJsonContext.Default.ClearUserMfaReply);
+        Assert.NotNull(mfaReply);
+        Assert.Equal(2, mfaReply.PasskeysRemoved);
+        Assert.Equal(1, mfaReply.BiometricKeysRemoved);
+
+        var removeReply = JsonSerializer.Deserialize(
+            """{"users":[],"portalDeactivated":true,"userDeleted":true}""",
+            DoorkingJsonContext.Default.RemoveGateUserReply);
+        Assert.NotNull(removeReply);
+        Assert.Empty(removeReply.Users);
+        Assert.True(removeReply.PortalDeactivated);
+        Assert.True(removeReply.UserDeleted);
+    }
 }

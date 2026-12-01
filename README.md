@@ -4,12 +4,12 @@ Native Windows 11 desktop client for DoorKing Gate Manager, built with **WinUI 3
 
 ## Features
 
-- **Native Fluent Design:** Mica backdrop, extended custom title bar, Light/Dark/High Contrast theme support, and Windows 11 system tray quick-buzz menu.
+- **Native Fluent Design:** Mica backdrop, extended custom title bar, Light/Dark/High Contrast theme support, `Ctrl+K` Quick Jump command palette, and Windows 11 system tray quick-buzz menu.
 - **Single-Instance Protocol Handling:** Registers `doorking://` (`doorking://sso/callback` and `doorking://invite`) and routes callbacks directly to the running window.
-- **Security:** DPAPI (`CurrentUser`) encrypted session storage, optional Windows Hello app unlock, and step-up password confirmation for sensitive actions.
+- **Security & Native Passkeys:** DPAPI (`CurrentUser`) encrypted session storage, native Windows WebAuthn (`webauthn.dll`) passkey sign-in, passkey registration, and step-up verification, optional Windows Hello app unlock, and password step-up confirmation.
 - **Resident Portal:** One-tap gate buzz with live status/cooldown, auto-remasking entry code with copy/reroll/PDF export, activity feed with native H.265 video & snapshot viewer, and support requests.
-- **Staff Administration:** Resident directory with search, safe code generation, add/edit/delete dialogs, CSV export, transaction log with media viewer, live relay pulse/hold/cancel controls, controller diff preview/send/pull/reset, and real-time job logs.
-- **Account & Security Settings:** Theme switcher, Windows Hello lock toggle, passkey/biometric key inventory, connected AI client revocation, and password updates.
+- **Staff Administration:** Split **Residents** and **Vendors** directory tabs with search, safe code generation, add/edit/delete dialogs, and CSV export; transaction log with media viewer; **Insights** with hourly volume chart, 180-day window, dormant codes, and unknown-card camera snapshots; live relay pulse/hold/cancel controls; broken-out **Board Settings** tabs (Facility Codes, Holidays, Security Levels, Hold Open, Display, Anti-Pass Back, Elevators, Relays, and Gate Settings); **System Settings** with unified **Gate Users** (Create User and Admin Edit User dialogs for role, email, phone, force password reset, delete MFA, resend invite, and resident portal removal), Dahua P2P **Cameras** configuration with true MJPEG live camera streaming, **Gate Configuration**, **Working Copy Files**, Scoped API Keys, and Webhooks; plus controller diff preview/send/pull/reset and real-time job logs.
+- **Account & Security Settings:** Theme switcher, Windows Hello lock toggle, native WebAuthn passkey registration and revocation, biometric key inventory, SSO identities, device approval code, connected AI client revocation, and password updates.
 
 ## Architecture
 

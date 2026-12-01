@@ -40,12 +40,10 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
 
     public ObservableCollection<HistoryEventDto> EventItems { get; } = [];
     public ObservableCollection<PullArchiveEntryDto> PullItems { get; } = [];
-    public ObservableCollection<GateUserDto> UserItems { get; } = [];
     public ObservableCollection<LoginAuditEntryDto> LoginAuditItems { get; } = [];
 
     public bool IsEventsTab => string.Equals(_activeTab, "events", StringComparison.Ordinal);
     public bool IsPullsTab => string.Equals(_activeTab, "pulls", StringComparison.Ordinal);
-    public bool IsUsersTab => string.Equals(_activeTab, "users", StringComparison.Ordinal);
 
     public bool IsBusy
     {
@@ -157,7 +155,6 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
 
         UiDispatcherHelper.SyncCollection(EventItems, _vm.Snapshot(_vm.Events));
         UiDispatcherHelper.SyncCollection(PullItems, _vm.Snapshot(_vm.PastPulls));
-        UiDispatcherHelper.SyncCollection(UserItems, _vm.Snapshot(_vm.GateUsers));
         UiDispatcherHelper.SyncCollection(LoginAuditItems, _vm.Snapshot(_vm.LoginAudit));
         OnPropertyChanged(nameof(IsLoginAuditEmpty));
     }
@@ -187,7 +184,6 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
             _activeTab = tag;
             OnPropertyChanged(nameof(IsEventsTab));
             OnPropertyChanged(nameof(IsPullsTab));
-            OnPropertyChanged(nameof(IsUsersTab));
         }
     }
 

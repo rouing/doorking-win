@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using CsvHelper;
 using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
@@ -149,13 +151,28 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
 
+    public bool ShowElevators => Prefs?.Features?.Elevators ?? true;
+
+    public bool IsTrackerEnabled => Prefs?.Tracker?.Enabled == true;
+
+    public bool IsTracker1Enabled => Prefs?.Tracker is { Enabled: true, Tracker1: true };
+
+    public bool IsTracker2Enabled => Prefs?.Tracker is { Enabled: true, Tracker2: true };
+
     partial void OnSearchQueryChanged(string value) => ApplyResidentFilter();
 
     partial void OnSelectedDirectoryFilterChanged(string value) => ApplyResidentFilter();
 
     partial void OnShowEmptySlotsChanged(bool value) => ApplyResidentFilter();
 
-    partial void OnPrefsChanged(GatePrefsDto? value) => RebuildVisibleRelays();
+    partial void OnPrefsChanged(GatePrefsDto? value)
+    {
+        RebuildVisibleRelays();
+        OnPropertyChanged(nameof(ShowElevators));
+        OnPropertyChanged(nameof(IsTrackerEnabled));
+        OnPropertyChanged(nameof(IsTracker1Enabled));
+        OnPropertyChanged(nameof(IsTracker2Enabled));
+    }
 
     public static bool IsVisibleDirectoryRow(ResidentRowDto row)
     {
@@ -309,6 +326,108 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         finally
         {
             IsEditBusy = false;
+        }
+    }
+
+    public async Task<BulkResidentsReply?> BulkResidentsAsync(
+        string action,
+        IReadOnlyList<string> codes,
+        int? securityLevel = null,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(action);
+        ArgumentNullException.ThrowIfNull(codes);
+
+        if (IsEditBusy || string.IsNullOrWhiteSpace(GatePhone) || codes.Count == 0)
+        {
+            return null;
+        }
+
+        IsEditBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var reply = await _api.BulkResidentsAsync(
+                GatePhone,
+                new BulkResidentsRequest(action, codes, securityLevel),
+                ct);
+            var affected = reply.Count > 0 ? reply.Count : Math.Max(reply.Updated, reply.Deleted);
+            BannerMessage = string.Equals(action, "delete", StringComparison.OrdinalIgnoreCase)
+                ? $"Deleted {affected} entry(ies) from working copy."
+                : $"Updated {affected} entry(ies) in working copy.";
+            await RefreshResidentsAsync(ct);
+            return reply;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            return null;
+        }
+        finally
+        {
+            IsEditBusy = false;
+        }
+    }
+
+    public async Task ToggleTrackerExpansionAsync(int trackerIndex, bool enabled, CancellationToken ct = default)
+    {
+        if (IsRelaysBusy || string.IsNullOrWhiteSpace(GatePhone) || trackerIndex is not (1 or 2))
+        {
+            return;
+        }
+
+        IsRelaysBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var relayNum = trackerIndex == 1 ? 1 : 2;
+            var timeKey = $"relay{relayNum}Time";
+            var currentTracker = Prefs?.Tracker ?? new GateTrackerDto { Enabled = true };
+
+            var settingsReply = await SafeCallAsync(() => _api.GetSettingsAsync(GatePhone, ct));
+            var timeField = settingsReply?.Fields.FirstOrDefault(f => string.Equals(f.Key, timeKey, StringComparison.Ordinal));
+            var currentTime = timeField?.Value ?? string.Empty;
+
+            var prevTime = trackerIndex == 1 ? currentTracker.PrevTime1 : currentTracker.PrevTime2;
+            var nextPrev = enabled
+                ? (!string.IsNullOrWhiteSpace(currentTime) && currentTime != "0" ? currentTime : prevTime)
+                : null;
+            var desiredTime = enabled ? "0" : prevTime;
+
+            if (timeField is not null && desiredTime is not null && !string.Equals(desiredTime, currentTime, StringComparison.Ordinal))
+            {
+                await _api.SaveSettingsAsync(
+                    GatePhone,
+                    new Dictionary<string, string>(StringComparer.Ordinal) { [timeKey] = desiredTime },
+                    ct);
+            }
+
+            var nextTracker = trackerIndex == 1
+                ? currentTracker with { Tracker1 = enabled, PrevTime1 = nextPrev }
+                : currentTracker with { Tracker2 = enabled, PrevTime2 = nextPrev };
+
+            Prefs = await _api.UpdatePrefsAsync(
+                GatePhone,
+                new GatePrefsUpdate { Tracker = nextTracker },
+                ct);
+
+            BannerMessage = enabled
+                ? $"Tracker {trackerIndex} enabled. Relay {relayNum} strike time set to 00 in working copy; Send to update the gate."
+                : desiredTime is not null
+                    ? $"Tracker {trackerIndex} disabled. Relay {relayNum} strike time restored to {desiredTime} in working copy."
+                    : $"Tracker {trackerIndex} disabled.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsRelaysBusy = false;
         }
     }
 
@@ -689,6 +808,51 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     }
 
     public string ExportResidentsCsv() => CsvResidentExporter.Export(Snapshot(Residents));
+
+    public string ExportTransactionsCsv(IEnumerable<TransactionRowDto> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+
+        using var writer = new StringWriter(CultureInfo.InvariantCulture);
+        var options = new CsvWriterOptions
+        {
+            FormatProvider = CultureInfo.InvariantCulture,
+            NewLine = "\n",
+        };
+        using var csv = CsvWriter.Create(writer, options);
+
+        csv.WriteHeader(
+        [
+            "Date",
+            "Time",
+            "Event Type",
+            "Number",
+            "Name",
+            "Access",
+            "Relay",
+            "APB",
+            "Directory Code",
+        ]);
+
+        foreach (var row in rows)
+        {
+            csv.WriteField(row.Date);
+            csv.WriteField(row.Time);
+            csv.WriteField(string.Equals(row.Source, "portal", StringComparison.OrdinalIgnoreCase)
+                ? "Portal Open"
+                : row.EventType);
+            csv.WriteField(row.Number ?? string.Empty);
+            csv.WriteField(row.Name);
+            csv.WriteField(row.Access);
+            csv.WriteField(row.Relay);
+            csv.WriteField(row.Apb);
+            csv.WriteField(row.DirectoryCode);
+            csv.EndRecord();
+        }
+
+        csv.Flush();
+        return writer.ToString();
+    }
 
     public async Task<byte[]?> DownloadResidentInstructionsPdfAsync(
         InstructionsPdfRequest request,

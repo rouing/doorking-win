@@ -264,16 +264,20 @@
                                         <Button
                                             x:Name="RerollCodeButton"
                                             AutomationProperties.AutomationId="PortalRerollCodeButton"
-                                            Content="Reroll Code"
+                                            Content="Get a new gate code"
                                             IsEnabled="{x:Bind CanRerollCode, Mode=OneWay}"
                                             Click="OnRerollCodeClick" />
 
                                         <Button
                                             x:Name="SavePdfButton"
                                             AutomationProperties.AutomationId="PortalSavePdfButton"
-                                            Content="Save Instructions PDF"
                                             IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsPdfBusy), Mode=OneWay}"
-                                            Click="OnSaveInstructionsPdfClick" />
+                                            Click="OnSaveInstructionsPdfClick">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <FontIcon Glyph="&#xE896;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                                <TextBlock Text="Instructions PDF" />
+                                            </StackPanel>
+                                        </Button>
                                     </StackPanel>
 
                                     <TextBlock
@@ -473,30 +477,47 @@
                     <StackPanel Spacing="12">
                         <TextBlock Text="Submit a Request" Style="{StaticResource SubtitleTextBlockStyle}" />
 
-                        <Grid ColumnSpacing="12">
+                        <Grid ColumnSpacing="12" RowSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="220" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
 
                             <ComboBox
                                 x:Name="RequestKindComboBox"
+                                Grid.Row="0"
                                 Grid.Column="0"
                                 AutomationProperties.AutomationId="PortalRequestKindComboBox"
                                 Header="Request Type"
                                 HorizontalAlignment="Stretch"
-                                SelectedIndex="0">
-                                <ComboBoxItem Content="New Card / Remote" Tag="new_card" />
-                                <ComboBoxItem Content="Lost / Stolen Card" Tag="lost_card" />
-                                <ComboBoxItem Content="Phone Number Change" Tag="phone_change" />
-                                <ComboBoxItem Content="Entry Code Change" Tag="code_change" />
+                                SelectedIndex="0"
+                                SelectionChanged="OnRequestKindSelectionChanged">
+                                <ComboBoxItem Content="Phone update" Tag="phone" />
+                                <ComboBoxItem Content="Directory listing" Tag="hidden" />
+                                <ComboBoxItem Content="Lost remote / card" Tag="cardIssue" />
                                 <ComboBoxItem Content="Other" Tag="other" />
                             </ComboBox>
 
                             <TextBox
-                                x:Name="RequestNoteTextBox"
+                                x:Name="RequestPhoneTextBox"
+                                Grid.Row="0"
                                 Grid.Column="1"
+                                AutomationProperties.AutomationId="PortalRequestPhoneTextBox"
+                                Header="New Phone Number"
+                                PlaceholderText="(555) 123-4567"
+                                Text="{x:Bind NewRequestPhone, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsPhoneUpdateRequest), Mode=OneWay}" />
+
+                            <TextBox
+                                x:Name="RequestNoteTextBox"
+                                Grid.Row="1"
+                                Grid.Column="0"
+                                Grid.ColumnSpan="2"
                                 AutomationProperties.AutomationId="PortalRequestNoteTextBox"
                                 Header="Details"
                                 PlaceholderText="Describe what you need from management"
@@ -504,6 +525,7 @@
 
                             <Button
                                 x:Name="SubmitRequestButton"
+                                Grid.Row="1"
                                 Grid.Column="2"
                                 AutomationProperties.AutomationId="PortalSubmitRequestButton"
                                 Content="Submit"
@@ -538,7 +560,7 @@
                                     </Grid.ColumnDefinitions>
 
                                     <StackPanel Grid.Column="0" Spacing="4">
-                                        <TextBlock Text="{x:Bind Kind}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="{x:Bind KindLabel}" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                         <TextBlock Text="{x:Bind Note}" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" />
                                         <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt)}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
                                     </StackPanel>
@@ -568,6 +590,7 @@
             <!-- Section 3: Account Settings -->
             <views:AccountSettingsControl
                 x:Name="PortalAccountSettingsControl"
+                IsResidentMode="True"
                 x:Load="{x:Bind IsAccountSection, Mode=OneWay}" />
         </Grid>
     </Grid>

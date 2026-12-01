@@ -2,11 +2,16 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Doorking.Core.Auth;
+using Doorking.Core.Helpers;
 using Doorking.Core.Models;
+using Doorking.Core.Network;
 using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
+using Doorking.WinUI.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -20,12 +25,19 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     private readonly AppShellViewModel _shellVm;
     private readonly SignInViewModel _vm;
     private readonly AccountSettingsViewModel _accountVm;
+    private readonly DialogService _dialogService;
 
     private string _serverUrl = string.Empty;
     private string _username = string.Empty;
+    private string _setupCode = string.Empty;
+    private string _setupUsername = string.Empty;
+    private string _setupEmail = string.Empty;
     private bool _passwordAllowed = true;
+    private bool _emailEnabled;
+    private bool _serverRequiresSetup;
     private bool _isInviteMode;
     private bool _isForcedPasswordChangeMode;
+    private bool _isLocalBusy;
     private bool _isBusy;
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
@@ -37,6 +49,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         _shellVm = services.GetRequiredService<AppShellViewModel>();
         _vm = services.GetRequiredService<SignInViewModel>();
         _accountVm = services.GetRequiredService<AccountSettingsViewModel>();
+        _dialogService = services.GetRequiredService<DialogService>();
 
         InitializeComponent();
         Loaded += OnPageLoaded;
@@ -82,10 +95,47 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         }
     }
 
+    public string SetupCode
+    {
+        get => _setupCode;
+        set => SetField(ref _setupCode, value ?? string.Empty);
+    }
+
+    public string SetupUsername
+    {
+        get => _setupUsername;
+        set => SetField(ref _setupUsername, value ?? string.Empty);
+    }
+
+    public string SetupEmail
+    {
+        get => _setupEmail;
+        set => SetField(ref _setupEmail, value ?? string.Empty);
+    }
+
     public bool PasswordAllowed
     {
         get => _passwordAllowed;
         private set => SetField(ref _passwordAllowed, value);
+    }
+
+    public bool EmailEnabled
+    {
+        get => _emailEnabled;
+        private set => SetField(ref _emailEnabled, value);
+    }
+
+    public bool ServerRequiresSetup
+    {
+        get => _serverRequiresSetup;
+        private set
+        {
+            if (SetField(ref _serverRequiresSetup, value))
+            {
+                OnPropertyChanged(nameof(IsFirstSetupMode));
+                OnPropertyChanged(nameof(IsStandardSignInMode));
+            }
+        }
     }
 
     public bool IsInviteMode
@@ -95,6 +145,8 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         {
             if (SetField(ref _isInviteMode, value))
             {
+                OnPropertyChanged(nameof(IsServerUrlVisible));
+                OnPropertyChanged(nameof(IsFirstSetupMode));
                 OnPropertyChanged(nameof(IsStandardSignInMode));
             }
         }
@@ -107,12 +159,18 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         {
             if (SetField(ref _isForcedPasswordChangeMode, value))
             {
+                OnPropertyChanged(nameof(IsServerUrlVisible));
+                OnPropertyChanged(nameof(IsFirstSetupMode));
                 OnPropertyChanged(nameof(IsStandardSignInMode));
             }
         }
     }
 
-    public bool IsStandardSignInMode => !IsInviteMode && !IsForcedPasswordChangeMode;
+    public bool IsServerUrlVisible => !IsInviteMode && !IsForcedPasswordChangeMode;
+
+    public bool IsFirstSetupMode => ServerRequiresSetup && !IsInviteMode && !IsForcedPasswordChangeMode;
+
+    public bool IsStandardSignInMode => !ServerRequiresSetup && !IsInviteMode && !IsForcedPasswordChangeMode;
 
     public bool IsBusy
     {
@@ -178,7 +236,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
                 await TryLoadPendingInviteAsync();
                 if (!IsInviteMode && !string.IsNullOrWhiteSpace(_vm.ServerUrl))
                 {
-                    await _vm.LoadServerInfoAsync();
+                    await ProbeServerAndSyncAsync();
                 }
             }
         }, msg => ErrorText = msg, "SignInPage.OnNavigatedTo");
@@ -346,8 +404,16 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
 
         PasswordAllowed = _vm.PasswordAllowed;
         IsInviteMode = _vm.IsInviteMode;
-        IsBusy = IsForcedPasswordChangeMode ? _accountVm.IsBusy : _vm.IsBusy;
-        ErrorText = (IsForcedPasswordChangeMode ? _accountVm.ErrorMessage : _vm.ErrorMessage) ?? string.Empty;
+        IsBusy = _isLocalBusy || (IsForcedPasswordChangeMode ? _accountVm.IsBusy : _vm.IsBusy);
+        var vmError = IsForcedPasswordChangeMode ? _accountVm.ErrorMessage : _vm.ErrorMessage;
+        if (!string.IsNullOrWhiteSpace(vmError))
+        {
+            ErrorText = vmError;
+        }
+        else if (!_isLocalBusy)
+        {
+            ErrorText = string.Empty;
+        }
 
         InviteSummaryText = string.IsNullOrWhiteSpace(_vm.InviteEmail)
             ? $"You have been invited as {_vm.InviteUsername} on {_vm.ServerUrl}."
@@ -356,13 +422,221 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         UiDispatcherHelper.SyncCollection(SsoProviderItems, _vm.Snapshot(_vm.SsoProviders));
     }
 
+    private async Task ProbeServerAndSyncAsync()
+    {
+        await _vm.LoadServerInfoAsync();
+        if (!string.IsNullOrWhiteSpace(_vm.ErrorMessage))
+        {
+            SyncFromVm();
+            return;
+        }
+
+        var probe = await _shellVm.ProbeServerAsync(_vm.ServerUrl);
+        ServerRequiresSetup = probe.Setup;
+        EmailEnabled = probe.EmailEnabled;
+        SyncFromVm();
+    }
+
     private async void OnCheckServerClick(object sender, RoutedEventArgs e)
     {
         await UiErrorGuard.RunAsync(async () =>
         {
             BannerText = string.Empty;
-            await _vm.LoadServerInfoAsync();
+            ErrorText = string.Empty;
+            await ProbeServerAndSyncAsync();
         }, msg => ErrorText = msg, "SignInPage.OnCheckServerClick");
+    }
+
+    private async void OnFirstSetupSubmitClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            BannerText = string.Empty;
+            ErrorText = string.Empty;
+
+            var code = SetupCode.Trim();
+            var username = SetupUsername.Trim();
+            var email = SetupEmail.Trim();
+            var password = SetupPasswordBox.Password;
+            var confirm = SetupConfirmPasswordBox.Password;
+
+            if (string.IsNullOrWhiteSpace(code))
+            {
+                ErrorText = "Setup code is required.";
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(username))
+            {
+                ErrorText = "Admin username is required.";
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(password) || password.Length < 12)
+            {
+                ErrorText = "Password must be at least 12 characters.";
+                return;
+            }
+
+            if (!string.Equals(password, confirm, StringComparison.Ordinal))
+            {
+                ErrorText = "Passwords do not match.";
+                return;
+            }
+
+            _isLocalBusy = true;
+            IsBusy = true;
+            try
+            {
+                var request = new FirstSetupRequest(
+                    setupCode: code,
+                    username: username,
+                    password: password,
+                    email: string.IsNullOrWhiteSpace(email) ? null : email);
+                await _shellVm.CompleteFirstSetupAsync(ServerUrl, request);
+                SetupPasswordBox.Password = string.Empty;
+                SetupConfirmPasswordBox.Password = string.Empty;
+                SetupCode = string.Empty;
+                ServerRequiresSetup = false;
+            }
+            finally
+            {
+                _isLocalBusy = false;
+                SyncFromVm();
+            }
+        }, msg => ErrorText = msg, "SignInPage.OnFirstSetupSubmitClick");
+    }
+
+    private async void OnForgotPasswordClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            BannerText = string.Empty;
+            ErrorText = string.Empty;
+
+            var identifierBox = new TextBox
+            {
+                Header = "Username or confirmed email",
+                PlaceholderText = "Enter your username or email address",
+                Text = Username.Trim(),
+            };
+            AutomationProperties.SetAutomationId(identifierBox, "ForgotPasswordIdentifierTextBox");
+
+            var panel = new StackPanel { Spacing = 12, MinWidth = 360 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = "Enter your username or confirmed email address and we will send a password reset link if the account exists.",
+                TextWrapping = TextWrapping.Wrap,
+            });
+            panel.Children.Add(identifierBox);
+
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Reset Password",
+                        Content = panel,
+                        PrimaryButtonText = "Send Reset Link",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Primary,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "ForgotPasswordDialog");
+                    return dialog;
+                });
+
+            if (result != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            var identifier = identifierBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(identifier))
+            {
+                ErrorText = "Enter your username or confirmed email address.";
+                return;
+            }
+
+            _isLocalBusy = true;
+            IsBusy = true;
+            try
+            {
+                var reply = await _shellVm.RequestPasswordResetAsync(ServerUrl, identifier);
+                BannerText = !string.IsNullOrWhiteSpace(reply.Message)
+                    ? reply.Message
+                    : "If that account exists and has a confirmed email, a reset link is on its way.";
+            }
+            finally
+            {
+                _isLocalBusy = false;
+                SyncFromVm();
+            }
+        }, msg => ErrorText = msg, "SignInPage.OnForgotPasswordClick");
+    }
+
+    private async void OnSignInWithPasskeyClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            BannerText = string.Empty;
+            ErrorText = string.Empty;
+
+            var normalized = ServerUrlHelper.NormalizeServerUrl(ServerUrl);
+            if (!ServerUrlHelper.TryParseServerUri(normalized, out _))
+            {
+                ErrorText = "Enter a valid server URL first.";
+                return;
+            }
+
+            if (!WebAuthnService.IsAvailable())
+            {
+                ErrorText = "Windows Hello / Passkeys are not available on this device. Sign in with password or SSO instead.";
+                return;
+            }
+
+            var origin = WebAuthnPayloadHelper.NormalizeOrigin(normalized);
+
+            _isLocalBusy = true;
+            IsBusy = true;
+            try
+            {
+                var options = await _shellVm.GetPasskeyLoginOptionsAsync(normalized);
+                var hwnd = WebAuthnService.GetMainWindowHandle();
+                var assertion = await WebAuthnService.GetAssertionAsync(hwnd, origin, options);
+                await _shellVm.CompletePasskeySignInAsync(normalized, assertion);
+            }
+            catch (WebAuthnException ex) when (ex.IsCancelled)
+            {
+                ErrorText = "Passkey sign-in was cancelled.";
+            }
+            catch (WebAuthnException ex)
+            {
+                ErrorText = ex.Message;
+            }
+            finally
+            {
+                _isLocalBusy = false;
+                SyncFromVm();
+            }
+        }, msg => ErrorText = msg, "SignInPage.OnSignInWithPasskeyClick");
+    }
+
+    private async void OnPrivacyPolicyClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            ErrorText = string.Empty;
+            var uri = _shellVm.GetPrivacyPolicyUri(ServerUrl);
+            if (uri is null)
+            {
+                ErrorText = "Enter a valid server URL first to open its Privacy Policy.";
+                return;
+            }
+
+            await Launcher.LaunchUriAsync(uri);
+        }, msg => ErrorText = msg, "SignInPage.OnPrivacyPolicyClick");
     }
 
     private void OnSignInPasswordChanged(object sender, RoutedEventArgs e)

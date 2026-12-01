@@ -265,7 +265,7 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
         (string Action, string Label, string Id)[] actionSpecs =
         [
             ("pull_residents", "Pull Residents", "ScheduleActionPullResidentsCheckBox"),
-            ("pull_transactions", "Pull Transactions", "ScheduleActionPullTransactionsCheckBox"),
+            ("pull_transactions", "Pull Activity", "ScheduleActionPullTransactionsCheckBox"),
             ("pull_snapshots", "Pull Snapshots", "ScheduleActionPullSnapshotsCheckBox"),
             ("send_changes", "Send Working-Copy Changes", "ScheduleActionSendChangesCheckBox"),
         ];

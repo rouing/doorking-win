@@ -1,7 +1,9 @@
+using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Doorking.Core.Auth;
 using Doorking.Core.Domain;
+using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 
@@ -39,6 +41,9 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSwitchPortalMode))]
     public partial SessionResponse? Session { get; set; }
+
+    [ObservableProperty]
+    public partial SessionResponse? ServerProbe { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSwitchPortalMode))]
@@ -263,6 +268,129 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         {
             IsBusy = false;
         }
+    }
+
+    public async Task<SessionResponse> ProbeServerAsync(string serverUrl, CancellationToken ct = default)
+    {
+        var normalized = ServerUrlHelper.NormalizeServerUrl(serverUrl);
+        if (!ServerUrlHelper.TryParseServerUri(normalized, out _))
+        {
+            throw new ArgumentException("Enter a valid server URL.", nameof(serverUrl));
+        }
+
+        await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+        var probe = await _api.GetSessionAsync(ct);
+        ServerProbe = probe;
+        return probe;
+    }
+
+    public async Task<SessionResponse> CompleteFirstSetupAsync(
+        string serverUrl,
+        FirstSetupRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var normalized = ServerUrlHelper.NormalizeServerUrl(serverUrl);
+        if (!ServerUrlHelper.TryParseServerUri(normalized, out _))
+        {
+            throw new ArgumentException("Enter a valid server URL.", nameof(serverUrl));
+        }
+
+        await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+        var login = await _api.FirstSetupAsync(request, ct);
+        if (string.IsNullOrWhiteSpace(login.SessionToken))
+        {
+            throw new InvalidOperationException("Server did not issue a bearer session token.");
+        }
+
+        await _sessionStore.SaveAsync(
+            _sessionStore.Current with { ServerUrl = normalized, Token = login.SessionToken },
+            ct);
+
+        ServerProbe = null;
+        var session = await _api.GetSessionAsync(ct);
+        await ApplySessionAsync(session, ct);
+        return session;
+    }
+
+    public async Task<OkResponse> RequestPasswordResetAsync(
+        string serverUrl,
+        string identifier,
+        CancellationToken ct = default)
+    {
+        var normalized = ServerUrlHelper.NormalizeServerUrl(serverUrl);
+        if (!ServerUrlHelper.TryParseServerUri(normalized, out _))
+        {
+            throw new ArgumentException("Enter a valid server URL.", nameof(serverUrl));
+        }
+
+        await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+        return await _api.RequestPasswordResetAsync(identifier.Trim(), ct);
+    }
+
+    public async Task<JsonElement> GetPasskeyLoginOptionsAsync(string serverUrl, CancellationToken ct = default)
+    {
+        var normalized = ServerUrlHelper.NormalizeServerUrl(serverUrl);
+        if (!ServerUrlHelper.TryParseServerUri(normalized, out _))
+        {
+            throw new ArgumentException("Enter a valid server URL.", nameof(serverUrl));
+        }
+
+        await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+        return await _api.GetPasskeyLoginOptionsAsync(ct);
+    }
+
+    public async Task<SessionResponse> CompletePasskeySignInAsync(
+        string serverUrl,
+        JsonElement assertionResponse,
+        CancellationToken ct = default)
+    {
+        var normalized = ServerUrlHelper.NormalizeServerUrl(serverUrl);
+        if (!ServerUrlHelper.TryParseServerUri(normalized, out _))
+        {
+            throw new ArgumentException("Enter a valid server URL.", nameof(serverUrl));
+        }
+
+        await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+        var login = await _api.VerifyPasskeyLoginAsync(assertionResponse, ct);
+        if (string.IsNullOrWhiteSpace(login.SessionToken))
+        {
+            throw new InvalidOperationException("Server did not issue a bearer session token.");
+        }
+
+        await _sessionStore.SaveAsync(
+            _sessionStore.Current with { ServerUrl = normalized, Token = login.SessionToken },
+            ct);
+
+        ServerProbe = null;
+        var session = await _api.GetSessionAsync(ct);
+        await ApplySessionAsync(session, ct);
+        return session;
+    }
+
+    public string? GetWebAuthnOrigin(string? serverUrlOverride = null)
+    {
+        var raw = string.IsNullOrWhiteSpace(serverUrlOverride)
+            ? _sessionStore.Current.ServerUrl
+            : serverUrlOverride;
+        return ServerUrlHelper.TryParseServerUri(raw, out _)
+            ? WebAuthnPayloadHelper.NormalizeOrigin(raw)
+            : null;
+    }
+
+    public Uri? GetPrivacyPolicyUri(string? serverUrlOverride = null)
+    {
+        var raw = string.IsNullOrWhiteSpace(serverUrlOverride)
+            ? _sessionStore.Current.ServerUrl
+            : serverUrlOverride;
+        var normalized = ServerUrlHelper.NormalizeServerUrl(raw);
+        if (!ServerUrlHelper.TryParseServerUri(normalized, out var baseUri) || baseUri is null)
+        {
+            return null;
+        }
+
+        return new Uri(new Uri(baseUri.ToString().TrimEnd('/') + "/"), "privacy");
     }
 
     public Task HandleDeepLinkAsync(Uri? uri, CancellationToken ct = default)

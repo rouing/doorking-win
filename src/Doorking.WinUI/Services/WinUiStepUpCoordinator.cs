@@ -1,4 +1,5 @@
 using Doorking.Core.Auth;
+using Doorking.Core.Helpers;
 using Doorking.Core.Network;
 using Doorking.WinUI.Helpers;
 using Microsoft.Extensions.DependencyInjection;
@@ -60,7 +61,23 @@ public sealed class WinUiStepUpCoordinator : IStepUpCoordinator
             return false;
         }
 
-        if (!challenge.CanUsePassword)
+        var api = _serviceProvider.GetRequiredService<DoorkingApiClient>();
+        var sessionStore = _serviceProvider.GetRequiredService<ISessionStore>();
+
+        if (challenge.HasPasskey && WebAuthnService.IsAvailable())
+        {
+            var passkeyResult = await TryPasskeyStepUpAsync(api, sessionStore, challenge, ct);
+            if (passkeyResult == PasskeyStepUpOutcome.Confirmed)
+            {
+                return true;
+            }
+
+            if (passkeyResult == PasskeyStepUpOutcome.Cancelled || !challenge.CanUsePassword)
+            {
+                return false;
+            }
+        }
+        else if (!challenge.CanUsePassword)
         {
             await _dialogService.ShowAsync(
                 () => _xamlRootProvider?.Invoke(),
@@ -73,8 +90,8 @@ public sealed class WinUiStepUpCoordinator : IStepUpCoordinator
                         Content = new TextBlock
                         {
                             Text = string.IsNullOrWhiteSpace(challenge.Message)
-                                ? "This account requires a passkey for step-up confirmation. Complete the action in the web portal or enable password authentication."
-                                : $"{challenge.Message}\n\nThis account requires a passkey for step-up confirmation. Complete the action in the web portal.",
+                                ? "This action requires a passkey, but Windows WebAuthn is unavailable on this device. Add a passkey in Account Settings or complete the action in the web portal."
+                                : $"{challenge.Message}\n\nWindows WebAuthn is unavailable on this device. Add a passkey in Account Settings or complete the action in the web portal.",
                             TextWrapping = TextWrapping.Wrap,
                         },
                         CloseButtonText = "OK",
@@ -86,8 +103,6 @@ public sealed class WinUiStepUpCoordinator : IStepUpCoordinator
                 ct);
             return false;
         }
-
-        var api = _serviceProvider.GetRequiredService<DoorkingApiClient>();
 
         while (!ct.IsCancellationRequested)
         {
@@ -182,5 +197,83 @@ public sealed class WinUiStepUpCoordinator : IStepUpCoordinator
         }
 
         return false;
+    }
+
+    private enum PasskeyStepUpOutcome
+    {
+        Confirmed,
+        Cancelled,
+        Failed,
+    }
+
+    private async Task<PasskeyStepUpOutcome> TryPasskeyStepUpAsync(
+        DoorkingApiClient api,
+        ISessionStore sessionStore,
+        StepUpChallenge challenge,
+        CancellationToken ct)
+    {
+        var serverUrl = sessionStore.Current.ServerUrl;
+        if (!ServerUrlHelper.TryParseServerUri(serverUrl, out _))
+        {
+            return PasskeyStepUpOutcome.Failed;
+        }
+
+        var origin = WebAuthnPayloadHelper.NormalizeOrigin(serverUrl);
+
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                var options = await api.GetStepUpPasskeyOptionsAsync(ct);
+                var hwnd = WebAuthnService.GetMainWindowHandle();
+                var assertion = await WebAuthnService.GetAssertionAsync(hwnd, origin, options, ct);
+                await api.VerifyStepUpPasskeyAsync(assertion, ct);
+                return PasskeyStepUpOutcome.Confirmed;
+            }
+            catch (OperationCanceledException)
+            {
+                return PasskeyStepUpOutcome.Cancelled;
+            }
+            catch (WebAuthnException ex) when (ex.IsCancelled)
+            {
+                return PasskeyStepUpOutcome.Cancelled;
+            }
+            catch (Exception ex)
+            {
+                if (challenge.CanUsePassword)
+                {
+                    return PasskeyStepUpOutcome.Failed;
+                }
+
+                var retryResult = await _dialogService.ShowAsync(
+                    () => _xamlRootProvider?.Invoke(),
+                    root =>
+                    {
+                        var dialog = new ContentDialog
+                        {
+                            XamlRoot = root,
+                            Title = "Passkey Confirmation Failed",
+                            Content = new TextBlock
+                            {
+                                Text = ex.Message,
+                                TextWrapping = TextWrapping.Wrap,
+                            },
+                            PrimaryButtonText = "Try Again",
+                            CloseButtonText = "Cancel",
+                            DefaultButton = ContentDialogButton.Primary,
+                        };
+                        AutomationProperties.SetAutomationId(dialog, "StepUpPasskeyRetryDialog");
+                        return dialog;
+                    },
+                    ct);
+
+                if (retryResult != ContentDialogResult.Primary)
+                {
+                    return PasskeyStepUpOutcome.Cancelled;
+                }
+            }
+        }
+
+        return PasskeyStepUpOutcome.Cancelled;
     }
 }

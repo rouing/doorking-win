@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Doorking.Core.Auth;
 using Doorking.Core.Models;
@@ -10,6 +11,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
 
 namespace Doorking.WinUI.Views;
 
@@ -66,6 +69,13 @@ public sealed class PortalGateRelaysGroupItem : IEquatable<PortalGateRelaysGroup
 
 public sealed partial class AccountSettingsControl : UserControl, INotifyPropertyChanged
 {
+    public static readonly DependencyProperty IsResidentModeProperty = DependencyProperty.Register(
+        nameof(IsResidentMode),
+        typeof(bool),
+        typeof(AccountSettingsControl),
+        new PropertyMetadata(false, OnIsResidentModeChanged));
+
+    private readonly AppShellViewModel _shellVm;
     private readonly AccountSettingsViewModel _vm;
     private readonly WindowsHelloService _helloService;
     private readonly DialogService _dialogService;
@@ -85,12 +95,15 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     private bool _windowsHelloLockEnabled;
     private bool _isWindowsHelloAvailable;
     private string _windowsHelloDescription = "Require Windows Hello verification when launching DoorKing Gate Manager.";
+    private string _passkeyApprovalCodeText = string.Empty;
+    private string _passkeyApprovalExpiryText = string.Empty;
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
 
     public AccountSettingsControl()
     {
         var services = App.CurrentApp.Services;
+        _shellVm = services.GetRequiredService<AppShellViewModel>();
         _vm = services.GetRequiredService<AccountSettingsViewModel>();
         _helloService = services.GetRequiredService<WindowsHelloService>();
         _dialogService = services.GetRequiredService<DialogService>();
@@ -99,6 +112,42 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
 
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+    }
+
+    public bool IsResidentMode
+    {
+        get => (bool)GetValue(IsResidentModeProperty);
+        set => SetValue(IsResidentModeProperty, value);
+    }
+
+    public bool ShowStaffOnlySections => !IsResidentMode && _shellVm.Session?.IsResidentOnly != true;
+
+    public string PasskeyApprovalCodeText
+    {
+        get => _passkeyApprovalCodeText;
+        private set
+        {
+            if (SetField(ref _passkeyApprovalCodeText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasPasskeyApprovalCode));
+            }
+        }
+    }
+
+    public bool HasPasskeyApprovalCode => !string.IsNullOrWhiteSpace(PasskeyApprovalCodeText);
+
+    public string PasskeyApprovalExpiryText
+    {
+        get => _passkeyApprovalExpiryText;
+        private set => SetField(ref _passkeyApprovalExpiryText, value ?? string.Empty);
+    }
+
+    private static void OnIsResidentModeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is AccountSettingsControl control)
+        {
+            control.OnPropertyChanged(nameof(ShowStaffOnlySections));
+        }
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -204,6 +253,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         {
             _vm.PropertyChanged += OnVmPropertyChanged;
             _vm.PasswordChanged += OnPasswordChanged;
+            _shellVm.PropertyChanged += OnShellVmPropertyChanged;
 
             await CheckWindowsHelloCapabilitiesAsync();
             await _vm.LoadAsync();
@@ -215,6 +265,21 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     {
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _vm.PasswordChanged -= OnPasswordChanged;
+        _shellVm.PropertyChanged -= OnShellVmPropertyChanged;
+    }
+
+    private void OnShellVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AppShellViewModel.Session))
+        {
+            UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
+            {
+                if (IsLoaded)
+                {
+                    OnPropertyChanged(nameof(ShowStaffOnlySections));
+                }
+            }, "AccountSettingsControl.OnShellVmPropertyChanged");
+        }
     }
 
     private async Task CheckWindowsHelloCapabilitiesAsync()
@@ -339,6 +404,34 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             UiDispatcherHelper.SyncCollection(SsoIdentityItems, _vm.Snapshot(_vm.SsoIdentities));
             UiDispatcherHelper.SyncCollection(PushSubscriptionItems, _vm.Snapshot(_vm.PushSubscriptions));
             UiDispatcherHelper.SyncCollection(FcmTokenItems, _vm.Snapshot(_vm.FcmTokens));
+
+            PasskeyApprovalCodeText = _vm.PasskeyApprovalCode ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(_vm.PasskeyApprovalCode))
+            {
+                var expiresLocal = XamlHelpers.FormatLocalDateTime(_vm.PasskeyApprovalExpiresAt);
+                if (!string.IsNullOrWhiteSpace(expiresLocal))
+                {
+                    PasskeyApprovalExpiryText = $"Enter this code on your other device when adding a passkey. Expires at {expiresLocal}.";
+                }
+                else if (_vm.PasskeyApprovalExpiresInSeconds > 0)
+                {
+                    var mins = Math.Max(1, (int)Math.Ceiling(_vm.PasskeyApprovalExpiresInSeconds / 60.0));
+                    PasskeyApprovalExpiryText = string.Format(
+                        CultureInfo.CurrentCulture,
+                        "Enter this code on your other device when adding a passkey. Valid for {0} minute(s).",
+                        mins);
+                }
+                else
+                {
+                    PasskeyApprovalExpiryText = "Enter this code on your other device when adding a passkey.";
+                }
+            }
+            else
+            {
+                PasskeyApprovalExpiryText = string.Empty;
+            }
+
+            OnPropertyChanged(nameof(ShowStaffOnlySections));
 
             var relayGroups = _vm.Snapshot(_vm.PortalRelays)
                 .Select(gate => new PortalGateRelaysGroupItem(
@@ -577,6 +670,152 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
                 SyncFromVm();
             }, msg => ErrorText = msg, "AccountSettingsControl.OnPortalRelayToggled");
         }
+    }
+
+    private async void OnTestPushClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.TestPushAsync();
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnTestPushClick");
+    }
+
+    private async void OnTestFcmClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.TestFcmAsync();
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnTestFcmClick");
+    }
+
+    private async void OnAddPasskeyClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            ErrorText = string.Empty;
+            BannerText = string.Empty;
+
+            if (!WebAuthnService.IsAvailable())
+            {
+                ErrorText = "Windows Hello / Passkeys are not available on this device.";
+                return;
+            }
+
+            var defaultName = string.IsNullOrWhiteSpace(Environment.MachineName)
+                ? "Windows Passkey"
+                : Environment.MachineName.Trim();
+            if (defaultName.Length > 40)
+            {
+                defaultName = defaultName[..40];
+            }
+
+            var nameBox = new TextBox
+            {
+                Header = "Passkey Name",
+                PlaceholderText = "e.g. Work Laptop",
+                MaxLength = 40,
+                Text = defaultName,
+            };
+            AutomationProperties.SetAutomationId(nameBox, "AddPasskeyNameTextBox");
+
+            var passwordBox = new PasswordBox
+            {
+                Header = "Current Password (if required)",
+                PlaceholderText = "Leave blank if using SSO or an approval code",
+            };
+            AutomationProperties.SetAutomationId(passwordBox, "AddPasskeyPasswordBox");
+
+            var approvalBox = new TextBox
+            {
+                Header = "Approval Code (optional)",
+                PlaceholderText = "One-time code from another signed-in device",
+            };
+            AutomationProperties.SetAutomationId(approvalBox, "AddPasskeyApprovalCodeTextBox");
+
+            var panel = new StackPanel { Spacing = 12, MinWidth = 360 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = "Windows Hello will prompt you to create a passkey for this DoorKing server.",
+                TextWrapping = TextWrapping.Wrap,
+            });
+            panel.Children.Add(nameBox);
+            panel.Children.Add(passwordBox);
+            panel.Children.Add(approvalBox);
+
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Add Passkey",
+                        Content = panel,
+                        PrimaryButtonText = "Continue",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Primary,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "AddPasskeyDialog");
+                    return dialog;
+                });
+
+            if (result != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            var name = nameBox.Text.Trim();
+            var password = string.IsNullOrEmpty(passwordBox.Password) ? null : passwordBox.Password;
+            var approval = string.IsNullOrWhiteSpace(approvalBox.Text) ? null : approvalBox.Text.Trim();
+
+            var hwnd = WebAuthnService.GetMainWindowHandle();
+            await _vm.RegisterPasskeyFlowAsync(
+                name,
+                password,
+                approval,
+                (origin, options, ct) => WebAuthnService.MakeCredentialAsync(hwnd, origin, options, ct));
+
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnAddPasskeyClick");
+    }
+
+    private async void OnApproveAnotherDeviceClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.CreatePasskeyApprovalCodeAsync();
+            SyncFromVm();
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnApproveAnotherDeviceClick");
+    }
+
+    private void OnCopyPasskeyApprovalCodeClick(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(PasskeyApprovalCodeText))
+        {
+            return;
+        }
+
+        var package = new DataPackage();
+        package.SetText(PasskeyApprovalCodeText);
+        Clipboard.SetContent(package);
+        BannerText = "Approval code copied to clipboard.";
+    }
+
+    private async void OnPrivacyPolicyClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            var uri = _vm.GetPrivacyPolicyUri();
+            if (uri is null)
+            {
+                ErrorText = "Server URL is not configured.";
+                return;
+            }
+
+            await Launcher.LaunchUriAsync(uri);
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnPrivacyPolicyClick");
     }
 
     private async void OnDeletePasskeyClick(object sender, RoutedEventArgs e)

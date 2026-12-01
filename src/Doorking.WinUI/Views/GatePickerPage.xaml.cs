@@ -22,6 +22,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
     private bool _isLoading;
     private bool _isBusy;
+    private bool _isShowingUserSettings;
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
 
@@ -57,6 +58,27 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         get => _isBusy;
         private set => SetField(ref _isBusy, value);
     }
+
+    public bool IsShowingUserSettings
+    {
+        get => _isShowingUserSettings;
+        private set
+        {
+            if (SetField(ref _isShowingUserSettings, value))
+            {
+                OnPropertyChanged(nameof(HeaderTitle));
+                OnPropertyChanged(nameof(HeaderSubtitle));
+            }
+        }
+    }
+
+    public bool IsResidentOnlyUser => _shellVm.Session?.IsResidentOnly == true;
+
+    public string HeaderTitle => IsShowingUserSettings ? "User Settings" : "Your Gates";
+
+    public string HeaderSubtitle => IsShowingUserSettings
+        ? "Manage your profile, notifications, passkeys, and preferences."
+        : "Choose a DoorKing controller to open.";
 
     public string ErrorText
     {
@@ -146,11 +168,16 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         }
 
         IsLoading = _vm.IsLoading;
-        IsBusy = _vm.IsLoading || _vm.IsRefreshing || _vm.IsAddingGate || !string.IsNullOrWhiteSpace(_vm.OpeningPhone);
+        IsBusy = _vm.IsLoading
+            || _vm.IsRefreshing
+            || _vm.IsAddingGate
+            || !string.IsNullOrWhiteSpace(_vm.OpeningPhone)
+            || !string.IsNullOrWhiteSpace(_vm.LeavingPhone);
         ErrorText = _vm.ErrorMessage ?? string.Empty;
         BannerText = _vm.BannerMessage ?? string.Empty;
         UiDispatcherHelper.SyncCollection(GateItems, _vm.Snapshot(_vm.Gates));
         OnPropertyChanged(nameof(IsEmptyState));
+        OnPropertyChanged(nameof(IsResidentOnlyUser));
     }
 
     private async void OnAddGateClick(object sender, RoutedEventArgs e)
@@ -405,6 +432,57 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
         await _dialogService.ShowAsync(() => XamlRoot, _ => dialog);
         SyncFromVm();
+    }
+
+    private void OnOpenUserSettingsClick(object sender, RoutedEventArgs e)
+    {
+        IsShowingUserSettings = true;
+    }
+
+    private void OnBackToGatesClick(object sender, RoutedEventArgs e)
+    {
+        IsShowingUserSettings = false;
+    }
+
+    private async void OnLeaveGateClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: GateInfoDto gate })
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            var gateName = XamlHelpers.FormatGateDisplayName(gate.SiteName, gate.PhoneNumber);
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Leave Gate",
+                        Content = new TextBlock
+                        {
+                            Text = $"Remove your access to \"{gateName}\"? You will need a gate admin to share it with you again to regain access.",
+                            TextWrapping = TextWrapping.Wrap,
+                        },
+                        PrimaryButtonText = "Leave",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Close,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "LeaveGateConfirmDialog");
+                    return dialog;
+                });
+
+            if (result != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            await _vm.LeaveGateAsync(gate);
+            SyncFromVm();
+        }, msg => ErrorText = msg, "GatePickerPage.OnLeaveGateClick");
     }
 
     private async void OnOpenGateClick(object sender, RoutedEventArgs e)

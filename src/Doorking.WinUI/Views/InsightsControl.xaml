@@ -5,6 +5,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:models="using:Doorking.Core.Models"
+    xmlns:vm="using:Doorking.Core.ViewModels"
     xmlns:helpers="using:Doorking.WinUI.Helpers">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -20,7 +21,7 @@
 
                 <TextBlock
                     Grid.Column="0"
-                    Text="Access analytics, pending alerts, and credential hygiene."
+                    Text="Access analytics, hourly traffic, and credential hygiene."
                     Style="{StaticResource BodyTextBlockStyle}"
                     Foreground="{ThemeResource SubtleTextBrush}"
                     VerticalAlignment="Center" />
@@ -43,6 +44,7 @@
                     SelectionChanged="OnPeriodSelectionChanged">
                     <ComboBoxItem Content="Last 30 days" Tag="30" />
                     <ComboBoxItem Content="Last 90 days" Tag="90" />
+                    <ComboBoxItem Content="Last 180 days" Tag="180" />
                     <ComboBoxItem Content="Last 365 days" Tag="365" />
                 </ComboBox>
 
@@ -74,10 +76,9 @@
                 Message="{x:Bind BannerText, Mode=OneWay}"
                 Closed="OnBannerClosed" />
 
-            <!-- KPI Summary Cards -->
+            <!-- KPI Summary Cards (4 KPIs matching Android & Mobile WebUI) -->
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
@@ -111,154 +112,20 @@
                         <TextBlock Text="{x:Bind OpenCyclesText, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" />
                     </StackPanel>
                 </Border>
-
-                <Border Grid.Column="4" Style="{StaticResource DoorkingCardBorderStyle}">
-                    <StackPanel Spacing="4">
-                        <TextBlock Text="Holds" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
-                        <TextBlock Text="{x:Bind HoldsText, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
-                    </StackPanel>
-                </Border>
             </Grid>
 
-            <!-- Pending Suspicious Reports -->
+            <!-- Activity by Hour (0-23) Bar Chart -->
             <Border Style="{StaticResource DoorkingCardBorderStyle}">
-                <StackPanel Spacing="12">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="Pending Suspicious Reports" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <Border Grid.Column="1" Style="{StaticResource StatusBadgeBorderStyle}">
-                            <TextBlock Text="{x:Bind PendingReportsCountText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
-                        </Border>
-                    </Grid>
-
-                    <TextBlock
-                        Text="No pending suspicious activity reports."
-                        Style="{StaticResource BodyTextBlockStyle}"
-                        Foreground="{ThemeResource SubtleTextBrush}"
-                        Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(PendingReports.Count), Mode=OneWay}" />
-
-                    <ItemsRepeater ItemsSource="{x:Bind PendingReports}">
-                        <ItemsRepeater.Layout>
-                            <StackLayout Spacing="8" />
-                        </ItemsRepeater.Layout>
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="models:SuspiciousReportDto">
-                                <Border
-                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                    CornerRadius="{ThemeResource ControlCornerRadius}"
-                                    Padding="12">
-                                    <Grid ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-
-                                        <StackPanel Grid.Column="0" Spacing="4">
-                                            <TextBlock
-                                                Text="{x:Bind helpers:XamlHelpers.FormatResidentDisplay(ResidentName, DirectoryCode, Username)}"
-                                                Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                            <TextBlock
-                                                Text="{x:Bind TxSummary}"
-                                                Style="{StaticResource BodyTextBlockStyle}"
-                                                TextWrapping="Wrap" />
-                                            <TextBlock
-                                                Text="{x:Bind Note}"
-                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                TextWrapping="Wrap"
-                                                Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(Note)}" />
-                                            <TextBlock
-                                                Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt)}"
-                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                Foreground="{ThemeResource SubtleTextBrush}" />
-                                        </StackPanel>
-
-                                        <Button
-                                            Grid.Column="1"
-                                            AutomationProperties.AutomationId="InsightsResolveReportButton"
-                                            Content="Resolve"
-                                            Style="{StaticResource AccentButtonStyle}"
-                                            VerticalAlignment="Center"
-                                            Tag="{x:Bind}"
-                                            Click="OnResolveReportClick" />
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
-                </StackPanel>
-            </Border>
-
-            <!-- Pending Resident Requests -->
-            <Border Style="{StaticResource DoorkingCardBorderStyle}">
-                <StackPanel Spacing="12">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="Pending Resident Requests" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <Border Grid.Column="1" Style="{StaticResource StatusBadgeBorderStyle}">
-                            <TextBlock Text="{x:Bind PendingRequestsCountText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
-                        </Border>
-                    </Grid>
-
-                    <TextBlock
-                        Text="No pending resident requests."
-                        Style="{StaticResource BodyTextBlockStyle}"
-                        Foreground="{ThemeResource SubtleTextBrush}"
-                        Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(PendingRequests.Count), Mode=OneWay}" />
-
-                    <ItemsRepeater ItemsSource="{x:Bind PendingRequests}">
-                        <ItemsRepeater.Layout>
-                            <StackLayout Spacing="8" />
-                        </ItemsRepeater.Layout>
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="models:ResidentRequestDto">
-                                <Border
-                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                    CornerRadius="{ThemeResource ControlCornerRadius}"
-                                    Padding="12">
-                                    <Grid ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-
-                                        <StackPanel Grid.Column="0" Spacing="4">
-                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                <TextBlock
-                                                    Text="{x:Bind helpers:XamlHelpers.FormatResidentDisplay(ResidentName, DirectoryCode, Username)}"
-                                                    Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                                <Border Style="{StaticResource StatusBadgeBorderStyle}">
-                                                    <TextBlock Text="{x:Bind Kind}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                                </Border>
-                                            </StackPanel>
-                                            <TextBlock
-                                                Text="{x:Bind Note}"
-                                                Style="{StaticResource BodyTextBlockStyle}"
-                                                TextWrapping="Wrap" />
-                                            <TextBlock
-                                                Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt)}"
-                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                Foreground="{ThemeResource SubtleTextBrush}" />
-                                        </StackPanel>
-
-                                        <Button
-                                            Grid.Column="1"
-                                            AutomationProperties.AutomationId="InsightsReviewRequestButton"
-                                            Content="Review"
-                                            Style="{StaticResource AccentButtonStyle}"
-                                            VerticalAlignment="Center"
-                                            Tag="{x:Bind}"
-                                            Click="OnReviewRequestClick" />
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Activity by Hour (0–23)" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <Grid
+                        x:Name="HourlyChartGrid"
+                        AutomationProperties.AutomationId="InsightsHourlyChartGrid"
+                        Height="116"
+                        ColumnSpacing="4" />
+                    <Grid
+                        x:Name="HourlyAxisGrid"
+                        ColumnSpacing="4" />
                 </StackPanel>
             </Border>
 
@@ -422,16 +289,26 @@
                                 <StackLayout Spacing="6" />
                             </ItemsRepeater.Layout>
                             <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="models:UnknownCardActivityDto">
+                                <DataTemplate x:DataType="vm:UnknownCardDisplayItem">
                                     <Grid ColumnSpacing="12" Padding="8,6">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="140" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="180" />
+                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{x:Bind CardNumber}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind helpers:XamlHelpers.FormatUnknownCardStats(Uses, Admits, Denies)}" Style="{StaticResource BodyTextBlockStyle}" />
-                                        <TextBlock Grid.Column="2" Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                        <TextBlock Grid.Column="0" Text="{x:Bind CardNumber}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="{x:Bind helpers:XamlHelpers.FormatUnknownCardStats(Uses, Admits, Denies)}" Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2" Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
+                                        <Button
+                                            Grid.Column="3"
+                                            AutomationProperties.AutomationId="InsightsViewUnknownSnapshotButton"
+                                            Content="View Snapshot"
+                                            Padding="10,4"
+                                            VerticalAlignment="Center"
+                                            Tag="{x:Bind}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasSnapshot)}"
+                                            Click="OnViewUnknownCardSnapshotClick" />
                                     </Grid>
                                 </DataTemplate>
                             </ItemsRepeater.ItemTemplate>

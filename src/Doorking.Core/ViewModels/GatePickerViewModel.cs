@@ -41,6 +41,9 @@ public sealed partial class GatePickerViewModel : ObservableObject
     public partial string? OpeningPhone { get; set; }
 
     [ObservableProperty]
+    public partial string? LeavingPhone { get; set; }
+
+    [ObservableProperty]
     public partial string? BannerMessage { get; set; }
 
     [ObservableProperty]
@@ -166,6 +169,46 @@ public sealed partial class GatePickerViewModel : ObservableObject
         finally
         {
             OpeningPhone = null;
+        }
+    }
+
+    [RelayCommand]
+    public async Task<bool> LeaveGateAsync(GateInfoDto? gate, CancellationToken ct = default)
+    {
+        if (gate is null || LeavingPhone is not null)
+        {
+            return false;
+        }
+
+        if (!gate.CanLeave)
+        {
+            ErrorMessage = "Resident portal gates cannot be left from here.";
+            return false;
+        }
+
+        LeavingPhone = gate.PhoneNumber;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            await _api.LeaveGateAsync(gate.PhoneNumber, ct);
+            ViewModelSyncHelper.SafeRemoveFirst(
+                _syncLock,
+                Gates,
+                g => string.Equals(g.PhoneNumber, gate.PhoneNumber, StringComparison.Ordinal));
+            var displayName = string.IsNullOrWhiteSpace(gate.SiteName) ? gate.PhoneNumber : gate.SiteName;
+            BannerMessage = $"Left gate {displayName}.";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            LeavingPhone = null;
         }
     }
 

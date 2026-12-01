@@ -20,7 +20,6 @@ public sealed partial class HistoryViewModel : ObservableObject
     public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
         ViewModelSyncHelper.Snapshot(_syncLock, source);
 
-    public ObservableCollection<GateUserDto> GateUsers { get; } = [];
     public ObservableCollection<PullArchiveEntryDto> PastPulls { get; } = [];
     public ObservableCollection<HistoryEventDto> Events { get; } = [];
     public ObservableCollection<LoginAuditEntryDto> LoginAudit { get; } = [];
@@ -84,7 +83,6 @@ public sealed partial class HistoryViewModel : ObservableObject
 
             var history = historyTask.Result;
             ViewModelSyncHelper.SafeReplace(_syncLock, Events, history.Events);
-            ViewModelSyncHelper.SafeReplace(_syncLock, GateUsers, history.Users);
             ViewModelSyncHelper.SafeReplace(_syncLock, PastPulls, archiveTask.Result?.Pulls);
         }
         catch (Exception ex)

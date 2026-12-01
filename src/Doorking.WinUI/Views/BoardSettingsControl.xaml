@@ -88,11 +88,12 @@
             </Button>
         </Grid>
 
-        <!-- Fixed 7-Tab SelectorBar -->
+        <!-- Section SelectorBar (hidden when driven by left sidebar) -->
         <SelectorBar
             x:Name="SectionSelectorBar"
             Grid.Row="1"
             AutomationProperties.AutomationId="BoardSettingsSectionSelectorBar"
+            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSelectorBarVisible), Mode=OneWay}"
             SelectionChanged="OnSectionSelectionChanged">
             <SelectorBarItem
                 x:Name="TabFacilityCodes"
@@ -108,7 +109,7 @@
             <SelectorBarItem
                 x:Name="TabSecurity"
                 AutomationProperties.AutomationId="BoardTabSecurity"
-                Text="Security"
+                Text="Security Levels"
                 Tag="security" />
             <SelectorBarItem
                 x:Name="TabHoldOpen"
@@ -121,6 +122,21 @@
                 Text="Display"
                 Tag="display" />
             <SelectorBarItem
+                x:Name="TabRelays"
+                AutomationProperties.AutomationId="BoardTabRelays"
+                Text="Relay Settings"
+                Tag="relays" />
+            <SelectorBarItem
+                x:Name="TabElevator"
+                AutomationProperties.AutomationId="BoardTabElevator"
+                Text="Elevator Reference"
+                Tag="elevator" />
+            <SelectorBarItem
+                x:Name="TabRelayElevator"
+                AutomationProperties.AutomationId="BoardTabRelayElevator"
+                Text="Relay / Elevator"
+                Tag="relayelevator" />
+            <SelectorBarItem
                 x:Name="TabApb"
                 AutomationProperties.AutomationId="BoardTabApb"
                 Text="Anti-Pass Back"
@@ -128,7 +144,7 @@
             <SelectorBarItem
                 x:Name="TabSystem"
                 AutomationProperties.AutomationId="BoardTabSystem"
-                Text="System"
+                Text="Gate Settings"
                 Tag="system" />
         </SelectorBar>
 
@@ -172,6 +188,7 @@
 
             <!-- Active Section ScrollViewer -->
             <ScrollViewer
+                x:Name="SectionScrollViewer"
                 VerticalScrollBarVisibility="Auto"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasFields), Mode=OneWay}">
                 <StackPanel Spacing="16" HorizontalAlignment="Stretch" Padding="0,0,0,24">
@@ -819,6 +836,118 @@
                                 <TextBlock Text="Hardware &amp; Diagnostics (Read-Only)" Style="{StaticResource SubtitleTextBlockStyle}" />
                                 <StackPanel x:Name="SystemReadOnlyPanel" Spacing="8" />
                             </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Section 8: Relay Settings (Timing, Tones, Entry Code Range & Inline Relay Names) -->
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsRelaysSection), Mode=OneWay}">
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="Relay Settings" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                    <TextBlock
+                                        Text="Configure strike time, open tones, entry code ranges, activation flags, and custom relay display names."
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <Button
+                                    x:Name="SaveRelayNamesButton"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="BoardSaveRelayNamesButton"
+                                    Content="Save Relay Names"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    VerticalAlignment="Center"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    Click="OnSaveRelayNamesClick" />
+                            </Grid>
+                        </Border>
+
+                        <InfoBar
+                            x:Name="ToneClashInfoBar"
+                            Severity="Error"
+                            IsClosable="False"
+                            IsOpen="False"
+                            Title="Duplicate tone-open digit" />
+
+                        <StackPanel x:Name="RelaySettingsPanel" Spacing="12" />
+                    </StackPanel>
+
+                    <!-- Section 9: Elevator Reference (ER1-ER8) -->
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsElevatorSection), Mode=OneWay}">
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="Elevator Reference (ER1–ER8)" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                    <TextBlock
+                                        Text="Choose which elevators (1–8) a visitor may use and how long the resident's floor button remains active (seconds)."
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <Button
+                                    x:Name="ClearElevatorRefButton"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="BoardClearElevatorRefButton"
+                                    Content="Clear All"
+                                    VerticalAlignment="Center"
+                                    Click="OnClearElevatorRefClick" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel x:Name="ElevatorReferencePanel" Spacing="10" />
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Section 10: Relay / Elevator -->
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsRelayElevatorSection), Mode=OneWay}">
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="Relay / Elevator Mapping" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                    <TextBlock
+                                        Text="Select which elevators (1–8) each relay controls. Tracker relays appear when enabled on the Live Relays page."
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <Button
+                                    x:Name="ClearRelayElevatorButton"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="BoardClearRelayElevatorButton"
+                                    Content="Clear All"
+                                    VerticalAlignment="Center"
+                                    Click="OnClearRelayElevatorClick" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel x:Name="RelayElevatorPanel" Spacing="10" />
                         </Border>
                     </StackPanel>
 

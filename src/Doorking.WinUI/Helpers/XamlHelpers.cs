@@ -233,6 +233,98 @@ public static class XamlHelpers
     public static string FormatPrefixedLocalDate(string prefix, string? iso, string fallback) =>
         $"{prefix}: {FormatLocalDateOrFallback(iso, fallback)}";
 
+    public static string FormatGateUserContact(string? email, string? pendingEmail, string? phone)
+    {
+        var parts = new List<string>(2);
+        var trimmedEmail = (email ?? string.Empty).Trim();
+        var trimmedPending = (pendingEmail ?? string.Empty).Trim();
+        var trimmedPhone = (phone ?? string.Empty).Trim();
+
+        if (trimmedEmail.Length > 0 && trimmedPending.Length > 0)
+        {
+            parts.Add($"{trimmedEmail} (pending: {trimmedPending})");
+        }
+        else if (trimmedEmail.Length > 0)
+        {
+            parts.Add(trimmedEmail);
+        }
+        else if (trimmedPending.Length > 0)
+        {
+            parts.Add($"Pending email: {trimmedPending}");
+        }
+
+        if (trimmedPhone.Length > 0)
+        {
+            parts.Add(trimmedPhone);
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    public static string FormatSsoBadge(IReadOnlyList<string>? ssoProviders) =>
+        ssoProviders is { Count: > 0 } ? $"SSO: {string.Join(", ", ssoProviders)}" : string.Empty;
+
+    public static string FormatMfaCounts(int passkeyCount, int biometricKeyCount)
+    {
+        var passkeyLabel = passkeyCount == 1
+            ? "1 passkey"
+            : string.Format(CultureInfo.CurrentCulture, "{0} passkeys", passkeyCount);
+        var biometricLabel = biometricKeyCount == 1
+            ? "1 biometric"
+            : string.Format(CultureInfo.CurrentCulture, "{0} biometrics", biometricKeyCount);
+        return $"{passkeyLabel}, {biometricLabel}";
+    }
+
+    public static string FormatMfaBadge(int passkeyCount, int biometricKeyCount)
+    {
+        var total = passkeyCount + biometricKeyCount;
+        if (total <= 0)
+        {
+            return "MFA: 0";
+        }
+
+        if (passkeyCount > 0 && biometricKeyCount > 0)
+        {
+            return $"MFA: {FormatMfaCounts(passkeyCount, biometricKeyCount)}";
+        }
+
+        if (passkeyCount > 0)
+        {
+            return passkeyCount == 1
+                ? "MFA: 1 passkey"
+                : string.Format(CultureInfo.CurrentCulture, "MFA: {0} passkeys", passkeyCount);
+        }
+
+        return biometricKeyCount == 1
+            ? "MFA: 1 biometric"
+            : string.Format(CultureInfo.CurrentCulture, "MFA: {0} biometrics", biometricKeyCount);
+    }
+
+    public static string FormatPortalUnits(IReadOnlyList<string>? portalUnits)
+    {
+        if (portalUnits is null || portalUnits.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var formatted = portalUnits
+            .Where(static u => !string.IsNullOrWhiteSpace(u))
+            .Select(static u =>
+            {
+                var trimmed = u.Trim();
+                return trimmed.StartsWith('#') ? trimmed : $"#{trimmed}";
+            })
+            .ToList();
+
+        if (formatted.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var prefix = formatted.Count == 1 ? "Portal unit" : "Portal units";
+        return $"{prefix}: {string.Join(", ", formatted)}";
+    }
+
     public static string FormatGateUserMeta(string? email, string? lastSignIn, IReadOnlyList<string>? ssoProviders)
     {
         var parts = new List<string>(3);

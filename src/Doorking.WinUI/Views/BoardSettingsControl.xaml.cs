@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Doorking.Core.Domain;
+using Doorking.Core.Models;
 using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,6 +35,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
     private string _loadedPhone = string.Empty;
     private string _activeSection = "facility";
+    private bool _isSelectorBarVisible = true;
     private bool _isSyncingUi;
     private bool _displayModeInitialized;
     private bool _isEightLineDisplay;
@@ -57,6 +59,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
     private readonly ToggleButton[] _apbScheduleDayButtons = new ToggleButton[BoardFieldCodec.DayCount];
     private readonly List<(int Relay, CheckBox Box)> _apbRelaysInBoxes = [];
     private readonly List<(int Relay, CheckBox Box)> _apbRelaysOutBoxes = [];
+    private readonly Dictionary<int, TextBox> _relayNameBoxes = [];
 
     public BoardSettingsControl()
     {
@@ -71,6 +74,14 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    public event EventHandler<GatePrefsDto>? PrefsUpdated;
+
+    public bool IsSelectorBarVisible
+    {
+        get => _isSelectorBarVisible;
+        private set => SetField(ref _isSelectorBarVisible, value);
+    }
+
     public bool IsFacilitySection => string.Equals(_activeSection, "facility", StringComparison.Ordinal);
     public bool IsHolidaysSection => string.Equals(_activeSection, "holidays", StringComparison.Ordinal);
     public bool IsSecuritySection => string.Equals(_activeSection, "security", StringComparison.Ordinal);
@@ -78,6 +89,9 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
     public bool IsDisplaySection => string.Equals(_activeSection, "display", StringComparison.Ordinal);
     public bool IsApbSection => string.Equals(_activeSection, "apb", StringComparison.Ordinal);
     public bool IsSystemSection => string.Equals(_activeSection, "system", StringComparison.Ordinal);
+    public bool IsRelaysSection => string.Equals(_activeSection, "relays", StringComparison.Ordinal);
+    public bool IsElevatorSection => string.Equals(_activeSection, "elevator", StringComparison.Ordinal);
+    public bool IsRelayElevatorSection => string.Equals(_activeSection, "relayelevator", StringComparison.Ordinal);
 
     public bool HasFields => _vm.AllFields.Count > 0;
     public bool IsEmptyState => !IsBusy && _vm.AllFields.Count == 0;
@@ -149,14 +163,14 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
     public bool HasBanner => !string.IsNullOrWhiteSpace(BannerText);
 
-    public async Task EnsureLoadedAsync(string gatePhone)
+    public async Task EnsureLoadedAsync(string gatePhone, bool forceReload = false)
     {
         if (string.IsNullOrWhiteSpace(gatePhone))
         {
             return;
         }
 
-        if (string.Equals(_loadedPhone, gatePhone, StringComparison.Ordinal))
+        if (!forceReload && string.Equals(_loadedPhone, gatePhone, StringComparison.Ordinal))
         {
             return;
         }
@@ -167,16 +181,76 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         SyncFromVm(rebuildDynamicSections: true);
     }
 
+    public void SetExternalSection(string sectionTag, bool hideSelectorBar = true, bool disableInnerScroll = false)
+    {
+        if (string.IsNullOrWhiteSpace(sectionTag))
+        {
+            return;
+        }
+
+        IsSelectorBarVisible = !hideSelectorBar;
+        SectionScrollViewer.VerticalScrollBarVisibility = disableInnerScroll
+            ? ScrollBarVisibility.Disabled
+            : ScrollBarVisibility.Auto;
+        SectionScrollViewer.VerticalScrollMode = disableInnerScroll
+            ? ScrollMode.Disabled
+            : ScrollMode.Enabled;
+
+        ApplyActiveSection(sectionTag);
+    }
+
+    public void UpdateExternalPrefs(GatePrefsDto? prefs)
+    {
+        if (prefs is null)
+        {
+            return;
+        }
+
+        _vm.Prefs = prefs;
+        if (IsLoaded && _vm.AllFields.Count > 0)
+        {
+            SyncAllSectionsFromVm();
+        }
+    }
+
+    private void ApplyActiveSection(string tag)
+    {
+        if (string.Equals(_activeSection, tag, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _activeSection = tag;
+        OnPropertyChanged(nameof(IsFacilitySection));
+        OnPropertyChanged(nameof(IsHolidaysSection));
+        OnPropertyChanged(nameof(IsSecuritySection));
+        OnPropertyChanged(nameof(IsHoldOpenSection));
+        OnPropertyChanged(nameof(IsDisplaySection));
+        OnPropertyChanged(nameof(IsApbSection));
+        OnPropertyChanged(nameof(IsSystemSection));
+        OnPropertyChanged(nameof(IsRelaysSection));
+        OnPropertyChanged(nameof(IsElevatorSection));
+        OnPropertyChanged(nameof(IsRelayElevatorSection));
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _vm.PropertyChanged += OnVmPropertyChanged;
+        _vm.PrefsUpdated += OnVmPrefsUpdated;
         SyncFromVm(rebuildDynamicSections: true);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _vm.PropertyChanged -= OnVmPropertyChanged;
+        _vm.PrefsUpdated -= OnVmPrefsUpdated;
     }
+
+    private void OnVmPrefsUpdated(object? sender, GatePrefsDto prefs) =>
+        UiDispatcherHelper.RunOnUi(
+            DispatcherQueue,
+            () => PrefsUpdated?.Invoke(this, prefs),
+            "BoardSettingsControl.OnVmPrefsUpdated");
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -437,6 +511,9 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             SyncDisplaySection();
             SyncApbSection();
             SyncSystemSection();
+            RebuildRelaySettingsSection();
+            RebuildElevatorReferenceSection();
+            RebuildRelayElevatorSection();
         }
         finally
         {
@@ -1879,6 +1956,608 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
     }
 
     // =========================================================================
+    // Section 8: Relay Settings (Timing, Tones, Entry Range, Flags, Relay Names)
+    // =========================================================================
+
+    private void RebuildRelaySettingsSection()
+    {
+        RelaySettingsPanel.Children.Clear();
+        _relayNameBoxes.Clear();
+
+        var tracker = _vm.Prefs?.Tracker;
+        var relayLabels = _vm.Prefs?.RelayLabels;
+        var visibleRelays = RelayHelper.GetTrackerRelays(tracker);
+
+        foreach (var relayNum in visibleRelays)
+        {
+            var r = relayNum;
+            var isCommand = RelayHelper.IsTrackerCommandRelay(r, tracker);
+            var labelKey = r.ToString(CultureInfo.InvariantCulture);
+            var existingName = relayLabels is not null && relayLabels.TryGetValue(labelKey, out var configured)
+                ? configured
+                : string.Empty;
+
+            var cardBody = new StackPanel { Spacing = 10 };
+
+            // Header row: Relay N + Inline Relay Name box + Modified / Locked badge
+            var headerGrid = new Grid { ColumnSpacing = 12 };
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(84) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var relayTitle = CreateStyledTextBlock($"Relay {r}", "BodyStrongTextBlockStyle");
+            relayTitle.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(relayTitle, 0);
+            headerGrid.Children.Add(relayTitle);
+
+            var nameBox = new TextBox
+            {
+                PlaceholderText = $"Custom name for Relay {r} (e.g. Main Gate)",
+                Text = existingName,
+                MaxLength = 40,
+            };
+            AutomationProperties.SetAutomationId(nameBox, $"BoardRelayNameBox_{r}");
+            Grid.SetColumn(nameBox, 1);
+            headerGrid.Children.Add(nameBox);
+            _relayNameBoxes[r] = nameBox;
+
+            var modBadge = CreateModifiedBadge();
+            modBadge.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(modBadge, 2);
+            headerGrid.Children.Add(modBadge);
+
+            cardBody.Children.Add(headerGrid);
+
+            if (r > 2)
+            {
+                var trackerHint = r <= 10
+                    ? "Tracker relay (Tracker 2, commanded by Relay 2): strike times are configured at the hardware."
+                    : "Tracker relay (Tracker 1, commanded by Relay 1): strike times are configured at the hardware.";
+                var noteBlock = CreateStyledTextBlock(trackerHint, "CaptionTextBlockStyle", subtle: true);
+                noteBlock.TextWrapping = TextWrapping.Wrap;
+                cardBody.Children.Add(noteBlock);
+                RelaySettingsPanel.Children.Add(CreateCardBorder(cardBody));
+                continue;
+            }
+
+            if (isCommand)
+            {
+                var range = r == 1 ? "11–18" : "3–10";
+                var lockNote = CreateStyledTextBlock(
+                    $"Locked (Tracker command relay for Relays {range}): strike time is fixed at 00; tone open digits, entry code range, postal switch, and rotary dial 9 belong on Relay 0.",
+                    "CaptionTextBlockStyle",
+                    subtle: true);
+                lockNote.TextWrapping = TextWrapping.Wrap;
+                cardBody.Children.Add(lockNote);
+                RelaySettingsPanel.Children.Add(CreateCardBorder(cardBody));
+                continue;
+            }
+
+            string[] relayFieldSuffixes =
+            [
+                "Time",
+                "ToneMomentary",
+                "ToneHold",
+                "ToneRelease",
+                "ToneHold1Hr",
+                "EntryCodeRangeFrom",
+                "EntryCodeRangeTo",
+            ];
+
+            void UpdateRelayRowBadge()
+            {
+                var modified = relayFieldSuffixes.Any(s => IsFieldModified($"relay{r}{s}"))
+                    || IsFieldModified("relayPostalSwitch")
+                    || IsFieldModified("relayRotaryDial9");
+                modBadge.Visibility = modified ? Visibility.Visible : Visibility.Collapsed;
+                RefreshToneClashBanner();
+            }
+
+            // Row 1: Strike time + 4 Tone open fields
+            var timingGrid = new Grid { ColumnSpacing = 10 };
+            for (var c = 0; c < 5; c++)
+            {
+                timingGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            }
+
+            var timeKey = $"relay{r}Time";
+            var timeBox = new NumberBox
+            {
+                Header = "Strike time (s)",
+                Minimum = 0,
+                Maximum = 99,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+                PlaceholderText = "00",
+                Value = int.TryParse(_vm.GetEffectiveValue(timeKey), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedTime)
+                    ? parsedTime
+                    : double.NaN,
+            };
+            AutomationProperties.SetAutomationId(timeBox, $"BoardRelay{r}TimeBox");
+            timeBox.ValueChanged += (_, args) =>
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                var formatted = double.IsNaN(args.NewValue)
+                    ? string.Empty
+                    : Math.Clamp((int)Math.Round(args.NewValue), 0, 99).ToString(CultureInfo.InvariantCulture);
+                UpdateDraft(timeKey, formatted);
+                UpdateRelayRowBadge();
+            };
+            Grid.SetColumn(timeBox, 0);
+            timingGrid.Children.Add(timeBox);
+
+            (string Suffix, string Label)[] toneSpecs =
+            [
+                ("ToneMomentary", "Tone: Momentary"),
+                ("ToneHold", "Tone: Hold"),
+                ("ToneRelease", "Tone: Release"),
+                ("ToneHold1Hr", "Tone: Hold 1 Hr"),
+            ];
+
+            for (var t = 0; t < toneSpecs.Length; t++)
+            {
+                var (suffix, toneLabel) = toneSpecs[t];
+                var toneKey = $"relay{r}{suffix}";
+                var toneBox = new TextBox
+                {
+                    Header = toneLabel,
+                    MaxLength = 1,
+                    PlaceholderText = "—",
+                    Text = _vm.GetEffectiveValue(toneKey),
+                };
+                AutomationProperties.SetAutomationId(toneBox, $"BoardRelay{r}{suffix}Box");
+                toneBox.TextChanged += (_, _) =>
+                {
+                    if (_isSyncingUi)
+                    {
+                        return;
+                    }
+
+                    UpdateDraft(toneKey, (toneBox.Text ?? string.Empty).Trim());
+                    UpdateRelayRowBadge();
+                };
+                Grid.SetColumn(toneBox, t + 1);
+                timingGrid.Children.Add(toneBox);
+            }
+
+            cardBody.Children.Add(timingGrid);
+
+            // Row 2: Entry code range From/To + Postal switch + Rotary dial 9
+            var bottomGrid = new Grid { ColumnSpacing = 12 };
+            bottomGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
+            bottomGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
+            bottomGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            bottomGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var fromKey = $"relay{r}EntryCodeRangeFrom";
+            var fromBox = new TextBox
+            {
+                Header = "Entry range from",
+                MaxLength = 4,
+                PlaceholderText = "0000",
+                Text = _vm.GetEffectiveValue(fromKey),
+            };
+            AutomationProperties.SetAutomationId(fromBox, $"BoardRelay{r}EntryFromBox");
+            fromBox.TextChanged += (_, _) =>
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                UpdateDraft(fromKey, (fromBox.Text ?? string.Empty).Trim());
+                UpdateRelayRowBadge();
+            };
+            Grid.SetColumn(fromBox, 0);
+            bottomGrid.Children.Add(fromBox);
+
+            var toKey = $"relay{r}EntryCodeRangeTo";
+            var toBox = new TextBox
+            {
+                Header = "Entry range to",
+                MaxLength = 4,
+                PlaceholderText = "9999",
+                Text = _vm.GetEffectiveValue(toKey),
+            };
+            AutomationProperties.SetAutomationId(toBox, $"BoardRelay{r}EntryToBox");
+            toBox.TextChanged += (_, _) =>
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                UpdateDraft(toKey, (toBox.Text ?? string.Empty).Trim());
+                UpdateRelayRowBadge();
+            };
+            Grid.SetColumn(toBox, 1);
+            bottomGrid.Children.Add(toBox);
+
+            if (_vm.HasField("relayPostalSwitch"))
+            {
+                var postalBox = new CheckBox
+                {
+                    Content = "Postal switch",
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    IsChecked = GetBitAt(_vm.GetEffectiveValue("relayPostalSwitch"), r),
+                };
+                AutomationProperties.SetAutomationId(postalBox, $"BoardRelay{r}PostalSwitchCheck");
+                void OnPostalChanged()
+                {
+                    if (_isSyncingUi)
+                    {
+                        return;
+                    }
+
+                    UpdateDraft("relayPostalSwitch", SetBitAt(_vm.GetEffectiveValue("relayPostalSwitch"), r, postalBox.IsChecked == true, 3));
+                    UpdateRelayRowBadge();
+                }
+
+                postalBox.Checked += (_, _) => OnPostalChanged();
+                postalBox.Unchecked += (_, _) => OnPostalChanged();
+                Grid.SetColumn(postalBox, 2);
+                bottomGrid.Children.Add(postalBox);
+            }
+
+            if (_vm.HasField("relayRotaryDial9"))
+            {
+                var rotaryBox = new CheckBox
+                {
+                    Content = "Rotary dial 9",
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    IsChecked = GetBitAt(_vm.GetEffectiveValue("relayRotaryDial9"), r),
+                };
+                AutomationProperties.SetAutomationId(rotaryBox, $"BoardRelay{r}RotaryDial9Check");
+                void OnRotaryChanged()
+                {
+                    if (_isSyncingUi)
+                    {
+                        return;
+                    }
+
+                    UpdateDraft("relayRotaryDial9", SetBitAt(_vm.GetEffectiveValue("relayRotaryDial9"), r, rotaryBox.IsChecked == true, 3));
+                    UpdateRelayRowBadge();
+                }
+
+                rotaryBox.Checked += (_, _) => OnRotaryChanged();
+                rotaryBox.Unchecked += (_, _) => OnRotaryChanged();
+                Grid.SetColumn(rotaryBox, 3);
+                bottomGrid.Children.Add(rotaryBox);
+            }
+
+            cardBody.Children.Add(bottomGrid);
+            UpdateRelayRowBadge();
+            RelaySettingsPanel.Children.Add(CreateCardBorder(cardBody));
+        }
+
+        RefreshToneClashBanner();
+    }
+
+    private void RefreshToneClashBanner()
+    {
+        var (_, clashMessages) = _vm.GetToneClashes();
+        if (clashMessages.Count > 0)
+        {
+            ToneClashInfoBar.Message = "Each tone-open digit can be used only once: " + string.Join(" · ", clashMessages);
+            ToneClashInfoBar.IsOpen = true;
+        }
+        else
+        {
+            ToneClashInfoBar.IsOpen = false;
+            ToneClashInfoBar.Message = string.Empty;
+        }
+    }
+
+    private async void OnSaveRelayNamesClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            var labels = new Dictionary<string, string>(_vm.Prefs?.RelayLabels ?? new Dictionary<string, string>(), StringComparer.Ordinal);
+            foreach (var (relay, box) in _relayNameBoxes)
+            {
+                var key = relay.ToString(CultureInfo.InvariantCulture);
+                var trimmed = (box.Text ?? string.Empty).Trim();
+                if (trimmed.Length == 0)
+                {
+                    labels.Remove(key);
+                }
+                else
+                {
+                    labels[key] = trimmed;
+                }
+            }
+
+            await _vm.SaveRelayLabelsAsync(labels);
+            SyncFromVm(rebuildDynamicSections: true);
+        }, msg => ErrorText = msg, "BoardSettingsControl.OnSaveRelayNamesClick");
+    }
+
+    // =========================================================================
+    // Section 9: Elevator Reference (ER1-ER8)
+    // =========================================================================
+
+    private void RebuildElevatorReferenceSection()
+    {
+        ElevatorReferencePanel.Children.Clear();
+
+        // Column header row
+        var headerGrid = new Grid { ColumnSpacing = 8 };
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
+        for (var e = 0; e < 8; e++)
+        {
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+        }
+
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var refHdr = CreateStyledTextBlock("Ref", "BodyStrongTextBlockStyle");
+        Grid.SetColumn(refHdr, 0);
+        headerGrid.Children.Add(refHdr);
+
+        for (var e = 0; e < 8; e++)
+        {
+            var elevHdr = CreateStyledTextBlock($"E{e + 1}", "BodyStrongTextBlockStyle");
+            elevHdr.HorizontalAlignment = HorizontalAlignment.Center;
+            Grid.SetColumn(elevHdr, e + 1);
+            headerGrid.Children.Add(elevHdr);
+        }
+
+        var timeHdr = CreateStyledTextBlock("Floor button (s)", "BodyStrongTextBlockStyle");
+        Grid.SetColumn(timeHdr, 9);
+        headerGrid.Children.Add(timeHdr);
+        ElevatorReferencePanel.Children.Add(headerGrid);
+
+        for (var reference = 1; reference <= 8; reference++)
+        {
+            var refNum = reference;
+            var elevKey = $"elevator{refNum}Elevators";
+            var timeKey = $"elevator{refNum}Time";
+            if (!_vm.HasField(elevKey) && !_vm.HasField(timeKey))
+            {
+                continue;
+            }
+
+            var rowGrid = new Grid { ColumnSpacing = 8 };
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
+            for (var e = 0; e < 8; e++)
+            {
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+            }
+
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var label = CreateStyledTextBlock($"ER{refNum}", "BodyStrongTextBlockStyle");
+            label.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(label, 0);
+            rowGrid.Children.Add(label);
+
+            var modBadge = CreateModifiedBadge();
+            modBadge.VerticalAlignment = VerticalAlignment.Center;
+            void UpdateErBadge() =>
+                modBadge.Visibility = (IsFieldModified(elevKey) || IsFieldModified(timeKey))
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+
+            for (var e = 0; e < 8; e++)
+            {
+                var elevIdx = e;
+                var cb = new CheckBox
+                {
+                    MinWidth = 0,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsChecked = GetBitAt(_vm.GetEffectiveValue(elevKey), elevIdx),
+                };
+                AutomationProperties.SetAutomationId(cb, $"BoardER{refNum}Elev{elevIdx + 1}");
+                void OnCheckChanged()
+                {
+                    if (_isSyncingUi)
+                    {
+                        return;
+                    }
+
+                    UpdateDraft(elevKey, SetBitAt(_vm.GetEffectiveValue(elevKey), elevIdx, cb.IsChecked == true, 8));
+                    UpdateErBadge();
+                }
+
+                cb.Checked += (_, _) => OnCheckChanged();
+                cb.Unchecked += (_, _) => OnCheckChanged();
+                Grid.SetColumn(cb, elevIdx + 1);
+                rowGrid.Children.Add(cb);
+            }
+
+            var timeBox = new NumberBox
+            {
+                Minimum = 0,
+                Maximum = 254,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+                PlaceholderText = "0–254",
+                Value = int.TryParse(_vm.GetEffectiveValue(timeKey), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
+                    ? parsed
+                    : double.NaN,
+            };
+            AutomationProperties.SetAutomationId(timeBox, $"BoardER{refNum}TimeBox");
+            timeBox.ValueChanged += (_, args) =>
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                var formatted = double.IsNaN(args.NewValue)
+                    ? string.Empty
+                    : Math.Clamp((int)Math.Round(args.NewValue), 0, 254).ToString(CultureInfo.InvariantCulture);
+                UpdateDraft(timeKey, formatted);
+                UpdateErBadge();
+            };
+            Grid.SetColumn(timeBox, 9);
+            rowGrid.Children.Add(timeBox);
+
+            Grid.SetColumn(modBadge, 10);
+            rowGrid.Children.Add(modBadge);
+            UpdateErBadge();
+
+            ElevatorReferencePanel.Children.Add(rowGrid);
+        }
+    }
+
+    private void OnClearElevatorRefClick(object sender, RoutedEventArgs e)
+    {
+        _vm.ClearElevatorReference();
+        PendingDraftCount = _vm.PendingDraftCount;
+        _isSyncingUi = true;
+        try
+        {
+            RebuildElevatorReferenceSection();
+        }
+        finally
+        {
+            _isSyncingUi = false;
+        }
+    }
+
+    // =========================================================================
+    // Section 10: Relay / Elevator
+    // =========================================================================
+
+    private void RebuildRelayElevatorSection()
+    {
+        RelayElevatorPanel.Children.Clear();
+
+        var headerGrid = new Grid { ColumnSpacing = 8 };
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(180) });
+        for (var e = 0; e < 8; e++)
+        {
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+        }
+
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var relayHdr = CreateStyledTextBlock("Relay", "BodyStrongTextBlockStyle");
+        Grid.SetColumn(relayHdr, 0);
+        headerGrid.Children.Add(relayHdr);
+
+        for (var e = 0; e < 8; e++)
+        {
+            var elevHdr = CreateStyledTextBlock($"E{e + 1}", "BodyStrongTextBlockStyle");
+            elevHdr.HorizontalAlignment = HorizontalAlignment.Center;
+            Grid.SetColumn(elevHdr, e + 1);
+            headerGrid.Children.Add(elevHdr);
+        }
+
+        RelayElevatorPanel.Children.Add(headerGrid);
+
+        var visibleRelays = RelayHelper.GetTrackerRelays(_vm.Prefs?.Tracker);
+        var relayLabels = _vm.Prefs?.RelayLabels;
+        foreach (var relayNum in visibleRelays)
+        {
+            var r = relayNum;
+            var key = $"relay{r}Elevators";
+            if (!_vm.HasField(key))
+            {
+                continue;
+            }
+
+            var rowGrid = new Grid { ColumnSpacing = 8 };
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(180) });
+            for (var e = 0; e < 8; e++)
+            {
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+            }
+
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var friendly = RelayHelper.GetRelayLabel(r, relayLabels);
+            var displayLabel = string.Equals(friendly, $"Relay {r}", StringComparison.OrdinalIgnoreCase)
+                ? $"Relay {r}"
+                : $"Relay {r} ({friendly})";
+            var labelBlock = CreateStyledTextBlock(displayLabel, "BodyStrongTextBlockStyle");
+            labelBlock.TextTrimming = TextTrimming.CharacterEllipsis;
+            labelBlock.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(labelBlock, 0);
+            rowGrid.Children.Add(labelBlock);
+
+            var modBadge = CreateModifiedBadge();
+            modBadge.VerticalAlignment = VerticalAlignment.Center;
+            void UpdateRowBadge() =>
+                modBadge.Visibility = IsFieldModified(key) ? Visibility.Visible : Visibility.Collapsed;
+
+            for (var e = 0; e < 8; e++)
+            {
+                var elevIdx = e;
+                var cb = new CheckBox
+                {
+                    MinWidth = 0,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsChecked = GetBitAt(_vm.GetEffectiveValue(key), elevIdx),
+                };
+                AutomationProperties.SetAutomationId(cb, $"BoardRelay{r}Elev{elevIdx + 1}");
+                void OnCheckChanged()
+                {
+                    if (_isSyncingUi)
+                    {
+                        return;
+                    }
+
+                    UpdateDraft(key, SetBitAt(_vm.GetEffectiveValue(key), elevIdx, cb.IsChecked == true, 8));
+                    UpdateRowBadge();
+                }
+
+                cb.Checked += (_, _) => OnCheckChanged();
+                cb.Unchecked += (_, _) => OnCheckChanged();
+                Grid.SetColumn(cb, elevIdx + 1);
+                rowGrid.Children.Add(cb);
+            }
+
+            Grid.SetColumn(modBadge, 9);
+            rowGrid.Children.Add(modBadge);
+            UpdateRowBadge();
+
+            RelayElevatorPanel.Children.Add(rowGrid);
+        }
+    }
+
+    private void OnClearRelayElevatorClick(object sender, RoutedEventArgs e)
+    {
+        _vm.ClearRelayElevator();
+        PendingDraftCount = _vm.PendingDraftCount;
+        _isSyncingUi = true;
+        try
+        {
+            RebuildRelayElevatorSection();
+        }
+        finally
+        {
+            _isSyncingUi = false;
+        }
+    }
+
+    private static bool GetBitAt(string? mask, int index) =>
+        !string.IsNullOrEmpty(mask) && index >= 0 && index < mask.Length && mask[index] == '1';
+
+    private static string SetBitAt(string? current, int index, bool isSet, int length)
+    {
+        var chars = new char[length];
+        for (var i = 0; i < length; i++)
+        {
+            chars[i] = GetBitAt(current, i) ? '1' : '0';
+        }
+
+        if (index >= 0 && index < length)
+        {
+            chars[index] = isSet ? '1' : '0';
+        }
+
+        return new string(chars);
+    }
+
+    // =========================================================================
     // Top-Level Navigation & Actions
     // =========================================================================
 
@@ -1886,14 +2565,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
     {
         if (sender.SelectedItem is SelectorBarItem { Tag: string tag })
         {
-            _activeSection = tag;
-            OnPropertyChanged(nameof(IsFacilitySection));
-            OnPropertyChanged(nameof(IsHolidaysSection));
-            OnPropertyChanged(nameof(IsSecuritySection));
-            OnPropertyChanged(nameof(IsHoldOpenSection));
-            OnPropertyChanged(nameof(IsDisplaySection));
-            OnPropertyChanged(nameof(IsApbSection));
-            OnPropertyChanged(nameof(IsSystemSection));
+            ApplyActiveSection(tag);
         }
     }
 
@@ -1901,6 +2573,16 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
     {
         await UiErrorGuard.RunAsync(async () =>
         {
+            if (IsRelaysSection)
+            {
+                var (_, clashes) = _vm.GetToneClashes();
+                if (clashes.Count > 0)
+                {
+                    ErrorText = "Resolve duplicate tone-open digits before saving: " + string.Join(" · ", clashes);
+                    return;
+                }
+            }
+
             await _vm.SaveDraftsAsync();
             SyncFromVm(rebuildDynamicSections: true);
         }, msg => ErrorText = msg, "BoardSettingsControl.OnSaveDraftsClick");

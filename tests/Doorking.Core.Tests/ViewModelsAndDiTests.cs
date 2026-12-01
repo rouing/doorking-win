@@ -538,7 +538,6 @@ public sealed class ViewModelsAndDiTests
 
         await vm.LoadAsync("5550100");
         Assert.Single(vm.Events);
-        Assert.Single(vm.GateUsers);
         Assert.Single(vm.PastPulls);
 
         var diff = await vm.DiffPullAsync(42);
@@ -749,6 +748,134 @@ public sealed class ViewModelsAndDiTests
 
         var deleted = await vm.DeleteGateDataAsync();
         Assert.True(deleted);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_ManagesUserUpdatesResetsMfaInvitesAndResidentRemovalRefresh()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "[redacted]]]]"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates/5550100/users") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "users": [
+                    { "username": "admin", "role": "admin", "email": "admin@example.com", "passkeyCount": 1, "biometricKeyCount": 0, "portalUnits": [] },
+                    { "username": "bob", "role": "editor", "email": "bob@example.com", "invited": true, "passkeyCount": 2, "biometricKeyCount": 1, "portalUnits": [] },
+                    { "username": "unit101", "role": "resident", "email": "res@example.com", "passkeyCount": 0, "biometricKeyCount": 1, "portalUnits": ["101"] }
+                  ]
+                }
+                """),
+            ("PUT", "/api/gates/5550100/users/bob") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "users": [
+                    { "username": "admin", "role": "admin", "passkeyCount": 1, "biometricKeyCount": 0, "portalUnits": [] },
+                    { "username": "bob", "role": "admin", "email": "bob2@example.com", "phone": "5550199", "invited": true, "passkeyCount": 2, "biometricKeyCount": 1, "portalUnits": [] },
+                    { "username": "unit101", "role": "resident", "email": "res@example.com", "passkeyCount": 0, "biometricKeyCount": 1, "portalUnits": ["101"] }
+                  ],
+                  "warning": "Email change requires verification"
+                }
+                """),
+            ("POST", "/api/gates/5550100/users/bob/force-password-reset") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "users": [
+                    { "username": "admin", "role": "admin", "passkeyCount": 1, "biometricKeyCount": 0, "portalUnits": [] },
+                    { "username": "bob", "role": "admin", "email": "bob2@example.com", "phone": "5550199", "invited": true, "passkeyCount": 2, "biometricKeyCount": 1, "portalUnits": [] },
+                    { "username": "unit101", "role": "resident", "email": "res@example.com", "passkeyCount": 0, "biometricKeyCount": 1, "portalUnits": ["101"] }
+                  ],
+                  "resetEmailSent": true,
+                  "sessionsRevoked": 2,
+                  "warning": "SMTP rate warning"
+                }
+                """),
+            ("DELETE", "/api/gates/5550100/users/bob/mfa") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "users": [
+                    { "username": "admin", "role": "admin", "passkeyCount": 1, "biometricKeyCount": 0, "portalUnits": [] },
+                    { "username": "bob", "role": "admin", "email": "bob2@example.com", "phone": "5550199", "invited": true, "passkeyCount": 0, "biometricKeyCount": 0, "portalUnits": [] },
+                    { "username": "unit101", "role": "resident", "email": "res@example.com", "passkeyCount": 0, "biometricKeyCount": 1, "portalUnits": ["101"] }
+                  ],
+                  "passkeysRemoved": 2,
+                  "biometricKeysRemoved": 1
+                }
+                """),
+            ("POST", "/api/gates/5550100/users/bob/invite") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            ("DELETE", "/api/gates/5550100/users/bob") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "users": [
+                    { "username": "admin", "role": "admin", "passkeyCount": 1, "biometricKeyCount": 0, "portalUnits": [] },
+                    { "username": "unit101", "role": "resident", "email": "res@example.com", "passkeyCount": 0, "biometricKeyCount": 1, "portalUnits": ["101"] }
+                  ],
+                  "portalDeactivated": false,
+                  "userDeleted": false
+                }
+                """),
+            ("DELETE", "/api/gates/5550100/users/unit101") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "users": [
+                    { "username": "admin", "role": "admin", "passkeyCount": 1, "biometricKeyCount": 0, "portalUnits": [] }
+                  ],
+                  "portalDeactivated": true,
+                  "userDeleted": true
+                }
+                """),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SystemSettingsViewModel(api);
+
+        var refreshRequests = 0;
+        vm.GateDataRefreshRequested += (_, _) => refreshRequests++;
+
+        await vm.LoadAsync("5550100");
+        Assert.Equal(3, vm.GateUsers.Count);
+
+        var updated = await vm.UpdateGateUserAsync("bob", new UpdateGateUserRequest("admin", "bob2@example.com", "5550199"));
+        Assert.NotNull(updated);
+        Assert.Equal("admin", vm.GateUsers.Single(u => u.Username == "bob").Role);
+        Assert.Equal("Email change requires verification", vm.WarningMessage);
+        Assert.Null(vm.ErrorMessage);
+
+        var resetEmail = await vm.ForcePasswordResetAsync("bob");
+        Assert.NotNull(resetEmail);
+        Assert.True(resetEmail.ResetEmailSent);
+        Assert.Contains("2 active session(s) revoked", vm.BannerMessage);
+        Assert.Equal("SMTP rate warning", vm.WarningMessage);
+
+        var resetTemp = await vm.ForcePasswordResetAsync("bob", "TempPassword9876!");
+        Assert.NotNull(resetTemp);
+        Assert.DoesNotContain("TempPassword9876!", vm.BannerMessage ?? string.Empty);
+
+        var mfaReply = await vm.ClearUserMfaAsync("bob");
+        Assert.NotNull(mfaReply);
+        Assert.Equal(2, mfaReply.PasskeysRemoved);
+        Assert.Equal(1, mfaReply.BiometricKeysRemoved);
+        var bobAfterMfa = vm.GateUsers.Single(u => u.Username == "bob");
+        Assert.Equal(0, bobAfterMfa.PasskeyCount);
+        Assert.Equal(0, bobAfterMfa.BiometricKeyCount);
+
+        var resent = await vm.ResendInviteAsync("bob");
+        Assert.True(resent);
+        Assert.Contains("Invite resent", vm.BannerMessage);
+
+        // Removing a staff user does not trigger directory refresh
+        var staffRemove = await vm.RemoveGateUserAsync("bob");
+        Assert.NotNull(staffRemove);
+        Assert.False(staffRemove.PortalDeactivated);
+        Assert.Equal(0, refreshRequests);
+
+        // Removing a resident user triggers GateDataRefreshRequested so Directory reflects Portal Access = OFF
+        var residentRemove = await vm.RemoveGateUserAsync("unit101");
+        Assert.NotNull(residentRemove);
+        Assert.True(residentRemove.PortalDeactivated);
+        Assert.True(residentRemove.UserDeleted);
+        Assert.Single(vm.GateUsers);
+        Assert.Equal(1, refreshRequests);
+        Assert.Contains("portal access deactivated", vm.BannerMessage, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

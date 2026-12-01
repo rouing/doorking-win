@@ -31,6 +31,8 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     public IReadOnlyDictionary<string, string> DraftValues => _draftValues;
 
+    public event EventHandler<GatePrefsDto>? PrefsUpdated;
+
     public bool IsEightLineDisplayPreferred => DisplayModeHelper.PreferEightLineDisplay(Snapshot(AllFields));
 
     [ObservableProperty]
@@ -216,6 +218,190 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             {
                 SetDraftValue(field.Key, "00000000");
             }
+        }
+    }
+
+    public void ClearElevatorReference()
+    {
+        for (var i = 1; i <= 8; i++)
+        {
+            var elevKey = $"elevator{i}Elevators";
+            if (GetField(elevKey) is { Editable: true })
+            {
+                SetDraftValue(elevKey, "00000000");
+            }
+
+            var timeKey = $"elevator{i}Time";
+            if (GetField(timeKey) is { Editable: true })
+            {
+                SetDraftValue(timeKey, string.Empty);
+            }
+        }
+    }
+
+    public void ClearRelayElevator()
+    {
+        var visibleRelays = RelayHelper.GetTrackerRelays(Prefs?.Tracker);
+        foreach (var relay in visibleRelays)
+        {
+            var key = $"relay{relay}Elevators";
+            if (GetField(key) is { Editable: true })
+            {
+                SetDraftValue(key, "00000000");
+            }
+        }
+    }
+
+    public (HashSet<string> ClashKeys, List<string> ClashMessages) GetToneClashes()
+    {
+        var tracker = Prefs?.Tracker;
+        var byDigit = new Dictionary<string, List<GateSettingRowDto>>(StringComparer.Ordinal);
+        string[] suffixes = ["ToneMomentary", "ToneHold", "ToneRelease", "ToneHold1Hr"];
+
+        for (var relay = 0; relay <= 2; relay++)
+        {
+            if (RelayHelper.IsTrackerCommandRelay(relay, tracker))
+            {
+                continue;
+            }
+
+            foreach (var suffix in suffixes)
+            {
+                var key = $"relay{relay}{suffix}";
+                var field = GetField(key);
+                if (field is null)
+                {
+                    continue;
+                }
+
+                var val = GetEffectiveValue(key).Trim();
+                if (val.Length == 0)
+                {
+                    continue;
+                }
+
+                if (!byDigit.TryGetValue(val, out var list))
+                {
+                    list = [];
+                    byDigit[val] = list;
+                }
+
+                list.Add(field);
+            }
+        }
+
+        var clashKeys = new HashSet<string>(StringComparer.Ordinal);
+        var clashMessages = new List<string>();
+        foreach (var (digit, list) in byDigit)
+        {
+            if (list.Count <= 1)
+            {
+                continue;
+            }
+
+            foreach (var f in list)
+            {
+                clashKeys.Add(f.Key);
+            }
+
+            var labels = string.Join(", ", list.Select(f => f.Name.Replace(" tone open: ", " ", StringComparison.Ordinal)));
+            clashMessages.Add($"Digit {digit}: {labels}");
+        }
+
+        return (clashKeys, clashMessages);
+    }
+
+    public async Task SaveRelayLabelsAsync(Dictionary<string, string> relayLabels, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(relayLabels);
+        if (IsSaving || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return;
+        }
+
+        IsSaving = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var cleaned = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (k, v) in relayLabels)
+            {
+                var trimmed = (v ?? string.Empty).Trim();
+                if (trimmed.Length > 0)
+                {
+                    cleaned[k] = trimmed;
+                }
+            }
+
+            var nextPrefs = (Prefs ?? new GatePrefsDto()) with { RelayLabels = cleaned };
+            Prefs = await _api.UpdatePrefsAsync(GatePhone, nextPrefs, ct);
+            PrefsUpdated?.Invoke(this, Prefs);
+            BannerMessage = "Relay names saved.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsSaving = false;
+        }
+    }
+
+    public async Task ToggleTrackerExpansionAsync(int trackerIndex, bool enabled, CancellationToken ct = default)
+    {
+        if (IsSaving || string.IsNullOrWhiteSpace(GatePhone) || trackerIndex is not (1 or 2))
+        {
+            return;
+        }
+
+        IsSaving = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var relayNum = trackerIndex == 1 ? 1 : 2;
+            var timeKey = $"relay{relayNum}Time";
+            var timeField = GetField(timeKey);
+            if (enabled && timeField is not null && !string.Equals(timeField.Value, "0", StringComparison.Ordinal))
+            {
+                await _api.SaveSettingsAsync(GatePhone, new Dictionary<string, string>(StringComparer.Ordinal) { [timeKey] = "0" }, ct);
+                _draftValues.Remove(timeKey);
+                PendingDraftCount = _draftValues.Count;
+            }
+
+            var currentTracker = Prefs?.Tracker ?? new GateTrackerDto { Enabled = true };
+            var nextTracker = trackerIndex == 1
+                ? currentTracker with { Tracker1 = enabled }
+                : currentTracker with { Tracker2 = enabled };
+
+            var nextPrefs = (Prefs ?? new GatePrefsDto()) with { Tracker = nextTracker };
+            Prefs = await _api.UpdatePrefsAsync(GatePhone, nextPrefs, ct);
+            PrefsUpdated?.Invoke(this, Prefs);
+
+            if (enabled)
+            {
+                var reply = await _api.GetSettingsAsync(GatePhone, ct);
+                PulledAt = reply.Pulled;
+                SavedAt = reply.Saved;
+                ViewModelSyncHelper.SafeReplace(_syncLock, AllFields, reply.Fields);
+                RebuildVisibleFields();
+            }
+
+            BannerMessage = enabled
+                ? $"Tracker {trackerIndex} enabled. Relay {relayNum} strike time set to 00 in working copy; Send to update the gate."
+                : $"Tracker {trackerIndex} disabled.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsSaving = false;
         }
     }
 

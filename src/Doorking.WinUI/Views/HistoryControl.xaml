@@ -38,11 +38,6 @@
                     AutomationProperties.AutomationId="HistoryTabPulls"
                     Text="Past Pulls"
                     Tag="pulls" />
-                <SelectorBarItem
-                    x:Name="HistoryTabUsers"
-                    AutomationProperties.AutomationId="HistoryTabUsers"
-                    Text="Gate Users"
-                    Tag="users" />
             </SelectorBar>
 
             <ProgressRing
@@ -428,59 +423,6 @@
                             Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsLoginAuditEmpty), Mode=OneWay}" />
                     </StackPanel>
                 </Expander>
-            </Grid>
-
-            <!-- Tab 2: Gate Users -->
-            <Grid Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsUsersTab), Mode=OneWay}">
-                <ListView
-                    x:Name="HistoryUsersListView"
-                    AutomationProperties.AutomationId="HistoryUsersListView"
-                    ItemsSource="{x:Bind UserItems}"
-                    SelectionMode="None">
-                    <ListView.ItemContainerStyle>
-                        <Style TargetType="ListViewItem">
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                            <Setter Property="Margin" Value="0,4" />
-                            <Setter Property="Padding" Value="0" />
-                        </Style>
-                    </ListView.ItemContainerStyle>
-                    <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="models:GateUserDto">
-                            <Border Style="{StaticResource DoorkingCardBorderStyle}">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <StackPanel Grid.Column="0" Spacing="4">
-                                        <TextBlock Text="{x:Bind Username}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock
-                                            Text="{x:Bind helpers:XamlHelpers.FormatGateUserMeta(Email, LastSignIn, SsoProviders)}"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Foreground="{ThemeResource SubtleTextBrush}"
-                                            TextWrapping="Wrap" />
-                                    </StackPanel>
-
-                                    <Border
-                                        Grid.Column="1"
-                                        Style="{StaticResource StatusBadgeBorderStyle}"
-                                        VerticalAlignment="Center">
-                                        <TextBlock Text="{x:Bind Role}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                    </Border>
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
-
-                <TextBlock
-                    Text="No users found for this gate."
-                    Style="{StaticResource BodyTextBlockStyle}"
-                    Foreground="{ThemeResource SubtleTextBrush}"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(UserItems.Count), Mode=OneWay}" />
             </Grid>
         </Grid>
     </Grid>

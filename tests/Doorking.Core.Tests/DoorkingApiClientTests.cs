@@ -111,4 +111,56 @@ public sealed class DoorkingApiClientTests
         Assert.Equal("/api/gates/5550100/residents/101/note", sent.RequestUri!.AbsolutePath);
         Assert.Contains("\"note\":\"Issued remote\"", sent.Body);
     }
+
+    [Fact]
+    public async Task AdminGateUserManagementEndpoints_UseExpectedMethodsPathsAndPayloads()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "[redacted]]"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("PUT", "/api/gates/5550100/users/alice") => StubHttpMessageHandler.JsonResponse(
+                """{"users":[{"username":"alice","role":"editor","email":"alice@example.com","phone":"5550101","passkeyCount":1,"biometricKeyCount":1,"portalUnits":["101"]}],"warning":"Synced"}"""),
+            ("POST", "/api/gates/5550100/users/alice/force-password-reset") => StubHttpMessageHandler.JsonResponse(
+                """{"users":[{"username":"alice","role":"editor"}],"resetEmailSent":true,"sessionsRevoked":2}"""),
+            ("DELETE", "/api/gates/5550100/users/alice/mfa") => StubHttpMessageHandler.JsonResponse(
+                """{"users":[{"username":"alice","role":"editor","passkeyCount":0,"biometricKeyCount":0}],"passkeysRemoved":1,"biometricKeysRemoved":1}"""),
+            ("POST", "/api/gates/5550100/users/alice/invite") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            ("DELETE", "/api/gates/5550100/users/alice") => StubHttpMessageHandler.JsonResponse(
+                """{"users":[],"portalDeactivated":true,"userDeleted":true}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+
+        var updated = await api.UpdateGateUserAsync("5550100", "alice", new UpdateGateUserRequest(role: "editor", phone: "5550101"));
+        Assert.Single(updated.Users);
+        Assert.Equal("Synced", updated.Warning);
+        Assert.Contains("\"role\":\"editor\"", stub.Requests[0].Body);
+        Assert.DoesNotContain("\"email\"", stub.Requests[0].Body);
+
+        var resetEmail = await api.ForceGateUserPasswordResetAsync("5550100", "alice");
+        Assert.True(resetEmail.ResetEmailSent);
+        Assert.Equal(2, resetEmail.SessionsRevoked);
+        Assert.Equal("{}", stub.Requests[1].Body);
+
+        var resetTemp = await api.ForceGateUserPasswordResetAsync("5550100", "alice", new ForcePasswordResetRequest("TempPassword123!"));
+        Assert.Contains("\"password\":\"TempPassword123!\"", stub.Requests[2].Body);
+
+        var mfaCleared = await api.ClearGateUserMfaAsync("5550100", "alice");
+        Assert.Equal(1, mfaCleared.PasskeysRemoved);
+        Assert.Equal(1, mfaCleared.BiometricKeysRemoved);
+
+        var invite = await api.ResendGateUserInviteAsync("5550100", "alice");
+        Assert.True(invite.Ok);
+        Assert.Equal("{}", stub.Requests[4].Body);
+
+        var removed = await api.RemoveGateUserAsync("5550100", "alice");
+        Assert.Empty(removed.Users);
+        Assert.True(removed.PortalDeactivated);
+        Assert.True(removed.UserDeleted);
+    }
 }

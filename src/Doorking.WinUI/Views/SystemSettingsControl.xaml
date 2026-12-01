@@ -6,6 +6,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:CommunityToolkit.WinUI.Controls"
     xmlns:models="using:Doorking.Core.Models"
+    xmlns:views="using:Doorking.WinUI.Views"
     xmlns:helpers="using:Doorking.WinUI.Helpers">
 
     <Grid RowSpacing="12">
@@ -37,8 +38,18 @@
                 <SelectorBarItem
                     x:Name="SysTabPortal"
                     AutomationProperties.AutomationId="SysTabPortal"
-                    Text="Resident Portal"
+                    Text="Security &amp; Resident Portal"
                     Tag="portal" />
+                <SelectorBarItem
+                    x:Name="SysTabGateConfig"
+                    AutomationProperties.AutomationId="SysTabGateConfig"
+                    Text="Gate Configuration"
+                    Tag="gateconfig" />
+                <SelectorBarItem
+                    x:Name="SysTabCameras"
+                    AutomationProperties.AutomationId="SysTabCameras"
+                    Text="Cameras"
+                    Tag="cameras" />
                 <SelectorBarItem
                     x:Name="SysTabIntegrations"
                     AutomationProperties.AutomationId="SysTabIntegrations"
@@ -76,6 +87,13 @@
                 IsOpen="{x:Bind HasError, Mode=OneWay}"
                 Message="{x:Bind ErrorText, Mode=OneWay}"
                 Closed="OnErrorClosed" />
+
+            <InfoBar
+                Severity="Warning"
+                IsClosable="True"
+                IsOpen="{x:Bind HasWarning, Mode=OneWay}"
+                Message="{x:Bind WarningText, Mode=OneWay}"
+                Closed="OnWarningClosed" />
 
             <InfoBar
                 Severity="Success"
@@ -142,18 +160,26 @@
                     <!-- Gate Users & Sharing -->
                     <TextBlock Text="Gate Users &amp; Sharing" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
                     <controls:SettingsCard
-                        Header="Share Gate Access"
-                        Description="Grant or update admin, editor, or read-only access for another user.">
+                        Header="Create or Share Gate Access"
+                        Description="Create a new user account for this gate or grant access to an existing user.">
                         <controls:SettingsCard.HeaderIcon>
                             <FontIcon Glyph="&#xE716;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
                         </controls:SettingsCard.HeaderIcon>
-                        <Button
-                            x:Name="ShareGateButton"
-                            AutomationProperties.AutomationId="SysShareGateButton"
-                            Content="Share Gate"
-                            Style="{StaticResource AccentButtonStyle}"
-                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
-                            Click="OnShareGateClick" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button
+                                x:Name="CreateGateUserButton"
+                                AutomationProperties.AutomationId="SysCreateGateUserButton"
+                                Content="Create User"
+                                Style="{StaticResource AccentButtonStyle}"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                Click="OnCreateGateUserClick" />
+                            <Button
+                                x:Name="ShareGateButton"
+                                AutomationProperties.AutomationId="SysShareGateButton"
+                                Content="Share Gate"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                Click="OnShareGateClick" />
+                        </StackPanel>
                     </controls:SettingsCard>
 
                     <Border Style="{StaticResource DoorkingCardBorderStyle}">
@@ -169,38 +195,93 @@
                                     <StackLayout Spacing="8" />
                                 </ItemsRepeater.Layout>
                                 <ItemsRepeater.ItemTemplate>
-                                    <DataTemplate x:DataType="models:GateUserDto">
-                                        <Grid ColumnSpacing="12" Padding="0,4">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
+                                    <DataTemplate x:DataType="views:GateUserDisplayItem">
+                                        <Border
+                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            Padding="12,10">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
 
-                                            <StackPanel Grid.Column="0" Spacing="2">
-                                                <TextBlock Text="{x:Bind Username}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                                <TextBlock
-                                                    Text="{x:Bind helpers:XamlHelpers.FormatGateUserMeta(Email, LastSignIn, SsoProviders)}"
-                                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                                    Foreground="{ThemeResource SubtleTextBrush}"
-                                                    TextWrapping="Wrap" />
-                                            </StackPanel>
+                                                <StackPanel Grid.Column="0" Spacing="4">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <TextBlock
+                                                            Text="{x:Bind Username}"
+                                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                            VerticalAlignment="Center" />
 
-                                            <Border
-                                                Grid.Column="1"
-                                                Style="{StaticResource StatusBadgeBorderStyle}"
-                                                VerticalAlignment="Center">
-                                                <TextBlock Text="{x:Bind Role}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                            </Border>
+                                                        <Border
+                                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                                            VerticalAlignment="Center">
+                                                            <TextBlock
+                                                                Text="{x:Bind Role}"
+                                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                                        </Border>
 
-                                            <Button
-                                                Grid.Column="2"
-                                                AutomationProperties.AutomationId="SysRemoveGateUserButton"
-                                                Content="Remove"
-                                                VerticalAlignment="Center"
-                                                Tag="{x:Bind}"
-                                                Click="OnRemoveGateUserClick" />
-                                        </Grid>
+                                                        <Border
+                                                            Background="{ThemeResource WarningSurfaceBrush}"
+                                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                            Padding="6,2"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsInvited)}">
+                                                            <TextBlock
+                                                                Text="Invited"
+                                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                                Foreground="{ThemeResource WarningAccentBrush}" />
+                                                        </Border>
+
+                                                        <Border
+                                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(SsoBadgeText)}">
+                                                            <TextBlock
+                                                                Text="{x:Bind SsoBadgeText}"
+                                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                                        </Border>
+
+                                                        <Border
+                                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                                            VerticalAlignment="Center">
+                                                            <TextBlock
+                                                                Text="{x:Bind MfaBadgeText}"
+                                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                                        </Border>
+                                                    </StackPanel>
+
+                                                    <TextBlock
+                                                        Text="{x:Bind ContactLine}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                                        TextWrapping="Wrap"
+                                                        Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(ContactLine)}" />
+
+                                                    <TextBlock
+                                                        Text="{x:Bind PortalUnitsLine}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                                        TextWrapping="Wrap"
+                                                        Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(PortalUnitsLine)}" />
+
+                                                    <TextBlock
+                                                        Text="{x:Bind LastSignInLine}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                                        TextWrapping="Wrap" />
+                                                </StackPanel>
+
+                                                <Button
+                                                    Grid.Column="1"
+                                                    AutomationProperties.AutomationId="SysEditGateUserButton"
+                                                    Content="Edit"
+                                                    VerticalAlignment="Center"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanEdit)}"
+                                                    Tag="{x:Bind User}"
+                                                    Click="OnEditGateUserClick" />
+                                            </Grid>
+                                        </Border>
                                     </DataTemplate>
                                 </ItemsRepeater.ItemTemplate>
                             </ItemsRepeater>
@@ -243,7 +324,7 @@
                     <!-- Danger Zone -->
                     <TextBlock Text="Danger Zone" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource DangerAccentBrush}" Margin="0,8,0,0" />
                     <controls:SettingsCard
-                        Header="Delete Local Gate Data"
+                        Header="Delete all gate data"
                         Description="Permanently delete cached residents, transactions, schedules, and history for this gate on the server. The physical DoorKing board is not erased.">
                         <controls:SettingsCard.HeaderIcon>
                             <FontIcon Glyph="&#xE7BA;" FontFamily="{ThemeResource SymbolThemeFontFamily}" Foreground="{ThemeResource DangerAccentBrush}" />
@@ -251,19 +332,197 @@
                         <Button
                             x:Name="DeleteGateDataButton"
                             AutomationProperties.AutomationId="SysDeleteGateDataButton"
-                            Content="Delete Local Gate Data"
+                            Content="Delete all gate data"
                             IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
                             Click="OnDeleteGateDataClick" />
                     </controls:SettingsCard>
                 </StackPanel>
             </ScrollViewer>
 
-            <!-- Section 1: Resident Portal Settings -->
+            <!-- Section 1: Security & Resident Portal -->
             <ScrollViewer
                 VerticalScrollBarVisibility="Auto"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsPortalSection), Mode=OneWay}">
                 <StackPanel Spacing="12" HorizontalAlignment="Stretch" Padding="0,0,0,24">
-                    <TextBlock Text="Resident Portal Settings" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <TextBlock Text="Admin Security" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <controls:SettingsCard
+                        Header="Require strong sign-in for admin actions"
+                        Description="Require a recent passkey confirmation or MFA single sign-in for all admin actions on this gate. API keys are unaffected.">
+                        <ToggleSwitch
+                            x:Name="RequireStrongAdminToggle"
+                            AutomationProperties.AutomationId="SysRequireStrongAdminToggle"
+                            OnContent="Required"
+                            OffContent="Standard"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Toggled="OnRequireStrongAdminToggled" />
+                    </controls:SettingsCard>
+
+                    <!-- Pending Resident Requests -->
+                    <TextBlock Text="Pending Resident Requests" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+                    <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    Grid.Column="0"
+                                    Text="Review phone, visibility, card, and general requests submitted by residents."
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    VerticalAlignment="Center" />
+                                <Border Grid.Column="1" Style="{StaticResource StatusBadgeBorderStyle}">
+                                    <TextBlock Text="{x:Bind PendingRequestsCountText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                </Border>
+                            </Grid>
+
+                            <TextBlock
+                                Text="No pending resident requests."
+                                Style="{StaticResource BodyTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}"
+                                Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(PendingRequests.Count), Mode=OneWay}" />
+
+                            <ItemsRepeater ItemsSource="{x:Bind PendingRequests}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="models:ResidentRequestDto">
+                                        <Border
+                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            Padding="12">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <StackPanel Grid.Column="0" Spacing="4">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                        <TextBlock
+                                                            Text="{x:Bind helpers:XamlHelpers.FormatResidentDisplay(ResidentName, DirectoryCode, Username)}"
+                                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                        <Border Style="{StaticResource StatusBadgeBorderStyle}">
+                                                            <TextBlock Text="{x:Bind Kind}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <TextBlock
+                                                        Text="{x:Bind Note}"
+                                                        Style="{StaticResource BodyTextBlockStyle}"
+                                                        TextWrapping="Wrap"
+                                                        Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(Note)}" />
+                                                    <TextBlock
+                                                        Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt)}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource SubtleTextBrush}" />
+                                                </StackPanel>
+
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <Button
+                                                        AutomationProperties.AutomationId="SysApproveApplyRequestButton"
+                                                        Content="Approve &amp; Apply"
+                                                        Style="{StaticResource AccentButtonStyle}"
+                                                        Tag="{x:Bind}"
+                                                        Click="OnApproveAndApplyRequestClick" />
+                                                    <Button
+                                                        AutomationProperties.AutomationId="SysApproveRequestButton"
+                                                        Content="Approve"
+                                                        Tag="{x:Bind}"
+                                                        Click="OnApproveRequestClick" />
+                                                    <Button
+                                                        AutomationProperties.AutomationId="SysRejectRequestButton"
+                                                        Content="Reject"
+                                                        Tag="{x:Bind}"
+                                                        Click="OnRejectRequestClick" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Open Suspicious Reports -->
+                    <TextBlock Text="Open Suspicious Reports" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+                    <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    Grid.Column="0"
+                                    Text="Activity events flagged as suspicious by residents from the Resident Portal."
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    VerticalAlignment="Center" />
+                                <Border Grid.Column="1" Style="{StaticResource StatusBadgeBorderStyle}">
+                                    <TextBlock Text="{x:Bind PendingReportsCountText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                </Border>
+                            </Grid>
+
+                            <TextBlock
+                                Text="No open suspicious activity reports."
+                                Style="{StaticResource BodyTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}"
+                                Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(PendingReports.Count), Mode=OneWay}" />
+
+                            <ItemsRepeater ItemsSource="{x:Bind PendingReports}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="models:SuspiciousReportDto">
+                                        <Border
+                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            Padding="12">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <StackPanel Grid.Column="0" Spacing="4">
+                                                    <TextBlock
+                                                        Text="{x:Bind helpers:XamlHelpers.FormatResidentDisplay(ResidentName, DirectoryCode, Username)}"
+                                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                    <TextBlock
+                                                        Text="{x:Bind TxSummary}"
+                                                        Style="{StaticResource BodyTextBlockStyle}"
+                                                        TextWrapping="Wrap" />
+                                                    <TextBlock
+                                                        Text="{x:Bind Note}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        TextWrapping="Wrap"
+                                                        Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(Note)}" />
+                                                    <TextBlock
+                                                        Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt)}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource SubtleTextBrush}" />
+                                                </StackPanel>
+
+                                                <Button
+                                                    Grid.Column="1"
+                                                    AutomationProperties.AutomationId="SysResolveReportButton"
+                                                    Content="Resolve"
+                                                    Style="{StaticResource AccentButtonStyle}"
+                                                    VerticalAlignment="Center"
+                                                    Tag="{x:Bind}"
+                                                    Click="OnResolveReportClick" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="Resident Portal Settings" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
 
                     <controls:SettingsCard
                         Header="Enable Resident Portal"
@@ -391,7 +650,465 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <!-- Section 2: API Keys & Outbound Webhooks -->
+            <!-- Section 2: Gate Configuration -->
+            <ScrollViewer
+                VerticalScrollBarVisibility="Auto"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsGateConfigSection), Mode=OneWay}">
+                <StackPanel Spacing="12" HorizontalAlignment="Stretch" Padding="0,0,0,24">
+                    <TextBlock Text="Gate Configuration" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                        <StackPanel Spacing="14">
+                            <TextBlock
+                                Text="These values must match the physical DoorKing controller; DKS Cloud uses them to connect for pulls and sends."
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}"
+                                TextWrapping="Wrap" />
+
+                            <Grid ColumnSpacing="12" RowSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <TextBox
+                                    x:Name="GateConfigSiteNameBox"
+                                    Grid.Row="0"
+                                    Grid.Column="0"
+                                    AutomationProperties.AutomationId="SysGateConfigSiteNameBox"
+                                    Header="Site Name"
+                                    MaxLength="40"
+                                    PlaceholderText="Site display name" />
+
+                                <ComboBox
+                                    x:Name="GateConfigMemoryCombo"
+                                    Grid.Row="0"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="SysGateConfigMemoryCombo"
+                                    Header="System Memory"
+                                    HorizontalAlignment="Stretch">
+                                    <ComboBoxItem Content="1000" Tag="1000" />
+                                    <ComboBoxItem Content="2000" Tag="2000" />
+                                    <ComboBoxItem Content="3000" Tag="3000" />
+                                </ComboBox>
+
+                                <ComboBox
+                                    x:Name="GateConfigAreaCodesCombo"
+                                    Grid.Row="0"
+                                    Grid.Column="2"
+                                    AutomationProperties.AutomationId="SysGateConfigAreaCodesCombo"
+                                    Header="Area Codes"
+                                    HorizontalAlignment="Stretch">
+                                    <ComboBoxItem Content="10 Area Codes" Tag="10 Area Codes" />
+                                    <ComboBoxItem Content="255 Area Codes" Tag="255 Area Codes" />
+                                </ComboBox>
+
+                                <ComboBox
+                                    x:Name="GateConfigModelCombo"
+                                    Grid.Row="1"
+                                    Grid.Column="0"
+                                    AutomationProperties.AutomationId="SysGateConfigModelCombo"
+                                    Header="Model"
+                                    HorizontalAlignment="Stretch">
+                                    <ComboBoxItem Content="1833/1835/1837/1838" Tag="1833/1835/1837/1838" />
+                                    <ComboBoxItem Content="1834" Tag="1834" />
+                                </ComboBox>
+
+                                <ComboBox
+                                    x:Name="GateConfigApbCombo"
+                                    Grid.Row="1"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="SysGateConfigApbCombo"
+                                    Header="Anti-Passback"
+                                    HorizontalAlignment="Stretch">
+                                    <ComboBoxItem Content="N" Tag="N" />
+                                    <ComboBoxItem Content="Y" Tag="Y" />
+                                </ComboBox>
+
+                                <ComboBox
+                                    x:Name="GateConfigInterfaceCombo"
+                                    Grid.Row="1"
+                                    Grid.Column="2"
+                                    AutomationProperties.AutomationId="SysGateConfigInterfaceCombo"
+                                    Header="Interface 1816/1820"
+                                    HorizontalAlignment="Stretch">
+                                    <ComboBoxItem Content="N" Tag="N" />
+                                    <ComboBoxItem Content="Y" Tag="Y" />
+                                </ComboBox>
+                            </Grid>
+
+                            <Button
+                                x:Name="SaveGateConfigButton"
+                                AutomationProperties.AutomationId="SysSaveGateConfigButton"
+                                Content="Save Gate Configuration"
+                                Style="{StaticResource AccentButtonStyle}"
+                                HorizontalAlignment="Left"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                Click="OnSaveGateConfigClick" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Tracker & Feature Visibility -->
+                    <controls:SettingsCard
+                        Header="Tracker Expansion Boards"
+                        Description="Enable Additional Relays switches on the Live Relays page (not for 1834).">
+                        <ToggleSwitch
+                            x:Name="TrackerEnabledToggle"
+                            AutomationProperties.AutomationId="SysTrackerEnabledToggle"
+                            OnContent="Enabled"
+                            OffContent="Disabled"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Toggled="OnTrackerEnabledToggled" />
+                    </controls:SettingsCard>
+
+                    <controls:SettingsCard
+                        Header="Show Floors"
+                        Description="Show Floor columns and fields in Directory and Security Levels.">
+                        <ToggleSwitch
+                            x:Name="ShowFloorsToggle"
+                            AutomationProperties.AutomationId="SysShowFloorsToggle"
+                            OnContent="Shown"
+                            OffContent="Hidden"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Toggled="OnFeaturesToggled" />
+                    </controls:SettingsCard>
+
+                    <controls:SettingsCard
+                        Header="Show Elevators"
+                        Description="Show Elevator fields and the Elevator Reference / Relay / Elevator sidebar pages.">
+                        <ToggleSwitch
+                            x:Name="ShowElevatorsToggle"
+                            AutomationProperties.AutomationId="SysShowElevatorsToggle"
+                            OnContent="Shown"
+                            OffContent="Hidden"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Toggled="OnFeaturesToggled" />
+                    </controls:SettingsCard>
+
+                    <!-- Directory Code Digits -->
+                    <controls:SettingsCard
+                        Header="Directory Code Digits"
+                        Description="Change the number of digits in directory codes (1–4). Decreasing clears all working-copy resident data.">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <ComboBox
+                                x:Name="DirDigitsComboBox"
+                                AutomationProperties.AutomationId="SysDirDigitsCombo"
+                                MinWidth="88"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}">
+                                <ComboBoxItem Content="1" Tag="1" />
+                                <ComboBoxItem Content="2" Tag="2" />
+                                <ComboBoxItem Content="3" Tag="3" />
+                                <ComboBoxItem Content="4" Tag="4" />
+                            </ComboBox>
+                            <Button
+                                x:Name="ChangeDirDigitsButton"
+                                AutomationProperties.AutomationId="SysChangeDirDigitsButton"
+                                Content="Change Digits"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                Click="OnChangeDirDigitsClick" />
+                        </StackPanel>
+                    </controls:SettingsCard>
+
+                    <!-- Working Copy Files -->
+                    <TextBlock Text="Working Copy Files" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+                    <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                        <StackPanel Spacing="10">
+                            <TextBlock
+                                Text="Download raw binary files from this gate's working copy."
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    AutomationProperties.AutomationId="SysDownloadNamesBinButton"
+                                    Content="names.bin"
+                                    Tag="names.bin"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    Click="OnDownloadWorkingCopyFileClick" />
+                                <Button
+                                    AutomationProperties.AutomationId="SysDownloadNamesMapButton"
+                                    Content="names.map"
+                                    Tag="names.map"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    Click="OnDownloadWorkingCopyFileClick" />
+                                <Button
+                                    AutomationProperties.AutomationId="SysDownloadPhoneBinButton"
+                                    Content="phone.bin"
+                                    Tag="phone.bin"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    Click="OnDownloadWorkingCopyFileClick" />
+                                <Button
+                                    AutomationProperties.AutomationId="SysDownloadCardsBinButton"
+                                    Content="cards.bin"
+                                    Tag="cards.bin"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    Click="OnDownloadWorkingCopyFileClick" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Section 3: Cameras -->
+            <ScrollViewer
+                VerticalScrollBarVisibility="Auto"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsCamerasSection), Mode=OneWay}">
+                <StackPanel Spacing="12" HorizontalAlignment="Stretch" Padding="0,0,0,24">
+                    <TextBlock Text="Cameras (Dahua / Amcrest P2P)" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                        <StackPanel Spacing="14">
+                            <TextBlock
+                                Text="Capture snapshots or 2-minute video clips for gate transactions from a Dahua/Amcrest recorder. Leave password blank to keep the saved password."
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}"
+                                TextWrapping="Wrap" />
+
+                            <Grid ColumnSpacing="12" RowSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <TextBox
+                                    x:Name="CamSerialBox"
+                                    Grid.Row="0"
+                                    Grid.Column="0"
+                                    AutomationProperties.AutomationId="SysCamSerialBox"
+                                    Header="Recorder Serial"
+                                    PlaceholderText="Dahua P2P serial" />
+
+                                <TextBox
+                                    x:Name="CamUsernameBox"
+                                    Grid.Row="0"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="SysCamUsernameBox"
+                                    Header="Username"
+                                    PlaceholderText="admin" />
+
+                                <PasswordBox
+                                    x:Name="CamPasswordBox"
+                                    Grid.Row="0"
+                                    Grid.Column="2"
+                                    AutomationProperties.AutomationId="SysCamPasswordBox"
+                                    Header="Password"
+                                    PlaceholderText="Leave blank to keep saved" />
+
+                                <NumberBox
+                                    x:Name="CamClockOffsetBox"
+                                    Grid.Row="1"
+                                    Grid.Column="0"
+                                    AutomationProperties.AutomationId="SysCamClockOffsetBox"
+                                    Header="Clock Offset (seconds)"
+                                    Minimum="-86400"
+                                    Maximum="86400"
+                                    SpinButtonPlacementMode="Inline"
+                                    Value="0" />
+
+                                <ComboBox
+                                    x:Name="CamModeCombo"
+                                    Grid.Row="1"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="SysCamModeCombo"
+                                    Header="Capture Mode"
+                                    HorizontalAlignment="Stretch"
+                                    SelectionChanged="OnCameraModeSelectionChanged">
+                                    <ComboBoxItem Content="Snapshots (pictures)" Tag="snapshots" />
+                                    <ComboBoxItem Content="2-minute video clips" Tag="video" />
+                                </ComboBox>
+
+                                <ComboBox
+                                    x:Name="CamEventsCombo"
+                                    Grid.Row="1"
+                                    Grid.Column="2"
+                                    AutomationProperties.AutomationId="SysCamEventsCombo"
+                                    Header="Transactions to Capture"
+                                    HorizontalAlignment="Stretch">
+                                    <ComboBoxItem Content="Admitted and denied entries" Tag="access" />
+                                    <ComboBoxItem Content="All" Tag="all" />
+                                </ComboBox>
+
+                                <ComboBox
+                                    x:Name="CamFramesCombo"
+                                    Grid.Row="2"
+                                    Grid.Column="0"
+                                    AutomationProperties.AutomationId="SysCamFramesCombo"
+                                    Header="Frames per Transaction"
+                                    HorizontalAlignment="Stretch">
+                                    <ComboBoxItem Content="1" Tag="1" />
+                                    <ComboBoxItem Content="2" Tag="2" />
+                                    <ComboBoxItem Content="3" Tag="3" />
+                                    <ComboBoxItem Content="4" Tag="4" />
+                                    <ComboBoxItem Content="6" Tag="6" />
+                                </ComboBox>
+
+                                <ComboBox
+                                    x:Name="CamFramesAfterCombo"
+                                    Grid.Row="2"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="SysCamFramesAfterCombo"
+                                    Header="Frames After Minute"
+                                    HorizontalAlignment="Stretch">
+                                    <ComboBoxItem Content="0" Tag="0" />
+                                    <ComboBoxItem Content="1" Tag="1" />
+                                    <ComboBoxItem Content="2" Tag="2" />
+                                    <ComboBoxItem Content="3" Tag="3" />
+                                    <ComboBoxItem Content="4" Tag="4" />
+                                    <ComboBoxItem Content="6" Tag="6" />
+                                </ComboBox>
+
+                                <ComboBox
+                                    x:Name="CamClipTriesCombo"
+                                    Grid.Row="2"
+                                    Grid.Column="2"
+                                    AutomationProperties.AutomationId="SysCamClipTriesCombo"
+                                    Header="Video Tries"
+                                    HorizontalAlignment="Stretch">
+                                    <ComboBoxItem Content="1" Tag="1" />
+                                    <ComboBoxItem Content="2" Tag="2" />
+                                    <ComboBoxItem Content="3" Tag="3" />
+                                    <ComboBoxItem Content="4" Tag="4" />
+                                    <ComboBoxItem Content="5" Tag="5" />
+                                </ComboBox>
+
+                                <ComboBox
+                                    x:Name="CamKeepDaysCombo"
+                                    Grid.Row="3"
+                                    Grid.Column="0"
+                                    AutomationProperties.AutomationId="SysCamKeepDaysCombo"
+                                    Header="Keep Pictures"
+                                    HorizontalAlignment="Stretch">
+                                    <ComboBoxItem Content="15 days" Tag="15" />
+                                    <ComboBoxItem Content="30 days" Tag="30" />
+                                    <ComboBoxItem Content="60 days" Tag="60" />
+                                    <ComboBoxItem Content="90 days" Tag="90" />
+                                    <ComboBoxItem Content="Forever" Tag="0" />
+                                </ComboBox>
+
+                                <NumberBox
+                                    x:Name="CamBackfillHoursBox"
+                                    Grid.Row="3"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="SysCamBackfillHoursBox"
+                                    Header="Look Back (hours)"
+                                    Minimum="0"
+                                    Maximum="720"
+                                    SpinButtonPlacementMode="Inline"
+                                    Value="24" />
+
+                                <ToggleSwitch
+                                    x:Name="CamEnabledToggle"
+                                    Grid.Row="3"
+                                    Grid.Column="2"
+                                    AutomationProperties.AutomationId="SysCamEnabledToggle"
+                                    Header="Auto-Snapshots"
+                                    OnContent="On after pulls"
+                                    OffContent="Manual only"
+                                    IsOn="True" />
+                            </Grid>
+
+                            <!-- Channels (1-8) + Relay filter checkboxes -->
+                            <StackPanel Spacing="8">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Camera Channels (1–8)" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                    <Button
+                                        x:Name="AddCameraChannelButton"
+                                        Grid.Column="1"
+                                        AutomationProperties.AutomationId="SysAddCameraChannelButton"
+                                        Content="Add Channel"
+                                        IsEnabled="{x:Bind CanAddCameraChannel, Mode=OneWay}"
+                                        Click="OnAddCameraChannelClick" />
+                                </Grid>
+
+                                <StackPanel x:Name="CameraChannelsPanel" Spacing="8" />
+                            </StackPanel>
+
+                            <!-- Camera Actions -->
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    x:Name="SaveCamerasButton"
+                                    AutomationProperties.AutomationId="SysSaveCamerasButton"
+                                    Content="Save Camera Settings"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    Click="OnSaveCamerasClick" />
+                                <Button
+                                    x:Name="TestCamerasButton"
+                                    AutomationProperties.AutomationId="SysTestCamerasButton"
+                                    Content="Test Cameras"
+                                    IsEnabled="{x:Bind CanTestOrDeleteCameras, Mode=OneWay}"
+                                    Click="OnTestCamerasClick" />
+                                <Button
+                                    x:Name="DeleteCamerasButton"
+                                    AutomationProperties.AutomationId="SysDeleteCamerasButton"
+                                    Content="Remove Cameras"
+                                    IsEnabled="{x:Bind CanTestOrDeleteCameras, Mode=OneWay}"
+                                    Click="OnDeleteCamerasClick" />
+                                <Button
+                                    x:Name="DeleteAllSnapshotsButton"
+                                    AutomationProperties.AutomationId="SysDeleteAllSnapshotsButton"
+                                    Content="Delete All Snapshots"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    Click="OnDeleteAllSnapshotsClick" />
+                            </StackPanel>
+
+                            <!-- Camera Test Results -->
+                            <StackPanel
+                                x:Name="CameraTestResultsPanel"
+                                Spacing="6"
+                                Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(CameraTestResults.Count), Mode=OneWay}">
+                                <TextBlock Text="Last Camera Test Results" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <ItemsRepeater ItemsSource="{x:Bind CameraTestResults}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="4" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="models:CameraTestChannelResultDto">
+                                            <Border
+                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                Padding="10,6">
+                                                <Grid ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                    <TextBlock
+                                                        Grid.Column="1"
+                                                        Text="{x:Bind helpers:XamlHelpers.FormatFallback(Error, File)}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                                        TextWrapping="Wrap" />
+                                                    <Border Grid.Column="2" Style="{StaticResource StatusBadgeBorderStyle}">
+                                                        <TextBlock Text="{x:Bind helpers:XamlHelpers.BoolToYesNo(Ok)}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                    </Border>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Section 4: API Keys & Outbound Webhooks -->
             <ScrollViewer
                 VerticalScrollBarVisibility="Auto"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsIntegrationsSection), Mode=OneWay}">

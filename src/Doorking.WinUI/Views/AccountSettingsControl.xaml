@@ -127,7 +127,8 @@
 
             <controls:SettingsCard
                 Header="Gate Alerts"
-                Description="Receive email alerts for gate sync failures, rerolls, and suspicious activity reports.">
+                Description="Receive email alerts for gate sync failures, rerolls, and suspicious activity reports."
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowStaffOnlySections), Mode=OneWay}">
                 <controls:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xEA8F;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
                 </controls:SettingsCard.HeaderIcon>
@@ -242,7 +243,25 @@
             <Border Style="{StaticResource DoorkingCardBorderStyle}">
                 <StackPanel Spacing="14">
                     <StackPanel Spacing="8">
-                        <TextBlock Text="Web Push Subscriptions" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                Grid.Column="0"
+                                Text="Web Push Subscriptions"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                VerticalAlignment="Center" />
+                            <Button
+                                x:Name="TestPushButton"
+                                Grid.Column="1"
+                                AutomationProperties.AutomationId="TestPushButton"
+                                Content="Test Push"
+                                Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(PushSubscriptionItems.Count), Mode=OneWay}"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                Click="OnTestPushClick" />
+                        </Grid>
                         <TextBlock
                             Text="No web push browsers registered."
                             Style="{StaticResource CaptionTextBlockStyle}"
@@ -282,7 +301,25 @@
                     </StackPanel>
 
                     <StackPanel Spacing="8">
-                        <TextBlock Text="Mobile Devices (Android FCM)" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                Grid.Column="0"
+                                Text="Mobile Devices (Android FCM)"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                VerticalAlignment="Center" />
+                            <Button
+                                x:Name="TestFcmButton"
+                                Grid.Column="1"
+                                AutomationProperties.AutomationId="TestFcmButton"
+                                Content="Test Mobile Push"
+                                Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(FcmTokenItems.Count), Mode=OneWay}"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                Click="OnTestFcmClick" />
+                        </Grid>
                         <TextBlock
                             Text="No Android push devices registered."
                             Style="{StaticResource CaptionTextBlockStyle}"
@@ -323,49 +360,53 @@
                 </StackPanel>
             </Border>
 
-            <!-- Single Sign-On (SSO) Identities -->
-            <TextBlock Text="Single Sign-On (SSO) Identities" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
-            <Border Style="{StaticResource DoorkingCardBorderStyle}">
-                <StackPanel Spacing="12">
-                    <TextBlock
-                        Text="No single sign-on providers are linked to this account."
-                        Style="{StaticResource BodyTextBlockStyle}"
-                        Foreground="{ThemeResource SubtleTextBrush}"
-                        Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(SsoIdentityItems.Count), Mode=OneWay}" />
+            <!-- Single Sign-On (SSO) Identities (Staff View Only) -->
+            <StackPanel
+                Spacing="12"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowStaffOnlySections), Mode=OneWay}">
+                <TextBlock Text="Single Sign-On (SSO) Identities" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+                <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                    <StackPanel Spacing="12">
+                        <TextBlock
+                            Text="No single sign-on providers are linked to this account."
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(SsoIdentityItems.Count), Mode=OneWay}" />
 
-                    <ItemsRepeater ItemsSource="{x:Bind SsoIdentityItems, Mode=OneWay}">
-                        <ItemsRepeater.Layout>
-                            <StackLayout Spacing="8" />
-                        </ItemsRepeater.Layout>
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="models:SsoIdentityInfoDto">
-                                <Grid ColumnSpacing="12" Padding="0,4">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Spacing="2">
-                                        <TextBlock
-                                            Text="{x:Bind helpers:XamlHelpers.FormatFallback(ProviderName, Provider), Mode=OneWay}"
-                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock
-                                            Text="{x:Bind helpers:XamlHelpers.FormatSsoIdentityMeta(Email, LinkedAt, LastUsedAt), Mode=OneWay}"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Foreground="{ThemeResource SubtleTextBrush}"
-                                            TextWrapping="Wrap" />
-                                    </StackPanel>
-                                    <Button
-                                        Grid.Column="1"
-                                        AutomationProperties.AutomationId="UnlinkSsoIdentityButton"
-                                        Content="Unlink"
-                                        Tag="{x:Bind}"
-                                        Click="OnUnlinkSsoIdentityClick" />
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
-                </StackPanel>
-            </Border>
+                        <ItemsRepeater ItemsSource="{x:Bind SsoIdentityItems, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="8" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="models:SsoIdentityInfoDto">
+                                    <Grid ColumnSpacing="12" Padding="0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Spacing="2">
+                                            <TextBlock
+                                                Text="{x:Bind helpers:XamlHelpers.FormatFallback(ProviderName, Provider), Mode=OneWay}"
+                                                Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                            <TextBlock
+                                                Text="{x:Bind helpers:XamlHelpers.FormatSsoIdentityMeta(Email, LinkedAt, LastUsedAt), Mode=OneWay}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}"
+                                                TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Button
+                                            Grid.Column="1"
+                                            AutomationProperties.AutomationId="UnlinkSsoIdentityButton"
+                                            Content="Unlink"
+                                            Tag="{x:Bind}"
+                                            Click="OnUnlinkSsoIdentityClick" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
 
             <!-- Passkeys -->
             <TextBlock Text="Passkeys" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
@@ -407,6 +448,59 @@
                             </DataTemplate>
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
+
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button
+                            x:Name="AddPasskeyButton"
+                            AutomationProperties.AutomationId="AddPasskeyButton"
+                            Style="{StaticResource AccentButtonStyle}"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Click="OnAddPasskeyClick">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE8D7;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                <TextBlock Text="Add Passkey" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button
+                            x:Name="ApproveAnotherDeviceButton"
+                            AutomationProperties.AutomationId="ApproveAnotherDeviceButton"
+                            Content="Approve another device"
+                            Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(PasskeyItems.Count), Mode=OneWay}"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Click="OnApproveAnotherDeviceClick" />
+                    </StackPanel>
+
+                    <Border
+                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                        Padding="16,12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasPasskeyApprovalCode), Mode=OneWay}">
+                        <StackPanel Spacing="8">
+                            <TextBlock
+                                Text="One-Time Approval Code"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}" />
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <TextBlock
+                                    Text="{x:Bind PasskeyApprovalCodeText, Mode=OneWay}"
+                                    Style="{StaticResource TitleTextBlockStyle}"
+                                    IsTextSelectionEnabled="True"
+                                    VerticalAlignment="Center" />
+                                <Button
+                                    x:Name="CopyPasskeyApprovalCodeButton"
+                                    AutomationProperties.AutomationId="CopyPasskeyApprovalCodeButton"
+                                    Content="Copy"
+                                    VerticalAlignment="Center"
+                                    Click="OnCopyPasskeyApprovalCodeClick" />
+                            </StackPanel>
+                            <TextBlock
+                                Text="{x:Bind PasskeyApprovalExpiryText, Mode=OneWay}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </Border>
 
@@ -534,6 +628,21 @@
                         Click="OnChangePasswordClick" />
                 </StackPanel>
             </Border>
+
+            <!-- Privacy Policy -->
+            <TextBlock Text="Privacy" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+            <controls:SettingsCard
+                Header="Privacy Policy"
+                Description="Review how this DoorKing server stores and handles your account and gate access data.">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE72E;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                </controls:SettingsCard.HeaderIcon>
+                <HyperlinkButton
+                    x:Name="AccountPrivacyPolicyLink"
+                    AutomationProperties.AutomationId="AccountPrivacyPolicyLink"
+                    Content="Privacy Policy"
+                    Click="OnPrivacyPolicyClick" />
+            </controls:SettingsCard>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

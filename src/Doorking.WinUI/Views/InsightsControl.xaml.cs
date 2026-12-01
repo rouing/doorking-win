@@ -8,15 +8,15 @@ using Doorking.WinUI.Helpers;
 using Doorking.WinUI.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 namespace Doorking.WinUI.Views;
 
 public sealed partial class InsightsControl : UserControl, INotifyPropertyChanged
 {
     private readonly InsightsViewModel _vm;
-    private readonly DialogService _dialogService;
+    private readonly MediaPreviewService _mediaPreview;
 
     private string _loadedPhone = string.Empty;
     private bool _isSyncingPeriod;
@@ -29,15 +29,12 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
     private string _admitsText = "0";
     private string _deniesText = "0";
     private string _openCyclesText = "0";
-    private string _holdsText = "0";
-    private string _pendingReportsCountText = "0";
-    private string _pendingRequestsCountText = "0";
 
     public InsightsControl()
     {
         var services = App.CurrentApp.Services;
         _vm = services.GetRequiredService<InsightsViewModel>();
-        _dialogService = services.GetRequiredService<DialogService>();
+        _mediaPreview = services.GetRequiredService<MediaPreviewService>();
         InitializeComponent();
 
         Loaded += OnLoaded;
@@ -46,12 +43,10 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public ObservableCollection<SuspiciousReportDto> PendingReports { get; } = [];
-    public ObservableCollection<ResidentRequestDto> PendingRequests { get; } = [];
     public ObservableCollection<DormantEntryDto> DormantItems { get; } = [];
     public ObservableCollection<DormantCardEntryDto> DormantCardItems { get; } = [];
     public ObservableCollection<DormantCodeEntryDto> DormantCodeItems { get; } = [];
-    public ObservableCollection<UnknownCardActivityDto> UnknownCardItems { get; } = [];
+    public ObservableCollection<UnknownCardDisplayItem> UnknownCardItems { get; } = [];
     public ObservableCollection<EntryCodeUsageDto> EntryCodeItems { get; } = [];
     public ObservableCollection<AuditDayBucketDto> DailyVolumeItems { get; } = [];
 
@@ -126,24 +121,6 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
         private set => SetField(ref _openCyclesText, value ?? string.Empty);
     }
 
-    public string HoldsText
-    {
-        get => _holdsText;
-        private set => SetField(ref _holdsText, value ?? string.Empty);
-    }
-
-    public string PendingReportsCountText
-    {
-        get => _pendingReportsCountText;
-        private set => SetField(ref _pendingReportsCountText, value ?? string.Empty);
-    }
-
-    public string PendingRequestsCountText
-    {
-        get => _pendingRequestsCountText;
-        private set => SetField(ref _pendingRequestsCountText, value ?? string.Empty);
-    }
-
     public async Task EnsureLoadedAsync(string gatePhone)
     {
         if (string.IsNullOrWhiteSpace(gatePhone))
@@ -192,7 +169,8 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
             var nextIndex = _vm.Days switch
             {
                 30 => 0,
-                365 => 2,
+                180 => 2,
+                365 => 3,
                 _ => 1,
             };
             _selectedPeriodIndex = nextIndex;
@@ -211,32 +189,112 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
         AdmitsText = (traffic?.Admits ?? 0).ToString("N0", CultureInfo.CurrentCulture);
         DeniesText = (traffic?.Denies ?? 0).ToString("N0", CultureInfo.CurrentCulture);
         OpenCyclesText = (traffic?.OpenCycles ?? 0).ToString("N0", CultureInfo.CurrentCulture);
-        HoldsText = (traffic?.Holds ?? 0).ToString("N0", CultureInfo.CurrentCulture);
 
-        var openReports = _vm.Snapshot(_vm.SuspiciousReports)
-            .Where(r => XamlHelpers.IsPendingStatus(r.Status))
-            .ToList();
-        UiDispatcherHelper.SyncCollection(PendingReports, openReports);
-        PendingReportsCountText = openReports.Count.ToString(CultureInfo.CurrentCulture);
-
-        var openRequests = _vm.Snapshot(_vm.ResidentRequests)
-            .Where(r => XamlHelpers.IsPendingStatus(r.Status))
-            .ToList();
-        UiDispatcherHelper.SyncCollection(PendingRequests, openRequests);
-        PendingRequestsCountText = openRequests.Count.ToString(CultureInfo.CurrentCulture);
+        RebuildHourlyChart(traffic?.ByHour);
 
         UiDispatcherHelper.SyncCollection(DormantItems, _vm.Snapshot(_vm.Dormant));
         UiDispatcherHelper.SyncCollection(DormantCardItems, _vm.Snapshot(_vm.DormantCards));
         UiDispatcherHelper.SyncCollection(DormantCodeItems, _vm.Snapshot(_vm.DormantCodes));
-        UiDispatcherHelper.SyncCollection(UnknownCardItems, _vm.Snapshot(_vm.UnknownCards));
+        UiDispatcherHelper.SyncCollection(UnknownCardItems, _vm.Snapshot(_vm.UnknownCardItems));
         UiDispatcherHelper.SyncCollection(EntryCodeItems, _vm.Snapshot(_vm.EntryCodes));
         UiDispatcherHelper.SyncCollection(DailyVolumeItems, traffic?.ByDay ?? []);
+    }
+
+    private void RebuildHourlyChart(IReadOnlyList<int>? byHour)
+    {
+        HourlyChartGrid.Children.Clear();
+        HourlyChartGrid.ColumnDefinitions.Clear();
+        HourlyAxisGrid.Children.Clear();
+        HourlyAxisGrid.ColumnDefinitions.Clear();
+
+        var counts = new int[24];
+        if (byHour is not null)
+        {
+            for (var h = 0; h < Math.Min(24, byHour.Count); h++)
+            {
+                counts[h] = Math.Max(0, byHour[h]);
+            }
+        }
+
+        var max = Math.Max(1, counts.Max());
+        var activeBrush = Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var accentObj)
+            && accentObj is Brush accent
+            ? accent
+            : null;
+        var emptyBrush = Application.Current.Resources.TryGetValue("ControlFillColorSecondaryBrush", out var emptyObj)
+            && emptyObj is Brush empty
+            ? empty
+            : null;
+        var subtleBrush = Application.Current.Resources.TryGetValue("SubtleTextBrush", out var subtleObj)
+            && subtleObj is Brush subtle
+            ? subtle
+            : null;
+        var captionStyle = Application.Current.Resources.TryGetValue("CaptionTextBlockStyle", out var styleObj)
+            && styleObj is Style style
+            ? style
+            : null;
+
+        for (var h = 0; h < 24; h++)
+        {
+            HourlyChartGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            HourlyAxisGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var count = counts[h];
+            var barHeight = count > 0 ? Math.Max(6.0, Math.Round((double)count / max * 104.0)) : 3.0;
+            var bar = new Border
+            {
+                Height = barHeight,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                CornerRadius = new CornerRadius(3, 3, 0, 0),
+                Background = count > 0 ? activeBrush : emptyBrush,
+            };
+            var hourLabel = FormatHourFull(h);
+            var tip = count == 1 ? $"{hourLabel} — 1 event" : $"{hourLabel} — {count:N0} events";
+            ToolTipService.SetToolTip(bar, tip);
+            Grid.SetColumn(bar, h);
+            HourlyChartGrid.Children.Add(bar);
+
+            if (h % 3 == 0)
+            {
+                var axisLabel = new TextBlock
+                {
+                    Text = FormatHourShort(h),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                };
+                if (captionStyle is not null)
+                {
+                    axisLabel.Style = captionStyle;
+                }
+
+                if (subtleBrush is not null)
+                {
+                    axisLabel.Foreground = subtleBrush;
+                }
+
+                Grid.SetColumn(axisLabel, h);
+                HourlyAxisGrid.Children.Add(axisLabel);
+            }
+        }
+    }
+
+    private static string FormatHourShort(int hour)
+    {
+        var h12 = hour % 12 == 0 ? 12 : hour % 12;
+        return $"{h12}{(hour < 12 ? "a" : "p")}";
+    }
+
+    private static string FormatHourFull(int hour)
+    {
+        var h12 = hour % 12 == 0 ? 12 : hour % 12;
+        return $"{h12}:00 {(hour < 12 ? "AM" : "PM")}";
     }
 
     private int GetSelectedDays() => SelectedPeriodIndex switch
     {
         0 => 30,
-        2 => 365,
+        2 => 180,
+        3 => 365,
         _ => 90,
     };
 
@@ -281,137 +339,34 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
         }
     }
 
-    private async void OnResolveReportClick(object sender, RoutedEventArgs e)
+    private async void OnViewUnknownCardSnapshotClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: SuspiciousReportDto report })
+        if (sender is not Button { Tag: UnknownCardDisplayItem item } || !item.HasSnapshot)
         {
             return;
         }
 
         await UiErrorGuard.RunAsync(async () =>
         {
-            var noteBox = new TextBox
-            {
-                Header = "Resolution Note (optional)",
-                PlaceholderText = "Add a review note for the audit trail",
-                AcceptsReturn = true,
-                TextWrapping = TextWrapping.Wrap,
-                MinHeight = 80,
-            };
-            AutomationProperties.SetAutomationId(noteBox, "ResolveReportNoteBox");
-
-            var content = new StackPanel { Spacing = 12, MinWidth = 400 };
-            content.Children.Add(new TextBlock
-            {
-                Text = report.TxSummary ?? string.Empty,
-                TextWrapping = TextWrapping.Wrap,
-            });
-            content.Children.Add(noteBox);
-
-            var result = await _dialogService.ShowAsync(
-                () => XamlRoot,
-                root =>
-                {
-                    var dialog = new ContentDialog
-                    {
-                        XamlRoot = root,
-                        Title = "Resolve Suspicious Report",
-                        Content = content,
-                        PrimaryButtonText = "Resolve",
-                        CloseButtonText = "Cancel",
-                        DefaultButton = ContentDialogButton.Primary,
-                    };
-                    AutomationProperties.SetAutomationId(dialog, "ResolveReportDialog");
-                    return dialog;
-                });
-
-            if (result != ContentDialogResult.Primary)
+            if (XamlRoot is not { } root)
             {
                 return;
             }
 
-            await _vm.ResolveReportAsync(report.Id, noteBox.Text.Trim());
-            SyncFromVm();
-        }, msg => ErrorText = msg, "InsightsControl.OnResolveReportClick");
-    }
-
-    private async void OnReviewRequestClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: ResidentRequestDto request })
-        {
-            return;
-        }
-
-        await UiErrorGuard.RunAsync(async () =>
-        {
-            var decisionCombo = new ComboBox
+            var row = new TransactionRowDto
             {
-                Header = "Decision",
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                SelectedIndex = 0,
+                Minute = item.LastMinute,
+                Date = XamlHelpers.FormatLocalDate(item.LastSeen),
+                Time = string.Empty,
+                EventType = $"Card #{item.CardNumber}",
+                Number = item.CardNumber,
+                Lookup = "card",
+                Camera = true,
+                SnapshotFiles = item.SnapshotFiles,
             };
-            decisionCombo.Items.Add(new ComboBoxItem { Content = "Approve & Apply to Working Copy", Tag = "approve_apply" });
-            decisionCombo.Items.Add(new ComboBoxItem { Content = "Approve (without auto-apply)", Tag = "approve" });
-            decisionCombo.Items.Add(new ComboBoxItem { Content = "Deny Request", Tag = "deny" });
-            AutomationProperties.SetAutomationId(decisionCombo, "ReviewRequestDecisionComboBox");
 
-            var noteBox = new TextBox
-            {
-                Header = "Review Note (optional)",
-                PlaceholderText = "Message or internal note for this decision",
-                AcceptsReturn = true,
-                TextWrapping = TextWrapping.Wrap,
-                MinHeight = 80,
-            };
-            AutomationProperties.SetAutomationId(noteBox, "ReviewRequestNoteBox");
-
-            var content = new StackPanel { Spacing = 12, MinWidth = 420 };
-            content.Children.Add(new TextBlock
-            {
-                Text = $"{XamlHelpers.FormatResidentDisplay(request.ResidentName, request.DirectoryCode, request.Username)} · {request.Kind}",
-                TextWrapping = TextWrapping.Wrap,
-            });
-            if (!string.IsNullOrWhiteSpace(request.Note))
-            {
-                content.Children.Add(new TextBlock
-                {
-                    Text = request.Note,
-                    TextWrapping = TextWrapping.Wrap,
-                });
-            }
-
-            content.Children.Add(decisionCombo);
-            content.Children.Add(noteBox);
-
-            var result = await _dialogService.ShowAsync(
-                () => XamlRoot,
-                root =>
-                {
-                    var dialog = new ContentDialog
-                    {
-                        XamlRoot = root,
-                        Title = "Review Resident Request",
-                        Content = content,
-                        PrimaryButtonText = "Submit Decision",
-                        CloseButtonText = "Cancel",
-                        DefaultButton = ContentDialogButton.Primary,
-                    };
-                    AutomationProperties.SetAutomationId(dialog, "ReviewRequestDialog");
-                    return dialog;
-                });
-
-            if (result != ContentDialogResult.Primary)
-            {
-                return;
-            }
-
-            var tag = (decisionCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "approve_apply";
-            var decision = tag == "deny" ? "denied" : "approved";
-            var apply = tag == "approve_apply";
-
-            await _vm.ReviewRequestAsync(request.Id, decision, apply, noteBox.Text.Trim());
-            SyncFromVm();
-        }, msg => ErrorText = msg, "InsightsControl.OnReviewRequestClick");
+            await _mediaPreview.ShowTransactionMediaAsync(root, _vm.GatePhone, row, isPortal: false);
+        }, msg => ErrorText = msg, "InsightsControl.OnViewUnknownCardSnapshotClick");
     }
 
     private void OnErrorClosed(InfoBar sender, InfoBarClosedEventArgs args)

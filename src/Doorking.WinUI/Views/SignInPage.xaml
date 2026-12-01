@@ -54,35 +54,100 @@
                         IsOpen="{x:Bind HasBanner, Mode=OneWay}"
                         Message="{x:Bind BannerText, Mode=OneWay}" />
 
+                    <!-- Shared Server URL Bar (Standard Sign-In & First Setup) -->
+                    <Grid
+                        ColumnSpacing="8"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsServerUrlVisible), Mode=OneWay}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBox
+                            x:Name="ServerUrlTextBox"
+                            Grid.Column="0"
+                            AutomationProperties.AutomationId="SignInServerUrlTextBox"
+                            Header="Server URL"
+                            PlaceholderText="https://gate.example.com"
+                            Text="{x:Bind ServerUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                        <Button
+                            x:Name="CheckServerButton"
+                            Grid.Column="1"
+                            AutomationProperties.AutomationId="CheckServerButton"
+                            Content="Check"
+                            VerticalAlignment="Bottom"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Click="OnCheckServerClick" />
+                    </Grid>
+
+                    <!-- First-Time Setup Panel -->
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsFirstSetupMode), Mode=OneWay}">
+                        <TextBlock
+                            Text="First-Time Setup"
+                            Style="{StaticResource SubtitleTextBlockStyle}" />
+
+                        <TextBlock
+                            Text="No accounts exist on this server yet. Enter the setup code from the server log to create the first administrator account."
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            TextWrapping="Wrap" />
+
+                        <TextBox
+                            x:Name="SetupCodeTextBox"
+                            AutomationProperties.AutomationId="FirstSetupCodeTextBox"
+                            Header="Setup Code"
+                            PlaceholderText="Code printed in server log"
+                            Text="{x:Bind SetupCode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                        <TextBox
+                            x:Name="SetupUsernameTextBox"
+                            AutomationProperties.AutomationId="FirstSetupUsernameTextBox"
+                            Header="Admin Username"
+                            PlaceholderText="Choose an admin username"
+                            Text="{x:Bind SetupUsername, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                        <TextBox
+                            x:Name="SetupEmailTextBox"
+                            AutomationProperties.AutomationId="FirstSetupEmailTextBox"
+                            Header="Email (optional)"
+                            PlaceholderText="admin@example.com"
+                            Text="{x:Bind SetupEmail, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                        <PasswordBox
+                            x:Name="SetupPasswordBox"
+                            AutomationProperties.AutomationId="FirstSetupPasswordBox"
+                            Header="Password (minimum 12 characters)"
+                            PlaceholderText="Choose a strong password"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                        <PasswordBox
+                            x:Name="SetupConfirmPasswordBox"
+                            AutomationProperties.AutomationId="FirstSetupConfirmPasswordBox"
+                            Header="Confirm Password"
+                            PlaceholderText="Re-enter your password"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+
+                        <Button
+                            x:Name="FirstSetupSubmitButton"
+                            AutomationProperties.AutomationId="FirstSetupSubmitButton"
+                            Content="Create Admin Account"
+                            Style="{StaticResource AccentButtonStyle}"
+                            HorizontalAlignment="Stretch"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Click="OnFirstSetupSubmitClick" />
+                    </StackPanel>
+
                     <!-- Standard Sign-In Panel -->
                     <StackPanel
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsStandardSignInMode), Mode=OneWay}">
-
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <TextBox
-                                x:Name="ServerUrlTextBox"
-                                Grid.Column="0"
-                                AutomationProperties.AutomationId="SignInServerUrlTextBox"
-                                Header="Server URL"
-                                PlaceholderText="https://gate.example.com"
-                                Text="{x:Bind ServerUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
-
-                            <Button
-                                x:Name="CheckServerButton"
-                                Grid.Column="1"
-                                AutomationProperties.AutomationId="CheckServerButton"
-                                Content="Check"
-                                VerticalAlignment="Bottom"
-                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
-                                Click="OnCheckServerClick" />
-                        </Grid>
 
                         <StackPanel
                             Spacing="12"
@@ -112,7 +177,29 @@
                                 HorizontalAlignment="Stretch"
                                 IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
                                 Click="OnSignInClick" />
+
+                            <HyperlinkButton
+                                x:Name="ForgotPasswordButton"
+                                AutomationProperties.AutomationId="ForgotPasswordButton"
+                                Content="Forgot password?"
+                                HorizontalAlignment="Right"
+                                Padding="4,2"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(EmailEnabled), Mode=OneWay}"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                Click="OnForgotPasswordClick" />
                         </StackPanel>
+
+                        <Button
+                            x:Name="SignInWithPasskeyButton"
+                            AutomationProperties.AutomationId="SignInWithPasskeyButton"
+                            HorizontalAlignment="Stretch"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Click="OnSignInWithPasskeyClick">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE8D7;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                <TextBlock Text="Sign in with Passkey" />
+                            </StackPanel>
+                        </Button>
 
                         <!-- SSO Providers -->
                         <StackPanel
@@ -252,6 +339,13 @@
                         Width="28"
                         Height="28"
                         HorizontalAlignment="Center" />
+
+                    <HyperlinkButton
+                        x:Name="SignInPrivacyPolicyLink"
+                        AutomationProperties.AutomationId="SignInPrivacyPolicyLink"
+                        Content="Privacy Policy"
+                        HorizontalAlignment="Center"
+                        Click="OnPrivacyPolicyClick" />
                 </StackPanel>
             </Border>
         </Grid>

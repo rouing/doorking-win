@@ -129,12 +129,50 @@ public sealed record OkResponse
     }
 
     [JsonConstructor]
-    public OkResponse(bool ok)
+    public OkResponse(bool ok, string? message = null)
     {
         Ok = ok;
+        Message = message;
     }
 
     public bool Ok { get; set; } = true;
+    public string? Message { get; set; }
+}
+
+public sealed record FirstSetupRequest
+{
+    public FirstSetupRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public FirstSetupRequest(string setupCode, string username, string password, string? email = null)
+    {
+        SetupCode = setupCode;
+        Username = username;
+        Password = password;
+        Email = email;
+    }
+
+    public string SetupCode { get; set; } = string.Empty;
+    public string Username { get; set; } = string.Empty;
+    public string Password { get; set; } = string.Empty;
+    public string? Email { get; set; }
+}
+
+public sealed record PasswordResetRequestBody
+{
+    public PasswordResetRequestBody()
+    {
+    }
+
+    [JsonConstructor]
+    public PasswordResetRequestBody(string identifier)
+    {
+        Identifier = identifier;
+    }
+
+    public string Identifier { get; set; } = string.Empty;
 }
 
 public sealed record LoginRequest
@@ -211,6 +249,9 @@ public sealed record GateInfoDto
     public string SiteName { get; set; } = string.Empty;
     public string AddedAt { get; set; } = string.Empty;
     public string Role { get; set; } = "readonly";
+
+    [JsonIgnore]
+    public bool CanLeave => !string.Equals(Role, "resident", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed record HolidayItemDto
@@ -839,6 +880,16 @@ public sealed record ResidentRequestDto
     public string? ReviewedBy { get; set; }
     public string? ReviewedAt { get; set; }
     public string? ReviewNote { get; set; }
+
+    [JsonIgnore]
+    public string KindLabel => Kind switch
+    {
+        "phone" => "Phone update",
+        "hidden" => "Directory listing",
+        "cardIssue" => "Lost remote / card",
+        "other" => "Other",
+        _ => Kind,
+    };
 }
 
 public sealed record PortalRequestsReply
@@ -970,6 +1021,13 @@ public sealed record PasskeyInfoDto
 public sealed record PasskeysReply
 {
     public IReadOnlyList<PasskeyInfoDto> Passkeys { get; set; } = [];
+}
+
+public sealed record PasskeyApprovalCodeReply
+{
+    public string Code { get; set; } = string.Empty;
+    public int ExpiresIn { get; set; }
+    public string? ExpiresAt { get; set; }
 }
 
 public sealed record BiometricKeyInfoDto
@@ -1122,6 +1180,50 @@ public sealed record ResidentImportReply
     public IReadOnlyList<SendChangeDto> Changes { get; set; } = [];
 }
 
+public sealed record BulkResidentsRequest
+{
+    public BulkResidentsRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public BulkResidentsRequest(string action, IReadOnlyList<string> codes, int? securityLevel = null)
+    {
+        Action = action;
+        Codes = codes ?? [];
+        SecurityLevel = securityLevel;
+    }
+
+    public string Action { get; set; } = string.Empty;
+    public IReadOnlyList<string> Codes { get; set; } = [];
+    public int? SecurityLevel { get; set; }
+}
+
+public sealed record BulkResidentsReply
+{
+    public string? Action { get; set; }
+    public int Count { get; set; }
+    public int Updated { get; set; }
+    public int Deleted { get; set; }
+}
+
+public sealed record ChangeDirDigitsRequest
+{
+    public ChangeDirDigitsRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public ChangeDirDigitsRequest(int digits, bool confirm = false)
+    {
+        Digits = digits;
+        Confirm = confirm;
+    }
+
+    public int Digits { get; set; }
+    public bool Confirm { get; set; }
+}
+
 public sealed record DeviceRangeDto
 {
     public string Name { get; set; } = string.Empty;
@@ -1146,11 +1248,19 @@ public sealed record ResidentPortalPrefsDto
     public bool RequirePasskeyForBuzz { get; set; }
 }
 
+public sealed record GateFeaturesDto
+{
+    public bool Floors { get; set; } = true;
+    public bool Elevators { get; set; } = true;
+}
+
 public sealed record GateTrackerDto
 {
     public bool Enabled { get; set; }
     public bool Tracker1 { get; set; }
     public bool Tracker2 { get; set; }
+    public string? PrevTime1 { get; set; }
+    public string? PrevTime2 { get; set; }
 }
 
 public sealed record GatePrefsDto
@@ -1158,9 +1268,22 @@ public sealed record GatePrefsDto
     public Dictionary<string, string> RelayLabels { get; set; } = [];
     public List<DeviceRangeDto> DeviceAssociation { get; set; } = [];
     public GateConfigDto? GateConfig { get; set; }
+    public GateFeaturesDto? Features { get; set; }
     public GateTrackerDto? Tracker { get; set; }
     public string AdminPhone { get; set; } = string.Empty;
     public bool RequireStrongAdmin { get; set; }
+    public ResidentPortalPrefsDto? ResidentPortal { get; set; }
+}
+
+public sealed record GatePrefsUpdate
+{
+    public Dictionary<string, string>? RelayLabels { get; set; }
+    public List<DeviceRangeDto>? DeviceAssociation { get; set; }
+    public GateConfigDto? GateConfig { get; set; }
+    public GateFeaturesDto? Features { get; set; }
+    public GateTrackerDto? Tracker { get; set; }
+    public string? AdminPhone { get; set; }
+    public bool? RequireStrongAdmin { get; set; }
     public ResidentPortalPrefsDto? ResidentPortal { get; set; }
 }
 
@@ -1168,6 +1291,7 @@ public sealed record CameraChannelDto
 {
     public int Channel { get; set; }
     public string Name { get; set; } = string.Empty;
+    public string? RtspUrl { get; set; }
     public List<int> Relays { get; set; } = [];
 }
 
@@ -1185,11 +1309,49 @@ public sealed record CameraSettingsDto
     public int BackfillHours { get; set; } = 24;
     public int KeepDays { get; set; }
     public List<CameraChannelDto> Channels { get; set; } = [];
+    public string? SavedBy { get; set; }
+    public string? SavedAt { get; set; }
 }
 
 public sealed record CameraSettingsReply
 {
     public CameraSettingsDto? Settings { get; set; }
+}
+
+public sealed record SaveCameraSettingsRequest
+{
+    public bool Enabled { get; set; } = true;
+    public string Serial { get; set; } = string.Empty;
+    public string Username { get; set; } = string.Empty;
+    public string? Password { get; set; }
+    public string Mode { get; set; } = "snapshots";
+    public int ClockOffset { get; set; }
+    public int Frames { get; set; } = 3;
+    public int FramesAfter { get; set; }
+    public int ClipTries { get; set; } = 2;
+    public string Events { get; set; } = "access";
+    public int BackfillHours { get; set; } = 24;
+    public int KeepDays { get; set; }
+    public List<CameraChannelDto> Channels { get; set; } = [];
+}
+
+public sealed record CameraTestChannelResultDto
+{
+    public int Channel { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string? File { get; set; }
+    public string? Error { get; set; }
+
+    [JsonIgnore]
+    public bool Ok => string.IsNullOrWhiteSpace(Error);
+}
+
+public sealed record CameraTestReply
+{
+    public bool Ok { get; set; }
+    public IReadOnlyList<CameraTestChannelResultDto>? Results { get; set; }
+    public IReadOnlyList<CameraTestChannelResultDto>? Channels { get; set; }
+    public string? Error { get; set; }
 }
 
 public sealed record SnapshotMinuteDto
@@ -1285,6 +1447,134 @@ public sealed record GateUserDto
     public string GrantedAt { get; set; } = string.Empty;
     public string? LastSignIn { get; set; }
     public IReadOnlyList<string> SsoProviders { get; set; } = [];
+
+    [JsonPropertyName("passkeyCount")]
+    public int PasskeyCount { get; set; }
+
+    [JsonPropertyName("biometricKeyCount")]
+    public int BiometricKeyCount { get; set; }
+
+    [JsonPropertyName("portalUnits")]
+    public List<string> PortalUnits { get; set; } = [];
+}
+
+public sealed record CreateGateUserRequest
+{
+    public CreateGateUserRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public CreateGateUserRequest(string username, string role = "readonly", string? email = null, string? password = null)
+    {
+        Username = username;
+        Role = role;
+        Email = email;
+        Password = password;
+    }
+
+    public string Username { get; set; } = string.Empty;
+    public string Role { get; set; } = "readonly";
+    public string? Email { get; set; }
+    public string? Password { get; set; }
+}
+
+public sealed record CreateGateUserReply
+{
+    public IReadOnlyList<GateUserDto> Users { get; set; } = [];
+    public bool Invited { get; set; }
+}
+
+public sealed record UpdateGateUserRequest
+{
+    public UpdateGateUserRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public UpdateGateUserRequest(string? role = null, string? email = null, string? phone = null)
+    {
+        Role = role;
+        Email = email;
+        Phone = phone;
+    }
+
+    [JsonPropertyName("role")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Role { get; set; }
+
+    [JsonPropertyName("email")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Email { get; set; }
+
+    [JsonPropertyName("phone")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Phone { get; set; }
+}
+
+public sealed record UpdateGateUserReply
+{
+    [JsonPropertyName("users")]
+    public IReadOnlyList<GateUserDto> Users { get; set; } = [];
+
+    [JsonPropertyName("warning")]
+    public string? Warning { get; set; }
+}
+
+public sealed record ForcePasswordResetRequest
+{
+    public ForcePasswordResetRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public ForcePasswordResetRequest(string? password = null)
+    {
+        Password = password;
+    }
+
+    [JsonPropertyName("password")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Password { get; set; }
+}
+
+public sealed record ForcePasswordResetReply
+{
+    [JsonPropertyName("users")]
+    public IReadOnlyList<GateUserDto> Users { get; set; } = [];
+
+    [JsonPropertyName("resetEmailSent")]
+    public bool ResetEmailSent { get; set; }
+
+    [JsonPropertyName("sessionsRevoked")]
+    public int SessionsRevoked { get; set; }
+
+    [JsonPropertyName("warning")]
+    public string? Warning { get; set; }
+}
+
+public sealed record ClearUserMfaReply
+{
+    [JsonPropertyName("users")]
+    public IReadOnlyList<GateUserDto> Users { get; set; } = [];
+
+    [JsonPropertyName("passkeysRemoved")]
+    public int PasskeysRemoved { get; set; }
+
+    [JsonPropertyName("biometricKeysRemoved")]
+    public int BiometricKeysRemoved { get; set; }
+}
+
+public sealed record RemoveGateUserReply
+{
+    [JsonPropertyName("users")]
+    public IReadOnlyList<GateUserDto> Users { get; set; } = [];
+
+    [JsonPropertyName("portalDeactivated")]
+    public bool PortalDeactivated { get; set; }
+
+    [JsonPropertyName("userDeleted")]
+    public bool UserDeleted { get; set; }
 }
 
 public sealed record HistoryReply
@@ -1662,4 +1952,53 @@ public sealed record UpdateMeRequest
     public bool? NotifyAlerts { get; set; }
     public Dictionary<string, List<int>>? HiddenRelays { get; set; }
     public string? Password { get; set; }
+}
+
+public sealed record PasskeyAssertionRequest
+{
+    public PasskeyAssertionRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public PasskeyAssertionRequest(JsonElement response)
+    {
+        Response = response;
+    }
+
+    public JsonElement Response { get; set; }
+}
+
+public sealed record PasskeyRegisterOptionsRequest
+{
+    public PasskeyRegisterOptionsRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public PasskeyRegisterOptionsRequest(string? password = null, string? approval = null)
+    {
+        Password = password;
+        Approval = approval;
+    }
+
+    public string? Password { get; set; }
+    public string? Approval { get; set; }
+}
+
+public sealed record PasskeyRegisterRequest
+{
+    public PasskeyRegisterRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public PasskeyRegisterRequest(string name, JsonElement response)
+    {
+        Name = name;
+        Response = response;
+    }
+
+    public string Name { get; set; } = string.Empty;
+    public JsonElement Response { get; set; }
 }

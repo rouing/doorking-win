@@ -1,8 +1,10 @@
 using System.Collections.ObjectModel;
+using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Doorking.Core.Auth;
 using Doorking.Core.Domain;
+using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 
@@ -89,6 +91,86 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
+
+    [ObservableProperty]
+    public partial string? PasskeyApprovalCode { get; set; }
+
+    [ObservableProperty]
+    public partial string? PasskeyApprovalExpiresAt { get; set; }
+
+    [ObservableProperty]
+    public partial int PasskeyApprovalExpiresInSeconds { get; set; }
+
+    public Uri? GetPrivacyPolicyUri()
+    {
+        var normalized = ServerUrlHelper.NormalizeServerUrl(_sessionStore.Current.ServerUrl);
+        if (!ServerUrlHelper.TryParseServerUri(normalized, out var baseUri) || baseUri is null)
+        {
+            return null;
+        }
+
+        return new Uri(new Uri(baseUri.ToString().TrimEnd('/') + "/"), "privacy");
+    }
+
+    public string? GetWebAuthnOrigin()
+    {
+        var raw = _sessionStore.Current.ServerUrl;
+        return ServerUrlHelper.TryParseServerUri(raw, out _)
+            ? WebAuthnPayloadHelper.NormalizeOrigin(raw)
+            : null;
+    }
+
+    public async Task<bool> RegisterPasskeyFlowAsync(
+        string? name,
+        string? password,
+        string? approvalCode,
+        Func<string, JsonElement, CancellationToken, Task<JsonElement>> createCredentialAsync,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(createCredentialAsync);
+
+        if (IsBusy)
+        {
+            return false;
+        }
+
+        var origin = GetWebAuthnOrigin();
+        if (string.IsNullOrWhiteSpace(origin))
+        {
+            ErrorMessage = "Server URL is not configured.";
+            return false;
+        }
+
+        var displayName = string.IsNullOrWhiteSpace(name) ? "Windows Passkey" : name.Trim();
+        if (displayName.Length > 40)
+        {
+            ErrorMessage = "Passkey name must be at most 40 characters.";
+            return false;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var options = await _api.GetPasskeyRegisterOptionsAsync(password, approvalCode, ct);
+            var response = await createCredentialAsync(origin, options, ct);
+            var reply = await _api.RegisterPasskeyAsync(displayName, response, ct);
+            ViewModelSyncHelper.SafeReplace(_syncLock, Passkeys, reply.Passkeys);
+            BannerMessage = $"Passkey \"{displayName}\" added.";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
 
     public event EventHandler? PasswordChanged;
 
@@ -343,6 +425,33 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
     }
 
     [RelayCommand]
+    public async Task TestPushAsync(CancellationToken ct = default)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            await _api.TestPushAsync(ct);
+            BannerMessage = "Test web push notification sent.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
     public async Task DeleteFcmTokenAsync(string? id, CancellationToken ct = default)
     {
         if (IsBusy || string.IsNullOrWhiteSpace(id))
@@ -364,6 +473,65 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         catch (Exception ex)
         {
             ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task TestFcmAsync(CancellationToken ct = default)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            await _api.TestFcmAsync(ct);
+            BannerMessage = "Test mobile push notification sent.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task<PasskeyApprovalCodeReply?> CreatePasskeyApprovalCodeAsync(CancellationToken ct = default)
+    {
+        if (IsBusy)
+        {
+            return null;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var reply = await _api.CreatePasskeyApprovalCodeAsync(ct);
+            PasskeyApprovalCode = reply.Code;
+            PasskeyApprovalExpiresAt = reply.ExpiresAt;
+            PasskeyApprovalExpiresInSeconds = reply.ExpiresIn;
+            BannerMessage = "One-time passkey approval code generated.";
+            return reply;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            return null;
         }
         finally
         {
