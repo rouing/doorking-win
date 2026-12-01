@@ -462,9 +462,12 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             }
         }
 
-        var canEditUsers = IsAdmin;
+        var isAdmin = IsAdmin;
+        var currentUser = CurrentUsername;
         var userItems = _vm.Snapshot(_vm.GateUsers)
-            .Select(u => new GateUserDisplayItem(u, canEditUsers))
+            .Select(u => new GateUserDisplayItem(
+                u,
+                isAdmin && !string.Equals(u.Username, currentUser, StringComparison.OrdinalIgnoreCase)))
             .ToList();
         UiDispatcherHelper.SyncCollection(GateUserItems, userItems);
         UiDispatcherHelper.SyncCollection(ApiKeyItems, _vm.Snapshot(_vm.ApiKeys));
@@ -1481,7 +1484,9 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     private async void OnEditGateUserClick(object sender, RoutedEventArgs e)
     {
-        if (!IsAdmin || sender is not Button { Tag: GateUserDto user })
+        if (!IsAdmin
+            || sender is not Button { Tag: GateUserDto user }
+            || string.Equals(user.Username, CurrentUsername, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
@@ -1495,6 +1500,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private async Task ShowEditGateUserDialogAsync(GateUserDto user)
     {
         var isResident = string.Equals(user.Role, "resident", StringComparison.OrdinalIgnoreCase);
+        var hasPortalUnits = user.PortalUnits is { Count: > 0 };
         var isSelf = string.Equals(user.Username, CurrentUsername, StringComparison.OrdinalIgnoreCase);
         var totalMfa = user.PasskeyCount + user.BiometricKeyCount;
 
@@ -1566,7 +1572,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             roleCombo.Items.Add(new ComboBoxItem { Content = "Admin", Tag = "admin" });
             roleCombo.Items.Add(new ComboBoxItem { Content = "Editor", Tag = "editor" });
             roleCombo.Items.Add(new ComboBoxItem { Content = "Read-Only", Tag = "readonly" });
-            if (isResident)
+            if (isResident || hasPortalUnits)
             {
                 roleCombo.Items.Add(new ComboBoxItem { Content = "Resident", Tag = "resident" });
             }
@@ -1713,6 +1719,17 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             var formStack = new StackPanel { Spacing = 12, MinWidth = 440 };
             formStack.Children.Add(headerStack);
             formStack.Children.Add(roleCombo);
+            if (hasPortalUnits)
+            {
+                var portalRoleCaption = new TextBlock
+                {
+                    Text = "Changing this user's role preserves their Resident Portal login and unit binding.",
+                    TextWrapping = TextWrapping.Wrap,
+                };
+                ApplyCaptionSubtleStyle(portalRoleCaption);
+                formStack.Children.Add(portalRoleCaption);
+            }
+
             formStack.Children.Add(emailBox);
 
             if (!string.IsNullOrWhiteSpace(user.PendingEmail))

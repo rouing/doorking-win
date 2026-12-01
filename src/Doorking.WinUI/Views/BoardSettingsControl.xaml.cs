@@ -60,6 +60,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
     private readonly List<(int Relay, CheckBox Box)> _apbRelaysInBoxes = [];
     private readonly List<(int Relay, CheckBox Box)> _apbRelaysOutBoxes = [];
     private readonly Dictionary<int, TextBox> _relayNameBoxes = [];
+    private readonly Dictionary<string, ComboBox> _relayToneCombos = new(StringComparer.Ordinal);
 
     public BoardSettingsControl()
     {
@@ -1963,6 +1964,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
     {
         RelaySettingsPanel.Children.Clear();
         _relayNameBoxes.Clear();
+        _relayToneCombos.Clear();
 
         var tracker = _vm.Prefs?.Tracker;
         var relayLabels = _vm.Prefs?.RelayLabels;
@@ -2101,26 +2103,43 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             {
                 var (suffix, toneLabel) = toneSpecs[t];
                 var toneKey = $"relay{r}{suffix}";
-                var toneBox = new TextBox
+                var currentTone = _vm.GetEffectiveValue(toneKey).Trim();
+                var toneCombo = new ComboBox
                 {
                     Header = toneLabel,
-                    MaxLength = 1,
-                    PlaceholderText = "—",
-                    Text = _vm.GetEffectiveValue(toneKey),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    IsEnabled = !isCommand && (_vm.GetField(toneKey)?.Editable ?? true),
                 };
-                AutomationProperties.SetAutomationId(toneBox, $"BoardRelay{r}{suffix}Box");
-                toneBox.TextChanged += (_, _) =>
+                toneCombo.Items.Add(new ComboBoxItem { Content = "Off", Tag = string.Empty });
+                for (var digit = 1; digit <= 9; digit++)
+                {
+                    var digitText = digit.ToString(CultureInfo.InvariantCulture);
+                    toneCombo.Items.Add(new ComboBoxItem { Content = digitText, Tag = digitText });
+                }
+
+                SelectComboItemByTag(toneCombo, currentTone, fallbackIndex: 0);
+                AutomationProperties.SetAutomationId(toneCombo, $"BoardRelay{r}{suffix}Combo");
+                toneCombo.SelectionChanged += (_, _) =>
                 {
                     if (_isSyncingUi)
                     {
                         return;
                     }
 
-                    UpdateDraft(toneKey, (toneBox.Text ?? string.Empty).Trim());
-                    UpdateRelayRowBadge();
+                    try
+                    {
+                        var selectedDigit = (toneCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? string.Empty;
+                        UpdateDraft(toneKey, selectedDigit);
+                        UpdateRelayRowBadge();
+                    }
+                    catch (Exception ex)
+                    {
+                        UiErrorGuard.Report(ex, "BoardSettingsControl.RelayToneSelectionChanged");
+                    }
                 };
-                Grid.SetColumn(toneBox, t + 1);
-                timingGrid.Children.Add(toneBox);
+                _relayToneCombos[toneKey] = toneCombo;
+                Grid.SetColumn(toneCombo, t + 1);
+                timingGrid.Children.Add(toneCombo);
             }
 
             cardBody.Children.Add(timingGrid);
@@ -2238,7 +2257,24 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
     private void RefreshToneClashBanner()
     {
-        var (_, clashMessages) = _vm.GetToneClashes();
+        var (clashKeys, clashMessages) = _vm.GetToneClashes();
+        var dangerBrush = Application.Current.Resources.TryGetValue("DangerAccentBrush", out var brushObj)
+            && brushObj is Microsoft.UI.Xaml.Media.Brush brush
+            ? brush
+            : null;
+
+        foreach (var (toneKey, combo) in _relayToneCombos)
+        {
+            if (clashKeys.Contains(toneKey) && dangerBrush is not null)
+            {
+                combo.BorderBrush = dangerBrush;
+            }
+            else
+            {
+                combo.ClearValue(Control.BorderBrushProperty);
+            }
+        }
+
         if (clashMessages.Count > 0)
         {
             ToneClashInfoBar.Message = "Each tone-open digit can be used only once: " + string.Join(" · ", clashMessages);
