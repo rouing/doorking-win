@@ -287,4 +287,159 @@ public sealed class ModelsAndJsonTests
         Assert.True(removeReply.PortalDeactivated);
         Assert.True(removeReply.UserDeleted);
     }
+
+    [Fact]
+    public void AlertCategories_Resolve_AppliesFallbackDefaultsAndOverrides()
+    {
+        Assert.Equal(6, AlertCategories.All.Count);
+        Assert.Equal("Gate & schedule failures", AlertCategories.LabelFor(AlertCategories.GateFailures));
+        Assert.Equal("Admin audit changes", AlertCategories.LabelFor(AlertCategories.AdminAudit));
+        Assert.Equal("customKey", AlertCategories.LabelFor("customKey"));
+
+        // Default fallback when notifyAlerts is true: operational categories on, adminAudit off
+        var defaultsOn = AlertCategories.Resolve(alertPrefs: null, notifyAlerts: true);
+        Assert.Equal(6, defaultsOn.Count);
+        Assert.True(defaultsOn[AlertCategories.GateFailures].Email);
+        Assert.True(defaultsOn[AlertCategories.GateFailures].Push);
+        Assert.True(defaultsOn[AlertCategories.SuspiciousReports].Email);
+        Assert.True(defaultsOn[AlertCategories.ResidentRequests].Email);
+        Assert.True(defaultsOn[AlertCategories.ResidentChanges].Email);
+        Assert.True(defaultsOn[AlertCategories.RepeatedDenied].Email);
+        Assert.False(defaultsOn[AlertCategories.AdminAudit].Email);
+        Assert.False(defaultsOn[AlertCategories.AdminAudit].Push);
+
+        // When notifyAlerts is false: all categories default off
+        var defaultsOff = AlertCategories.Resolve(alertPrefs: null, notifyAlerts: false);
+        Assert.All(defaultsOff.Values, pref =>
+        {
+            Assert.False(pref.Email);
+            Assert.False(pref.Push);
+        });
+
+        // Partial alertPrefs overrides only the specified categories
+        var partial = new Dictionary<string, AlertChannelPref>(StringComparer.Ordinal)
+        {
+            [AlertCategories.GateFailures] = new AlertChannelPref { Email = true, Push = false },
+            [AlertCategories.AdminAudit] = new AlertChannelPref { Email = true, Push = true },
+        };
+        var resolved = AlertCategories.Resolve(partial, notifyAlerts: true);
+        Assert.True(resolved[AlertCategories.GateFailures].Email);
+        Assert.False(resolved[AlertCategories.GateFailures].Push);
+        Assert.True(resolved[AlertCategories.AdminAudit].Email);
+        Assert.True(resolved[AlertCategories.AdminAudit].Push);
+        Assert.True(resolved[AlertCategories.RepeatedDenied].Email);
+        Assert.True(resolved[AlertCategories.RepeatedDenied].Push);
+    }
+
+    [Fact]
+    public void GateAlertSettingsAndOutboxEmailModels_SerializeAndDeserializeExpectedJsonContract()
+    {
+        var alertSettings = new GateAlertSettings
+        {
+            RepeatedDenied = new RepeatedDeniedRule
+            {
+                Enabled = true,
+                Threshold = 5,
+                WindowMinutes = 15,
+            },
+            ExtraRecipients =
+            [
+                new AlertExtraRecipient
+                {
+                    Email = "security@example.com",
+                    Label = "Security Desk",
+                    Categories = [AlertCategories.GateFailures, AlertCategories.RepeatedDenied],
+                },
+            ],
+        };
+
+        var prefsReq = new GatePrefsUpdate { Alerts = alertSettings };
+        var json = JsonSerializer.Serialize(prefsReq, DoorkingJsonContext.Default.GatePrefsUpdate);
+        using (var doc = JsonDocument.Parse(json))
+        {
+            var alertsEl = doc.RootElement.GetProperty("alerts");
+            var ruleEl = alertsEl.GetProperty("repeatedDenied");
+            Assert.True(ruleEl.GetProperty("enabled").GetBoolean());
+            Assert.Equal(5, ruleEl.GetProperty("threshold").GetInt32());
+            Assert.Equal(15, ruleEl.GetProperty("windowMinutes").GetInt32());
+
+            var recipientEl = alertsEl.GetProperty("extraRecipients")[0];
+            Assert.Equal("security@example.com", recipientEl.GetProperty("email").GetString());
+            Assert.Equal("Security Desk", recipientEl.GetProperty("label").GetString());
+            Assert.Equal(2, recipientEl.GetProperty("categories").GetArrayLength());
+            Assert.Equal("gateFailures", recipientEl.GetProperty("categories")[0].GetString());
+        }
+
+        var prefsReply = JsonSerializer.Deserialize(
+            """
+            {
+              "alerts": {
+                "extraRecipients": [
+                  { "email": "ops@example.com", "label": "Ops", "categories": ["suspiciousReports"] }
+                ],
+                "repeatedDenied": { "enabled": false, "threshold": 4, "windowMinutes": 20 }
+              }
+            }
+            """,
+            DoorkingJsonContext.Default.GatePrefsDto);
+        Assert.NotNull(prefsReply?.Alerts);
+        Assert.False(prefsReply.Alerts.RepeatedDenied.Enabled);
+        Assert.Equal(4, prefsReply.Alerts.RepeatedDenied.Threshold);
+        Assert.Equal(20, prefsReply.Alerts.RepeatedDenied.WindowMinutes);
+        Assert.Single(prefsReply.Alerts.ExtraRecipients);
+        Assert.Equal("ops@example.com", prefsReply.Alerts.ExtraRecipients[0].Email);
+
+        var emailsReply = JsonSerializer.Deserialize(
+            """
+            {
+              "emailEnabled": true,
+              "emails": [
+                {
+                  "id": 42,
+                  "to": "admin@example.com",
+                  "subject": "Gate sync failed",
+                  "kind": "alert",
+                  "category": "gateFailures",
+                  "status": "sent",
+                  "attempts": 1,
+                  "error": null,
+                  "createdAt": "2026-12-01T10:15:00Z",
+                  "sentAt": "2026-12-01T10:15:02Z"
+                }
+              ]
+            }
+            """,
+            DoorkingJsonContext.Default.GateEmailsReply);
+        Assert.NotNull(emailsReply);
+        Assert.True(emailsReply.EmailEnabled);
+        var email = Assert.Single(emailsReply.Emails);
+        Assert.Equal(42, email.Id);
+        Assert.Equal("admin@example.com", email.To);
+        Assert.Equal("gateFailures", email.Category);
+        Assert.Equal("sent", email.Status);
+        Assert.Equal(1, email.Attempts);
+
+        var testAlertReply = JsonSerializer.Deserialize(
+            """{"ok":true,"emailed":2,"pushed":1}""",
+            DoorkingJsonContext.Default.TestAlertReply);
+        Assert.NotNull(testAlertReply);
+        Assert.True(testAlertReply.Ok);
+        Assert.Equal(2, testAlertReply.Emailed);
+        Assert.Equal(1, testAlertReply.Pushed);
+
+        var meReply = JsonSerializer.Deserialize(
+            """
+            {
+              "username": "alice",
+              "notifyAlerts": true,
+              "alertPrefs": {
+                "gateFailures": { "email": true, "push": false }
+              }
+            }
+            """,
+            DoorkingJsonContext.Default.MeProfileDto);
+        Assert.NotNull(meReply?.AlertPrefs);
+        Assert.True(meReply.AlertPrefs["gateFailures"].Email);
+        Assert.False(meReply.AlertPrefs["gateFailures"].Push);
+    }
 }

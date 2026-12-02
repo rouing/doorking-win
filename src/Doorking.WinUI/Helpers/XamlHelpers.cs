@@ -365,4 +365,14 @@ public static class XamlHelpers
         parts.Add($"Last used: {FormatLocalDateTimeOrFallback(lastUsedAt, "Never")}");
         return string.Join(" · ", parts);
     }
+
+    public static string FormatEmailCategoryOrKind(string? category, string? kind) =>
+        !string.IsNullOrWhiteSpace(category)
+            ? AlertCategories.LabelFor(category)
+            : kind ?? string.Empty;
+
+    public static string FormatAlertCategories(IReadOnlyList<string>? categories) =>
+        categories is { Count: > 0 }
+            ? string.Join(", ", categories.Select(AlertCategories.LabelFor))
+            : "None";
 }

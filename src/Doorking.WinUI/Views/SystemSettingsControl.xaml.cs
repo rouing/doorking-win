@@ -94,6 +94,39 @@ public sealed class GateUserDisplayItem : IEquatable<GateUserDisplayItem>
     }
 }
 
+public sealed class AlertExtraRecipientDisplayItem : IEquatable<AlertExtraRecipientDisplayItem>
+{
+    public AlertExtraRecipientDisplayItem(int index, AlertExtraRecipient recipient)
+    {
+        Index = index;
+        Recipient = recipient ?? throw new ArgumentNullException(nameof(recipient));
+        Email = recipient.Email;
+        Label = recipient.Label ?? string.Empty;
+        DisplayTitle = string.IsNullOrWhiteSpace(recipient.Label)
+            ? recipient.Email
+            : $"{recipient.Label} ({recipient.Email})";
+        CategoriesSummary = XamlHelpers.FormatAlertCategories(recipient.Categories);
+    }
+
+    public int Index { get; }
+    public AlertExtraRecipient Recipient { get; }
+    public string Email { get; }
+    public string Label { get; }
+    public string DisplayTitle { get; }
+    public string CategoriesSummary { get; }
+
+    public bool Equals(AlertExtraRecipientDisplayItem? other) =>
+        other is not null
+        && Index == other.Index
+        && string.Equals(Email, other.Email, StringComparison.Ordinal)
+        && string.Equals(Label, other.Label, StringComparison.Ordinal)
+        && string.Equals(CategoriesSummary, other.CategoriesSummary, StringComparison.Ordinal);
+
+    public override bool Equals(object? obj) => Equals(obj as AlertExtraRecipientDisplayItem);
+
+    public override int GetHashCode() => HashCode.Combine(Index, Email, Label, CategoriesSummary);
+}
+
 public sealed partial class SystemSettingsControl : UserControl, INotifyPropertyChanged
 {
     private enum EditGateUserDialogAction
@@ -149,6 +182,10 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private bool _portalAutoSendReroll;
     private bool _portalAutoSendVisibility;
     private double _portalMaxRerollsPerDay = 1;
+    private bool _repeatedDeniedEnabled = true;
+    private double _repeatedDeniedThreshold = 3;
+    private double _repeatedDeniedWindowMinutes = 10;
+    private string _extraRecipientsCountText = "0 / 10";
     private string _pendingReportsCountText = "0";
     private string _pendingRequestsCountText = "0";
     private string _errorText = string.Empty;
@@ -177,6 +214,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public ObservableCollection<SuspiciousReportDto> PendingReports { get; } = [];
     public ObservableCollection<ResidentRequestDto> PendingRequests { get; } = [];
     public ObservableCollection<CameraTestChannelResultDto> CameraTestResults { get; } = [];
+    public ObservableCollection<AlertExtraRecipientDisplayItem> ExtraRecipientItems { get; } = [];
 
     private bool IsAdmin =>
         string.Equals(_shellVm.ActiveGate?.Role, "admin", StringComparison.OrdinalIgnoreCase);
@@ -192,6 +230,38 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public bool CanAddDeviceAssociation => !IsBusy && _deviceAssociationDrafts.Count < SystemSettingsViewModel.MaxDeviceAssociations;
     public bool CanAddCameraChannel => !IsBusy && _cameraChannelDrafts.Count < 8;
     public bool CanTestOrDeleteCameras => !IsBusy && _vm.Cameras is not null;
+    public bool IsRepeatedDeniedRuleEditable => !IsBusy && RepeatedDeniedEnabled;
+    public bool CanAddExtraRecipient => !IsBusy && ExtraRecipientItems.Count < SystemSettingsViewModel.MaxExtraAlertRecipients;
+
+    public bool RepeatedDeniedEnabled
+    {
+        get => _repeatedDeniedEnabled;
+        set
+        {
+            if (SetField(ref _repeatedDeniedEnabled, value))
+            {
+                OnPropertyChanged(nameof(IsRepeatedDeniedRuleEditable));
+            }
+        }
+    }
+
+    public double RepeatedDeniedThreshold
+    {
+        get => _repeatedDeniedThreshold;
+        set => SetField(ref _repeatedDeniedThreshold, double.IsNaN(value) ? 3 : value);
+    }
+
+    public double RepeatedDeniedWindowMinutes
+    {
+        get => _repeatedDeniedWindowMinutes;
+        set => SetField(ref _repeatedDeniedWindowMinutes, double.IsNaN(value) ? 10 : value);
+    }
+
+    public string ExtraRecipientsCountText
+    {
+        get => _extraRecipientsCountText;
+        private set => SetField(ref _extraRecipientsCountText, value ?? string.Empty);
+    }
 
     public string PendingReportsCountText
     {
@@ -215,6 +285,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 OnPropertyChanged(nameof(CanAddDeviceAssociation));
                 OnPropertyChanged(nameof(CanAddCameraChannel));
                 OnPropertyChanged(nameof(CanTestOrDeleteCameras));
+                OnPropertyChanged(nameof(IsRepeatedDeniedRuleEditable));
+                OnPropertyChanged(nameof(CanAddExtraRecipient));
             }
         }
     }
@@ -453,6 +525,9 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
                 SyncGateConfigFormFromVm();
                 SyncCameraFormFromVm();
+                RepeatedDeniedEnabled = _vm.RepeatedDeniedEnabled;
+                RepeatedDeniedThreshold = _vm.RepeatedDeniedThreshold;
+                RepeatedDeniedWindowMinutes = _vm.RepeatedDeniedWindowMinutes;
                 RebuildDeviceAssociationRows();
                 RebuildPortalBuzzRelayCheckBoxes();
             }
@@ -461,6 +536,17 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 _isSyncingForms = false;
             }
         }
+
+        var extraItems = _vm.Snapshot(_vm.ExtraRecipients)
+            .Select((r, idx) => new AlertExtraRecipientDisplayItem(idx, r))
+            .ToList();
+        UiDispatcherHelper.SyncCollection(ExtraRecipientItems, extraItems);
+        ExtraRecipientsCountText = string.Format(
+            CultureInfo.CurrentCulture,
+            "{0} / {1}",
+            extraItems.Count,
+            SystemSettingsViewModel.MaxExtraAlertRecipients);
+        OnPropertyChanged(nameof(CanAddExtraRecipient));
 
         var isAdmin = IsAdmin;
         var currentUser = CurrentUsername;
@@ -842,6 +928,237 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             await _vm.SaveDeviceAssociationAsync(_deviceAssociationDrafts);
             SyncFromVm(syncFormFields: true);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnSaveDeviceAssociationClick");
+    }
+
+    private async void OnAddExtraRecipientClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await ShowExtraRecipientDialogAsync(existing: null, editIndex: null);
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnAddExtraRecipientClick");
+    }
+
+    private async void OnEditExtraRecipientClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: AlertExtraRecipientDisplayItem item })
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await ShowExtraRecipientDialogAsync(item.Recipient, item.Index);
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnEditExtraRecipientClick");
+    }
+
+    private async void OnRemoveExtraRecipientClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: AlertExtraRecipientDisplayItem item })
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!await ConfirmActionAsync(
+                "Remove Extra Recipient",
+                $"Remove \"{item.DisplayTitle}\" from extra alert email recipients? Click \"Save Alert Settings\" afterward to apply.",
+                "Remove"))
+            {
+                return;
+            }
+
+            _vm.RemoveExtraRecipient(item.Index);
+            SyncFromVm(syncFormFields: false);
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnRemoveExtraRecipientClick");
+    }
+
+    private async Task ShowExtraRecipientDialogAsync(AlertExtraRecipient? existing, int? editIndex)
+    {
+        var emailBox = new TextBox
+        {
+            Header = "Email Address",
+            PlaceholderText = "manager@example.com",
+            Text = existing?.Email ?? string.Empty,
+        };
+        AutomationProperties.SetAutomationId(emailBox, "SysExtraRecipientEmailBox");
+
+        var labelBox = new TextBox
+        {
+            Header = "Label (optional)",
+            PlaceholderText = "e.g. Property Manager",
+            MaxLength = 60,
+            Text = existing?.Label ?? string.Empty,
+        };
+        AutomationProperties.SetAutomationId(labelBox, "SysExtraRecipientLabelBox");
+
+        var initialCategories = existing is not null
+            ? new HashSet<string>(existing.Categories, StringComparer.Ordinal)
+            : new HashSet<string>(AlertCategories.OperationalKeys, StringComparer.Ordinal);
+
+        var categoryBoxes = new List<(string Key, CheckBox Box)>(AlertCategories.All.Count);
+        var categoriesPanel = new StackPanel { Spacing = 4 };
+        foreach (var cat in AlertCategories.All)
+        {
+            var cb = new CheckBox
+            {
+                Content = cat.Label,
+                IsChecked = initialCategories.Contains(cat.Key),
+            };
+            AutomationProperties.SetAutomationId(cb, $"SysExtraRecipientCat_{cat.Key}");
+            categoryBoxes.Add((cat.Key, cb));
+            categoriesPanel.Children.Add(cb);
+        }
+
+        var categoriesHeader = new TextBlock { Text = "Alert Categories" };
+        if (Application.Current.Resources.TryGetValue("BodyStrongTextBlockStyle", out var strongObj)
+            && strongObj is Style strongStyle)
+        {
+            categoriesHeader.Style = strongStyle;
+        }
+
+        var validationText = CreateValidationTextBlock();
+        var currentRecipients = _vm.Snapshot(_vm.ExtraRecipients);
+
+        var form = new StackPanel { Spacing = 12, MinWidth = 420 };
+        form.Children.Add(emailBox);
+        form.Children.Add(labelBox);
+        form.Children.Add(categoriesHeader);
+        form.Children.Add(categoriesPanel);
+        form.Children.Add(validationText);
+
+        var isEditing = editIndex.HasValue;
+        var result = await _dialogService.ShowAsync(
+            () => XamlRoot,
+            root =>
+            {
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = root,
+                    Title = isEditing ? "Edit Extra Recipient" : "Add Extra Recipient",
+                    Content = new ScrollViewer
+                    {
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        MaxHeight = 480,
+                        Content = form,
+                    },
+                    PrimaryButtonText = isEditing ? "Update" : "Add",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Primary,
+                };
+                AutomationProperties.SetAutomationId(dialog, "SysExtraRecipientDialog");
+
+                dialog.PrimaryButtonClick += (_, args) =>
+                {
+                    var email = (emailBox.Text ?? string.Empty).Trim();
+                    if (!IsValidEmailAddress(email))
+                    {
+                        validationText.Text = "Enter a valid email address.";
+                        validationText.Visibility = Visibility.Visible;
+                        args.Cancel = true;
+                        return;
+                    }
+
+                    var duplicate = false;
+                    for (var i = 0; i < currentRecipients.Count; i++)
+                    {
+                        if (editIndex.HasValue && i == editIndex.Value)
+                        {
+                            continue;
+                        }
+
+                        if (string.Equals(currentRecipients[i].Email, email, StringComparison.OrdinalIgnoreCase))
+                        {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+
+                    if (duplicate)
+                    {
+                        validationText.Text = "This email address is already in the extra recipients list.";
+                        validationText.Visibility = Visibility.Visible;
+                        args.Cancel = true;
+                        return;
+                    }
+
+                    if (!categoryBoxes.Any(static entry => entry.Box.IsChecked == true))
+                    {
+                        validationText.Text = "Select at least one alert category.";
+                        validationText.Visibility = Visibility.Visible;
+                        args.Cancel = true;
+                    }
+                };
+
+                return dialog;
+            });
+
+        if (result != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var trimmedLabel = (labelBox.Text ?? string.Empty).Trim();
+        var selectedCategories = categoryBoxes
+            .Where(static entry => entry.Box.IsChecked == true)
+            .Select(static entry => entry.Key)
+            .ToList();
+
+        _vm.AddOrUpdateExtraRecipient(
+            new AlertExtraRecipient
+            {
+                Email = (emailBox.Text ?? string.Empty).Trim(),
+                Label = trimmedLabel.Length > 0 ? trimmedLabel : null,
+                Categories = selectedCategories,
+            },
+            editIndex);
+        SyncFromVm(syncFormFields: false);
+    }
+
+    private async void OnSaveAlertSettingsClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            _vm.RepeatedDeniedEnabled = RepeatedDeniedEnabled;
+            _vm.RepeatedDeniedThreshold = Math.Clamp(
+                (int)Math.Round(RepeatedDeniedThreshold),
+                SystemSettingsViewModel.MinRepeatedDeniedThreshold,
+                SystemSettingsViewModel.MaxRepeatedDeniedThreshold);
+            _vm.RepeatedDeniedWindowMinutes = Math.Clamp(
+                (int)Math.Round(RepeatedDeniedWindowMinutes),
+                SystemSettingsViewModel.MinRepeatedDeniedWindowMinutes,
+                SystemSettingsViewModel.MaxRepeatedDeniedWindowMinutes);
+
+            await _vm.SaveAlertSettingsAsync();
+            SyncFromVm(syncFormFields: true);
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnSaveAlertSettingsClick");
+    }
+
+    private async void OnSendTestAlertClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            var category = GetSelectedComboTag(TestAlertCategoryCombo, AlertCategories.GateFailures);
+            await _vm.SendTestAlertAsync(category);
+            SyncFromVm(syncFormFields: false);
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnSendTestAlertClick");
+    }
+
+    private static bool IsValidEmailAddress(string email)
+    {
+        if (string.IsNullOrWhiteSpace(email) || email.Any(char.IsWhiteSpace))
+        {
+            return false;
+        }
+
+        var atIndex = email.IndexOf('@');
+        if (atIndex <= 0 || atIndex != email.LastIndexOf('@'))
+        {
+            return false;
+        }
+
+        var dotIndex = email.IndexOf('.', atIndex + 1);
+        return dotIndex > atIndex + 1 && dotIndex < email.Length - 1;
     }
 
     private void RebuildPortalBuzzRelayCheckBoxes()

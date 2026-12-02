@@ -23,6 +23,7 @@ public sealed partial class HistoryViewModel : ObservableObject
     public ObservableCollection<PullArchiveEntryDto> PastPulls { get; } = [];
     public ObservableCollection<HistoryEventDto> Events { get; } = [];
     public ObservableCollection<LoginAuditEntryDto> LoginAudit { get; } = [];
+    public ObservableCollection<OutboxEmailInfo> Emails { get; } = [];
 
     [ObservableProperty]
     public partial string GatePhone { get; set; }
@@ -43,6 +44,18 @@ public sealed partial class HistoryViewModel : ObservableObject
     public partial string? LoginAuditError { get; set; }
 
     [ObservableProperty]
+    public partial bool EmailEnabled { get; set; }
+
+    [ObservableProperty]
+    public partial bool EmailsLoading { get; set; }
+
+    [ObservableProperty]
+    public partial bool EmailsLoaded { get; set; }
+
+    [ObservableProperty]
+    public partial string? EmailsError { get; set; }
+
+    [ObservableProperty]
     public partial bool IsBusy { get; set; }
 
     [ObservableProperty]
@@ -61,6 +74,11 @@ public sealed partial class HistoryViewModel : ObservableObject
                 LoginAuditLoaded = false;
                 LoginAuditError = null;
                 ViewModelSyncHelper.SafeReplace(_syncLock, LoginAudit, Array.Empty<LoginAuditEntryDto>());
+
+                EmailsLoaded = false;
+                EmailsError = null;
+                EmailEnabled = false;
+                ViewModelSyncHelper.SafeReplace(_syncLock, Emails, Array.Empty<OutboxEmailInfo>());
             }
 
             GatePhone = phone;
@@ -123,6 +141,38 @@ public sealed partial class HistoryViewModel : ObservableObject
         finally
         {
             IsLoadingLoginAudit = false;
+        }
+    }
+
+    public async Task LoadEmailsAsync(bool force = false, int limit = 50, CancellationToken ct = default)
+    {
+        if (EmailsLoading || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return;
+        }
+
+        if (EmailsLoaded && !force)
+        {
+            return;
+        }
+
+        EmailsLoading = true;
+        EmailsError = null;
+
+        try
+        {
+            var reply = await _api.GetGateEmailsAsync(GatePhone, limit, ct);
+            EmailEnabled = reply.EmailEnabled;
+            ViewModelSyncHelper.SafeReplace(_syncLock, Emails, reply.Emails);
+            EmailsLoaded = true;
+        }
+        catch (Exception ex)
+        {
+            EmailsError = ex.Message;
+        }
+        finally
+        {
+            EmailsLoading = false;
         }
     }
 

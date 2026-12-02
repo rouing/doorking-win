@@ -90,7 +90,6 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     private string _phoneInput = string.Empty;
     private string _lastSyncedPhone = string.Empty;
     private bool _notifyAccess = true;
-    private bool _notifyAlerts = true;
     private int _selectedThemeIndex;
     private bool _windowsHelloLockEnabled;
     private bool _isWindowsHelloAvailable;
@@ -159,6 +158,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     public ObservableCollection<SsoIdentityInfoDto> SsoIdentityItems { get; } = [];
     public ObservableCollection<PushSubscriptionInfoDto> PushSubscriptionItems { get; } = [];
     public ObservableCollection<FcmTokenInfoDto> FcmTokenItems { get; } = [];
+    public ObservableCollection<AlertPrefRow> AlertPrefItems { get; } = [];
 
     public string EmailInput
     {
@@ -374,11 +374,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
                 NotifyAccessToggleSwitch.IsOn = _notifyAccess;
             }
 
-            _notifyAlerts = _vm.NotifyAlerts;
-            if (NotifyAlertsToggleSwitch.IsOn != _notifyAlerts)
-            {
-                NotifyAlertsToggleSwitch.IsOn = _notifyAlerts;
-            }
+            UiDispatcherHelper.SyncCollection(AlertPrefItems, _vm.Snapshot(_vm.AlertPrefRows));
 
             var themeIdx = _vm.SelectedTheme switch
             {
@@ -508,19 +504,92 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         }, msg => ErrorText = msg, "AccountSettingsControl.OnNotifyAccessToggled");
     }
 
-    private async void OnNotifyAlertsToggled(object sender, RoutedEventArgs e)
+    private async void OnAlertEmailToggled(object sender, RoutedEventArgs e)
     {
-        if (_isInitializing || !IsLoaded || NotifyAlertsToggleSwitch.IsOn == _notifyAlerts)
+        if (_isInitializing || !IsLoaded)
         {
             return;
         }
 
-        await UiErrorGuard.RunAsync(async () =>
+        if (sender is ToggleSwitch { Tag: AlertPrefRow item } toggle && toggle.IsOn != item.Email)
         {
-            var desired = NotifyAlertsToggleSwitch.IsOn;
-            await _vm.UpdateNotificationPrefsAsync(notifyAccess: null, notifyAlerts: desired);
-            SyncFromVm();
-        }, msg => ErrorText = msg, "AccountSettingsControl.OnNotifyAlertsToggled");
+            var desired = toggle.IsOn;
+            await UiErrorGuard.RunAsync(async () =>
+            {
+                await _vm.UpdateAlertCategoryAsync(item.Key, email: desired);
+                if (!string.IsNullOrWhiteSpace(_vm.ErrorMessage))
+                {
+                    _isInitializing = true;
+                    try
+                    {
+                        toggle.IsOn = item.Email;
+                    }
+                    finally
+                    {
+                        _isInitializing = false;
+                    }
+                }
+
+                SyncFromVm();
+            }, msg =>
+            {
+                _isInitializing = true;
+                try
+                {
+                    toggle.IsOn = item.Email;
+                }
+                finally
+                {
+                    _isInitializing = false;
+                }
+
+                ErrorText = msg;
+            }, "AccountSettingsControl.OnAlertEmailToggled");
+        }
+    }
+
+    private async void OnAlertPushToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing || !IsLoaded)
+        {
+            return;
+        }
+
+        if (sender is ToggleSwitch { Tag: AlertPrefRow item } toggle && toggle.IsOn != item.Push)
+        {
+            var desired = toggle.IsOn;
+            await UiErrorGuard.RunAsync(async () =>
+            {
+                await _vm.UpdateAlertCategoryAsync(item.Key, push: desired);
+                if (!string.IsNullOrWhiteSpace(_vm.ErrorMessage))
+                {
+                    _isInitializing = true;
+                    try
+                    {
+                        toggle.IsOn = item.Push;
+                    }
+                    finally
+                    {
+                        _isInitializing = false;
+                    }
+                }
+
+                SyncFromVm();
+            }, msg =>
+            {
+                _isInitializing = true;
+                try
+                {
+                    toggle.IsOn = item.Push;
+                }
+                finally
+                {
+                    _isInitializing = false;
+                }
+
+                ErrorText = msg;
+            }, "AccountSettingsControl.OnAlertPushToggled");
+        }
     }
 
     private async void OnDeletePushSubscriptionClick(object sender, RoutedEventArgs e)

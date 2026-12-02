@@ -272,6 +272,7 @@ public sealed record SessionResponse
     public bool Dark { get; set; }
     public bool NotifyAccess { get; set; } = true;
     public bool NotifyAlerts { get; set; } = true;
+    public Dictionary<string, AlertChannelPref>? AlertPrefs { get; set; }
     public bool EmailEnabled { get; set; }
     public bool MustChangePassword { get; set; }
     public IReadOnlyList<SsoProviderInfo> Sso { get; set; } = [];
@@ -958,6 +959,7 @@ public sealed record MeProfileDto
     public bool Dark { get; set; }
     public bool NotifyAccess { get; set; } = true;
     public bool NotifyAlerts { get; set; } = true;
+    public Dictionary<string, AlertChannelPref>? AlertPrefs { get; set; }
     public Dictionary<string, List<int>> HiddenRelays { get; set; } = [];
     public IReadOnlyList<PortalGateRelaysDto> PortalRelays { get; set; } = [];
     public string? Warning { get; set; }
@@ -1273,6 +1275,7 @@ public sealed record GatePrefsDto
     public string AdminPhone { get; set; } = string.Empty;
     public bool RequireStrongAdmin { get; set; }
     public ResidentPortalPrefsDto? ResidentPortal { get; set; }
+    public GateAlertSettings? Alerts { get; set; }
 }
 
 public sealed record GatePrefsUpdate
@@ -1285,6 +1288,7 @@ public sealed record GatePrefsUpdate
     public string? AdminPhone { get; set; }
     public bool? RequireStrongAdmin { get; set; }
     public ResidentPortalPrefsDto? ResidentPortal { get; set; }
+    public GateAlertSettings? Alerts { get; set; }
 }
 
 public sealed record CameraChannelDto
@@ -1950,6 +1954,7 @@ public sealed record UpdateMeRequest
     public bool? Dark { get; set; }
     public bool? NotifyAccess { get; set; }
     public bool? NotifyAlerts { get; set; }
+    public Dictionary<string, AlertChannelPref>? AlertPrefs { get; set; }
     public Dictionary<string, List<int>>? HiddenRelays { get; set; }
     public string? Password { get; set; }
 }
@@ -2001,4 +2006,191 @@ public sealed record PasskeyRegisterRequest
 
     public string Name { get; set; } = string.Empty;
     public JsonElement Response { get; set; }
+}
+
+public sealed record AlertCategoryMeta(string Key, string Label, string Description);
+
+public sealed record AlertPrefRow(
+    string Key,
+    string Label,
+    string Description,
+    bool Email,
+    bool Push);
+
+public sealed record AlertChannelPref
+{
+    public AlertChannelPref()
+    {
+    }
+
+    [JsonConstructor]
+    public AlertChannelPref(bool email, bool push)
+    {
+        Email = email;
+        Push = push;
+    }
+
+    public bool Email { get; set; }
+    public bool Push { get; set; }
+}
+
+public sealed record AlertExtraRecipient
+{
+    public string Email { get; set; } = string.Empty;
+    public string? Label { get; set; }
+    public List<string> Categories { get; set; } = [];
+}
+
+public sealed record RepeatedDeniedRule
+{
+    public bool Enabled { get; set; } = true;
+    public int Threshold { get; set; } = 3;
+    public int WindowMinutes { get; set; } = 10;
+}
+
+public sealed record GateAlertSettings
+{
+    public List<AlertExtraRecipient> ExtraRecipients { get; set; } = [];
+    public RepeatedDeniedRule RepeatedDenied { get; set; } = new();
+
+    public static GateAlertSettings CreateDefault() => new()
+    {
+        ExtraRecipients = [],
+        RepeatedDenied = new RepeatedDeniedRule
+        {
+            Enabled = true,
+            Threshold = 3,
+            WindowMinutes = 10,
+        },
+    };
+}
+
+public sealed record OutboxEmailInfo
+{
+    public long Id { get; set; }
+    public string To { get; set; } = string.Empty;
+    public string Subject { get; set; } = string.Empty;
+    public string Kind { get; set; } = string.Empty;
+    public string? Category { get; set; }
+    public string Status { get; set; } = string.Empty;
+    public int Attempts { get; set; }
+    public string? Error { get; set; }
+    public string CreatedAt { get; set; } = string.Empty;
+    public string? SentAt { get; set; }
+}
+
+public sealed record GateEmailsReply
+{
+    public bool EmailEnabled { get; set; }
+    public List<OutboxEmailInfo> Emails { get; set; } = [];
+}
+
+public sealed record TestAlertRequest
+{
+    public TestAlertRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public TestAlertRequest(string category)
+    {
+        Category = category;
+    }
+
+    public string Category { get; set; } = AlertCategories.GateFailures;
+}
+
+public sealed record TestAlertReply
+{
+    public bool Ok { get; set; }
+    public int Emailed { get; set; }
+    public int Pushed { get; set; }
+}
+
+public static class AlertCategories
+{
+    public const string GateFailures = "gateFailures";
+    public const string SuspiciousReports = "suspiciousReports";
+    public const string ResidentRequests = "residentRequests";
+    public const string ResidentChanges = "residentChanges";
+    public const string RepeatedDenied = "repeatedDenied";
+    public const string AdminAudit = "adminAudit";
+
+    public static IReadOnlyList<AlertCategoryMeta> All { get; } =
+    [
+        new(
+            GateFailures,
+            "Gate & schedule failures",
+            "Send failures, failed schedules, and hold auto-release failures"),
+        new(
+            SuspiciousReports,
+            "Suspicious activity reports",
+            "When a resident flags an unfamiliar gate event"),
+        new(
+            ResidentRequests,
+            "Resident requests",
+            "When a resident submits a change request"),
+        new(
+            ResidentChanges,
+            "Resident self-service changes",
+            "Entry code rerolls, call-box phone updates, and directory visibility"),
+        new(
+            RepeatedDenied,
+            "Repeated denied entry codes",
+            "Multiple denied keypad codes within a short window"),
+        new(
+            AdminAudit,
+            "Admin audit changes",
+            "Changes sent to gate, gate settings saved, or user access updated"),
+    ];
+
+    public static IReadOnlyList<string> OperationalKeys { get; } =
+    [
+        GateFailures,
+        SuspiciousReports,
+        ResidentRequests,
+        ResidentChanges,
+        RepeatedDenied,
+    ];
+
+    public static string LabelFor(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return string.Empty;
+        }
+
+        foreach (var cat in All)
+        {
+            if (string.Equals(cat.Key, key, StringComparison.Ordinal))
+            {
+                return cat.Label;
+            }
+        }
+
+        return key;
+    }
+
+    public static Dictionary<string, AlertChannelPref> Resolve(
+        IReadOnlyDictionary<string, AlertChannelPref>? alertPrefs,
+        bool notifyAlerts = true)
+    {
+        var resolved = new Dictionary<string, AlertChannelPref>(All.Count, StringComparer.Ordinal);
+        foreach (var cat in All)
+        {
+            var defaultEnabled = !string.Equals(cat.Key, AdminAudit, StringComparison.Ordinal) && notifyAlerts;
+            if (alertPrefs is not null
+                && alertPrefs.TryGetValue(cat.Key, out var pref)
+                && pref is not null)
+            {
+                resolved[cat.Key] = new AlertChannelPref(pref.Email, pref.Push);
+            }
+            else
+            {
+                resolved[cat.Key] = new AlertChannelPref(defaultEnabled, defaultEnabled);
+            }
+        }
+
+        return resolved;
+    }
 }

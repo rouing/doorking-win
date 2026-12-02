@@ -1081,5 +1081,218 @@ public sealed class ViewModelsAndDiTests
         Assert.Equal("00000000", vm.GetEffectiveValue("holdOpenRelay0"));
     }
 
+    [Fact]
+    public async Task HistoryViewModel_LoadEmailsAsync_LoadsCachesRefreshesAndResetsOnGateSwitch()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "[redacted]"));
+
+        var emailCalls = 0;
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates/5550100/history") => StubHttpMessageHandler.JsonResponse("""{"events":[]}"""),
+            ("GET", "/api/gates/5550100/pulls") => StubHttpMessageHandler.JsonResponse("""{"pulls":[]}"""),
+            ("GET", "/api/gates/5550100/emails") => Execute(() =>
+            {
+                emailCalls++;
+                return StubHttpMessageHandler.JsonResponse("""
+                    {
+                      "emailEnabled": true,
+                      "emails": [
+                        {
+                          "id": 7,
+                          "to": "admin@example.com",
+                          "subject": "Gate sync failed",
+                          "kind": "alert",
+                          "category": "gateFailures",
+                          "status": "failed",
+                          "attempts": 3,
+                          "error": "SMTP timeout",
+                          "createdAt": "2026-12-01T14:00:00Z",
+                          "sentAt": null
+                        }
+                      ]
+                    }
+                    """);
+            }),
+            ("GET", "/api/gates/5550200/history") => StubHttpMessageHandler.JsonResponse("""{"events":[]}"""),
+            ("GET", "/api/gates/5550200/pulls") => StubHttpMessageHandler.JsonResponse("""{"pulls":[]}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new HistoryViewModel(api);
+
+        await vm.LoadAsync("5550100");
+        Assert.False(vm.EmailsLoaded);
+        Assert.Empty(vm.Emails);
+
+        await vm.LoadEmailsAsync();
+        Assert.True(vm.EmailsLoaded);
+        Assert.True(vm.EmailEnabled);
+        Assert.False(vm.EmailsLoading);
+        Assert.Null(vm.EmailsError);
+        var email = Assert.Single(vm.Emails);
+        Assert.Equal("admin@example.com", email.To);
+        Assert.Equal("SMTP timeout", email.Error);
+        Assert.Equal(1, emailCalls);
+
+        // Second non-forced call is a cache hit
+        await vm.LoadEmailsAsync();
+        Assert.Equal(1, emailCalls);
+
+        // Forced call reloads from API
+        await vm.LoadEmailsAsync(force: true);
+        Assert.Equal(2, emailCalls);
+
+        // Switching gates clears cached emails
+        await vm.LoadAsync("5550200");
+        Assert.False(vm.EmailsLoaded);
+        Assert.Empty(vm.Emails);
+    }
+
+    [Fact]
+    public async Task AccountSettingsViewModel_LoadsAndSavesPerCategoryAlertPrefs()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "[redacted]"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/me") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "username": "alice",
+                  "email": "alice@example.com",
+                  "notifyAccess": true,
+                  "notifyAlerts": true,
+                  "alertPrefs": {
+                    "gateFailures": { "email": true, "push": false }
+                  }
+                }
+                """),
+            ("GET", "/api/me/sessions") => StubHttpMessageHandler.JsonResponse("""{"sessions":[]}"""),
+            ("GET", "/api/passkeys") => StubHttpMessageHandler.JsonResponse("""{"passkeys":[]}"""),
+            ("GET", "/api/me/biometric-keys") => StubHttpMessageHandler.JsonResponse("""{"keys":[]}"""),
+            ("GET", "/api/me/ai-clients") => StubHttpMessageHandler.JsonResponse("""{"clients":[]}"""),
+            ("GET", "/api/me/push") => StubHttpMessageHandler.JsonResponse("""{"enabled":false,"subscriptions":[],"fcmEnabled":false,"fcmTokens":[]}"""),
+            ("PUT", "/api/me") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "username": "alice",
+                  "email": "alice@example.com",
+                  "notifyAccess": true,
+                  "notifyAlerts": true,
+                  "alertPrefs": {
+                    "gateFailures": { "email": true, "push": false },
+                    "suspiciousReports": { "email": true, "push": true },
+                    "residentRequests": { "email": true, "push": true },
+                    "residentChanges": { "email": true, "push": true },
+                    "repeatedDenied": { "email": true, "push": true },
+                    "adminAudit": { "email": true, "push": false }
+                  }
+                }
+                """),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new AccountSettingsViewModel(api, store);
+
+        await vm.LoadAsync();
+        Assert.Equal(6, vm.AlertPrefRows.Count);
+        Assert.False(vm.AlertPrefRows.Single(r => r.Key == AlertCategories.GateFailures).Push);
+        Assert.False(vm.AlertPrefRows.Single(r => r.Key == AlertCategories.AdminAudit).Email);
+
+        await vm.UpdateAlertCategoryAsync(AlertCategories.AdminAudit, email: true);
+        Assert.Null(vm.ErrorMessage);
+        var putReq = stub.Requests.Last(r => r.Method == HttpMethod.Put && r.RequestUri!.AbsolutePath == "/api/me");
+        Assert.NotNull(putReq.Body);
+        Assert.Contains("\"alertPrefs\"", putReq.Body);
+        Assert.Contains("\"adminAudit\":{\"email\":true,\"push\":false}", putReq.Body);
+        Assert.True(vm.AlertPrefRows.Single(r => r.Key == AlertCategories.AdminAudit).Email);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_ManagesAlertSettingsAndSendsTestAlert()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "[redacted]"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates/5550100/prefs") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "alerts": {
+                    "extraRecipients": [
+                      { "email": "desk@example.com", "label": "Front Desk", "categories": ["gateFailures"] }
+                    ],
+                    "repeatedDenied": { "enabled": true, "threshold": 4, "windowMinutes": 15 }
+                  }
+                }
+                """),
+            ("GET", "/api/gates/5550100/users") => StubHttpMessageHandler.JsonResponse("""{"users":[]}"""),
+            ("GET", "/api/gates/5550100/keys") => StubHttpMessageHandler.JsonResponse("""{"keys":[]}"""),
+            ("GET", "/api/gates/5550100/schedules") => StubHttpMessageHandler.JsonResponse("""{"schedules":[]}"""),
+            ("GET", "/api/gates/5550100/webhooks") => StubHttpMessageHandler.JsonResponse("""{"webhooks":[]}"""),
+            ("GET", "/api/gates/5550100/cameras") => StubHttpMessageHandler.JsonResponse("""{"cameras":null}"""),
+            ("GET", "/api/gates/5550100/portal/reports") => StubHttpMessageHandler.JsonResponse("""{"reports":[]}"""),
+            ("GET", "/api/gates/5550100/portal/requests") => StubHttpMessageHandler.JsonResponse("""{"requests":[]}"""),
+            ("PUT", "/api/gates/5550100/prefs") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "alerts": {
+                    "extraRecipients": [
+                      { "email": "desk@example.com", "label": "Front Desk", "categories": ["gateFailures"] },
+                      { "email": "ops@example.com", "label": "Ops", "categories": ["repeatedDenied"] }
+                    ],
+                    "repeatedDenied": { "enabled": true, "threshold": 6, "windowMinutes": 20 }
+                  }
+                }
+                """),
+            ("POST", "/api/gates/5550100/alerts/test") => StubHttpMessageHandler.JsonResponse("""{"ok":true,"emailed":2,"pushed":1}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SystemSettingsViewModel(api);
+
+        await vm.LoadAsync("5550100");
+        Assert.True(vm.RepeatedDeniedEnabled);
+        Assert.Equal(4, vm.RepeatedDeniedThreshold);
+        Assert.Equal(15, vm.RepeatedDeniedWindowMinutes);
+        Assert.Single(vm.ExtraRecipients);
+
+        vm.RepeatedDeniedThreshold = 6;
+        vm.RepeatedDeniedWindowMinutes = 20;
+        vm.AddOrUpdateExtraRecipient(new AlertExtraRecipient
+        {
+            Email = "ops@example.com",
+            Label = "Ops",
+            Categories = [AlertCategories.RepeatedDenied],
+        });
+
+        await vm.SaveAlertSettingsAsync();
+        Assert.Null(vm.ErrorMessage);
+        var prefsPut = stub.Requests.Last(r => r.Method == HttpMethod.Put && r.RequestUri!.AbsolutePath == "/api/gates/5550100/prefs");
+        Assert.NotNull(prefsPut.Body);
+        Assert.Contains("\"alerts\"", prefsPut.Body);
+        Assert.Contains("\"threshold\":6", prefsPut.Body);
+        Assert.Contains("\"windowMinutes\":20", prefsPut.Body);
+        Assert.Contains("ops@example.com", prefsPut.Body);
+        Assert.Equal(2, vm.ExtraRecipients.Count);
+
+        var reply = await vm.SendTestAlertAsync(AlertCategories.RepeatedDenied);
+        Assert.NotNull(reply);
+        Assert.Equal(2, reply.Emailed);
+        Assert.Equal(1, reply.Pushed);
+        var testAlertPost = stub.Requests.Last(r => r.Method == HttpMethod.Post && r.RequestUri!.AbsolutePath == "/api/gates/5550100/alerts/test");
+        Assert.Contains("\"category\":\"repeatedDenied\"", testAlertPost.Body);
+        Assert.Contains("emailed 2, pushed 1", vm.BannerMessage);
+    }
+
     private static HttpResponseMessage Execute(Func<HttpResponseMessage> action) => action();
 }

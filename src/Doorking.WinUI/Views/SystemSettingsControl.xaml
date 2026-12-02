@@ -321,6 +321,206 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Email & Gate Alerts -->
+                    <TextBlock Text="Email &amp; Gate Alerts" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+                    <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                        <StackPanel Spacing="14">
+                            <!-- Repeated Denied Entry Codes -->
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Repeated Denied Entry Codes" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        Text="Alert admins when multiple keypad entry codes are denied within a short time window."
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    x:Name="RepeatedDeniedEnabledToggle"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="SysRepeatedDeniedEnabledToggle"
+                                    OnContent="Enabled"
+                                    OffContent="Disabled"
+                                    IsOn="{x:Bind RepeatedDeniedEnabled, Mode=TwoWay}"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+                            </Grid>
+
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <NumberBox
+                                    x:Name="RepeatedDeniedThresholdBox"
+                                    Grid.Column="0"
+                                    AutomationProperties.AutomationId="SysRepeatedDeniedThresholdBox"
+                                    Header="Denied attempts threshold (2–20)"
+                                    Minimum="2"
+                                    Maximum="20"
+                                    SpinButtonPlacementMode="Inline"
+                                    Value="{x:Bind RepeatedDeniedThreshold, Mode=TwoWay}"
+                                    IsEnabled="{x:Bind IsRepeatedDeniedRuleEditable, Mode=OneWay}" />
+                                <NumberBox
+                                    x:Name="RepeatedDeniedWindowBox"
+                                    Grid.Column="1"
+                                    AutomationProperties.AutomationId="SysRepeatedDeniedWindowBox"
+                                    Header="Time window in minutes (1–120)"
+                                    Minimum="1"
+                                    Maximum="120"
+                                    SpinButtonPlacementMode="Inline"
+                                    Value="{x:Bind RepeatedDeniedWindowMinutes, Mode=TwoWay}"
+                                    IsEnabled="{x:Bind IsRepeatedDeniedRuleEditable, Mode=OneWay}" />
+                            </Grid>
+
+                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                            <!-- Extra Email Recipients -->
+                            <StackPanel Spacing="10">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Extra Email Recipients" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock
+                                            Text="Send gate alert emails to additional addresses (such as property managers or security desks) without creating a login account."
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <Border
+                                        Grid.Column="1"
+                                        Style="{StaticResource StatusBadgeBorderStyle}"
+                                        VerticalAlignment="Center">
+                                        <TextBlock
+                                            Text="{x:Bind ExtraRecipientsCountText, Mode=OneWay}"
+                                            Style="{StaticResource CaptionTextBlockStyle}" />
+                                    </Border>
+                                    <Button
+                                        x:Name="AddExtraRecipientButton"
+                                        Grid.Column="2"
+                                        AutomationProperties.AutomationId="SysAddExtraRecipientButton"
+                                        Content="Add Recipient"
+                                        VerticalAlignment="Center"
+                                        IsEnabled="{x:Bind CanAddExtraRecipient, Mode=OneWay}"
+                                        Click="OnAddExtraRecipientClick" />
+                                </Grid>
+
+                                <TextBlock
+                                    Text="No extra email recipients configured."
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(ExtraRecipientItems.Count), Mode=OneWay}" />
+
+                                <ItemsRepeater
+                                    x:Name="ExtraRecipientsRepeater"
+                                    AutomationProperties.AutomationId="SysExtraRecipientsRepeater"
+                                    ItemsSource="{x:Bind ExtraRecipientItems, Mode=OneWay}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="8" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="views:AlertExtraRecipientDisplayItem">
+                                            <Border
+                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                Padding="12,10">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                        <TextBlock
+                                                            Text="{x:Bind DisplayTitle, Mode=OneWay}"
+                                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                            TextWrapping="Wrap" />
+                                                        <TextBlock
+                                                            Text="{x:Bind CategoriesSummary, Mode=OneWay}"
+                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                                            TextWrapping="Wrap" />
+                                                    </StackPanel>
+
+                                                    <Button
+                                                        Grid.Column="1"
+                                                        AutomationProperties.AutomationId="SysEditExtraRecipientButton"
+                                                        Content="Edit"
+                                                        VerticalAlignment="Center"
+                                                        Tag="{x:Bind}"
+                                                        Click="OnEditExtraRecipientClick" />
+
+                                                    <Button
+                                                        Grid.Column="2"
+                                                        AutomationProperties.AutomationId="SysRemoveExtraRecipientButton"
+                                                        Content="Remove"
+                                                        VerticalAlignment="Center"
+                                                        Tag="{x:Bind}"
+                                                        Click="OnRemoveExtraRecipientClick" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
+
+                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                            <!-- Save & Test Alert Actions -->
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Button
+                                    x:Name="SaveAlertSettingsButton"
+                                    Grid.Column="0"
+                                    AutomationProperties.AutomationId="SysSaveAlertSettingsButton"
+                                    Content="Save Alert Settings"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    VerticalAlignment="Center"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    Click="OnSaveAlertSettingsClick" />
+
+                                <StackPanel
+                                    Grid.Column="1"
+                                    Orientation="Horizontal"
+                                    Spacing="8"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center">
+                                    <ComboBox
+                                        x:Name="TestAlertCategoryCombo"
+                                        AutomationProperties.AutomationId="SysTestAlertCategoryCombo"
+                                        MinWidth="220"
+                                        SelectedIndex="0"
+                                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}">
+                                        <ComboBoxItem Content="Gate &amp; schedule failures" Tag="gateFailures" />
+                                        <ComboBoxItem Content="Suspicious activity reports" Tag="suspiciousReports" />
+                                        <ComboBoxItem Content="Resident requests" Tag="residentRequests" />
+                                        <ComboBoxItem Content="Resident self-service changes" Tag="residentChanges" />
+                                        <ComboBoxItem Content="Repeated denied entry codes" Tag="repeatedDenied" />
+                                        <ComboBoxItem Content="Admin audit changes" Tag="adminAudit" />
+                                    </ComboBox>
+                                    <Button
+                                        x:Name="SendTestAlertButton"
+                                        AutomationProperties.AutomationId="SysSendTestAlertButton"
+                                        Content="Send test alert"
+                                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                        Click="OnSendTestAlertClick" />
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
                     <!-- Danger Zone -->
                     <TextBlock Text="Danger Zone" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource DangerAccentBrush}" Margin="0,8,0,0" />
                     <controls:SettingsCard

@@ -108,8 +108,8 @@
                 </StackPanel>
             </Border>
 
-            <!-- Email Notifications -->
-            <TextBlock Text="Email Notifications" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+            <!-- Notifications -->
+            <TextBlock Text="Notifications" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
             <controls:SettingsCard
                 Header="Access Changes"
                 Description="Receive email when your gate access or role is added, updated, or removed.">
@@ -125,21 +125,93 @@
                     Toggled="OnNotifyAccessToggled" />
             </controls:SettingsCard>
 
-            <controls:SettingsCard
-                Header="Gate Alerts"
-                Description="Receive email alerts for gate sync failures, rerolls, and suspicious activity reports."
+            <Border
+                Style="{StaticResource DoorkingCardBorderStyle}"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowStaffOnlySections), Mode=OneWay}">
-                <controls:SettingsCard.HeaderIcon>
-                    <FontIcon Glyph="&#xEA8F;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
-                </controls:SettingsCard.HeaderIcon>
-                <ToggleSwitch
-                    x:Name="NotifyAlertsToggleSwitch"
-                    AutomationProperties.AutomationId="AccountNotifyAlertsToggle"
-                    OnContent="On"
-                    OffContent="Off"
-                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
-                    Toggled="OnNotifyAlertsToggled" />
-            </controls:SettingsCard>
+                <StackPanel Spacing="10">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Gate Alerts" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock
+                            Text="Choose which gate alert categories you receive via email and push notifications."
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <Border
+                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                        Padding="10,6">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="84" />
+                                <ColumnDefinition Width="84" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Category" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock Grid.Column="1" Text="Email" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock Grid.Column="2" Text="Push" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        </Grid>
+                    </Border>
+
+                    <ItemsRepeater
+                        x:Name="AlertPrefsRepeater"
+                        AutomationProperties.AutomationId="AccountAlertPrefsRepeater"
+                        ItemsSource="{x:Bind AlertPrefItems, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="6" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="models:AlertPrefRow">
+                                <Grid ColumnSpacing="12" Padding="10,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="84" />
+                                        <ColumnDefinition Width="84" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock
+                                            Text="{x:Bind Label, Mode=OneWay}"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock
+                                            Text="{x:Bind Description, Mode=OneWay}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+
+                                    <ToggleSwitch
+                                        Grid.Column="1"
+                                        AutomationProperties.AutomationId="AccountAlertEmailToggle"
+                                        AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
+                                        MinWidth="0"
+                                        OnContent=""
+                                        OffContent=""
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Center"
+                                        IsOn="{x:Bind Email, Mode=OneWay}"
+                                        Tag="{x:Bind}"
+                                        Toggled="OnAlertEmailToggled" />
+
+                                    <ToggleSwitch
+                                        Grid.Column="2"
+                                        AutomationProperties.AutomationId="AccountAlertPushToggle"
+                                        AutomationProperties.Name="{x:Bind Label, Mode=OneWay}"
+                                        MinWidth="0"
+                                        OnContent=""
+                                        OffContent=""
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Center"
+                                        IsOn="{x:Bind Push, Mode=OneWay}"
+                                        Tag="{x:Bind}"
+                                        Toggled="OnAlertPushToggled" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </StackPanel>
+            </Border>
 
             <!-- App Preferences -->
             <TextBlock Text="Preferences" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />

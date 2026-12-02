@@ -1112,6 +1112,34 @@ public sealed class DoorkingApiClient
             DoorkingJsonContext.Default.LoginAuditReply,
             ct);
 
+    public Task<GateEmailsReply> GetGateEmailsAsync(
+        string phone,
+        int limit = 50,
+        CancellationToken ct = default)
+    {
+        var clamped = Math.Clamp(limit, 1, 200);
+        return SendJsonAsync(
+            HttpMethod.Get,
+            $"api/gates/{EscapeSegment(phone)}/emails?limit={clamped}",
+            DoorkingJsonContext.Default.GateEmailsReply,
+            ct);
+    }
+
+    public Task<TestAlertReply> SendTestGateAlertAsync(
+        string phone,
+        string category = AlertCategories.GateFailures,
+        CancellationToken ct = default)
+    {
+        var normalized = string.IsNullOrWhiteSpace(category) ? AlertCategories.GateFailures : category.Trim();
+        return SendJsonAsync(
+            HttpMethod.Post,
+            $"api/gates/{EscapeSegment(phone)}/alerts/test",
+            new TestAlertRequest(normalized),
+            DoorkingJsonContext.Default.TestAlertRequest,
+            DoorkingJsonContext.Default.TestAlertReply,
+            ct);
+    }
+
     public Task<OkResponse> DeleteGateDataAsync(string phone, CancellationToken ct = default) =>
         SendAndExpectOkAsync(
             HttpMethod.Post,

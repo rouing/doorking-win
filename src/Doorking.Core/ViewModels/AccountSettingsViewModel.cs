@@ -31,6 +31,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         CurrentPassword = string.Empty;
         NewPassword = string.Empty;
         ConfirmNewPassword = string.Empty;
+        ReplaceAlertPrefRows(null, NotifyAlerts);
     }
 
     public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
@@ -43,6 +44,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
     public ObservableCollection<SsoIdentityInfoDto> SsoIdentities { get; } = [];
     public ObservableCollection<PushSubscriptionInfoDto> PushSubscriptions { get; } = [];
     public ObservableCollection<FcmTokenInfoDto> FcmTokens { get; } = [];
+    public ObservableCollection<AlertPrefRow> AlertPrefRows { get; } = [];
 
     [ObservableProperty]
     public partial MeProfileDto? Profile { get; set; }
@@ -367,6 +369,66 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         {
             IsBusy = false;
         }
+    }
+
+    public async Task SaveAlertPrefsAsync(
+        IReadOnlyDictionary<string, AlertChannelPref> alertPrefs,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(alertPrefs);
+        if (IsBusy)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var resolved = AlertCategories.Resolve(alertPrefs, NotifyAlerts);
+            var updated = await _api.UpdateMeAsync(
+                new UpdateMeRequest { AlertPrefs = resolved },
+                ct);
+            ApplyProfile(updated, preservePortalRelaysWhenEmpty: true);
+            BannerMessage = "Alert preferences updated.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public Task UpdateAlertCategoryAsync(
+        string categoryKey,
+        bool? email = null,
+        bool? push = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(categoryKey))
+        {
+            return Task.CompletedTask;
+        }
+
+        var currentRows = Snapshot(AlertPrefRows);
+        var next = new Dictionary<string, AlertChannelPref>(AlertCategories.All.Count, StringComparer.Ordinal);
+        foreach (var row in currentRows)
+        {
+            var nextEmail = string.Equals(row.Key, categoryKey, StringComparison.Ordinal) && email.HasValue
+                ? email.Value
+                : row.Email;
+            var nextPush = string.Equals(row.Key, categoryKey, StringComparison.Ordinal) && push.HasValue
+                ? push.Value
+                : row.Push;
+            next[row.Key] = new AlertChannelPref(nextEmail, nextPush);
+        }
+
+        return SaveAlertPrefsAsync(next, ct);
     }
 
     public async Task UnlinkSsoIdentityAsync(string provider, string subject, CancellationToken ct = default)
@@ -787,11 +849,27 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         Phone = profile.Phone ?? string.Empty;
         NotifyAccess = profile.NotifyAccess;
         NotifyAlerts = profile.NotifyAlerts;
+        ReplaceAlertPrefRows(profile.AlertPrefs, profile.NotifyAlerts);
 
         if (!preservePortalRelaysWhenEmpty || profile.PortalRelays.Count > 0)
         {
             ViewModelSyncHelper.SafeReplace(_syncLock, PortalRelays, profile.PortalRelays);
         }
+    }
+
+    private void ReplaceAlertPrefRows(
+        IReadOnlyDictionary<string, AlertChannelPref>? alertPrefs,
+        bool notifyAlerts)
+    {
+        var resolved = AlertCategories.Resolve(alertPrefs, notifyAlerts);
+        var rows = new List<AlertPrefRow>(AlertCategories.All.Count);
+        foreach (var cat in AlertCategories.All)
+        {
+            var pref = resolved[cat.Key];
+            rows.Add(new AlertPrefRow(cat.Key, cat.Label, cat.Description, pref.Email, pref.Push));
+        }
+
+        ViewModelSyncHelper.SafeReplace(_syncLock, AlertPrefRows, rows);
     }
 
     private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action)

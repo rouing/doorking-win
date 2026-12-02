@@ -9,6 +9,11 @@ namespace Doorking.Core.ViewModels;
 public sealed partial class SystemSettingsViewModel : ObservableObject
 {
     public const int MaxDeviceAssociations = 10;
+    public const int MaxExtraAlertRecipients = 10;
+    public const int MinRepeatedDeniedThreshold = 2;
+    public const int MaxRepeatedDeniedThreshold = 20;
+    public const int MinRepeatedDeniedWindowMinutes = 1;
+    public const int MaxRepeatedDeniedWindowMinutes = 120;
 
     private readonly DoorkingApiClient _api;
     private readonly object _syncLock = new();
@@ -30,6 +35,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     public ObservableCollection<string> AvailableWebhookEvents { get; } = [];
     public ObservableCollection<SuspiciousReportDto> SuspiciousReports { get; } = [];
     public ObservableCollection<ResidentRequestDto> ResidentRequests { get; } = [];
+    public ObservableCollection<AlertExtraRecipient> ExtraRecipients { get; } = [];
 
     [ObservableProperty]
     public partial string GatePhone { get; set; }
@@ -42,6 +48,18 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     [ObservableProperty]
     public partial GatePrefsDto? Prefs { get; set; }
+
+    [ObservableProperty]
+    public partial bool RepeatedDeniedEnabled { get; set; } = true;
+
+    [ObservableProperty]
+    public partial int RepeatedDeniedThreshold { get; set; } = 3;
+
+    [ObservableProperty]
+    public partial int RepeatedDeniedWindowMinutes { get; set; } = 10;
+
+    [ObservableProperty]
+    public partial TestAlertReply? LastTestAlertResult { get; set; }
 
     [ObservableProperty]
     public partial CameraSettingsDto? Cameras { get; set; }
@@ -926,6 +944,169 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         {
             IsBusy = false;
         }
+    }
+
+    partial void OnPrefsChanged(GatePrefsDto? value) => ApplyAlertSettingsFromPrefs(value);
+
+    public void AddOrUpdateExtraRecipient(AlertExtraRecipient recipient, int? editIndex = null)
+    {
+        ArgumentNullException.ThrowIfNull(recipient);
+        var normalized = NormalizeExtraRecipient(recipient);
+
+        lock (_syncLock)
+        {
+            if (editIndex is int idx && idx >= 0 && idx < ExtraRecipients.Count)
+            {
+                ExtraRecipients[idx] = normalized;
+            }
+            else if (ExtraRecipients.Count < MaxExtraAlertRecipients)
+            {
+                ExtraRecipients.Add(normalized);
+            }
+        }
+    }
+
+    public void RemoveExtraRecipient(int index)
+    {
+        lock (_syncLock)
+        {
+            if (index >= 0 && index < ExtraRecipients.Count)
+            {
+                ExtraRecipients.RemoveAt(index);
+            }
+        }
+    }
+
+    public async Task SaveAlertSettingsAsync(
+        GateAlertSettings? overrideSettings = null,
+        CancellationToken ct = default)
+    {
+        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return;
+        }
+
+        var source = overrideSettings ?? new GateAlertSettings
+        {
+            RepeatedDenied = new RepeatedDeniedRule
+            {
+                Enabled = RepeatedDeniedEnabled,
+                Threshold = RepeatedDeniedThreshold,
+                WindowMinutes = RepeatedDeniedWindowMinutes,
+            },
+            ExtraRecipients = [.. Snapshot(ExtraRecipients)],
+        };
+
+        var sanitized = SanitizeGateAlertSettings(source);
+        if (sanitized.ExtraRecipients.Count > MaxExtraAlertRecipients)
+        {
+            ErrorMessage = $"At most {MaxExtraAlertRecipients} extra email recipients are allowed.";
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            Prefs = await _api.UpdatePrefsAsync(
+                GatePhone,
+                new GatePrefsUpdate { Alerts = sanitized },
+                ct);
+            BannerMessage = "Alert settings saved.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task<TestAlertReply?> SendTestAlertAsync(
+        string category = AlertCategories.GateFailures,
+        CancellationToken ct = default)
+    {
+        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return null;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var reply = await _api.SendTestGateAlertAsync(GatePhone, category, ct);
+            LastTestAlertResult = reply;
+            BannerMessage = reply.Emailed > 0 || reply.Pushed > 0
+                ? $"Test alert sent (emailed {reply.Emailed}, pushed {reply.Pushed})."
+                : "Test alert triggered — no recipients matched this category.";
+            return reply;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            return null;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void ApplyAlertSettingsFromPrefs(GatePrefsDto? prefs)
+    {
+        var alerts = prefs?.Alerts ?? GateAlertSettings.CreateDefault();
+        var rule = alerts.RepeatedDenied ?? new RepeatedDeniedRule();
+
+        RepeatedDeniedEnabled = rule.Enabled;
+        RepeatedDeniedThreshold = Math.Clamp(rule.Threshold, MinRepeatedDeniedThreshold, MaxRepeatedDeniedThreshold);
+        RepeatedDeniedWindowMinutes = Math.Clamp(rule.WindowMinutes, MinRepeatedDeniedWindowMinutes, MaxRepeatedDeniedWindowMinutes);
+
+        var copied = (alerts.ExtraRecipients ?? [])
+            .Take(MaxExtraAlertRecipients)
+            .Select(NormalizeExtraRecipient)
+            .ToList();
+        ViewModelSyncHelper.SafeReplace(_syncLock, ExtraRecipients, copied);
+    }
+
+    private static GateAlertSettings SanitizeGateAlertSettings(GateAlertSettings settings)
+    {
+        var rule = settings.RepeatedDenied ?? new RepeatedDeniedRule();
+        return new GateAlertSettings
+        {
+            RepeatedDenied = new RepeatedDeniedRule
+            {
+                Enabled = rule.Enabled,
+                Threshold = Math.Clamp(rule.Threshold, MinRepeatedDeniedThreshold, MaxRepeatedDeniedThreshold),
+                WindowMinutes = Math.Clamp(rule.WindowMinutes, MinRepeatedDeniedWindowMinutes, MaxRepeatedDeniedWindowMinutes),
+            },
+            ExtraRecipients = (settings.ExtraRecipients ?? [])
+                .Select(NormalizeExtraRecipient)
+                .Where(static r => !string.IsNullOrWhiteSpace(r.Email))
+                .ToList(),
+        };
+    }
+
+    private static AlertExtraRecipient NormalizeExtraRecipient(AlertExtraRecipient recipient)
+    {
+        var validKeys = new HashSet<string>(AlertCategories.All.Select(static c => c.Key), StringComparer.Ordinal);
+        var categories = (recipient.Categories ?? [])
+            .Where(c => !string.IsNullOrWhiteSpace(c) && validKeys.Contains(c))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var trimmedLabel = (recipient.Label ?? string.Empty).Trim();
+        return new AlertExtraRecipient
+        {
+            Email = (recipient.Email ?? string.Empty).Trim(),
+            Label = trimmedLabel.Length > 0 ? trimmedLabel : null,
+            Categories = categories,
+        };
     }
 
     public async Task<CreateApiKeyResponse?> CreateApiKeyAsync(

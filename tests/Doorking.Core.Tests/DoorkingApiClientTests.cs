@@ -163,4 +163,52 @@ public sealed class DoorkingApiClientTests
         Assert.True(removed.PortalDeactivated);
         Assert.True(removed.UserDeleted);
     }
+
+    [Fact]
+    public async Task GateEmailsAndTestAlertEndpoints_UseExpectedMethodsPathsAndPayloads()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "[redacted]"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates/5550100/emails") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "emailEnabled": true,
+                  "emails": [
+                    {
+                      "id": 101,
+                      "to": "ops@example.com",
+                      "subject": "Repeated denied codes",
+                      "kind": "alert",
+                      "category": "repeatedDenied",
+                      "status": "sent",
+                      "attempts": 1,
+                      "error": null,
+                      "createdAt": "2026-12-01T12:00:00Z",
+                      "sentAt": "2026-12-01T12:00:01Z"
+                    }
+                  ]
+                }
+                """),
+            ("POST", "/api/gates/5550100/alerts/test") => StubHttpMessageHandler.JsonResponse(
+                """{"ok":true,"emailed":3,"pushed":2}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+
+        var emails = await api.GetGateEmailsAsync("5550100", limit: 25);
+        Assert.True(emails.EmailEnabled);
+        Assert.Single(emails.Emails);
+        Assert.Equal("?limit=25", stub.Requests[0].RequestUri!.Query);
+
+        var testReply = await api.SendTestGateAlertAsync("5550100", AlertCategories.RepeatedDenied);
+        Assert.True(testReply.Ok);
+        Assert.Equal(3, testReply.Emailed);
+        Assert.Equal(2, testReply.Pushed);
+        Assert.Contains("\"category\":\"repeatedDenied\"", stub.Requests[1].Body);
+    }
 }

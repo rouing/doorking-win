@@ -278,151 +278,298 @@
                     VerticalAlignment="Center"
                     Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(PullItems.Count), Mode=OneWay}" />
 
-                <!-- Login Audit (Admin, collapsed by default, lazy-loaded on expand) -->
-                <Expander
-                    x:Name="LoginAuditExpander"
-                    Grid.Row="1"
-                    AutomationProperties.AutomationId="HistoryLoginAuditExpander"
-                    Header="Login Audit"
-                    IsExpanded="False"
-                    HorizontalAlignment="Stretch"
-                    HorizontalContentAlignment="Stretch"
-                    Expanding="OnLoginAuditExpanding">
-                    <StackPanel Spacing="10">
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
+                <!-- Admin Audit & Delivery Logs (collapsed by default, lazy-loaded on expand) -->
+                <StackPanel Grid.Row="1" Spacing="8">
+                    <!-- Login Audit -->
+                    <Expander
+                        x:Name="LoginAuditExpander"
+                        AutomationProperties.AutomationId="HistoryLoginAuditExpander"
+                        Header="Login Audit"
+                        IsExpanded="False"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        Expanding="OnLoginAuditExpanding">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    Grid.Column="0"
+                                    Text="Recent sign-in attempts for this gate (administrators only)."
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    VerticalAlignment="Center" />
+                                <ProgressRing
+                                    Grid.Column="1"
+                                    IsActive="{x:Bind IsLoadingLoginAudit, Mode=OneWay}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsLoadingLoginAudit), Mode=OneWay}"
+                                    Width="20"
+                                    Height="20"
+                                    VerticalAlignment="Center" />
+                                <Button
+                                    x:Name="RefreshLoginAuditButton"
+                                    Grid.Column="2"
+                                    AutomationProperties.AutomationId="HistoryRefreshLoginAuditButton"
+                                    Content="Refresh"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsLoadingLoginAudit), Mode=OneWay}"
+                                    Click="OnRefreshLoginAuditClick" />
+                            </Grid>
+
                             <TextBlock
-                                Grid.Column="0"
-                                Text="Recent sign-in attempts for this gate (administrators only)."
+                                Text="{x:Bind LoginAuditErrorText, Mode=OneWay}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource DangerAccentBrush}"
+                                TextWrapping="Wrap"
+                                Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(LoginAuditErrorText), Mode=OneWay}" />
+
+                            <Border
+                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                Padding="10,6"
+                                Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(LoginAuditItems.Count), Mode=OneWay}">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="148" />
+                                        <ColumnDefinition Width="140" />
+                                        <ColumnDefinition Width="96" />
+                                        <ColumnDefinition Width="92" />
+                                        <ColumnDefinition Width="116" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Date &amp; Time" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Grid.Column="1" Text="User / Identifier" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Grid.Column="2" Text="Method" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Grid.Column="3" Text="Outcome" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Grid.Column="4" Text="IP Address" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Grid.Column="5" Text="Reason" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                </Grid>
+                            </Border>
+
+                            <ScrollViewer
+                                VerticalScrollBarVisibility="Auto"
+                                MaxHeight="260"
+                                Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(LoginAuditItems.Count), Mode=OneWay}">
+                                <ItemsRepeater
+                                    x:Name="HistoryLoginAuditRepeater"
+                                    AutomationProperties.AutomationId="HistoryLoginAuditRepeater"
+                                    ItemsSource="{x:Bind LoginAuditItems}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="4" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="models:LoginAuditEntryDto">
+                                            <Grid ColumnSpacing="10" Padding="10,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="148" />
+                                                    <ColumnDefinition Width="140" />
+                                                    <ColumnDefinition Width="96" />
+                                                    <ColumnDefinition Width="92" />
+                                                    <ColumnDefinition Width="116" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <TextBlock
+                                                    Grid.Column="0"
+                                                    Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt)}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    VerticalAlignment="Center" />
+
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    Text="{x:Bind helpers:XamlHelpers.FormatFallback(Identifier, Username)}"
+                                                    Style="{StaticResource BodyTextBlockStyle}"
+                                                    TextTrimming="CharacterEllipsis"
+                                                    VerticalAlignment="Center" />
+
+                                                <TextBlock
+                                                    Grid.Column="2"
+                                                    Text="{x:Bind Method}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    VerticalAlignment="Center" />
+
+                                                <Border
+                                                    Grid.Column="3"
+                                                    Style="{StaticResource StatusBadgeBorderStyle}"
+                                                    HorizontalAlignment="Left"
+                                                    VerticalAlignment="Center">
+                                                    <TextBlock Text="{x:Bind Outcome}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                </Border>
+
+                                                <TextBlock
+                                                    Grid.Column="4"
+                                                    Text="{x:Bind Ip}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    VerticalAlignment="Center" />
+
+                                                <TextBlock
+                                                    Grid.Column="5"
+                                                    Text="{x:Bind helpers:XamlHelpers.SafeText(Reason)}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                                    TextTrimming="CharacterEllipsis"
+                                                    VerticalAlignment="Center" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </ScrollViewer>
+
+                            <TextBlock
+                                Text="No login audit entries recorded."
                                 Style="{StaticResource CaptionTextBlockStyle}"
                                 Foreground="{ThemeResource SubtleTextBrush}"
-                                VerticalAlignment="Center" />
-                            <ProgressRing
-                                Grid.Column="1"
-                                IsActive="{x:Bind IsLoadingLoginAudit, Mode=OneWay}"
-                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsLoadingLoginAudit), Mode=OneWay}"
-                                Width="20"
-                                Height="20"
-                                VerticalAlignment="Center" />
-                            <Button
-                                x:Name="RefreshLoginAuditButton"
-                                Grid.Column="2"
-                                AutomationProperties.AutomationId="HistoryRefreshLoginAuditButton"
-                                Content="Refresh"
-                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsLoadingLoginAudit), Mode=OneWay}"
-                                Click="OnRefreshLoginAuditClick" />
-                        </Grid>
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsLoginAuditEmpty), Mode=OneWay}" />
+                        </StackPanel>
+                    </Expander>
 
-                        <TextBlock
-                            Text="{x:Bind LoginAuditErrorText, Mode=OneWay}"
-                            Style="{StaticResource CaptionTextBlockStyle}"
-                            Foreground="{ThemeResource DangerAccentBrush}"
-                            TextWrapping="Wrap"
-                            Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(LoginAuditErrorText), Mode=OneWay}" />
-
-                        <Border
-                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                            CornerRadius="{ThemeResource ControlCornerRadius}"
-                            Padding="10,6"
-                            Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(LoginAuditItems.Count), Mode=OneWay}">
-                            <Grid ColumnSpacing="10">
+                    <!-- Email Delivery Log -->
+                    <Expander
+                        x:Name="EmailDeliveryLogExpander"
+                        AutomationProperties.AutomationId="HistoryEmailDeliveryLogExpander"
+                        Header="Email Delivery Log"
+                        IsExpanded="False"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        Expanding="OnEmailLogExpanding">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="148" />
-                                    <ColumnDefinition Width="140" />
-                                    <ColumnDefinition Width="96" />
-                                    <ColumnDefinition Width="92" />
-                                    <ColumnDefinition Width="116" />
                                     <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="Date &amp; Time" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Grid.Column="1" Text="User / Identifier" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Grid.Column="2" Text="Method" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Grid.Column="3" Text="Outcome" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Grid.Column="4" Text="IP Address" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Grid.Column="5" Text="Reason" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock
+                                    Grid.Column="0"
+                                    Text="{x:Bind EmailLogDescriptionText, Mode=OneWay}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    VerticalAlignment="Center" />
+                                <ProgressRing
+                                    Grid.Column="1"
+                                    IsActive="{x:Bind IsLoadingEmails, Mode=OneWay}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsLoadingEmails), Mode=OneWay}"
+                                    Width="20"
+                                    Height="20"
+                                    VerticalAlignment="Center" />
+                                <Button
+                                    x:Name="RefreshEmailLogButton"
+                                    Grid.Column="2"
+                                    AutomationProperties.AutomationId="HistoryRefreshEmailLogButton"
+                                    Content="Refresh"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsLoadingEmails), Mode=OneWay}"
+                                    Click="OnRefreshEmailLogClick" />
                             </Grid>
-                        </Border>
 
-                        <ScrollViewer
-                            VerticalScrollBarVisibility="Auto"
-                            MaxHeight="300"
-                            Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(LoginAuditItems.Count), Mode=OneWay}">
-                            <ItemsRepeater
-                                x:Name="HistoryLoginAuditRepeater"
-                                AutomationProperties.AutomationId="HistoryLoginAuditRepeater"
-                                ItemsSource="{x:Bind LoginAuditItems}">
-                                <ItemsRepeater.Layout>
-                                    <StackLayout Spacing="4" />
-                                </ItemsRepeater.Layout>
-                                <ItemsRepeater.ItemTemplate>
-                                    <DataTemplate x:DataType="models:LoginAuditEntryDto">
-                                        <Grid ColumnSpacing="10" Padding="10,4">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="148" />
-                                                <ColumnDefinition Width="140" />
-                                                <ColumnDefinition Width="96" />
-                                                <ColumnDefinition Width="92" />
-                                                <ColumnDefinition Width="116" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                Text="{x:Bind EmailsErrorText, Mode=OneWay}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource DangerAccentBrush}"
+                                TextWrapping="Wrap"
+                                Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(EmailsErrorText), Mode=OneWay}" />
 
-                                            <TextBlock
-                                                Grid.Column="0"
-                                                Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt)}"
-                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                VerticalAlignment="Center" />
+                            <Border
+                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                Padding="10,6"
+                                Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(EmailItems.Count), Mode=OneWay}">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="148" />
+                                        <ColumnDefinition Width="168" />
+                                        <ColumnDefinition Width="148" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="92" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Date &amp; Time" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Grid.Column="1" Text="Recipient" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Grid.Column="2" Text="Category / Kind" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Grid.Column="3" Text="Subject" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Grid.Column="4" Text="Status" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                </Grid>
+                            </Border>
 
-                                            <TextBlock
-                                                Grid.Column="1"
-                                                Text="{x:Bind helpers:XamlHelpers.FormatFallback(Identifier, Username)}"
-                                                Style="{StaticResource BodyTextBlockStyle}"
-                                                TextTrimming="CharacterEllipsis"
-                                                VerticalAlignment="Center" />
+                            <ScrollViewer
+                                VerticalScrollBarVisibility="Auto"
+                                MaxHeight="260"
+                                Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(EmailItems.Count), Mode=OneWay}">
+                                <ItemsRepeater
+                                    x:Name="HistoryEmailLogRepeater"
+                                    AutomationProperties.AutomationId="HistoryEmailLogRepeater"
+                                    ItemsSource="{x:Bind EmailItems}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="4" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="models:OutboxEmailInfo">
+                                            <StackPanel Spacing="2" Padding="10,4">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="148" />
+                                                        <ColumnDefinition Width="168" />
+                                                        <ColumnDefinition Width="148" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="92" />
+                                                    </Grid.ColumnDefinitions>
 
-                                            <TextBlock
-                                                Grid.Column="2"
-                                                Text="{x:Bind Method}"
-                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                VerticalAlignment="Center" />
+                                                    <TextBlock
+                                                        Grid.Column="0"
+                                                        Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(CreatedAt)}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        VerticalAlignment="Center" />
 
-                                            <Border
-                                                Grid.Column="3"
-                                                Style="{StaticResource StatusBadgeBorderStyle}"
-                                                HorizontalAlignment="Left"
-                                                VerticalAlignment="Center">
-                                                <TextBlock Text="{x:Bind Outcome}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                            </Border>
+                                                    <TextBlock
+                                                        Grid.Column="1"
+                                                        Text="{x:Bind To}"
+                                                        Style="{StaticResource BodyTextBlockStyle}"
+                                                        TextTrimming="CharacterEllipsis"
+                                                        VerticalAlignment="Center" />
 
-                                            <TextBlock
-                                                Grid.Column="4"
-                                                Text="{x:Bind Ip}"
-                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                VerticalAlignment="Center" />
+                                                    <TextBlock
+                                                        Grid.Column="2"
+                                                        Text="{x:Bind helpers:XamlHelpers.FormatEmailCategoryOrKind(Category, Kind)}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        TextTrimming="CharacterEllipsis"
+                                                        VerticalAlignment="Center" />
 
-                                            <TextBlock
-                                                Grid.Column="5"
-                                                Text="{x:Bind helpers:XamlHelpers.SafeText(Reason)}"
-                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                Foreground="{ThemeResource SubtleTextBrush}"
-                                                TextTrimming="CharacterEllipsis"
-                                                VerticalAlignment="Center" />
-                                        </Grid>
-                                    </DataTemplate>
-                                </ItemsRepeater.ItemTemplate>
-                            </ItemsRepeater>
-                        </ScrollViewer>
+                                                    <TextBlock
+                                                        Grid.Column="3"
+                                                        Text="{x:Bind Subject}"
+                                                        Style="{StaticResource BodyTextBlockStyle}"
+                                                        TextTrimming="CharacterEllipsis"
+                                                        VerticalAlignment="Center" />
 
-                        <TextBlock
-                            Text="No login audit entries recorded."
-                            Style="{StaticResource CaptionTextBlockStyle}"
-                            Foreground="{ThemeResource SubtleTextBrush}"
-                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsLoginAuditEmpty), Mode=OneWay}" />
-                    </StackPanel>
-                </Expander>
+                                                    <Border
+                                                        Grid.Column="4"
+                                                        Style="{StaticResource StatusBadgeBorderStyle}"
+                                                        HorizontalAlignment="Left"
+                                                        VerticalAlignment="Center">
+                                                        <TextBlock Text="{x:Bind Status}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                    </Border>
+                                                </Grid>
+
+                                                <TextBlock
+                                                    Text="{x:Bind helpers:XamlHelpers.SafeText(Error)}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource DangerAccentBrush}"
+                                                    TextWrapping="Wrap"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(Error)}" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </ScrollViewer>
+
+                            <TextBlock
+                                Text="{x:Bind EmailLogEmptyText, Mode=OneWay}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsEmailsEmpty), Mode=OneWay}" />
+                        </StackPanel>
+                    </Expander>
+                </StackPanel>
             </Grid>
         </Grid>
     </Grid>

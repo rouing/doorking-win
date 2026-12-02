@@ -22,6 +22,10 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
     private bool _isBusy;
     private bool _isLoadingLoginAudit;
     private string _loginAuditErrorText = string.Empty;
+    private bool _isLoadingEmails;
+    private string _emailsErrorText = string.Empty;
+    private string _emailLogDescriptionText = "Recent outbound emails for this gate (administrators only).";
+    private string _emailLogEmptyText = "No outbound emails recorded for this gate.";
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
 
@@ -41,6 +45,7 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
     public ObservableCollection<HistoryEventDto> EventItems { get; } = [];
     public ObservableCollection<PullArchiveEntryDto> PullItems { get; } = [];
     public ObservableCollection<LoginAuditEntryDto> LoginAuditItems { get; } = [];
+    public ObservableCollection<OutboxEmailInfo> EmailItems { get; } = [];
 
     public bool IsEventsTab => string.Equals(_activeTab, "events", StringComparison.Ordinal);
     public bool IsPullsTab => string.Equals(_activeTab, "pulls", StringComparison.Ordinal);
@@ -80,6 +85,48 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
         && string.IsNullOrWhiteSpace(LoginAuditErrorText)
         && LoginAuditItems.Count == 0
         && _vm.LoginAuditLoaded;
+
+    public bool IsLoadingEmails
+    {
+        get => _isLoadingEmails;
+        private set
+        {
+            if (SetField(ref _isLoadingEmails, value))
+            {
+                OnPropertyChanged(nameof(IsEmailsEmpty));
+            }
+        }
+    }
+
+    public string EmailsErrorText
+    {
+        get => _emailsErrorText;
+        private set
+        {
+            if (SetField(ref _emailsErrorText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(IsEmailsEmpty));
+            }
+        }
+    }
+
+    public string EmailLogDescriptionText
+    {
+        get => _emailLogDescriptionText;
+        private set => SetField(ref _emailLogDescriptionText, value ?? string.Empty);
+    }
+
+    public string EmailLogEmptyText
+    {
+        get => _emailLogEmptyText;
+        private set => SetField(ref _emailLogEmptyText, value ?? string.Empty);
+    }
+
+    public bool IsEmailsEmpty =>
+        !IsLoadingEmails
+        && string.IsNullOrWhiteSpace(EmailsErrorText)
+        && EmailItems.Count == 0
+        && _vm.EmailsLoaded;
 
     public string ErrorText
     {
@@ -150,13 +197,24 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
         IsBusy = _vm.IsLoading || _vm.IsBusy;
         IsLoadingLoginAudit = _vm.IsLoadingLoginAudit;
         LoginAuditErrorText = _vm.LoginAuditError ?? string.Empty;
+        IsLoadingEmails = _vm.EmailsLoading;
+        EmailsErrorText = _vm.EmailsError ?? string.Empty;
         ErrorText = _vm.ErrorMessage ?? string.Empty;
         BannerText = _vm.BannerMessage ?? string.Empty;
+
+        EmailLogDescriptionText = _vm.EmailsLoaded && !_vm.EmailEnabled
+            ? "SMTP email delivery is currently disabled on this server."
+            : "Recent outbound emails for this gate (administrators only).";
+        EmailLogEmptyText = _vm.EmailsLoaded && !_vm.EmailEnabled
+            ? "Email delivery is not configured on this server."
+            : "No outbound emails recorded for this gate.";
 
         UiDispatcherHelper.SyncCollection(EventItems, _vm.Snapshot(_vm.Events));
         UiDispatcherHelper.SyncCollection(PullItems, _vm.Snapshot(_vm.PastPulls));
         UiDispatcherHelper.SyncCollection(LoginAuditItems, _vm.Snapshot(_vm.LoginAudit));
+        UiDispatcherHelper.SyncCollection(EmailItems, _vm.Snapshot(_vm.Emails));
         OnPropertyChanged(nameof(IsLoginAuditEmpty));
+        OnPropertyChanged(nameof(IsEmailsEmpty));
     }
 
     private async void OnLoginAuditExpanding(Expander sender, ExpanderExpandingEventArgs args)
@@ -177,6 +235,24 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
         }, msg => LoginAuditErrorText = msg, "HistoryControl.OnRefreshLoginAuditClick");
     }
 
+    private async void OnEmailLogExpanding(Expander sender, ExpanderExpandingEventArgs args)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.LoadEmailsAsync();
+            SyncFromVm();
+        }, msg => EmailsErrorText = msg, "HistoryControl.OnEmailLogExpanding");
+    }
+
+    private async void OnRefreshEmailLogClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.LoadEmailsAsync(force: true);
+            SyncFromVm();
+        }, msg => EmailsErrorText = msg, "HistoryControl.OnRefreshEmailLogClick");
+    }
+
     private void OnTabSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         if (sender.SelectedItem is SelectorBarItem { Tag: string tag })
@@ -195,6 +271,11 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
             if (LoginAuditExpander.IsExpanded)
             {
                 await _vm.LoadLoginAuditAsync(force: true);
+            }
+
+            if (EmailDeliveryLogExpander.IsExpanded)
+            {
+                await _vm.LoadEmailsAsync(force: true);
             }
 
             SyncFromVm();
