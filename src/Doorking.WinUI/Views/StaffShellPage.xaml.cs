@@ -319,8 +319,8 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private readonly DialogService _dialogService;
     private readonly HashSet<string> _selectedDirectoryCodes = new(StringComparer.OrdinalIgnoreCase);
     private readonly UiCoalescer _vmCoalescer = new();
-    private readonly DispatcherQueueTimer _directorySearchDebounceTimer;
-    private readonly DispatcherQueueTimer _transactionSearchDebounceTimer;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _directorySearchDebounceTimer;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _transactionSearchDebounceTimer;
 
     private int _dirtyVmFlags;
     private string _activePane = "residents";
@@ -549,10 +549,10 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         }
     }
 
-    private void OnDirectorySearchDebounceTick(DispatcherQueueTimer sender, object args) =>
+    private void OnDirectorySearchDebounceTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args) =>
         ApplyDirectorySearchFilter();
 
-    private void OnTransactionSearchDebounceTick(DispatcherQueueTimer sender, object args) =>
+    private void OnTransactionSearchDebounceTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args) =>
         SyncFilteredTransactions();
 
     private void ApplyDirectorySearchFilter()
