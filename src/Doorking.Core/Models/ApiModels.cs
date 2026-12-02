@@ -2008,14 +2008,45 @@ public sealed record PasskeyRegisterRequest
     public JsonElement Response { get; set; }
 }
 
-public sealed record AlertCategoryMeta(string Key, string Label, string Description);
+public sealed record AlertCategoryMeta
+{
+    public AlertCategoryMeta()
+    {
+    }
 
-public sealed record AlertPrefRow(
-    string Key,
-    string Label,
-    string Description,
-    bool Email,
-    bool Push);
+    public AlertCategoryMeta(string key, string label, string description)
+    {
+        Key = key;
+        Label = label;
+        Description = description;
+    }
+
+    public string Key { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+}
+
+public sealed record AlertPrefRow
+{
+    public AlertPrefRow()
+    {
+    }
+
+    public AlertPrefRow(string key, string label, string description, bool email, bool push)
+    {
+        Key = key;
+        Label = label;
+        Description = description;
+        Email = email;
+        Push = push;
+    }
+
+    public string Key { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public bool Email { get; set; }
+    public bool Push { get; set; }
+}
 
 public sealed record AlertChannelPref
 {
