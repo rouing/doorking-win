@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Doorking.Core.Models;
@@ -14,8 +15,25 @@ namespace Doorking.WinUI.Views;
 
 public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
 {
+    [Flags]
+    private enum SyncFlags
+    {
+        None = 0,
+        Status = 1 << 0,
+        Events = 1 << 1,
+        Pulls = 1 << 2,
+        LoginAuditStatus = 1 << 3,
+        LoginAuditItems = 1 << 4,
+        EmailsStatus = 1 << 5,
+        EmailItems = 1 << 6,
+        All = Status | Events | Pulls | LoginAuditStatus | LoginAuditItems | EmailsStatus | EmailItems,
+    }
+
     private readonly HistoryViewModel _vm;
     private readonly DialogService _dialogService;
+
+    private int _syncQueued;
+    private int _pendingSyncFlags;
 
     private string _loadedPhone = string.Empty;
     private string _activeTab = "events";
@@ -170,51 +188,144 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
 
         _loadedPhone = gatePhone;
         await _vm.LoadAsync(gatePhone);
-        SyncFromVm();
+        ApplySync(SyncFlags.All);
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _vm.PropertyChanged += OnVmPropertyChanged;
-        SyncFromVm();
+        _vm.Events.CollectionChanged += OnEventsCollectionChanged;
+        _vm.PastPulls.CollectionChanged += OnPullsCollectionChanged;
+        _vm.LoginAudit.CollectionChanged += OnLoginAuditCollectionChanged;
+        _vm.Emails.CollectionChanged += OnEmailsCollectionChanged;
+        ApplySync(SyncFlags.All);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _vm.PropertyChanged -= OnVmPropertyChanged;
+        _vm.Events.CollectionChanged -= OnEventsCollectionChanged;
+        _vm.PastPulls.CollectionChanged -= OnPullsCollectionChanged;
+        _vm.LoginAudit.CollectionChanged -= OnLoginAuditCollectionChanged;
+        _vm.Emails.CollectionChanged -= OnEmailsCollectionChanged;
+        Interlocked.Exchange(ref _syncQueued, 0);
+        Interlocked.Exchange(ref _pendingSyncFlags, 0);
     }
 
-    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm, "HistoryControl.SyncFromVm");
+    private void OnEventsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.Events);
 
-    private void SyncFromVm()
+    private void OnPullsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.Pulls);
+
+    private void OnLoginAuditCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.LoginAuditItems);
+
+    private void OnEmailsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.EmailItems);
+
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        var flags = e.PropertyName switch
+        {
+            nameof(HistoryViewModel.IsLoading)
+                or nameof(HistoryViewModel.IsBusy)
+                or nameof(HistoryViewModel.ErrorMessage)
+                or nameof(HistoryViewModel.BannerMessage) => SyncFlags.Status,
+            nameof(HistoryViewModel.IsLoadingLoginAudit)
+                or nameof(HistoryViewModel.LoginAuditError)
+                or nameof(HistoryViewModel.LoginAuditLoaded) => SyncFlags.LoginAuditStatus,
+            nameof(HistoryViewModel.EmailsLoading)
+                or nameof(HistoryViewModel.EmailsError)
+                or nameof(HistoryViewModel.EmailsLoaded)
+                or nameof(HistoryViewModel.EmailEnabled) => SyncFlags.EmailsStatus,
+            _ => SyncFlags.None,
+        };
+
+        ScheduleSync(flags);
+    }
+
+    private void ScheduleSync(SyncFlags flags)
+    {
+        if (flags == SyncFlags.None)
+        {
+            return;
+        }
+
+        Interlocked.Or(ref _pendingSyncFlags, (int)flags);
+        if (Interlocked.Exchange(ref _syncQueued, 1) == 0)
+        {
+            UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, DrainPendingSync, "HistoryControl.DrainPendingSync");
+        }
+    }
+
+    private void DrainPendingSync()
+    {
+        Interlocked.Exchange(ref _syncQueued, 0);
+        var raw = Interlocked.Exchange(ref _pendingSyncFlags, 0);
+        if (raw == 0)
+        {
+            return;
+        }
+
+        ApplySync((SyncFlags)raw);
+    }
+
+    private void ApplySync(SyncFlags flags)
     {
         if (!IsLoaded)
         {
             return;
         }
 
-        IsBusy = _vm.IsLoading || _vm.IsBusy;
-        IsLoadingLoginAudit = _vm.IsLoadingLoginAudit;
-        LoginAuditErrorText = _vm.LoginAuditError ?? string.Empty;
-        IsLoadingEmails = _vm.EmailsLoading;
-        EmailsErrorText = _vm.EmailsError ?? string.Empty;
-        ErrorText = _vm.ErrorMessage ?? string.Empty;
-        BannerText = _vm.BannerMessage ?? string.Empty;
+        if ((flags & SyncFlags.Status) != 0)
+        {
+            IsBusy = _vm.IsLoading || _vm.IsBusy;
+            ErrorText = _vm.ErrorMessage ?? string.Empty;
+            BannerText = _vm.BannerMessage ?? string.Empty;
+        }
 
-        EmailLogDescriptionText = _vm.EmailsLoaded && !_vm.EmailEnabled
-            ? "SMTP email delivery is currently disabled on this server."
-            : "Recent outbound emails for this gate (administrators only).";
-        EmailLogEmptyText = _vm.EmailsLoaded && !_vm.EmailEnabled
-            ? "Email delivery is not configured on this server."
-            : "No outbound emails recorded for this gate.";
+        if ((flags & SyncFlags.Events) != 0)
+        {
+            UiDispatcherHelper.SyncCollection(EventItems, _vm.Snapshot(_vm.Events));
+        }
 
-        UiDispatcherHelper.SyncCollection(EventItems, _vm.Snapshot(_vm.Events));
-        UiDispatcherHelper.SyncCollection(PullItems, _vm.Snapshot(_vm.PastPulls));
-        UiDispatcherHelper.SyncCollection(LoginAuditItems, _vm.Snapshot(_vm.LoginAudit));
-        UiDispatcherHelper.SyncCollection(EmailItems, _vm.Snapshot(_vm.Emails));
-        OnPropertyChanged(nameof(IsLoginAuditEmpty));
-        OnPropertyChanged(nameof(IsEmailsEmpty));
+        if ((flags & SyncFlags.Pulls) != 0)
+        {
+            UiDispatcherHelper.SyncCollection(PullItems, _vm.Snapshot(_vm.PastPulls));
+        }
+
+        if ((flags & SyncFlags.LoginAuditStatus) != 0)
+        {
+            IsLoadingLoginAudit = _vm.IsLoadingLoginAudit;
+            LoginAuditErrorText = _vm.LoginAuditError ?? string.Empty;
+            OnPropertyChanged(nameof(IsLoginAuditEmpty));
+        }
+
+        if ((flags & SyncFlags.LoginAuditItems) != 0)
+        {
+            UiDispatcherHelper.SyncCollection(LoginAuditItems, _vm.Snapshot(_vm.LoginAudit));
+            OnPropertyChanged(nameof(IsLoginAuditEmpty));
+        }
+
+        if ((flags & SyncFlags.EmailsStatus) != 0)
+        {
+            IsLoadingEmails = _vm.EmailsLoading;
+            EmailsErrorText = _vm.EmailsError ?? string.Empty;
+            EmailLogDescriptionText = _vm.EmailsLoaded && !_vm.EmailEnabled
+                ? "SMTP email delivery is currently disabled on this server."
+                : "Recent outbound emails for this gate (administrators only).";
+            EmailLogEmptyText = _vm.EmailsLoaded && !_vm.EmailEnabled
+                ? "Email delivery is not configured on this server."
+                : "No outbound emails recorded for this gate.";
+            OnPropertyChanged(nameof(IsEmailsEmpty));
+        }
+
+        if ((flags & SyncFlags.EmailItems) != 0)
+        {
+            UiDispatcherHelper.SyncCollection(EmailItems, _vm.Snapshot(_vm.Emails));
+            OnPropertyChanged(nameof(IsEmailsEmpty));
+        }
     }
 
     private async void OnLoginAuditExpanding(Expander sender, ExpanderExpandingEventArgs args)
@@ -222,7 +333,7 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.LoadLoginAuditAsync();
-            SyncFromVm();
+            ApplySync(SyncFlags.LoginAuditStatus | SyncFlags.LoginAuditItems);
         }, msg => LoginAuditErrorText = msg, "HistoryControl.OnLoginAuditExpanding");
     }
 
@@ -231,7 +342,7 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.LoadLoginAuditAsync(force: true);
-            SyncFromVm();
+            ApplySync(SyncFlags.LoginAuditStatus | SyncFlags.LoginAuditItems);
         }, msg => LoginAuditErrorText = msg, "HistoryControl.OnRefreshLoginAuditClick");
     }
 
@@ -240,7 +351,7 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.LoadEmailsAsync();
-            SyncFromVm();
+            ApplySync(SyncFlags.EmailsStatus | SyncFlags.EmailItems);
         }, msg => EmailsErrorText = msg, "HistoryControl.OnEmailLogExpanding");
     }
 
@@ -249,7 +360,7 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.LoadEmailsAsync(force: true);
-            SyncFromVm();
+            ApplySync(SyncFlags.EmailsStatus | SyncFlags.EmailItems);
         }, msg => EmailsErrorText = msg, "HistoryControl.OnRefreshEmailLogClick");
     }
 
@@ -278,7 +389,7 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
                 await _vm.LoadEmailsAsync(force: true);
             }
 
-            SyncFromVm();
+            ApplySync(SyncFlags.All);
         }, msg => ErrorText = msg, "HistoryControl.OnRefreshClick");
     }
 
@@ -318,7 +429,7 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
             }
 
             await _vm.RevertEventAsync(ev.Id);
-            SyncFromVm();
+            ApplySync(SyncFlags.Status | SyncFlags.Events);
         }, msg => ErrorText = msg, "HistoryControl.OnRevertEventClick");
     }
 
@@ -332,7 +443,7 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
         await UiErrorGuard.RunAsync(async () =>
         {
             var diff = await _vm.DiffPullAsync(pull.Id);
-            SyncFromVm();
+            ApplySync(SyncFlags.Status);
             if (diff is null)
             {
                 return;
@@ -452,7 +563,7 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
             }
 
             await _vm.RestorePullAsync(pull.Id);
-            SyncFromVm();
+            ApplySync(SyncFlags.Status | SyncFlags.Events | SyncFlags.Pulls);
         }, msg => ErrorText = msg, "HistoryControl.OnRestorePullClick");
     }
 

@@ -1,5 +1,3 @@
-using System.Collections.ObjectModel;
-using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Doorking.Core.Auth;
@@ -26,6 +24,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     private readonly SignInViewModel _vm;
     private readonly AccountSettingsViewModel _accountVm;
     private readonly DialogService _dialogService;
+    private readonly UiCoalescer _vmCoalescer = new();
 
     private string _serverUrl = string.Empty;
     private string _username = string.Empty;
@@ -67,7 +66,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public ObservableCollection<SsoProviderInfo> SsoProviderItems { get; } = [];
+    public RangeObservableCollection<SsoProviderInfo> SsoProviderItems { get; } = [];
 
     public string ServerUrl
     {
@@ -219,7 +218,6 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         await UiErrorGuard.RunAsync(async () =>
         {
             _vm.PropertyChanged += OnSignInVmPropertyChanged;
-            _vm.SsoProviders.CollectionChanged += OnSsoProvidersChanged;
             _vm.SignedIn += OnSignedIn;
             _vm.SsoLaunchRequested += OnSsoLaunchRequested;
             _accountVm.PropertyChanged += OnAccountVmPropertyChanged;
@@ -245,7 +243,6 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         _vm.PropertyChanged -= OnSignInVmPropertyChanged;
-        _vm.SsoProviders.CollectionChanged -= OnSsoProvidersChanged;
         _vm.SignedIn -= OnSignedIn;
         _vm.SsoLaunchRequested -= OnSsoLaunchRequested;
         _accountVm.PropertyChanged -= OnAccountVmPropertyChanged;
@@ -276,18 +273,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     }
 
     private void OnSignInVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm, "SignInPage.SyncFromVm");
-
-    private void OnSsoProvidersChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
-        {
-            if (!IsLoaded)
-            {
-                return;
-            }
-
-            UiDispatcherHelper.SyncCollection(SsoProviderItems, _vm.Snapshot(_vm.SsoProviders));
-        }, "SignInPage.OnSsoProvidersChanged");
+        _vmCoalescer.Request(DispatcherQueue, SyncFromVm, "SignInPage.SyncFromVm");
 
     private void OnAccountVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>

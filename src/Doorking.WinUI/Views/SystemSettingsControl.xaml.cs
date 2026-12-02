@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -129,6 +130,31 @@ public sealed class AlertExtraRecipientDisplayItem : IEquatable<AlertExtraRecipi
 
 public sealed partial class SystemSettingsControl : UserControl, INotifyPropertyChanged
 {
+    [Flags]
+    private enum SyncFlags
+    {
+        None = 0,
+        Status = 1 << 0,
+        GateLogin = 1 << 1,
+        PrefsGeneral = 1 << 2,
+        PrefsPortal = 1 << 3,
+        PrefsGateConfig = 1 << 4,
+        Cameras = 1 << 5,
+        CameraTest = 1 << 6,
+        GateUsers = 1 << 7,
+        ApiKeys = 1 << 8,
+        Webhooks = 1 << 9,
+        Reports = 1 << 10,
+        Requests = 1 << 11,
+        ExtraRecipients = 1 << 12,
+        PortalSection = PrefsPortal | Reports | Requests,
+        GateConfigSection = PrefsGateConfig,
+        CamerasSection = Cameras | CameraTest,
+        IntegrationsSection = ApiKeys | Webhooks,
+        All = Status | GateLogin | PrefsGeneral | PrefsPortal | PrefsGateConfig | Cameras | CameraTest
+            | GateUsers | ApiKeys | Webhooks | Reports | Requests | ExtraRecipients,
+    }
+
     private enum EditGateUserDialogAction
     {
         None,
@@ -167,8 +193,19 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private readonly List<DeviceRangeDto> _deviceAssociationDrafts = [];
     private readonly List<CameraChannelDto> _cameraChannelDrafts = [];
 
+    private int _syncQueued;
+    private int _pendingSyncFlags;
+    private SyncFlags _deferredSyncFlags = SyncFlags.None;
+
     private string _loadedPhone = string.Empty;
     private string _activeSection = "general";
+    private bool _isPortalSectionLoaded;
+    private bool _isGateConfigSectionLoaded;
+    private bool _isCamerasSectionLoaded;
+    private bool _isIntegrationsSectionLoaded;
+    private string _lastDeviceAssociationSignature = string.Empty;
+    private string _lastPortalBuzzRelaysSignature = string.Empty;
+    private string _lastCameraChannelsSignature = string.Empty;
     private bool _isSyncingForms;
     private bool _isBusy;
     private string _dksUser = string.Empty;
@@ -226,6 +263,30 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public bool IsGateConfigSection => string.Equals(_activeSection, "gateconfig", StringComparison.Ordinal);
     public bool IsCamerasSection => string.Equals(_activeSection, "cameras", StringComparison.Ordinal);
     public bool IsIntegrationsSection => string.Equals(_activeSection, "integrations", StringComparison.Ordinal);
+
+    public bool IsPortalSectionLoaded
+    {
+        get => _isPortalSectionLoaded;
+        private set => SetField(ref _isPortalSectionLoaded, value);
+    }
+
+    public bool IsGateConfigSectionLoaded
+    {
+        get => _isGateConfigSectionLoaded;
+        private set => SetField(ref _isGateConfigSectionLoaded, value);
+    }
+
+    public bool IsCamerasSectionLoaded
+    {
+        get => _isCamerasSectionLoaded;
+        private set => SetField(ref _isCamerasSectionLoaded, value);
+    }
+
+    public bool IsIntegrationsSectionLoaded
+    {
+        get => _isIntegrationsSectionLoaded;
+        private set => SetField(ref _isIntegrationsSectionLoaded, value);
+    }
 
     public bool CanAddDeviceAssociation => !IsBusy && _deviceAssociationDrafts.Count < SystemSettingsViewModel.MaxDeviceAssociations;
     public bool CanAddCameraChannel => !IsBusy && _cameraChannelDrafts.Count < 8;
@@ -413,7 +474,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
         _loadedPhone = gatePhone;
         await _vm.LoadAsync(gatePhone);
-        SyncFromVm(syncFormFields: true);
+        ApplySync(SyncFlags.All, forceRebuild: true);
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -421,7 +482,13 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         _vm.PropertyChanged += OnVmPropertyChanged;
         _vm.GateDataRefreshRequested += OnVmGateDataRefreshRequested;
         _shellVm.PropertyChanged += OnShellVmPropertyChanged;
-        SyncFromVm(syncFormFields: true);
+        _vm.GateUsers.CollectionChanged += OnGateUsersCollectionChanged;
+        _vm.ApiKeys.CollectionChanged += OnApiKeysCollectionChanged;
+        _vm.Webhooks.CollectionChanged += OnWebhooksCollectionChanged;
+        _vm.SuspiciousReports.CollectionChanged += OnReportsCollectionChanged;
+        _vm.ResidentRequests.CollectionChanged += OnRequestsCollectionChanged;
+        _vm.ExtraRecipients.CollectionChanged += OnExtraRecipientsCollectionChanged;
+        ApplySync(SyncFlags.All, forceRebuild: false);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -429,7 +496,33 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _vm.GateDataRefreshRequested -= OnVmGateDataRefreshRequested;
         _shellVm.PropertyChanged -= OnShellVmPropertyChanged;
+        _vm.GateUsers.CollectionChanged -= OnGateUsersCollectionChanged;
+        _vm.ApiKeys.CollectionChanged -= OnApiKeysCollectionChanged;
+        _vm.Webhooks.CollectionChanged -= OnWebhooksCollectionChanged;
+        _vm.SuspiciousReports.CollectionChanged -= OnReportsCollectionChanged;
+        _vm.ResidentRequests.CollectionChanged -= OnRequestsCollectionChanged;
+        _vm.ExtraRecipients.CollectionChanged -= OnExtraRecipientsCollectionChanged;
+        Interlocked.Exchange(ref _syncQueued, 0);
+        Interlocked.Exchange(ref _pendingSyncFlags, 0);
     }
+
+    private void OnGateUsersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.GateUsers);
+
+    private void OnApiKeysCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.ApiKeys);
+
+    private void OnWebhooksCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.Webhooks);
+
+    private void OnReportsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.Reports);
+
+    private void OnRequestsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.Requests);
+
+    private void OnExtraRecipientsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.ExtraRecipients);
 
     private void OnVmGateDataRefreshRequested(object? sender, EventArgs e) =>
         UiDispatcherHelper.RunOnUi(
@@ -441,95 +534,119 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     {
         if (e.PropertyName is nameof(AppShellViewModel.ActiveGate) or nameof(AppShellViewModel.Session))
         {
-            UiDispatcherHelper.RunOnUi(
-                DispatcherQueue,
-                () => SyncFromVm(syncFormFields: false),
-                "SystemSettingsControl.OnShellVmPropertyChanged");
+            ScheduleSync(SyncFlags.GateUsers | SyncFlags.PrefsGateConfig);
         }
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        var syncForms = e.PropertyName is nameof(SystemSettingsViewModel.GateLogin)
-            or nameof(SystemSettingsViewModel.Prefs)
-            or nameof(SystemSettingsViewModel.Cameras)
-            or nameof(SystemSettingsViewModel.DirDigits)
-            or nameof(SystemSettingsViewModel.IsLoading);
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, () => SyncFromVm(syncFormFields: syncForms), "SystemSettingsControl.SyncFromVm");
+        var flags = e.PropertyName switch
+        {
+            nameof(SystemSettingsViewModel.IsLoading)
+                or nameof(SystemSettingsViewModel.IsBusy)
+                or nameof(SystemSettingsViewModel.ErrorMessage)
+                or nameof(SystemSettingsViewModel.WarningMessage)
+                or nameof(SystemSettingsViewModel.BannerMessage) => SyncFlags.Status,
+            nameof(SystemSettingsViewModel.GateLogin) => SyncFlags.GateLogin,
+            nameof(SystemSettingsViewModel.Prefs) =>
+                SyncFlags.PrefsGeneral | SyncFlags.PrefsPortal | SyncFlags.PrefsGateConfig | SyncFlags.Cameras,
+            nameof(SystemSettingsViewModel.RepeatedDeniedEnabled)
+                or nameof(SystemSettingsViewModel.RepeatedDeniedThreshold)
+                or nameof(SystemSettingsViewModel.RepeatedDeniedWindowMinutes) => SyncFlags.PrefsGeneral,
+            nameof(SystemSettingsViewModel.DirDigits) => SyncFlags.PrefsGateConfig,
+            nameof(SystemSettingsViewModel.Cameras) => SyncFlags.Cameras,
+            nameof(SystemSettingsViewModel.LastCameraTest) => SyncFlags.CameraTest,
+            _ => SyncFlags.Status,
+        };
+
+        ScheduleSync(flags);
     }
 
-    private void SyncFromVm(bool syncFormFields)
+    private void ScheduleSync(SyncFlags flags)
     {
-        if (!IsLoaded)
+        if (flags == SyncFlags.None)
         {
             return;
         }
 
-        IsBusy = _vm.IsLoading || _vm.IsBusy;
-        ErrorText = _vm.ErrorMessage ?? string.Empty;
-        WarningText = _vm.WarningMessage ?? string.Empty;
-        BannerText = _vm.BannerMessage ?? string.Empty;
+        Interlocked.Or(ref _pendingSyncFlags, (int)flags);
+        if (Interlocked.Exchange(ref _syncQueued, 1) == 0)
+        {
+            UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, DrainPendingSync, "SystemSettingsControl.DrainPendingSync");
+        }
+    }
 
-        if (syncFormFields)
+    private void DrainPendingSync()
+    {
+        Interlocked.Exchange(ref _syncQueued, 0);
+        var raw = Interlocked.Exchange(ref _pendingSyncFlags, 0);
+        if (raw == 0)
+        {
+            return;
+        }
+
+        ApplySync((SyncFlags)raw, forceRebuild: false);
+    }
+
+    private void SyncFromVm(bool syncFormFields) =>
+        ApplySync(syncFormFields ? SyncFlags.All : SyncFlags.Status, forceRebuild: syncFormFields);
+
+    private void ApplySync(SyncFlags flags, bool forceRebuild)
+    {
+        if (!IsLoaded)
+        {
+            _deferredSyncFlags |= flags;
+            return;
+        }
+
+        if ((flags & SyncFlags.Status) != 0)
+        {
+            IsBusy = _vm.IsLoading || _vm.IsBusy;
+            ErrorText = _vm.ErrorMessage ?? string.Empty;
+            WarningText = _vm.WarningMessage ?? string.Empty;
+            BannerText = _vm.BannerMessage ?? string.Empty;
+        }
+
+        if ((flags & SyncFlags.GateLogin) != 0 && _vm.GateLogin is { } login)
+        {
+            DksUser = login.DksUser ?? string.Empty;
+            DksLoginDescription = login.DksPasswordSet
+                ? "DKS Cloud password is stored on the server."
+                : "No DKS Cloud password is currently stored.";
+            DksPasswordPlaceholder = login.DksPasswordSet
+                ? "Password set (leave blank to keep)"
+                : "Enter DKS password";
+        }
+
+        if ((flags & SyncFlags.PrefsGeneral) != 0)
         {
             _isSyncingForms = true;
             try
             {
-                if (_vm.GateLogin is { } login)
-                {
-                    DksUser = login.DksUser ?? string.Empty;
-                    DksLoginDescription = login.DksPasswordSet
-                        ? "DKS Cloud password is stored on the server."
-                        : "No DKS Cloud password is currently stored.";
-                    DksPasswordPlaceholder = login.DksPasswordSet
-                        ? "Password set (leave blank to keep)"
-                        : "Enter DKS password";
-                }
-
-                RequireStrongAdminToggle.IsOn = _vm.Prefs?.RequireStrongAdmin == true;
-
-                if (_vm.Prefs?.ResidentPortal is { } portal)
-                {
-                    PortalEnabled = portal.Enabled;
-                    PortalBuzzEnabled = portal.BuzzEnabled;
-                    PortalRequirePasskeyForBuzz = portal.RequirePasskeyForBuzz;
-                    PortalShowSnapshots = portal.ShowSnapshots;
-                    PortalAllowRequests = portal.AllowRequests;
-                    PortalAutoSendReroll = portal.AutoSendReroll;
-                    PortalAutoSendVisibility = portal.AutoSendVisibility;
-                    PortalMaxRerollsPerDay = portal.MaxRerollsPerDay;
-
-                    _selectedPortalBuzzRelays.Clear();
-                    if (portal.BuzzRelays is not null)
-                    {
-                        foreach (var relay in portal.BuzzRelays)
-                        {
-                            _selectedPortalBuzzRelays.Add(relay);
-                        }
-                    }
-                }
-
-                _deviceAssociationDrafts.Clear();
-                if (_vm.Prefs?.DeviceAssociation is { Count: > 0 } configuredRanges)
-                {
-                    foreach (var range in configuredRanges.Take(SystemSettingsViewModel.MaxDeviceAssociations))
-                    {
-                        _deviceAssociationDrafts.Add(new DeviceRangeDto
-                        {
-                            Name = range.Name ?? string.Empty,
-                            From = range.From ?? string.Empty,
-                            To = range.To ?? string.Empty,
-                        });
-                    }
-                }
-
-                SyncGateConfigFormFromVm();
-                SyncCameraFormFromVm();
                 RepeatedDeniedEnabled = _vm.RepeatedDeniedEnabled;
                 RepeatedDeniedThreshold = _vm.RepeatedDeniedThreshold;
                 RepeatedDeniedWindowMinutes = _vm.RepeatedDeniedWindowMinutes;
-                RebuildDeviceAssociationRows();
-                RebuildPortalBuzzRelayCheckBoxes();
+
+                var deviceSig = BuildDeviceAssociationSignature(_vm.Prefs?.DeviceAssociation);
+                if (forceRebuild || !string.Equals(_lastDeviceAssociationSignature, deviceSig, StringComparison.Ordinal))
+                {
+                    _deviceAssociationDrafts.Clear();
+                    if (_vm.Prefs?.DeviceAssociation is { Count: > 0 } configuredRanges)
+                    {
+                        foreach (var range in configuredRanges.Take(SystemSettingsViewModel.MaxDeviceAssociations))
+                        {
+                            _deviceAssociationDrafts.Add(new DeviceRangeDto
+                            {
+                                Name = range.Name ?? string.Empty,
+                                From = range.From ?? string.Empty,
+                                To = range.To ?? string.Empty,
+                            });
+                        }
+                    }
+
+                    _lastDeviceAssociationSignature = deviceSig;
+                    RebuildDeviceAssociationRows();
+                }
             }
             finally
             {
@@ -537,49 +654,205 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             }
         }
 
-        var extraItems = _vm.Snapshot(_vm.ExtraRecipients)
-            .Select((r, idx) => new AlertExtraRecipientDisplayItem(idx, r))
-            .ToList();
-        UiDispatcherHelper.SyncCollection(ExtraRecipientItems, extraItems);
-        ExtraRecipientsCountText = string.Format(
-            CultureInfo.CurrentCulture,
-            "{0} / {1}",
-            extraItems.Count,
-            SystemSettingsViewModel.MaxExtraAlertRecipients);
-        OnPropertyChanged(nameof(CanAddExtraRecipient));
+        if ((flags & SyncFlags.ExtraRecipients) != 0)
+        {
+            var extraItems = _vm.Snapshot(_vm.ExtraRecipients)
+                .Select((r, idx) => new AlertExtraRecipientDisplayItem(idx, r))
+                .ToList();
+            UiDispatcherHelper.SyncCollection(ExtraRecipientItems, extraItems);
+            ExtraRecipientsCountText = string.Format(
+                CultureInfo.CurrentCulture,
+                "{0} / {1}",
+                extraItems.Count,
+                SystemSettingsViewModel.MaxExtraAlertRecipients);
+            OnPropertyChanged(nameof(CanAddExtraRecipient));
+        }
 
-        var isAdmin = IsAdmin;
-        var currentUser = CurrentUsername;
-        var userItems = _vm.Snapshot(_vm.GateUsers)
-            .Select(u => new GateUserDisplayItem(
-                u,
-                isAdmin && !string.Equals(u.Username, currentUser, StringComparison.OrdinalIgnoreCase)))
-            .ToList();
-        UiDispatcherHelper.SyncCollection(GateUserItems, userItems);
-        UiDispatcherHelper.SyncCollection(ApiKeyItems, _vm.Snapshot(_vm.ApiKeys));
-        UiDispatcherHelper.SyncCollection(WebhookItems, _vm.Snapshot(_vm.Webhooks));
+        if ((flags & SyncFlags.GateUsers) != 0)
+        {
+            var isAdmin = IsAdmin;
+            var currentUser = CurrentUsername;
+            var userItems = _vm.Snapshot(_vm.GateUsers)
+                .Select(u => new GateUserDisplayItem(
+                    u,
+                    isAdmin && !string.Equals(u.Username, currentUser, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            UiDispatcherHelper.SyncCollection(GateUserItems, userItems);
+        }
 
-        var openReports = _vm.Snapshot(_vm.SuspiciousReports)
-            .Where(r => XamlHelpers.IsPendingStatus(r.Status))
-            .ToList();
-        UiDispatcherHelper.SyncCollection(PendingReports, openReports);
-        PendingReportsCountText = openReports.Count.ToString(CultureInfo.CurrentCulture);
+        // Section 1: Security & Resident Portal (x:Load deferred)
+        var portalFlags = flags & SyncFlags.PortalSection;
+        if (portalFlags != 0)
+        {
+            if (!IsPortalSectionLoaded)
+            {
+                _deferredSyncFlags |= portalFlags;
+            }
+            else
+            {
+                if ((portalFlags & SyncFlags.PrefsPortal) != 0)
+                {
+                    SyncPortalFormFromVm(forceRebuild);
+                }
 
-        var openRequests = _vm.Snapshot(_vm.ResidentRequests)
-            .Where(r => XamlHelpers.IsPendingStatus(r.Status))
-            .ToList();
-        UiDispatcherHelper.SyncCollection(PendingRequests, openRequests);
-        PendingRequestsCountText = openRequests.Count.ToString(CultureInfo.CurrentCulture);
+                if ((portalFlags & SyncFlags.Reports) != 0)
+                {
+                    var openReports = _vm.Snapshot(_vm.SuspiciousReports)
+                        .Where(r => XamlHelpers.IsPendingStatus(r.Status))
+                        .ToList();
+                    UiDispatcherHelper.SyncCollection(PendingReports, openReports);
+                    PendingReportsCountText = openReports.Count.ToString(CultureInfo.CurrentCulture);
+                }
 
-        var camResults = _vm.LastCameraTest?.Results ?? _vm.LastCameraTest?.Channels ?? [];
-        UiDispatcherHelper.SyncCollection(CameraTestResults, camResults);
+                if ((portalFlags & SyncFlags.Requests) != 0)
+                {
+                    var openRequests = _vm.Snapshot(_vm.ResidentRequests)
+                        .Where(r => XamlHelpers.IsPendingStatus(r.Status))
+                        .ToList();
+                    UiDispatcherHelper.SyncCollection(PendingRequests, openRequests);
+                    PendingRequestsCountText = openRequests.Count.ToString(CultureInfo.CurrentCulture);
+                }
+            }
+        }
 
-        OnPropertyChanged(nameof(CanTestOrDeleteCameras));
-        OnPropertyChanged(nameof(CanAddCameraChannel));
+        // Section 2: Gate Configuration (x:Load deferred)
+        if ((flags & SyncFlags.PrefsGateConfig) != 0)
+        {
+            if (!IsGateConfigSectionLoaded)
+            {
+                _deferredSyncFlags |= SyncFlags.PrefsGateConfig;
+            }
+            else
+            {
+                _isSyncingForms = true;
+                try
+                {
+                    SyncGateConfigFormFromVm();
+                }
+                finally
+                {
+                    _isSyncingForms = false;
+                }
+            }
+        }
+
+        // Section 3: Cameras (x:Load deferred)
+        var cameraFlags = flags & SyncFlags.CamerasSection;
+        if (cameraFlags != 0)
+        {
+            OnPropertyChanged(nameof(CanTestOrDeleteCameras));
+            if (!IsCamerasSectionLoaded)
+            {
+                _deferredSyncFlags |= cameraFlags;
+            }
+            else
+            {
+                if ((cameraFlags & SyncFlags.Cameras) != 0)
+                {
+                    _isSyncingForms = true;
+                    try
+                    {
+                        SyncCameraFormFromVm(forceRebuild);
+                    }
+                    finally
+                    {
+                        _isSyncingForms = false;
+                    }
+                }
+
+                if ((cameraFlags & SyncFlags.CameraTest) != 0)
+                {
+                    var camResults = _vm.LastCameraTest?.Results ?? _vm.LastCameraTest?.Channels ?? [];
+                    UiDispatcherHelper.SyncCollection(CameraTestResults, camResults);
+                }
+
+                OnPropertyChanged(nameof(CanAddCameraChannel));
+            }
+        }
+
+        // Section 4: API Keys & Webhooks (x:Load deferred)
+        var integrationsFlags = flags & SyncFlags.IntegrationsSection;
+        if (integrationsFlags != 0)
+        {
+            if (!IsIntegrationsSectionLoaded)
+            {
+                _deferredSyncFlags |= integrationsFlags;
+            }
+            else
+            {
+                if ((integrationsFlags & SyncFlags.ApiKeys) != 0)
+                {
+                    UiDispatcherHelper.SyncCollection(ApiKeyItems, _vm.Snapshot(_vm.ApiKeys));
+                }
+
+                if ((integrationsFlags & SyncFlags.Webhooks) != 0)
+                {
+                    UiDispatcherHelper.SyncCollection(WebhookItems, _vm.Snapshot(_vm.Webhooks));
+                }
+            }
+        }
+    }
+
+    private void SyncPortalFormFromVm(bool forceRebuild)
+    {
+        _isSyncingForms = true;
+        try
+        {
+            if (RequireStrongAdminToggle is not null)
+            {
+                RequireStrongAdminToggle.IsOn = _vm.Prefs?.RequireStrongAdmin == true;
+            }
+
+            if (_vm.Prefs?.ResidentPortal is { } portal)
+            {
+                PortalEnabled = portal.Enabled;
+                PortalBuzzEnabled = portal.BuzzEnabled;
+                PortalRequirePasskeyForBuzz = portal.RequirePasskeyForBuzz;
+                PortalShowSnapshots = portal.ShowSnapshots;
+                PortalAllowRequests = portal.AllowRequests;
+                PortalAutoSendReroll = portal.AutoSendReroll;
+                PortalAutoSendVisibility = portal.AutoSendVisibility;
+                PortalMaxRerollsPerDay = portal.MaxRerollsPerDay;
+
+                _selectedPortalBuzzRelays.Clear();
+                if (portal.BuzzRelays is not null)
+                {
+                    foreach (var relay in portal.BuzzRelays)
+                    {
+                        _selectedPortalBuzzRelays.Add(relay);
+                    }
+                }
+            }
+
+            var buzzSig = BuildPortalBuzzRelaysSignature();
+            if (forceRebuild || !string.Equals(_lastPortalBuzzRelaysSignature, buzzSig, StringComparison.Ordinal))
+            {
+                _lastPortalBuzzRelaysSignature = buzzSig;
+                RebuildPortalBuzzRelayCheckBoxes();
+            }
+        }
+        finally
+        {
+            _isSyncingForms = false;
+        }
     }
 
     private void SyncGateConfigFormFromVm()
     {
+        if (GateConfigSiteNameBox is null
+            || GateConfigMemoryCombo is null
+            || GateConfigAreaCodesCombo is null
+            || GateConfigModelCombo is null
+            || GateConfigApbCombo is null
+            || GateConfigInterfaceCombo is null
+            || TrackerEnabledToggle is null
+            || ShowFloorsToggle is null
+            || ShowElevatorsToggle is null
+            || DirDigitsComboBox is null)
+        {
+            return;
+        }
+
         var defaults = _shellVm.Session?.Defaults;
         var cfg = _vm.Prefs?.GateConfig;
 
@@ -599,8 +872,24 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         SelectComboByTag(DirDigitsComboBox, _vm.DirDigits.ToString(CultureInfo.InvariantCulture), 2);
     }
 
-    private void SyncCameraFormFromVm()
+    private void SyncCameraFormFromVm(bool forceRebuild)
     {
+        if (CamSerialBox is null
+            || CamUsernameBox is null
+            || CamPasswordBox is null
+            || CamClockOffsetBox is null
+            || CamModeCombo is null
+            || CamEventsCombo is null
+            || CamFramesCombo is null
+            || CamFramesAfterCombo is null
+            || CamClipTriesCombo is null
+            || CamKeepDaysCombo is null
+            || CamBackfillHoursBox is null
+            || CamEnabledToggle is null)
+        {
+            return;
+        }
+
         var cam = _vm.Cameras;
         CamSerialBox.Text = cam?.Serial ?? string.Empty;
         CamUsernameBox.Text = cam?.Username ?? string.Empty;
@@ -619,32 +908,90 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
         UpdateCameraModeEnabledStates(string.Equals(mode, "video", StringComparison.OrdinalIgnoreCase));
 
-        _cameraChannelDrafts.Clear();
-        if (cam?.Channels is { Count: > 0 } channels)
+        var camChannelsSig = BuildCameraChannelsSignature(cam?.Channels);
+        if (forceRebuild || !string.Equals(_lastCameraChannelsSignature, camChannelsSig, StringComparison.Ordinal))
         {
-            foreach (var ch in channels.Take(8))
+            _cameraChannelDrafts.Clear();
+            if (cam?.Channels is { Count: > 0 } channels)
             {
-                _cameraChannelDrafts.Add(new CameraChannelDto
+                foreach (var ch in channels.Take(8))
                 {
-                    Channel = ch.Channel,
-                    Name = ch.Name ?? string.Empty,
-                    Relays = ch.Relays is not null ? [.. ch.Relays] : [],
-                });
+                    _cameraChannelDrafts.Add(new CameraChannelDto
+                    {
+                        Channel = ch.Channel,
+                        Name = ch.Name ?? string.Empty,
+                        Relays = ch.Relays is not null ? [.. ch.Relays] : [],
+                    });
+                }
             }
-        }
 
-        RebuildCameraChannelRows();
+            _lastCameraChannelsSignature = camChannelsSig;
+            RebuildCameraChannelRows();
+        }
     }
 
     private void UpdateCameraModeEnabledStates(bool isVideo)
     {
-        CamFramesCombo.IsEnabled = !isVideo;
-        CamFramesAfterCombo.IsEnabled = !isVideo;
-        CamClipTriesCombo.IsEnabled = isVideo;
+        if (CamFramesCombo is not null)
+        {
+            CamFramesCombo.IsEnabled = !isVideo;
+        }
+
+        if (CamFramesAfterCombo is not null)
+        {
+            CamFramesAfterCombo.IsEnabled = !isVideo;
+        }
+
+        if (CamClipTriesCombo is not null)
+        {
+            CamClipTriesCombo.IsEnabled = isVideo;
+        }
+    }
+
+    private static string BuildDeviceAssociationSignature(IReadOnlyList<DeviceRangeDto>? ranges)
+    {
+        if (ranges is null || ranges.Count == 0)
+        {
+            return "empty";
+        }
+
+        return string.Join(
+            '|',
+            ranges.Take(SystemSettingsViewModel.MaxDeviceAssociations)
+                .Select(static r => $"{r.Name ?? string.Empty}\x1f{r.From ?? string.Empty}\x1f{r.To ?? string.Empty}"));
+    }
+
+    private string BuildPortalBuzzRelaysSignature()
+    {
+        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker);
+        var labels = _vm.Prefs?.RelayLabels;
+        var relaysPart = string.Join(
+            '|',
+            openable.Select(r => $"{r}={RelayHelper.GetRelayLabel(r, labels)}:{(_selectedPortalBuzzRelays.Contains(r) ? 1 : 0)}"));
+        return relaysPart;
+    }
+
+    private string BuildCameraChannelsSignature(IReadOnlyList<CameraChannelDto>? channels)
+    {
+        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker);
+        var labels = _vm.Prefs?.RelayLabels;
+        var relayMeta = string.Join(',', openable.Select(r => $"{r}={RelayHelper.GetRelayLabel(r, labels)}"));
+        var chPart = channels is null || channels.Count == 0
+            ? "empty"
+            : string.Join(
+                '|',
+                channels.Take(8).Select(static c =>
+                    $"{c.Channel}\x1f{c.Name ?? string.Empty}\x1f{string.Join(',', c.Relays ?? [])}"));
+        return $"{relayMeta}||{chPart}";
     }
 
     private void RebuildCameraChannelRows()
     {
+        if (CameraChannelsPanel is null)
+        {
+            return;
+        }
+
         CameraChannelsPanel.Children.Clear();
 
         if (_cameraChannelDrafts.Count == 0)
@@ -817,6 +1164,11 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     private void RebuildDeviceAssociationRows()
     {
+        if (DeviceAssociationRowsPanel is null)
+        {
+            return;
+        }
+
         DeviceAssociationRowsPanel.Children.Clear();
 
         if (_deviceAssociationDrafts.Count == 0)
@@ -926,7 +1278,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.SaveDeviceAssociationAsync(_deviceAssociationDrafts);
-            SyncFromVm(syncFormFields: true);
+            ApplySync(SyncFlags.Status | SyncFlags.PrefsGeneral, forceRebuild: true);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnSaveDeviceAssociationClick");
     }
 
@@ -1130,7 +1482,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 SystemSettingsViewModel.MaxRepeatedDeniedWindowMinutes);
 
             await _vm.SaveAlertSettingsAsync();
-            SyncFromVm(syncFormFields: true);
+            ApplySync(SyncFlags.Status | SyncFlags.PrefsGeneral | SyncFlags.ExtraRecipients, forceRebuild: false);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnSaveAlertSettingsClick");
     }
 
@@ -1163,6 +1515,11 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     private void RebuildPortalBuzzRelayCheckBoxes()
     {
+        if (PortalBuzzRelaysPanel is null)
+        {
+            return;
+        }
+
         PortalBuzzRelaysPanel.Children.Clear();
         var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker);
         var labels = _vm.Prefs?.RelayLabels;
@@ -1195,14 +1552,73 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     private void OnSectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        if (sender.SelectedItem is SelectorBarItem { Tag: string tag })
+        if (sender.SelectedItem is not SelectorBarItem { Tag: string tag })
         {
-            _activeSection = tag;
-            OnPropertyChanged(nameof(IsGeneralSection));
-            OnPropertyChanged(nameof(IsPortalSection));
-            OnPropertyChanged(nameof(IsGateConfigSection));
-            OnPropertyChanged(nameof(IsCamerasSection));
-            OnPropertyChanged(nameof(IsIntegrationsSection));
+            return;
+        }
+
+        var newlyLoaded = false;
+        SyncFlags sectionFlags = SyncFlags.None;
+
+        switch (tag)
+        {
+            case "portal":
+                if (!IsPortalSectionLoaded)
+                {
+                    IsPortalSectionLoaded = true;
+                    newlyLoaded = true;
+                }
+
+                sectionFlags = SyncFlags.PortalSection;
+                break;
+            case "gateconfig":
+                if (!IsGateConfigSectionLoaded)
+                {
+                    IsGateConfigSectionLoaded = true;
+                    newlyLoaded = true;
+                }
+
+                sectionFlags = SyncFlags.GateConfigSection;
+                break;
+            case "cameras":
+                if (!IsCamerasSectionLoaded)
+                {
+                    IsCamerasSectionLoaded = true;
+                    newlyLoaded = true;
+                }
+
+                sectionFlags = SyncFlags.CamerasSection;
+                break;
+            case "integrations":
+                if (!IsIntegrationsSectionLoaded)
+                {
+                    IsIntegrationsSectionLoaded = true;
+                    newlyLoaded = true;
+                }
+
+                sectionFlags = SyncFlags.IntegrationsSection;
+                break;
+        }
+
+        _activeSection = tag;
+        OnPropertyChanged(nameof(IsGeneralSection));
+        OnPropertyChanged(nameof(IsPortalSection));
+        OnPropertyChanged(nameof(IsGateConfigSection));
+        OnPropertyChanged(nameof(IsCamerasSection));
+        OnPropertyChanged(nameof(IsIntegrationsSection));
+
+        if (newlyLoaded)
+        {
+            // Realize the x:Load="True" section so named children are non-null before syncing
+            Bindings.Update();
+            _deferredSyncFlags &= ~sectionFlags;
+            ApplySync(sectionFlags, forceRebuild: true);
+        }
+        else if (sectionFlags != SyncFlags.None && (_deferredSyncFlags & sectionFlags) != 0)
+        {
+            var pending = _deferredSyncFlags & sectionFlags;
+            _deferredSyncFlags &= ~pending;
+            ApplySync(pending, forceRebuild: false);
         }
     }
 
@@ -1325,7 +1741,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     private async void OnRequireStrongAdminToggled(object sender, RoutedEventArgs e)
     {
-        if (_isSyncingForms)
+        if (_isSyncingForms || RequireStrongAdminToggle is null)
         {
             return;
         }
@@ -1333,7 +1749,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.SaveRequireStrongAdminAsync(RequireStrongAdminToggle.IsOn);
-            SyncFromVm(syncFormFields: true);
+            ApplySync(SyncFlags.Status | SyncFlags.PrefsPortal, forceRebuild: false);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnRequireStrongAdminToggled");
     }
 
@@ -1440,6 +1856,16 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     private async void OnSaveGateConfigClick(object sender, RoutedEventArgs e)
     {
+        if (GateConfigSiteNameBox is null
+            || GateConfigMemoryCombo is null
+            || GateConfigAreaCodesCombo is null
+            || GateConfigModelCombo is null
+            || GateConfigApbCombo is null
+            || GateConfigInterfaceCombo is null)
+        {
+            return;
+        }
+
         await UiErrorGuard.RunAsync(async () =>
         {
             var cfg = new GateConfigDto
@@ -1453,13 +1879,13 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             };
 
             await _vm.SaveGateConfigAsync(cfg);
-            SyncFromVm(syncFormFields: true);
+            ApplySync(SyncFlags.Status | SyncFlags.PrefsGateConfig, forceRebuild: false);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnSaveGateConfigClick");
     }
 
     private async void OnTrackerEnabledToggled(object sender, RoutedEventArgs e)
     {
-        if (_isSyncingForms)
+        if (_isSyncingForms || TrackerEnabledToggle is null)
         {
             return;
         }
@@ -1467,13 +1893,13 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.SaveTrackerEnabledAsync(TrackerEnabledToggle.IsOn);
-            SyncFromVm(syncFormFields: true);
+            ApplySync(SyncFlags.Status | SyncFlags.PrefsGateConfig | SyncFlags.PrefsPortal | SyncFlags.Cameras, forceRebuild: false);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnTrackerEnabledToggled");
     }
 
     private async void OnFeaturesToggled(object sender, RoutedEventArgs e)
     {
-        if (_isSyncingForms)
+        if (_isSyncingForms || ShowFloorsToggle is null || ShowElevatorsToggle is null)
         {
             return;
         }
@@ -1485,12 +1911,17 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 Floors = ShowFloorsToggle.IsOn,
                 Elevators = ShowElevatorsToggle.IsOn,
             });
-            SyncFromVm(syncFormFields: true);
+            ApplySync(SyncFlags.Status | SyncFlags.PrefsGateConfig, forceRebuild: false);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnFeaturesToggled");
     }
 
     private async void OnChangeDirDigitsClick(object sender, RoutedEventArgs e)
     {
+        if (DirDigitsComboBox is null)
+        {
+            return;
+        }
+
         await UiErrorGuard.RunAsync(async () =>
         {
             var raw = GetSelectedComboTag(DirDigitsComboBox, "3");
@@ -1520,7 +1951,10 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 _isSyncingForms = true;
                 try
                 {
-                    SelectComboByTag(DirDigitsComboBox, current.ToString(CultureInfo.InvariantCulture), 2);
+                    if (DirDigitsComboBox is not null)
+                    {
+                        SelectComboByTag(DirDigitsComboBox, current.ToString(CultureInfo.InvariantCulture), 2);
+                    }
                 }
                 finally
                 {
@@ -1531,7 +1965,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             }
 
             await _vm.ChangeDirDigitsAsync(targetDigits, confirm: decreasing);
-            SyncFromVm(syncFormFields: true);
+            ApplySync(SyncFlags.Status | SyncFlags.PrefsGateConfig, forceRebuild: false);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnChangeDirDigitsClick");
     }
 
@@ -1581,7 +2015,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     private void OnCameraModeSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isSyncingForms)
+        if (_isSyncingForms || CamModeCombo is null)
         {
             return;
         }
@@ -1615,6 +2049,22 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     private async void OnSaveCamerasClick(object sender, RoutedEventArgs e)
     {
+        if (CamSerialBox is null
+            || CamUsernameBox is null
+            || CamPasswordBox is null
+            || CamClockOffsetBox is null
+            || CamModeCombo is null
+            || CamEventsCombo is null
+            || CamFramesCombo is null
+            || CamFramesAfterCombo is null
+            || CamClipTriesCombo is null
+            || CamKeepDaysCombo is null
+            || CamBackfillHoursBox is null
+            || CamEnabledToggle is null)
+        {
+            return;
+        }
+
         await UiErrorGuard.RunAsync(async () =>
         {
             var keepDays = int.TryParse(GetSelectedComboTag(CamKeepDaysCombo, "0"), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedKeep)
@@ -1658,12 +2108,12 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             };
 
             await _vm.SaveCamerasAsync(request);
-            if (string.IsNullOrWhiteSpace(_vm.ErrorMessage))
+            if (string.IsNullOrWhiteSpace(_vm.ErrorMessage) && CamPasswordBox is not null)
             {
                 CamPasswordBox.Password = string.Empty;
             }
 
-            SyncFromVm(syncFormFields: true);
+            ApplySync(SyncFlags.Status | SyncFlags.Cameras, forceRebuild: true);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnSaveCamerasClick");
     }
 
@@ -1686,7 +2136,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             }
 
             await _vm.DeleteCamerasAsync();
-            SyncFromVm(syncFormFields: true);
+            ApplySync(SyncFlags.Status | SyncFlags.Cameras | SyncFlags.CameraTest, forceRebuild: true);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnDeleteCamerasClick");
     }
 
@@ -1727,7 +2177,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 MasterCodePasswordBox.Password = string.Empty;
             }
 
-            SyncFromVm(syncFormFields: true);
+            ApplySync(SyncFlags.Status | SyncFlags.GateLogin, forceRebuild: false);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnSaveGateLoginClick");
     }
 
@@ -2259,7 +2709,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             };
 
             await _vm.SavePortalPrefsAsync(updated);
-            SyncFromVm(syncFormFields: true);
+            ApplySync(SyncFlags.Status | SyncFlags.PrefsPortal, forceRebuild: true);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnSavePortalPrefsClick");
     }
 

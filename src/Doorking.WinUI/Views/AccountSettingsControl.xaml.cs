@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -69,6 +70,28 @@ public sealed class PortalGateRelaysGroupItem : IEquatable<PortalGateRelaysGroup
 
 public sealed partial class AccountSettingsControl : UserControl, INotifyPropertyChanged
 {
+    [Flags]
+    private enum SyncFlags
+    {
+        None = 0,
+        Status = 1 << 0,
+        Profile = 1 << 1,
+        NotifyAccess = 1 << 2,
+        Preferences = 1 << 3,
+        PasskeyApproval = 1 << 4,
+        AlertPrefs = 1 << 5,
+        PortalRelays = 1 << 6,
+        PushSubscriptions = 1 << 7,
+        FcmTokens = 1 << 8,
+        SsoIdentities = 1 << 9,
+        Passkeys = 1 << 10,
+        BiometricKeys = 1 << 11,
+        AiClients = 1 << 12,
+        All = Status | Profile | NotifyAccess | Preferences | PasskeyApproval
+            | AlertPrefs | PortalRelays | PushSubscriptions | FcmTokens
+            | SsoIdentities | Passkeys | BiometricKeys | AiClients,
+    }
+
     public static readonly DependencyProperty IsResidentModeProperty = DependencyProperty.Register(
         nameof(IsResidentMode),
         typeof(bool),
@@ -79,6 +102,9 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     private readonly AccountSettingsViewModel _vm;
     private readonly WindowsHelloService _helloService;
     private readonly DialogService _dialogService;
+
+    private int _syncQueued;
+    private int _pendingSyncFlags;
 
     private bool _isInitializing;
     private bool _isBusy;
@@ -254,10 +280,18 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             _vm.PropertyChanged += OnVmPropertyChanged;
             _vm.PasswordChanged += OnPasswordChanged;
             _shellVm.PropertyChanged += OnShellVmPropertyChanged;
+            _vm.AlertPrefRows.CollectionChanged += OnAlertPrefRowsCollectionChanged;
+            _vm.PortalRelays.CollectionChanged += OnPortalRelaysCollectionChanged;
+            _vm.PushSubscriptions.CollectionChanged += OnPushSubscriptionsCollectionChanged;
+            _vm.FcmTokens.CollectionChanged += OnFcmTokensCollectionChanged;
+            _vm.SsoIdentities.CollectionChanged += OnSsoIdentitiesCollectionChanged;
+            _vm.Passkeys.CollectionChanged += OnPasskeysCollectionChanged;
+            _vm.BiometricKeys.CollectionChanged += OnBiometricKeysCollectionChanged;
+            _vm.AiClients.CollectionChanged += OnAiClientsCollectionChanged;
 
             await CheckWindowsHelloCapabilitiesAsync();
             await _vm.LoadAsync();
-            SyncFromVm();
+            ApplySync(SyncFlags.All);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnLoaded");
     }
 
@@ -266,7 +300,41 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _vm.PasswordChanged -= OnPasswordChanged;
         _shellVm.PropertyChanged -= OnShellVmPropertyChanged;
+        _vm.AlertPrefRows.CollectionChanged -= OnAlertPrefRowsCollectionChanged;
+        _vm.PortalRelays.CollectionChanged -= OnPortalRelaysCollectionChanged;
+        _vm.PushSubscriptions.CollectionChanged -= OnPushSubscriptionsCollectionChanged;
+        _vm.FcmTokens.CollectionChanged -= OnFcmTokensCollectionChanged;
+        _vm.SsoIdentities.CollectionChanged -= OnSsoIdentitiesCollectionChanged;
+        _vm.Passkeys.CollectionChanged -= OnPasskeysCollectionChanged;
+        _vm.BiometricKeys.CollectionChanged -= OnBiometricKeysCollectionChanged;
+        _vm.AiClients.CollectionChanged -= OnAiClientsCollectionChanged;
+        Interlocked.Exchange(ref _syncQueued, 0);
+        Interlocked.Exchange(ref _pendingSyncFlags, 0);
     }
+
+    private void OnAlertPrefRowsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.AlertPrefs);
+
+    private void OnPortalRelaysCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.PortalRelays);
+
+    private void OnPushSubscriptionsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.PushSubscriptions);
+
+    private void OnFcmTokensCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.FcmTokens);
+
+    private void OnSsoIdentitiesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.SsoIdentities);
+
+    private void OnPasskeysCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.Passkeys);
+
+    private void OnBiometricKeysCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.BiometricKeys);
+
+    private void OnAiClientsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.AiClients);
 
     private void OnShellVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -295,8 +363,55 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             : "Windows Hello is not configured on this device. Set up a PIN or biometrics in Windows Settings.";
     }
 
-    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, SyncFromVm, "AccountSettingsControl.SyncFromVm");
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        var flags = e.PropertyName switch
+        {
+            nameof(AccountSettingsViewModel.IsLoading)
+                or nameof(AccountSettingsViewModel.IsBusy)
+                or nameof(AccountSettingsViewModel.ErrorMessage)
+                or nameof(AccountSettingsViewModel.BannerMessage) => SyncFlags.Status,
+            nameof(AccountSettingsViewModel.Profile)
+                or nameof(AccountSettingsViewModel.Email)
+                or nameof(AccountSettingsViewModel.PendingEmail)
+                or nameof(AccountSettingsViewModel.Phone) => SyncFlags.Profile,
+            nameof(AccountSettingsViewModel.NotifyAccess) => SyncFlags.NotifyAccess,
+            nameof(AccountSettingsViewModel.SelectedTheme)
+                or nameof(AccountSettingsViewModel.WindowsHelloLockEnabled) => SyncFlags.Preferences,
+            nameof(AccountSettingsViewModel.PasskeyApprovalCode)
+                or nameof(AccountSettingsViewModel.PasskeyApprovalExpiresAt)
+                or nameof(AccountSettingsViewModel.PasskeyApprovalExpiresInSeconds) => SyncFlags.PasskeyApproval,
+            _ => SyncFlags.None,
+        };
+
+        ScheduleSync(flags);
+    }
+
+    private void ScheduleSync(SyncFlags flags)
+    {
+        if (flags == SyncFlags.None)
+        {
+            return;
+        }
+
+        Interlocked.Or(ref _pendingSyncFlags, (int)flags);
+        if (Interlocked.Exchange(ref _syncQueued, 1) == 0)
+        {
+            UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, DrainPendingSync, "AccountSettingsControl.DrainPendingSync");
+        }
+    }
+
+    private void DrainPendingSync()
+    {
+        Interlocked.Exchange(ref _syncQueued, 0);
+        var raw = Interlocked.Exchange(ref _pendingSyncFlags, 0);
+        if (raw == 0)
+        {
+            return;
+        }
+
+        ApplySync((SyncFlags)raw);
+    }
 
     private void OnPasswordChanged(object? sender, EventArgs e)
     {
@@ -313,7 +428,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         }, "AccountSettingsControl.OnPasswordChanged");
     }
 
-    private void SyncFromVm()
+    private void ApplySync(SyncFlags flags)
     {
         if (!IsLoaded)
         {
@@ -323,125 +438,169 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         _isInitializing = true;
         try
         {
-            IsBusy = _vm.IsLoading || _vm.IsBusy;
-            ErrorText = _vm.ErrorMessage ?? string.Empty;
-            BannerText = _vm.BannerMessage ?? string.Empty;
-
-            if (_vm.Profile is { } profile)
+            if ((flags & SyncFlags.Status) != 0)
             {
-                ProfileUsername = string.IsNullOrWhiteSpace(profile.Username) ? "Account" : profile.Username;
-                var parts = new List<string>();
-                if (!string.IsNullOrWhiteSpace(profile.Email))
-                {
-                    parts.Add(profile.Email);
-                }
-
-                if (!string.IsNullOrWhiteSpace(profile.Phone))
-                {
-                    parts.Add(profile.Phone);
-                }
-
-                ProfileSubtitle = parts.Count > 0 ? string.Join(" · ", parts) : "Signed in";
-
-                var serverEmail = !string.IsNullOrWhiteSpace(profile.PendingEmail) ? profile.PendingEmail : profile.Email ?? string.Empty;
-                if (string.Equals(_emailInput, _lastSyncedEmail, StringComparison.Ordinal))
-                {
-                    EmailInput = serverEmail;
-                }
-
-                _lastSyncedEmail = serverEmail;
-
-                var pending = profile.PendingEmail ?? string.Empty;
-                if (!string.Equals(_pendingEmail, pending, StringComparison.Ordinal))
-                {
-                    _pendingEmail = pending;
-                    OnPropertyChanged(nameof(HasPendingEmail));
-                    OnPropertyChanged(nameof(PendingEmailBadgeText));
-                }
-
-                var serverPhone = profile.Phone ?? string.Empty;
-                if (string.Equals(_phoneInput, _lastSyncedPhone, StringComparison.Ordinal))
-                {
-                    PhoneInput = serverPhone;
-                }
-
-                _lastSyncedPhone = serverPhone;
+                IsBusy = _vm.IsLoading || _vm.IsBusy;
+                ErrorText = _vm.ErrorMessage ?? string.Empty;
+                BannerText = _vm.BannerMessage ?? string.Empty;
             }
 
-            _notifyAccess = _vm.NotifyAccess;
-            if (NotifyAccessToggleSwitch.IsOn != _notifyAccess)
+            if ((flags & SyncFlags.Profile) != 0)
             {
-                NotifyAccessToggleSwitch.IsOn = _notifyAccess;
-            }
-
-            UiDispatcherHelper.SyncCollection(AlertPrefItems, _vm.Snapshot(_vm.AlertPrefRows));
-
-            var themeIdx = _vm.SelectedTheme switch
-            {
-                AppThemePreference.Light => 1,
-                AppThemePreference.Dark => 2,
-                _ => 0,
-            };
-            _selectedThemeIndex = themeIdx;
-            if (ThemeComboBox.SelectedIndex != themeIdx)
-            {
-                ThemeComboBox.SelectedIndex = themeIdx;
-            }
-
-            _windowsHelloLockEnabled = _vm.WindowsHelloLockEnabled;
-            if (WindowsHelloToggleSwitch.IsOn != _windowsHelloLockEnabled)
-            {
-                WindowsHelloToggleSwitch.IsOn = _windowsHelloLockEnabled;
-            }
-
-            UiDispatcherHelper.SyncCollection(PasskeyItems, _vm.Snapshot(_vm.Passkeys));
-            UiDispatcherHelper.SyncCollection(BiometricKeyItems, _vm.Snapshot(_vm.BiometricKeys));
-            UiDispatcherHelper.SyncCollection(AiClientItems, _vm.Snapshot(_vm.AiClients));
-            UiDispatcherHelper.SyncCollection(SsoIdentityItems, _vm.Snapshot(_vm.SsoIdentities));
-            UiDispatcherHelper.SyncCollection(PushSubscriptionItems, _vm.Snapshot(_vm.PushSubscriptions));
-            UiDispatcherHelper.SyncCollection(FcmTokenItems, _vm.Snapshot(_vm.FcmTokens));
-
-            PasskeyApprovalCodeText = _vm.PasskeyApprovalCode ?? string.Empty;
-            if (!string.IsNullOrWhiteSpace(_vm.PasskeyApprovalCode))
-            {
-                var expiresLocal = XamlHelpers.FormatLocalDateTime(_vm.PasskeyApprovalExpiresAt);
-                if (!string.IsNullOrWhiteSpace(expiresLocal))
+                if (_vm.Profile is { } profile)
                 {
-                    PasskeyApprovalExpiryText = $"Enter this code on your other device when adding a passkey. Expires at {expiresLocal}.";
+                    ProfileUsername = string.IsNullOrWhiteSpace(profile.Username) ? "Account" : profile.Username;
+                    var parts = new List<string>();
+                    if (!string.IsNullOrWhiteSpace(profile.Email))
+                    {
+                        parts.Add(profile.Email);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(profile.Phone))
+                    {
+                        parts.Add(profile.Phone);
+                    }
+
+                    ProfileSubtitle = parts.Count > 0 ? string.Join(" · ", parts) : "Signed in";
+
+                    var serverEmail = !string.IsNullOrWhiteSpace(profile.PendingEmail) ? profile.PendingEmail : profile.Email ?? string.Empty;
+                    if (string.Equals(_emailInput, _lastSyncedEmail, StringComparison.Ordinal))
+                    {
+                        EmailInput = serverEmail;
+                    }
+
+                    _lastSyncedEmail = serverEmail;
+
+                    var pending = profile.PendingEmail ?? string.Empty;
+                    if (!string.Equals(_pendingEmail, pending, StringComparison.Ordinal))
+                    {
+                        _pendingEmail = pending;
+                        OnPropertyChanged(nameof(HasPendingEmail));
+                        OnPropertyChanged(nameof(PendingEmailBadgeText));
+                    }
+
+                    var serverPhone = profile.Phone ?? string.Empty;
+                    if (string.Equals(_phoneInput, _lastSyncedPhone, StringComparison.Ordinal))
+                    {
+                        PhoneInput = serverPhone;
+                    }
+
+                    _lastSyncedPhone = serverPhone;
                 }
-                else if (_vm.PasskeyApprovalExpiresInSeconds > 0)
+
+                OnPropertyChanged(nameof(ShowStaffOnlySections));
+            }
+
+            if ((flags & SyncFlags.NotifyAccess) != 0)
+            {
+                _notifyAccess = _vm.NotifyAccess;
+                if (NotifyAccessToggleSwitch.IsOn != _notifyAccess)
                 {
-                    var mins = Math.Max(1, (int)Math.Ceiling(_vm.PasskeyApprovalExpiresInSeconds / 60.0));
-                    PasskeyApprovalExpiryText = string.Format(
-                        CultureInfo.CurrentCulture,
-                        "Enter this code on your other device when adding a passkey. Valid for {0} minute(s).",
-                        mins);
+                    NotifyAccessToggleSwitch.IsOn = _notifyAccess;
+                }
+            }
+
+            if ((flags & SyncFlags.AlertPrefs) != 0)
+            {
+                UiDispatcherHelper.SyncCollection(AlertPrefItems, _vm.Snapshot(_vm.AlertPrefRows));
+            }
+
+            if ((flags & SyncFlags.Preferences) != 0)
+            {
+                var themeIdx = _vm.SelectedTheme switch
+                {
+                    AppThemePreference.Light => 1,
+                    AppThemePreference.Dark => 2,
+                    _ => 0,
+                };
+                _selectedThemeIndex = themeIdx;
+                if (ThemeComboBox.SelectedIndex != themeIdx)
+                {
+                    ThemeComboBox.SelectedIndex = themeIdx;
+                }
+
+                _windowsHelloLockEnabled = _vm.WindowsHelloLockEnabled;
+                if (WindowsHelloToggleSwitch.IsOn != _windowsHelloLockEnabled)
+                {
+                    WindowsHelloToggleSwitch.IsOn = _windowsHelloLockEnabled;
+                }
+            }
+
+            if ((flags & SyncFlags.Passkeys) != 0)
+            {
+                UiDispatcherHelper.SyncCollection(PasskeyItems, _vm.Snapshot(_vm.Passkeys));
+            }
+
+            if ((flags & SyncFlags.BiometricKeys) != 0)
+            {
+                UiDispatcherHelper.SyncCollection(BiometricKeyItems, _vm.Snapshot(_vm.BiometricKeys));
+            }
+
+            if ((flags & SyncFlags.AiClients) != 0)
+            {
+                UiDispatcherHelper.SyncCollection(AiClientItems, _vm.Snapshot(_vm.AiClients));
+            }
+
+            if ((flags & SyncFlags.SsoIdentities) != 0)
+            {
+                UiDispatcherHelper.SyncCollection(SsoIdentityItems, _vm.Snapshot(_vm.SsoIdentities));
+            }
+
+            if ((flags & SyncFlags.PushSubscriptions) != 0)
+            {
+                UiDispatcherHelper.SyncCollection(PushSubscriptionItems, _vm.Snapshot(_vm.PushSubscriptions));
+            }
+
+            if ((flags & SyncFlags.FcmTokens) != 0)
+            {
+                UiDispatcherHelper.SyncCollection(FcmTokenItems, _vm.Snapshot(_vm.FcmTokens));
+            }
+
+            if ((flags & SyncFlags.PasskeyApproval) != 0)
+            {
+                PasskeyApprovalCodeText = _vm.PasskeyApprovalCode ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(_vm.PasskeyApprovalCode))
+                {
+                    var expiresLocal = XamlHelpers.FormatLocalDateTime(_vm.PasskeyApprovalExpiresAt);
+                    if (!string.IsNullOrWhiteSpace(expiresLocal))
+                    {
+                        PasskeyApprovalExpiryText = $"Enter this code on your other device when adding a passkey. Expires at {expiresLocal}.";
+                    }
+                    else if (_vm.PasskeyApprovalExpiresInSeconds > 0)
+                    {
+                        var mins = Math.Max(1, (int)Math.Ceiling(_vm.PasskeyApprovalExpiresInSeconds / 60.0));
+                        PasskeyApprovalExpiryText = string.Format(
+                            CultureInfo.CurrentCulture,
+                            "Enter this code on your other device when adding a passkey. Valid for {0} minute(s).",
+                            mins);
+                    }
+                    else
+                    {
+                        PasskeyApprovalExpiryText = "Enter this code on your other device when adding a passkey.";
+                    }
                 }
                 else
                 {
-                    PasskeyApprovalExpiryText = "Enter this code on your other device when adding a passkey.";
+                    PasskeyApprovalExpiryText = string.Empty;
                 }
             }
-            else
+
+            if ((flags & SyncFlags.PortalRelays) != 0)
             {
-                PasskeyApprovalExpiryText = string.Empty;
+                var relayGroups = _vm.Snapshot(_vm.PortalRelays)
+                    .Select(gate => new PortalGateRelaysGroupItem(
+                        gate.Phone,
+                        XamlHelpers.FormatGateDisplayName(gate.SiteName, gate.Phone),
+                        gate.Relays
+                            .Select(r => new PortalRelayToggleItem(
+                                gate.Phone,
+                                r.Relay,
+                                XamlHelpers.FormatRelayLabel(r.Relay, r.Name),
+                                !r.Hidden))
+                            .ToList()))
+                    .ToList();
+                UiDispatcherHelper.SyncCollection(PortalRelayGroups, relayGroups);
             }
-
-            OnPropertyChanged(nameof(ShowStaffOnlySections));
-
-            var relayGroups = _vm.Snapshot(_vm.PortalRelays)
-                .Select(gate => new PortalGateRelaysGroupItem(
-                    gate.Phone,
-                    XamlHelpers.FormatGateDisplayName(gate.SiteName, gate.Phone),
-                    gate.Relays
-                        .Select(r => new PortalRelayToggleItem(
-                            gate.Phone,
-                            r.Relay,
-                            XamlHelpers.FormatRelayLabel(r.Relay, r.Name),
-                            !r.Hidden))
-                        .ToList()))
-                .ToList();
-            UiDispatcherHelper.SyncCollection(PortalRelayGroups, relayGroups);
         }
         finally
         {
@@ -461,7 +620,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
                 _lastSyncedEmail = EmailInput;
             }
 
-            SyncFromVm();
+            ApplySync(SyncFlags.Status | SyncFlags.Profile);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnSaveEmailClick");
     }
 
@@ -470,7 +629,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.ResendEmailVerificationAsync();
-            SyncFromVm();
+            ApplySync(SyncFlags.Status);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnResendEmailVerificationClick");
     }
 
@@ -485,7 +644,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
                 PhoneInput = _vm.Phone;
             }
 
-            SyncFromVm();
+            ApplySync(SyncFlags.Status | SyncFlags.Profile);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnSavePhoneClick");
     }
 
@@ -500,7 +659,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         {
             var desired = NotifyAccessToggleSwitch.IsOn;
             await _vm.UpdateNotificationPrefsAsync(notifyAccess: desired, notifyAlerts: null);
-            SyncFromVm();
+            ApplySync(SyncFlags.Status | SyncFlags.NotifyAccess);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnNotifyAccessToggled");
     }
 
@@ -530,7 +689,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
                     }
                 }
 
-                SyncFromVm();
+                ApplySync(SyncFlags.Status | SyncFlags.AlertPrefs);
             }, msg =>
             {
                 _isInitializing = true;
@@ -574,7 +733,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
                     }
                 }
 
-                SyncFromVm();
+                ApplySync(SyncFlags.Status | SyncFlags.AlertPrefs);
             }, msg =>
             {
                 _isInitializing = true;
@@ -608,7 +767,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             }
 
             await _vm.DeletePushSubscriptionAsync(sub.Id);
-            SyncFromVm();
+            ApplySync(SyncFlags.Status | SyncFlags.PushSubscriptions);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnDeletePushSubscriptionClick");
     }
 
@@ -628,7 +787,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             }
 
             await _vm.DeleteFcmTokenAsync(token.Id);
-            SyncFromVm();
+            ApplySync(SyncFlags.Status | SyncFlags.FcmTokens);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnDeleteFcmTokenClick");
     }
 
@@ -648,7 +807,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             }
 
             await _vm.UnlinkSsoIdentityAsync(identity.Provider, identity.Subject);
-            SyncFromVm();
+            ApplySync(SyncFlags.Status | SyncFlags.SsoIdentities);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnUnlinkSsoIdentityClick");
     }
 
@@ -657,7 +816,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.LoadAsync();
-            SyncFromVm();
+            ApplySync(SyncFlags.All);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnRefreshClick");
     }
 
@@ -736,7 +895,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             {
                 var hidden = !toggle.IsOn;
                 await _vm.SetRelayHiddenAsync(item.GatePhone, item.Relay, hidden);
-                SyncFromVm();
+                ApplySync(SyncFlags.Status | SyncFlags.PortalRelays);
             }, msg => ErrorText = msg, "AccountSettingsControl.OnPortalRelayToggled");
         }
     }
@@ -746,7 +905,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.TestPushAsync();
-            SyncFromVm();
+            ApplySync(SyncFlags.Status);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnTestPushClick");
     }
 
@@ -755,7 +914,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.TestFcmAsync();
-            SyncFromVm();
+            ApplySync(SyncFlags.Status);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnTestFcmClick");
     }
 
@@ -846,7 +1005,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
                 approval,
                 (origin, options, ct) => WebAuthnService.MakeCredentialAsync(hwnd, origin, options, ct));
 
-            SyncFromVm();
+            ApplySync(SyncFlags.Status | SyncFlags.Passkeys);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnAddPasskeyClick");
     }
 
@@ -855,7 +1014,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.CreatePasskeyApprovalCodeAsync();
-            SyncFromVm();
+            ApplySync(SyncFlags.Status | SyncFlags.PasskeyApproval);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnApproveAnotherDeviceClick");
     }
 
@@ -903,7 +1062,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             }
 
             await _vm.DeletePasskeyAsync(passkey.Id);
-            SyncFromVm();
+            ApplySync(SyncFlags.Status | SyncFlags.Passkeys);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnDeletePasskeyClick");
     }
 
@@ -923,7 +1082,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             }
 
             await _vm.DeleteBiometricKeyAsync(key.Id);
-            SyncFromVm();
+            ApplySync(SyncFlags.Status | SyncFlags.BiometricKeys);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnDeleteBiometricKeyClick");
     }
 
@@ -943,7 +1102,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             }
 
             await _vm.RevokeAiClientAsync(client.Id);
-            SyncFromVm();
+            ApplySync(SyncFlags.Status | SyncFlags.AiClients);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnRevokeAiClientClick");
     }
 
@@ -955,7 +1114,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             _vm.NewPassword = NewPasswordBox.Password;
             _vm.ConfirmNewPassword = ConfirmPasswordBox.Password;
             await _vm.ChangePasswordAsync();
-            SyncFromVm();
+            ApplySync(SyncFlags.Status);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnChangePasswordClick");
     }
 

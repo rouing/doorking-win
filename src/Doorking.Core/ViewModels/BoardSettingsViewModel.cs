@@ -12,6 +12,9 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     private readonly DoorkingApiClient _api;
     private readonly object _syncLock = new();
     private readonly Dictionary<string, string> _draftValues = new(StringComparer.Ordinal);
+    private readonly LoadCancellationScope _loadScope = new();
+    private string? _loadedGatePhone;
+    private (string? ServerUrl, string? Token) _loadedSession;
 
     public BoardSettingsViewModel(DoorkingApiClient api)
     {
@@ -67,27 +70,63 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     partial void OnSelectedGroupChanged(string value) => RebuildVisibleFields();
 
+    public void InvalidateCache()
+    {
+        _loadedGatePhone = null;
+        _loadedSession = default;
+        _loadScope.CancelActive();
+    }
+
     [RelayCommand]
-    public async Task LoadAsync(string? phone = null, CancellationToken ct = default)
+    public Task LoadAsync(string? phone = null, CancellationToken ct = default) =>
+        LoadInternalAsync(phone, force: false, ct);
+
+    [RelayCommand]
+    public Task RefreshAsync(CancellationToken ct = default) =>
+        LoadInternalAsync(GatePhone, force: true, ct);
+
+    private async Task LoadInternalAsync(string? phone, bool force, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(phone))
         {
             GatePhone = phone;
         }
 
-        if (string.IsNullOrWhiteSpace(GatePhone))
+        var targetPhone = GatePhone;
+        if (string.IsNullOrWhiteSpace(targetPhone))
         {
             return;
         }
+
+        var session = _api.CurrentSessionIdentity;
+        if (!force
+            && string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal)
+            && _loadedSession == session)
+        {
+            return;
+        }
+
+        if (!string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal))
+        {
+            _loadedGatePhone = null;
+        }
+
+        var (loadCts, version) = _loadScope.Begin(ct);
+        var loadToken = loadCts.Token;
 
         IsLoading = true;
         ErrorMessage = null;
 
         try
         {
-            var settingsTask = _api.GetSettingsAsync(GatePhone, ct);
-            var prefsTask = SafeCallAsync(() => _api.GetPrefsAsync(GatePhone, ct));
+            var settingsTask = _api.GetSettingsAsync(targetPhone, loadToken);
+            var prefsTask = SafeCallAsync(() => _api.GetPrefsAsync(targetPhone, loadToken), loadToken);
             await Task.WhenAll(settingsTask, prefsTask);
+
+            if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
+            {
+                return;
+            }
 
             var reply = settingsTask.Result;
             Prefs = prefsTask.Result;
@@ -118,14 +157,30 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
             RebuildVisibleFields();
             OnPropertyChanged(nameof(IsEightLineDisplayPreferred));
+
+            _loadedGatePhone = targetPhone;
+            _loadedSession = session;
+        }
+        catch (OperationCanceledException) when (loadToken.IsCancellationRequested)
+        {
+            // Superseded by a newer load or cancelled by caller.
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (_loadScope.IsCurrent(version))
+            {
+                _loadedGatePhone = null;
+                ErrorMessage = ex.Message;
+            }
         }
         finally
         {
-            IsLoading = false;
+            if (_loadScope.IsCurrent(version))
+            {
+                IsLoading = false;
+            }
+
+            _loadScope.End(loadCts);
         }
     }
 
@@ -464,7 +519,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             PendingDraftCount = 0;
             OnPropertyChanged(nameof(DraftValues));
 
-            await LoadAsync(GatePhone, ct);
+            await LoadInternalAsync(GatePhone, force: true, ct);
             BannerMessage = $"Saved changes to {reply.ChangedBlocks.Count} block(s) in working copy.";
             return reply;
         }
@@ -489,12 +544,16 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         ViewModelSyncHelper.SafeReplace(_syncLock, VisibleFields, filtered);
     }
 
-    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action)
+    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action, CancellationToken ct)
         where T : class
     {
         try
         {
             return await action().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {

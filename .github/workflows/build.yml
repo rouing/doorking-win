@@ -65,16 +65,21 @@ jobs:
         run: |
           winapp manifest update-assets src/Doorking.WinUI/Assets/icon.svg --manifest src/Doorking.WinUI/Package.appxmanifest
 
-      - name: Build WinUI 3 app (Release / ${{ matrix.platform }})
-        shell: pwsh
-        run: |
-          dotnet build src/Doorking.WinUI/Doorking.WinUI.csproj -c Release -r win-${{ matrix.arch }} -p:Platform=${{ matrix.platform }}
-
       - name: Package unsigned MSIX (${{ matrix.arch }})
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          winapp package src/Doorking.WinUI/Doorking.WinUI.csproj --arch ${{ matrix.arch }} --no-sign --quiet --output "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix"
+          winapp package src/Doorking.WinUI/Doorking.WinUI.csproj `
+            -c Release `
+            --arch ${{ matrix.arch }} `
+            -p:Platform=${{ matrix.platform }} `
+            -p:PublishReadyToRun=true `
+            -p:DebugType=none `
+            -p:DebugSymbols=false `
+            -p:SatelliteResourceLanguages=en-US `
+            --no-sign `
+            --quiet `
+            --output "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix"
           if (-not (Test-Path "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix")) {
             $msix = Get-ChildItem -Path . -Recurse -Filter *.msix | Sort-Object LastWriteTime -Descending | Select-Object -First 1
             if ($null -eq $msix) { throw "No .msix artifact produced." }
@@ -91,6 +96,10 @@ jobs:
             -p:WindowsPackageType=None `
             -p:SelfContained=true `
             -p:WindowsAppSDKSelfContained=true `
+            -p:PublishReadyToRun=true `
+            -p:DebugType=none `
+            -p:DebugSymbols=false `
+            -p:SatelliteResourceLanguages=en-US `
             -o publish/win-${{ matrix.arch }}
           Compress-Archive -Path "publish/win-${{ matrix.arch }}\*" -DestinationPath "artifacts/DoorkingGate-win-${{ matrix.arch }}-portable.zip" -Force
 

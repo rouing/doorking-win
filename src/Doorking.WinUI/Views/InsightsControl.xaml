@@ -8,9 +8,16 @@
     xmlns:vm="using:Doorking.Core.ViewModels"
     xmlns:helpers="using:Doorking.WinUI.Helpers">
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Spacing="16" HorizontalAlignment="Stretch" Padding="0,0,0,24">
-            <!-- Header Controls -->
+    <Grid RowSpacing="12" Padding="0,0,0,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header Controls & Feedback Banners -->
+        <StackPanel Grid.Row="0" Spacing="8">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -61,7 +68,6 @@
                 </Button>
             </Grid>
 
-            <!-- Feedback Banners -->
             <InfoBar
                 Severity="Error"
                 IsClosable="True"
@@ -75,115 +81,122 @@
                 IsOpen="{x:Bind HasBanner, Mode=OneWay}"
                 Message="{x:Bind BannerText, Mode=OneWay}"
                 Closed="OnBannerClosed" />
+        </StackPanel>
 
-            <!-- KPI Summary Cards (4 KPIs matching Android & Mobile WebUI) -->
-            <Grid ColumnSpacing="12">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
+        <!-- KPI Summary Cards (4 KPIs matching Android & Mobile WebUI) -->
+        <Grid Grid.Row="1" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
 
-                <Border Grid.Column="0" Style="{StaticResource DoorkingCardBorderStyle}">
-                    <StackPanel Spacing="4">
-                        <TextBlock Text="Total Events" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
-                        <TextBlock Text="{x:Bind TotalEventsText, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" />
-                    </StackPanel>
-                </Border>
-
-                <Border Grid.Column="1" Style="{StaticResource DoorkingCardBorderStyle}">
-                    <StackPanel Spacing="4">
-                        <TextBlock Text="Admits" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
-                        <TextBlock Text="{x:Bind AdmitsText, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" Foreground="{ThemeResource SuccessAccentBrush}" />
-                    </StackPanel>
-                </Border>
-
-                <Border Grid.Column="2" Style="{StaticResource DoorkingCardBorderStyle}">
-                    <StackPanel Spacing="4">
-                        <TextBlock Text="Denies" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
-                        <TextBlock Text="{x:Bind DeniesText, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" Foreground="{ThemeResource DangerAccentBrush}" />
-                    </StackPanel>
-                </Border>
-
-                <Border Grid.Column="3" Style="{StaticResource DoorkingCardBorderStyle}">
-                    <StackPanel Spacing="4">
-                        <TextBlock Text="Open Cycles" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
-                        <TextBlock Text="{x:Bind OpenCyclesText, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" />
-                    </StackPanel>
-                </Border>
-            </Grid>
-
-            <!-- Activity by Hour (0-23) Bar Chart -->
-            <Border Style="{StaticResource DoorkingCardBorderStyle}">
-                <StackPanel Spacing="10">
-                    <TextBlock Text="Activity by Hour (0–23)" Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <Grid
-                        x:Name="HourlyChartGrid"
-                        AutomationProperties.AutomationId="InsightsHourlyChartGrid"
-                        Height="116"
-                        ColumnSpacing="4" />
-                    <Grid
-                        x:Name="HourlyAxisGrid"
-                        ColumnSpacing="4" />
+            <Border Grid.Column="0" Style="{StaticResource DoorkingCardBorderStyle}">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="Total Events" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                    <TextBlock Text="{x:Bind TotalEventsText, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" />
                 </StackPanel>
             </Border>
 
-            <!-- Audit Breakdown SelectorBar -->
-            <Border Style="{StaticResource DoorkingCardBorderStyle}">
-                <StackPanel Spacing="12">
-                    <SelectorBar
-                        x:Name="AuditSelectorBar"
-                        AutomationProperties.AutomationId="InsightsAuditSelectorBar"
-                        SelectionChanged="OnAuditTabChanged">
-                        <SelectorBarItem
-                            x:Name="AuditTabDormant"
-                            AutomationProperties.AutomationId="InsightsTabDormant"
-                            Text="Dormant Residents"
-                            Tag="dormant"
-                            IsSelected="True" />
-                        <SelectorBarItem
-                            x:Name="AuditTabDormantCards"
-                            AutomationProperties.AutomationId="InsightsTabDormantCards"
-                            Text="Dormant Cards"
-                            Tag="dormantCards" />
-                        <SelectorBarItem
-                            x:Name="AuditTabDormantCodes"
-                            AutomationProperties.AutomationId="InsightsTabDormantCodes"
-                            Text="Dormant Codes"
-                            Tag="dormantCodes" />
-                        <SelectorBarItem
-                            x:Name="AuditTabUnknownCards"
-                            AutomationProperties.AutomationId="InsightsTabUnknownCards"
-                            Text="Unknown Cards"
-                            Tag="unknown" />
-                        <SelectorBarItem
-                            x:Name="AuditTabEntryCodes"
-                            AutomationProperties.AutomationId="InsightsTabEntryCodes"
-                            Text="Entry Codes"
-                            Tag="codes" />
-                        <SelectorBarItem
-                            x:Name="AuditTabDailyVolume"
-                            AutomationProperties.AutomationId="InsightsTabDailyVolume"
-                            Text="Daily Volume"
-                            Tag="daily" />
-                    </SelectorBar>
+            <Border Grid.Column="1" Style="{StaticResource DoorkingCardBorderStyle}">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="Admits" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                    <TextBlock Text="{x:Bind AdmitsText, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" Foreground="{ThemeResource SuccessAccentBrush}" />
+                </StackPanel>
+            </Border>
 
+            <Border Grid.Column="2" Style="{StaticResource DoorkingCardBorderStyle}">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="Denies" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                    <TextBlock Text="{x:Bind DeniesText, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" Foreground="{ThemeResource DangerAccentBrush}" />
+                </StackPanel>
+            </Border>
+
+            <Border Grid.Column="3" Style="{StaticResource DoorkingCardBorderStyle}">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="Open Cycles" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                    <TextBlock Text="{x:Bind OpenCyclesText, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Activity by Hour (0-23) Bar Chart -->
+        <Border Grid.Row="2" Style="{StaticResource DoorkingCardBorderStyle}">
+            <StackPanel Spacing="8">
+                <TextBlock Text="Activity by Hour (0–23)" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <Grid
+                    x:Name="HourlyChartGrid"
+                    AutomationProperties.AutomationId="InsightsHourlyChartGrid"
+                    Height="104"
+                    ColumnSpacing="4" />
+                <Grid
+                    x:Name="HourlyAxisGrid"
+                    ColumnSpacing="4" />
+            </StackPanel>
+        </Border>
+
+        <!-- Audit Breakdown SelectorBar + Virtualized List Host -->
+        <Border Grid.Row="3" Style="{StaticResource DoorkingCardBorderStyle}">
+            <Grid RowSpacing="10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <SelectorBar
+                    x:Name="AuditSelectorBar"
+                    Grid.Row="0"
+                    AutomationProperties.AutomationId="InsightsAuditSelectorBar"
+                    SelectionChanged="OnAuditTabChanged">
+                    <SelectorBarItem
+                        x:Name="AuditTabDormant"
+                        AutomationProperties.AutomationId="InsightsTabDormant"
+                        Text="Dormant Residents"
+                        Tag="dormant"
+                        IsSelected="True" />
+                    <SelectorBarItem
+                        x:Name="AuditTabDormantCards"
+                        AutomationProperties.AutomationId="InsightsTabDormantCards"
+                        Text="Dormant Cards"
+                        Tag="dormantCards" />
+                    <SelectorBarItem
+                        x:Name="AuditTabDormantCodes"
+                        AutomationProperties.AutomationId="InsightsTabDormantCodes"
+                        Text="Dormant Codes"
+                        Tag="dormantCodes" />
+                    <SelectorBarItem
+                        x:Name="AuditTabUnknownCards"
+                        AutomationProperties.AutomationId="InsightsTabUnknownCards"
+                        Text="Unknown Cards"
+                        Tag="unknown" />
+                    <SelectorBarItem
+                        x:Name="AuditTabEntryCodes"
+                        AutomationProperties.AutomationId="InsightsTabEntryCodes"
+                        Text="Entry Codes"
+                        Tag="codes" />
+                    <SelectorBarItem
+                        x:Name="AuditTabDailyVolume"
+                        AutomationProperties.AutomationId="InsightsTabDailyVolume"
+                        Text="Daily Volume"
+                        Tag="daily" />
+                </SelectorBar>
+
+                <Grid Grid.Row="1">
                     <!-- Tab 0: Dormant Residents -->
-                    <StackPanel
-                        Spacing="8"
-                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDormantTab), Mode=OneWay}">
-                        <TextBlock
-                            Text="No dormant residents in the selected period."
-                            Style="{StaticResource BodyTextBlockStyle}"
-                            Foreground="{ThemeResource SubtleTextBrush}"
-                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(DormantItems.Count), Mode=OneWay}" />
-
-                        <ItemsRepeater ItemsSource="{x:Bind DormantItems}">
-                            <ItemsRepeater.Layout>
-                                <StackLayout Spacing="6" />
-                            </ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
+                    <Grid Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDormantTab), Mode=OneWay}">
+                        <ListView
+                            ItemsSource="{x:Bind DormantItems}"
+                            SelectionMode="None"
+                            IsItemClickEnabled="False">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="MinHeight" Value="0" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="models:DormantEntryDto">
                                     <Grid ColumnSpacing="12" Padding="8,6">
                                         <Grid.ColumnDefinitions>
@@ -200,25 +213,36 @@
                                         <TextBlock Grid.Column="4" Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
                                     </Grid>
                                 </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-                    </StackPanel>
+                            </ListView.ItemTemplate>
+                        </ListView>
 
-                    <!-- Tab 1: Dormant Cards -->
-                    <StackPanel
-                        Spacing="8"
-                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDormantCardsTab), Mode=OneWay}">
                         <TextBlock
-                            Text="No dormant cards in the selected period."
+                            Text="No dormant residents in the selected period."
                             Style="{StaticResource BodyTextBlockStyle}"
                             Foreground="{ThemeResource SubtleTextBrush}"
-                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(DormantCardItems.Count), Mode=OneWay}" />
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Margin="8,6,0,0"
+                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(DormantItems.Count), Mode=OneWay}" />
+                    </Grid>
 
-                        <ItemsRepeater ItemsSource="{x:Bind DormantCardItems}">
-                            <ItemsRepeater.Layout>
-                                <StackLayout Spacing="6" />
-                            </ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
+                    <!-- Tab 1: Dormant Cards -->
+                    <Grid
+                        x:Name="DormantCardsTabPanel"
+                        x:Load="{x:Bind IsDormantCardsTabLoaded, Mode=OneWay}"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDormantCardsTab), Mode=OneWay}">
+                        <ListView
+                            ItemsSource="{x:Bind DormantCardItems}"
+                            SelectionMode="None"
+                            IsItemClickEnabled="False">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="MinHeight" Value="0" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="models:DormantCardEntryDto">
                                     <Grid ColumnSpacing="12" Padding="8,6">
                                         <Grid.ColumnDefinitions>
@@ -235,25 +259,36 @@
                                         <TextBlock Grid.Column="4" Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
                                     </Grid>
                                 </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-                    </StackPanel>
+                            </ListView.ItemTemplate>
+                        </ListView>
 
-                    <!-- Tab 2: Dormant Codes -->
-                    <StackPanel
-                        Spacing="8"
-                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDormantCodesTab), Mode=OneWay}">
                         <TextBlock
-                            Text="No dormant entry codes in the selected period."
+                            Text="No dormant cards in the selected period."
                             Style="{StaticResource BodyTextBlockStyle}"
                             Foreground="{ThemeResource SubtleTextBrush}"
-                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(DormantCodeItems.Count), Mode=OneWay}" />
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Margin="8,6,0,0"
+                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(DormantCardItems.Count), Mode=OneWay}" />
+                    </Grid>
 
-                        <ItemsRepeater ItemsSource="{x:Bind DormantCodeItems}">
-                            <ItemsRepeater.Layout>
-                                <StackLayout Spacing="6" />
-                            </ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
+                    <!-- Tab 2: Dormant Codes -->
+                    <Grid
+                        x:Name="DormantCodesTabPanel"
+                        x:Load="{x:Bind IsDormantCodesTabLoaded, Mode=OneWay}"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDormantCodesTab), Mode=OneWay}">
+                        <ListView
+                            ItemsSource="{x:Bind DormantCodeItems}"
+                            SelectionMode="None"
+                            IsItemClickEnabled="False">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="MinHeight" Value="0" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="models:DormantCodeEntryDto">
                                     <Grid ColumnSpacing="12" Padding="8,6">
                                         <Grid.ColumnDefinitions>
@@ -270,25 +305,36 @@
                                         <TextBlock Grid.Column="4" Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
                                     </Grid>
                                 </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-                    </StackPanel>
+                            </ListView.ItemTemplate>
+                        </ListView>
 
-                    <!-- Tab 1: Unknown Cards -->
-                    <StackPanel
-                        Spacing="8"
-                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsUnknownCardsTab), Mode=OneWay}">
                         <TextBlock
-                            Text="No unknown card activity recorded in this period."
+                            Text="No dormant entry codes in the selected period."
                             Style="{StaticResource BodyTextBlockStyle}"
                             Foreground="{ThemeResource SubtleTextBrush}"
-                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(UnknownCardItems.Count), Mode=OneWay}" />
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Margin="8,6,0,0"
+                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(DormantCodeItems.Count), Mode=OneWay}" />
+                    </Grid>
 
-                        <ItemsRepeater ItemsSource="{x:Bind UnknownCardItems}">
-                            <ItemsRepeater.Layout>
-                                <StackLayout Spacing="6" />
-                            </ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
+                    <!-- Tab 3: Unknown Cards -->
+                    <Grid
+                        x:Name="UnknownCardsTabPanel"
+                        x:Load="{x:Bind IsUnknownCardsTabLoaded, Mode=OneWay}"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsUnknownCardsTab), Mode=OneWay}">
+                        <ListView
+                            ItemsSource="{x:Bind UnknownCardItems}"
+                            SelectionMode="None"
+                            IsItemClickEnabled="False">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="MinHeight" Value="0" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="vm:UnknownCardDisplayItem">
                                     <Grid ColumnSpacing="12" Padding="8,6">
                                         <Grid.ColumnDefinitions>
@@ -311,25 +357,36 @@
                                             Click="OnViewUnknownCardSnapshotClick" />
                                     </Grid>
                                 </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-                    </StackPanel>
+                            </ListView.ItemTemplate>
+                        </ListView>
 
-                    <!-- Tab 2: Entry Codes -->
-                    <StackPanel
-                        Spacing="8"
-                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsEntryCodesTab), Mode=OneWay}">
                         <TextBlock
-                            Text="No keypad entry code usage recorded in this period."
+                            Text="No unknown card activity recorded in this period."
                             Style="{StaticResource BodyTextBlockStyle}"
                             Foreground="{ThemeResource SubtleTextBrush}"
-                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(EntryCodeItems.Count), Mode=OneWay}" />
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Margin="8,6,0,0"
+                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(UnknownCardItems.Count), Mode=OneWay}" />
+                    </Grid>
 
-                        <ItemsRepeater ItemsSource="{x:Bind EntryCodeItems}">
-                            <ItemsRepeater.Layout>
-                                <StackLayout Spacing="6" />
-                            </ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
+                    <!-- Tab 4: Entry Codes -->
+                    <Grid
+                        x:Name="EntryCodesTabPanel"
+                        x:Load="{x:Bind IsEntryCodesTabLoaded, Mode=OneWay}"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsEntryCodesTab), Mode=OneWay}">
+                        <ListView
+                            ItemsSource="{x:Bind EntryCodeItems}"
+                            SelectionMode="None"
+                            IsItemClickEnabled="False">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="MinHeight" Value="0" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="models:EntryCodeUsageDto">
                                     <Grid ColumnSpacing="12" Padding="8,6">
                                         <Grid.ColumnDefinitions>
@@ -351,25 +408,36 @@
                                         </Border>
                                     </Grid>
                                 </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-                    </StackPanel>
+                            </ListView.ItemTemplate>
+                        </ListView>
 
-                    <!-- Tab 3: Daily Volume -->
-                    <StackPanel
-                        Spacing="8"
-                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDailyVolumeTab), Mode=OneWay}">
                         <TextBlock
-                            Text="No daily traffic breakdown available for this period."
+                            Text="No keypad entry code usage recorded in this period."
                             Style="{StaticResource BodyTextBlockStyle}"
                             Foreground="{ThemeResource SubtleTextBrush}"
-                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(DailyVolumeItems.Count), Mode=OneWay}" />
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Margin="8,6,0,0"
+                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(EntryCodeItems.Count), Mode=OneWay}" />
+                    </Grid>
 
-                        <ItemsRepeater ItemsSource="{x:Bind DailyVolumeItems}">
-                            <ItemsRepeater.Layout>
-                                <StackLayout Spacing="6" />
-                            </ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
+                    <!-- Tab 5: Daily Volume -->
+                    <Grid
+                        x:Name="DailyVolumeTabPanel"
+                        x:Load="{x:Bind IsDailyVolumeTabLoaded, Mode=OneWay}"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDailyVolumeTab), Mode=OneWay}">
+                        <ListView
+                            ItemsSource="{x:Bind DailyVolumeItems}"
+                            SelectionMode="None"
+                            IsItemClickEnabled="False">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="MinHeight" Value="0" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="models:AuditDayBucketDto">
                                     <Grid ColumnSpacing="12" Padding="8,6">
                                         <Grid.ColumnDefinitions>
@@ -380,11 +448,20 @@
                                         <TextBlock Grid.Column="1" Text="{x:Bind helpers:XamlHelpers.FormatAuditDayCounts(Admits, Denies)}" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
                                     </Grid>
                                 </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-        </StackPanel>
-    </ScrollViewer>
+                            </ListView.ItemTemplate>
+                        </ListView>
+
+                        <TextBlock
+                            Text="No daily traffic breakdown available for this period."
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Margin="8,6,0,0"
+                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(DailyVolumeItems.Count), Mode=OneWay}" />
+                    </Grid>
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
 </UserControl>

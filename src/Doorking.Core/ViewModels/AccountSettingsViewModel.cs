@@ -15,6 +15,9 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
     private readonly DoorkingApiClient _api;
     private readonly ISessionStore _sessionStore;
     private readonly object _syncLock = new();
+    private readonly LoadCancellationScope _loadScope = new();
+    private bool _loaded;
+    private (string? ServerUrl, string? Token) _loadedSession;
 
     public AccountSettingsViewModel(DoorkingApiClient api, ISessionStore sessionStore)
     {
@@ -160,6 +163,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
             var response = await createCredentialAsync(origin, options, ct);
             var reply = await _api.RegisterPasskeyAsync(displayName, response, ct);
             ViewModelSyncHelper.SafeReplace(_syncLock, Passkeys, reply.Passkeys);
+            _loaded = false;
             BannerMessage = $"Passkey \"{displayName}\" added.";
             return true;
         }
@@ -176,27 +180,55 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
     public event EventHandler? PasswordChanged;
 
-    [RelayCommand]
-    public async Task LoadAsync(CancellationToken ct = default)
+    public void InvalidateCache()
     {
+        _loaded = false;
+        _loadedSession = default;
+        _loadScope.CancelActive();
+    }
+
+    [RelayCommand]
+    public Task LoadAsync(CancellationToken ct = default) =>
+        LoadInternalAsync(force: false, ct);
+
+    [RelayCommand]
+    public Task RefreshAsync(CancellationToken ct = default) =>
+        LoadInternalAsync(force: true, ct);
+
+    private async Task LoadInternalAsync(bool force, CancellationToken ct)
+    {
+        var state = _sessionStore.Current;
+        var session = (state.ServerUrl, state.Token);
+        if (!force && _loaded && _loadedSession == session)
+        {
+            return;
+        }
+
+        var (loadCts, version) = _loadScope.Begin(ct);
+        var loadToken = loadCts.Token;
+
         IsLoading = true;
         ErrorMessage = null;
 
         try
         {
-            var state = _sessionStore.Current;
             SelectedTheme = state.Theme;
             WindowsHelloLockEnabled = state.WindowsHelloLockEnabled;
 
-            var meTask = _api.GetMeAsync(ct);
-            var passkeysTask = SafeCallAsync(() => _api.ListPasskeysAsync(ct));
-            var bioTask = SafeCallAsync(() => _api.ListBiometricKeysAsync(ct));
-            var aiTask = SafeCallAsync(() => _api.ListAiClientsAsync(ct));
-            var ssoTask = SafeCallAsync(() => _api.GetSsoIdentitiesAsync(ct));
-            var pushTask = SafeCallAsync(() => _api.GetPushSubscriptionsAsync(ct));
-            var fcmTask = SafeCallAsync(() => _api.GetFcmTokensAsync(ct));
+            var meTask = _api.GetMeAsync(loadToken);
+            var passkeysTask = SafeCallAsync(() => _api.ListPasskeysAsync(loadToken), loadToken);
+            var bioTask = SafeCallAsync(() => _api.ListBiometricKeysAsync(loadToken), loadToken);
+            var aiTask = SafeCallAsync(() => _api.ListAiClientsAsync(loadToken), loadToken);
+            var ssoTask = SafeCallAsync(() => _api.GetSsoIdentitiesAsync(loadToken), loadToken);
+            var pushTask = SafeCallAsync(() => _api.GetPushSubscriptionsAsync(loadToken), loadToken);
+            var fcmTask = SafeCallAsync(() => _api.GetFcmTokensAsync(loadToken), loadToken);
 
             await Task.WhenAll(meTask, passkeysTask, bioTask, aiTask, ssoTask, pushTask, fcmTask);
+
+            if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
+            {
+                return;
+            }
 
             ApplyProfile(meTask.Result);
 
@@ -207,14 +239,30 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
             ViewModelSyncHelper.SafeReplace(_syncLock, PushSubscriptions, pushTask.Result?.Subscriptions);
             FcmEnabled = fcmTask.Result?.Enabled == true;
             ViewModelSyncHelper.SafeReplace(_syncLock, FcmTokens, fcmTask.Result?.Tokens);
+
+            _loaded = true;
+            _loadedSession = session;
+        }
+        catch (OperationCanceledException) when (loadToken.IsCancellationRequested)
+        {
+            // Superseded by a newer load or cancelled by caller.
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (_loadScope.IsCurrent(version))
+            {
+                _loaded = false;
+                ErrorMessage = ex.Message;
+            }
         }
         finally
         {
-            IsLoading = false;
+            if (_loadScope.IsCurrent(version))
+            {
+                IsLoading = false;
+            }
+
+            _loadScope.End(loadCts);
         }
     }
 
@@ -240,6 +288,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
             var updated = await _api.UpdateMeAsync(request, ct);
             ApplyProfile(updated, preservePortalRelaysWhenEmpty: true);
+            _loaded = false;
 
             if (!string.IsNullOrWhiteSpace(updated.Warning))
             {
@@ -312,6 +361,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         {
             var updated = await _api.UpdateMeAsync(new UpdateMeRequest { Phone = (phone ?? string.Empty).Trim() }, ct);
             ApplyProfile(updated, preservePortalRelaysWhenEmpty: true);
+            _loaded = false;
 
             if (updated.GatePhoneSync is { UpdatedUnits.Count: > 0 } sync)
             {
@@ -359,6 +409,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
                 },
                 ct);
             ApplyProfile(updated, preservePortalRelaysWhenEmpty: true);
+            _loaded = false;
             BannerMessage = "Notification preferences updated.";
         }
         catch (Exception ex)
@@ -392,6 +443,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
                 new UpdateMeRequest { AlertPrefs = resolved },
                 ct);
             ApplyProfile(updated, preservePortalRelaysWhenEmpty: true);
+            _loaded = false;
             BannerMessage = "Alert preferences updated.";
         }
         catch (Exception ex)
@@ -446,6 +498,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         {
             var reply = await _api.UnlinkSsoIdentityAsync(provider, subject, ct);
             ViewModelSyncHelper.SafeReplace(_syncLock, SsoIdentities, reply.Identities);
+            _loaded = false;
             BannerMessage = "SSO identity unlinked.";
         }
         catch (Exception ex)
@@ -474,6 +527,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         {
             var reply = await _api.DeletePushSubscriptionAsync(id, ct);
             ViewModelSyncHelper.SafeReplace(_syncLock, PushSubscriptions, reply.Subscriptions);
+            _loaded = false;
             BannerMessage = "Web push device removed.";
         }
         catch (Exception ex)
@@ -530,6 +584,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
             var reply = await _api.DeleteFcmTokenAsync(id, ct);
             FcmEnabled = reply.Enabled;
             ViewModelSyncHelper.SafeReplace(_syncLock, FcmTokens, reply.Tokens);
+            _loaded = false;
             BannerMessage = "Mobile push device removed.";
         }
         catch (Exception ex)
@@ -627,6 +682,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
             CurrentPassword = string.Empty;
             NewPassword = string.Empty;
             ConfirmNewPassword = string.Empty;
+            _loaded = false;
             BannerMessage = "Password updated.";
             PasswordChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -656,6 +712,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         {
             await _api.DeletePasskeyAsync(id, ct);
             ViewModelSyncHelper.SafeRemoveFirst(_syncLock, Passkeys, p => string.Equals(p.Id, id, StringComparison.Ordinal));
+            _loaded = false;
 
             BannerMessage = "Passkey removed.";
         }
@@ -685,6 +742,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         {
             await _api.DeleteBiometricKeyAsync(id, ct);
             ViewModelSyncHelper.SafeRemoveFirst(_syncLock, BiometricKeys, k => string.Equals(k.Id, id, StringComparison.Ordinal));
+            _loaded = false;
 
             BannerMessage = "Biometric key removed.";
         }
@@ -714,6 +772,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         {
             var reply = await _api.RevokeAiClientAsync(id, ct);
             ViewModelSyncHelper.SafeReplace(_syncLock, AiClients, reply.Clients);
+            _loaded = false;
 
             BannerMessage = "AI client revoked.";
         }
@@ -807,6 +866,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
                 }
             }
 
+            _loaded = false;
             BannerMessage = hidden ? "Relay hidden from portal." : "Relay shown in portal.";
         }
         catch (Exception ex)
@@ -872,12 +932,16 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         ViewModelSyncHelper.SafeReplace(_syncLock, AlertPrefRows, rows);
     }
 
-    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action)
+    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action, CancellationToken ct)
         where T : class
     {
         try
         {
             return await action().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {

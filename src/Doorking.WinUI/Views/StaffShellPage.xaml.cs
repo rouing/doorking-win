@@ -12,6 +12,7 @@ using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
 using Doorking.WinUI.Services;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -25,7 +26,7 @@ using Windows.System;
 
 namespace Doorking.WinUI.Views;
 
-public sealed class DirectoryRowItem : INotifyPropertyChanged
+public sealed class DirectoryRowItem : INotifyPropertyChanged, IEquatable<DirectoryRowItem>
 {
     private bool _isSelected;
 
@@ -58,6 +59,83 @@ public sealed class DirectoryRowItem : INotifyPropertyChanged
             }
         }
     }
+
+    public bool Equals(DirectoryRowItem? other)
+    {
+        if (other is null)
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(this, other))
+        {
+            return true;
+        }
+
+        if (_isSelected != other._isSelected)
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(Row, other.Row))
+        {
+            return true;
+        }
+
+        return string.Equals(Row.DirectoryCode, other.Row.DirectoryCode, StringComparison.Ordinal)
+            && string.Equals(Row.Name, other.Row.Name, StringComparison.Ordinal)
+            && string.Equals(Row.Type, other.Row.Type, StringComparison.Ordinal)
+            && Row.Hidden == other.Row.Hidden
+            && string.Equals(Row.AreaCode, other.Row.AreaCode, StringComparison.Ordinal)
+            && string.Equals(Row.Phone, other.Row.Phone, StringComparison.Ordinal)
+            && string.Equals(Row.EntryCode, other.Row.EntryCode, StringComparison.Ordinal)
+            && string.Equals(Row.SecurityLevel, other.Row.SecurityLevel, StringComparison.Ordinal)
+            && string.Equals(Row.ElevatorRef, other.Row.ElevatorRef, StringComparison.Ordinal)
+            && string.Equals(Row.Floor, other.Row.Floor, StringComparison.Ordinal)
+            && string.Equals(Row.Note, other.Row.Note, StringComparison.Ordinal)
+            && string.Equals(Row.Email, other.Row.Email, StringComparison.Ordinal)
+            && Row.PortalEnabled == other.Row.PortalEnabled
+            && Row.PortalInvited == other.Row.PortalInvited
+            && string.Equals(Row.PortalUsername, other.Row.PortalUsername, StringComparison.Ordinal)
+            && CardsEqual(Row.Cards, other.Row.Cards);
+    }
+
+    public override bool Equals(object? obj) => obj is DirectoryRowItem other && Equals(other);
+
+    public override int GetHashCode() =>
+        HashCode.Combine(
+            Row.DirectoryCode,
+            Row.Name,
+            Row.Type,
+            Row.Phone,
+            Row.EntryCode,
+            _isSelected,
+            Row.Cards?.Count ?? 0);
+
+    private static bool CardsEqual(IReadOnlyList<string>? left, IReadOnlyList<string>? right)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        var leftCount = left?.Count ?? 0;
+        var rightCount = right?.Count ?? 0;
+        if (leftCount != rightCount)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < leftCount; i++)
+        {
+            if (!string.Equals(left![i], right![i], StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }
 
 public sealed class QuickJumpHitItem
@@ -89,7 +167,7 @@ public sealed class QuickJumpHitItem
     public ResidentRowDto? Resident { get; }
 }
 
-public sealed class ResidentCardDisplayItem
+public sealed class ResidentCardDisplayItem : IEquatable<ResidentCardDisplayItem>
 {
     public ResidentCardDisplayItem(string cardNumber, string deviceName)
     {
@@ -100,9 +178,29 @@ public sealed class ResidentCardDisplayItem
     public string CardNumber { get; }
 
     public string DeviceName { get; }
+
+    public bool Equals(ResidentCardDisplayItem? other)
+    {
+        if (other is null)
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(this, other))
+        {
+            return true;
+        }
+
+        return string.Equals(CardNumber, other.CardNumber, StringComparison.Ordinal)
+            && string.Equals(DeviceName, other.DeviceName, StringComparison.Ordinal);
+    }
+
+    public override bool Equals(object? obj) => obj is ResidentCardDisplayItem other && Equals(other);
+
+    public override int GetHashCode() => HashCode.Combine(CardNumber, DeviceName);
 }
 
-public sealed class ResidentTransactionDisplayItem
+public sealed class ResidentTransactionDisplayItem : IEquatable<ResidentTransactionDisplayItem>
 {
     public ResidentTransactionDisplayItem(
         TransactionRowDto row,
@@ -131,9 +229,36 @@ public sealed class ResidentTransactionDisplayItem
     public string RelayDisplay { get; }
 
     public bool HasCamera { get; }
+
+    public bool Equals(ResidentTransactionDisplayItem? other)
+    {
+        if (other is null)
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(this, other))
+        {
+            return true;
+        }
+
+        return Row.Ts == other.Row.Ts
+            && string.Equals(Row.TxKey, other.Row.TxKey, StringComparison.Ordinal)
+            && string.Equals(Row.Minute, other.Row.Minute, StringComparison.Ordinal)
+            && string.Equals(DateTimeText, other.DateTimeText, StringComparison.Ordinal)
+            && string.Equals(Headline, other.Headline, StringComparison.Ordinal)
+            && string.Equals(Access, other.Access, StringComparison.Ordinal)
+            && string.Equals(RelayDisplay, other.RelayDisplay, StringComparison.Ordinal)
+            && HasCamera == other.HasCamera;
+    }
+
+    public override bool Equals(object? obj) => obj is ResidentTransactionDisplayItem other && Equals(other);
+
+    public override int GetHashCode() =>
+        HashCode.Combine(Row.Ts, Row.TxKey, DateTimeText, Headline, Access, RelayDisplay, HasCamera);
 }
 
-public sealed class RelayTimerDisplayItem
+public sealed class RelayTimerDisplayItem : IEquatable<RelayTimerDisplayItem>
 {
     public RelayTimerDisplayItem(RelayTimerDto timer, string relayName, string releaseAtText)
     {
@@ -147,18 +272,65 @@ public sealed class RelayTimerDisplayItem
     public string RelayName { get; }
 
     public string ReleaseAtText { get; }
+
+    public bool Equals(RelayTimerDisplayItem? other)
+    {
+        if (other is null)
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(this, other))
+        {
+            return true;
+        }
+
+        return Equals(Timer, other.Timer)
+            && string.Equals(RelayName, other.RelayName, StringComparison.Ordinal)
+            && string.Equals(ReleaseAtText, other.ReleaseAtText, StringComparison.Ordinal);
+    }
+
+    public override bool Equals(object? obj) => obj is RelayTimerDisplayItem other && Equals(other);
+
+    public override int GetHashCode() => HashCode.Combine(Timer, RelayName, ReleaseAtText);
 }
 
 public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 {
+    [Flags]
+    private enum VmDirtyFlags
+    {
+        None = 0,
+        Status = 1 << 0,
+        Residents = 1 << 1,
+        Transactions = 1 << 2,
+        Relays = 1 << 3,
+        SendPreview = 1 << 4,
+        Job = 1 << 5,
+        PrefsAndMeta = 1 << 6,
+        Details = 1 << 7,
+        All = Status | Residents | Transactions | Relays | SendPreview | Job | PrefsAndMeta | Details,
+    }
+
     private readonly AppShellViewModel _shellVm;
     private readonly StaffGateViewModel _vm;
     private readonly DoorkingApiClient _api;
     private readonly MediaPreviewService _mediaPreview;
     private readonly DialogService _dialogService;
     private readonly HashSet<string> _selectedDirectoryCodes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly UiCoalescer _vmCoalescer = new();
+    private readonly DispatcherQueueTimer _directorySearchDebounceTimer;
+    private readonly DispatcherQueueTimer _transactionSearchDebounceTimer;
 
+    private int _dirtyVmFlags;
     private string _activePane = "residents";
+    private bool _isLiveRelaysSettingsLoaded;
+    private bool _isInsightsLoaded;
+    private bool _isHistoryLoaded;
+    private bool _isSchedulesLoaded;
+    private bool _isBoardSettingsLoaded;
+    private bool _isSystemSettingsLoaded;
+    private bool _isAccountLoaded;
     private string _directoryTypeFilter = "Resident";
     private int _activityRangeDays = 7;
     private string _lastTraySignature = string.Empty;
@@ -200,21 +372,73 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
         InitializeComponent();
         PopulateBulkSecurityLevelCombo();
-        LiveRelaysSettingsControl.SetExternalSection("relays", hideSelectorBar: true, disableInnerScroll: true);
+
+        _directorySearchDebounceTimer = DispatcherQueue.CreateTimer();
+        _directorySearchDebounceTimer.Interval = TimeSpan.FromMilliseconds(150);
+        _directorySearchDebounceTimer.IsRepeating = false;
+        _directorySearchDebounceTimer.Tick += OnDirectorySearchDebounceTick;
+
+        _transactionSearchDebounceTimer = DispatcherQueue.CreateTimer();
+        _transactionSearchDebounceTimer.Interval = TimeSpan.FromMilliseconds(150);
+        _transactionSearchDebounceTimer.IsRepeating = false;
+        _transactionSearchDebounceTimer.Tick += OnTransactionSearchDebounceTick;
+
         Loaded += OnPageLoaded;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public ObservableCollection<DirectoryRowItem> ResidentItems { get; } = [];
-    public ObservableCollection<ConflictViewDto> ConflictItems { get; } = [];
-    public ObservableCollection<TransactionRowDto> TransactionItems { get; } = [];
-    public ObservableCollection<RelayDisplayItem> VisibleRelayItems { get; } = [];
-    public ObservableCollection<RelayTimerDisplayItem> RelayTimerItems { get; } = [];
-    public ObservableCollection<SendChangeDto> SendChangeItems { get; } = [];
-    public ObservableCollection<string> JobLogLines { get; } = [];
-    public ObservableCollection<ResidentCardDisplayItem> SelectedResidentCards { get; } = [];
-    public ObservableCollection<ResidentTransactionDisplayItem> SelectedResidentTransactions { get; } = [];
+    public RangeObservableCollection<DirectoryRowItem> ResidentItems { get; } = [];
+    public RangeObservableCollection<ConflictViewDto> ConflictItems { get; } = [];
+    public RangeObservableCollection<TransactionRowDto> TransactionItems { get; } = [];
+    public RangeObservableCollection<RelayDisplayItem> VisibleRelayItems { get; } = [];
+    public RangeObservableCollection<RelayTimerDisplayItem> RelayTimerItems { get; } = [];
+    public RangeObservableCollection<SendChangeDto> SendChangeItems { get; } = [];
+    public RangeObservableCollection<string> JobLogLines { get; } = [];
+    public RangeObservableCollection<ResidentCardDisplayItem> SelectedResidentCards { get; } = [];
+    public RangeObservableCollection<ResidentTransactionDisplayItem> SelectedResidentTransactions { get; } = [];
+
+    public bool IsLiveRelaysSettingsLoaded
+    {
+        get => _isLiveRelaysSettingsLoaded;
+        private set => SetField(ref _isLiveRelaysSettingsLoaded, value);
+    }
+
+    public bool IsInsightsLoaded
+    {
+        get => _isInsightsLoaded;
+        private set => SetField(ref _isInsightsLoaded, value);
+    }
+
+    public bool IsHistoryLoaded
+    {
+        get => _isHistoryLoaded;
+        private set => SetField(ref _isHistoryLoaded, value);
+    }
+
+    public bool IsSchedulesLoaded
+    {
+        get => _isSchedulesLoaded;
+        private set => SetField(ref _isSchedulesLoaded, value);
+    }
+
+    public bool IsBoardSettingsLoaded
+    {
+        get => _isBoardSettingsLoaded;
+        private set => SetField(ref _isBoardSettingsLoaded, value);
+    }
+
+    public bool IsSystemSettingsLoaded
+    {
+        get => _isSystemSettingsLoaded;
+        private set => SetField(ref _isSystemSettingsLoaded, value);
+    }
+
+    public bool IsAccountLoaded
+    {
+        get => _isAccountLoaded;
+        private set => SetField(ref _isAccountLoaded, value);
+    }
 
     public bool IsDirectoryPane =>
         string.Equals(_activePane, "residents", StringComparison.Ordinal)
@@ -291,8 +515,15 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             var safe = value ?? string.Empty;
             if (SetField(ref _directorySearchText, safe))
             {
-                _vm.SearchQuery = safe;
-                SyncResidentsCollectionPreservingSelection();
+                _directorySearchDebounceTimer.Stop();
+                if (safe.Length == 0)
+                {
+                    ApplyDirectorySearchFilter();
+                }
+                else
+                {
+                    _directorySearchDebounceTimer.Start();
+                }
             }
         }
     }
@@ -305,9 +536,29 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             var safe = value ?? string.Empty;
             if (SetField(ref _transactionSearchText, safe))
             {
-                SyncFilteredTransactions();
+                _transactionSearchDebounceTimer.Stop();
+                if (safe.Length == 0)
+                {
+                    SyncFilteredTransactions();
+                }
+                else
+                {
+                    _transactionSearchDebounceTimer.Start();
+                }
             }
         }
+    }
+
+    private void OnDirectorySearchDebounceTick(DispatcherQueueTimer sender, object args) =>
+        ApplyDirectorySearchFilter();
+
+    private void OnTransactionSearchDebounceTick(DispatcherQueueTimer sender, object args) =>
+        SyncFilteredTransactions();
+
+    private void ApplyDirectorySearchFilter()
+    {
+        _vm.SearchQuery = _directorySearchText;
+        SyncResidentsCollectionPreservingSelection();
     }
 
     public bool ShowEmptySlots
@@ -541,6 +792,8 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        _directorySearchDebounceTimer.Stop();
+        _transactionSearchDebounceTimer.Stop();
         _vm.StopLiveUpdates();
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _shellVm.PropertyChanged -= OnShellVmPropertyChanged;
@@ -553,8 +806,99 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         SyncFromVm();
     }
 
-    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, SyncFromVm, "StaffShellPage.SyncFromVm");
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        var flags = MapDirtyFlags(e.PropertyName);
+        if (flags == VmDirtyFlags.None)
+        {
+            return;
+        }
+
+        Interlocked.Or(ref _dirtyVmFlags, (int)flags);
+        _vmCoalescer.Request(DispatcherQueue, FlushDirtyVmUpdates, "StaffShellPage.FlushDirtyVmUpdates");
+    }
+
+    private VmDirtyFlags MapDirtyFlags(string? propertyName)
+    {
+        if (string.IsNullOrEmpty(propertyName))
+        {
+            return VmDirtyFlags.All;
+        }
+
+        return propertyName switch
+        {
+            nameof(StaffGateViewModel.IsLoading) or nameof(StaffGateViewModel.IsRefreshing) =>
+                (_vm.IsLoading || _vm.IsRefreshing)
+                    ? VmDirtyFlags.Status
+                    : VmDirtyFlags.Status | VmDirtyFlags.Residents | VmDirtyFlags.Transactions | VmDirtyFlags.PrefsAndMeta | VmDirtyFlags.Details,
+
+            nameof(StaffGateViewModel.IsLoadingOlderTransactions) =>
+                _vm.IsLoadingOlderTransactions
+                    ? VmDirtyFlags.Status
+                    : VmDirtyFlags.Status | VmDirtyFlags.Transactions | VmDirtyFlags.Details,
+
+            nameof(StaffGateViewModel.IsRelaysBusy) =>
+                _vm.IsRelaysBusy
+                    ? VmDirtyFlags.Status
+                    : VmDirtyFlags.Status | VmDirtyFlags.Relays,
+
+            nameof(StaffGateViewModel.IsEditBusy)
+            or nameof(StaffGateViewModel.IsSendPreviewBusy)
+            or nameof(StaffGateViewModel.ErrorMessage)
+            or nameof(StaffGateViewModel.BannerMessage)
+            or nameof(StaffGateViewModel.GatePhone)
+            or nameof(StaffGateViewModel.DirDigits) =>
+                VmDirtyFlags.Status,
+
+            nameof(StaffGateViewModel.HasWorkingCopyEdits)
+            or nameof(StaffGateViewModel.PulledAt)
+            or nameof(StaffGateViewModel.SavedAt)
+            or nameof(StaffGateViewModel.ResidentCount)
+            or nameof(StaffGateViewModel.VendorCount)
+            or nameof(StaffGateViewModel.ShowEmptySlots)
+            or nameof(StaffGateViewModel.SearchQuery)
+            or nameof(StaffGateViewModel.SelectedDirectoryFilter) =>
+                VmDirtyFlags.Status | VmDirtyFlags.Residents | VmDirtyFlags.Details,
+
+            nameof(StaffGateViewModel.TxNextBefore) =>
+                VmDirtyFlags.Status | VmDirtyFlags.Transactions | VmDirtyFlags.Details,
+
+            nameof(StaffGateViewModel.RelaysCheckedAt) =>
+                VmDirtyFlags.Relays,
+
+            nameof(StaffGateViewModel.Prefs)
+            or nameof(StaffGateViewModel.ShowElevators)
+            or nameof(StaffGateViewModel.IsTrackerEnabled)
+            or nameof(StaffGateViewModel.IsTracker1Enabled)
+            or nameof(StaffGateViewModel.IsTracker2Enabled) =>
+                VmDirtyFlags.PrefsAndMeta | VmDirtyFlags.Relays | VmDirtyFlags.Details,
+
+            nameof(StaffGateViewModel.SendPreview) =>
+                VmDirtyFlags.SendPreview,
+
+            nameof(StaffGateViewModel.CurrentJob) =>
+                VmDirtyFlags.Job,
+
+            _ => VmDirtyFlags.Status,
+        };
+    }
+
+    private void FlushDirtyVmUpdates()
+    {
+        var flags = (VmDirtyFlags)Interlocked.Exchange(ref _dirtyVmFlags, 0);
+        if (flags == VmDirtyFlags.None)
+        {
+            return;
+        }
+
+        if (!IsLoaded)
+        {
+            Interlocked.Or(ref _dirtyVmFlags, (int)flags);
+            return;
+        }
+
+        SyncFromVm(flags);
+    }
 
     private void OnShellVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
@@ -567,86 +911,119 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
     private void SyncFromVm()
     {
-        if (!IsLoaded)
+        Interlocked.Exchange(ref _dirtyVmFlags, 0);
+        SyncFromVm(VmDirtyFlags.All);
+    }
+
+    private void SyncFromVm(VmDirtyFlags flags)
+    {
+        if (!IsLoaded || flags == VmDirtyFlags.None)
         {
             return;
         }
 
-        IsBusy = _vm.IsLoading || _vm.IsRefreshing || _vm.IsEditBusy;
-        IsLoadingOlderTransactions = _vm.IsLoadingOlderTransactions;
-        IsRelaysBusy = _vm.IsRelaysBusy;
-        IsSendPreviewBusy = _vm.IsSendPreviewBusy;
-        HasWorkingCopyEdits = _vm.HasWorkingCopyEdits;
-        HasOlderTransactions = _vm.TxNextBefore.HasValue;
-        HasConfiguredCameras = _vm.Snapshot(_vm.ConfiguredCameras).Count > 0;
-        ErrorText = _vm.ErrorMessage ?? string.Empty;
-        BannerText = _vm.BannerMessage ?? string.Empty;
-
-        if (_showEmptySlots != _vm.ShowEmptySlots)
+        if ((flags & VmDirtyFlags.Status) != 0)
         {
-            _showEmptySlots = _vm.ShowEmptySlots;
-            OnPropertyChanged(nameof(ShowEmptySlots));
+            IsBusy = _vm.IsLoading || _vm.IsRefreshing || _vm.IsEditBusy;
+            IsLoadingOlderTransactions = _vm.IsLoadingOlderTransactions;
+            IsRelaysBusy = _vm.IsRelaysBusy;
+            IsSendPreviewBusy = _vm.IsSendPreviewBusy;
+            HasWorkingCopyEdits = _vm.HasWorkingCopyEdits;
+            HasOlderTransactions = _vm.TxNextBefore.HasValue;
+            ErrorText = _vm.ErrorMessage ?? string.Empty;
+            BannerText = _vm.BannerMessage ?? string.Empty;
+
+            if (_showEmptySlots != _vm.ShowEmptySlots)
+            {
+                _showEmptySlots = _vm.ShowEmptySlots;
+                OnPropertyChanged(nameof(ShowEmptySlots));
+            }
+
+            OnPropertyChanged(nameof(CanSwitchPortalMode));
         }
 
-        SyncResidentsCollectionPreservingSelection();
-        UiDispatcherHelper.SyncCollection(ConflictItems, _vm.Snapshot(_vm.Conflicts));
-        SyncFilteredTransactions();
-        UiDispatcherHelper.SyncCollection(VisibleRelayItems, _vm.Snapshot(_vm.VisibleRelays));
-
-        var timerItems = _vm.Snapshot(_vm.RelayTimers)
-            .Select(timer => new RelayTimerDisplayItem(
-                timer,
-                _vm.GetRelayDisplayName(timer.Relay),
-                $"Auto-release: {XamlHelpers.FormatLocalDateTimeOrFallback(timer.ReleaseAt, timer.ReleaseAt)}"))
-            .ToList();
-        UiDispatcherHelper.SyncCollection(RelayTimerItems, timerItems);
-
-        RelaysStatusText = string.IsNullOrWhiteSpace(_vm.RelaysCheckedAt)
-            ? "Click Refresh State to view live relay state."
-            : $"Last checked: {TimestampFormatter.FormatLocalDateTime(_vm.RelaysCheckedAt)}";
-
-        _isSyncingTrackerSwitches = true;
-        try
+        if ((flags & VmDirtyFlags.Residents) != 0)
         {
-            Tracker1Switch.IsOn = _vm.IsTracker1Enabled;
-            Tracker2Switch.IsOn = _vm.IsTracker2Enabled;
-        }
-        finally
-        {
-            _isSyncingTrackerSwitches = false;
+            SyncResidentsCollectionPreservingSelection();
+            UiDispatcherHelper.SyncCollection(ConflictItems, _vm.Snapshot(_vm.Conflicts));
         }
 
-        OnPropertyChanged(nameof(ShowElevatorPages));
-        OnPropertyChanged(nameof(IsTrackerEnabled));
-
-        var preview = _vm.SendPreview;
-        HasSendPreview = preview is not null;
-        if (preview is not null)
+        if ((flags & VmDirtyFlags.Transactions) != 0)
         {
-            SendPreviewSummary = string.Format(
-                CultureInfo.CurrentCulture,
-                "{0} pending change(s) ready to send",
-                preview.Changes.Count);
-            UiDispatcherHelper.SyncCollection(SendChangeItems, preview.Changes);
-        }
-        else
-        {
-            SendChangeItems.Clear();
+            SyncFilteredTransactions();
         }
 
-        var job = _vm.CurrentJob;
-        JobStateBadge = job is null
-            ? "idle"
-            : string.IsNullOrWhiteSpace(job.What)
-                ? job.State
-                : $"{job.State} · {job.What}";
-        JobErrorText = job?.Error ?? string.Empty;
-        UiDispatcherHelper.SyncCollection(JobLogLines, job?.Log ?? []);
+        if ((flags & VmDirtyFlags.Relays) != 0)
+        {
+            UiDispatcherHelper.SyncCollection(VisibleRelayItems, _vm.Snapshot(_vm.VisibleRelays));
 
-        RefreshSelectedResidentDetails(preserveDraftNote: true);
+            var timerItems = _vm.Snapshot(_vm.RelayTimers)
+                .Select(timer => new RelayTimerDisplayItem(
+                    timer,
+                    _vm.GetRelayDisplayName(timer.Relay),
+                    $"Auto-release: {XamlHelpers.FormatLocalDateTimeOrFallback(timer.ReleaseAt, timer.ReleaseAt)}"))
+                .ToList();
+            UiDispatcherHelper.SyncCollection(RelayTimerItems, timerItems);
 
-        OnPropertyChanged(nameof(CanSwitchPortalMode));
-        UpdateTrayQuickBuzzItems();
+            RelaysStatusText = string.IsNullOrWhiteSpace(_vm.RelaysCheckedAt)
+                ? "Click Refresh State to view live relay state."
+                : $"Last checked: {TimestampFormatter.FormatLocalDateTime(_vm.RelaysCheckedAt)}";
+        }
+
+        if ((flags & VmDirtyFlags.PrefsAndMeta) != 0)
+        {
+            HasConfiguredCameras = _vm.Snapshot(_vm.ConfiguredCameras).Count > 0;
+
+            _isSyncingTrackerSwitches = true;
+            try
+            {
+                Tracker1Switch.IsOn = _vm.IsTracker1Enabled;
+                Tracker2Switch.IsOn = _vm.IsTracker2Enabled;
+            }
+            finally
+            {
+                _isSyncingTrackerSwitches = false;
+            }
+
+            OnPropertyChanged(nameof(ShowElevatorPages));
+            OnPropertyChanged(nameof(IsTrackerEnabled));
+            UpdateTrayQuickBuzzItems();
+        }
+
+        if ((flags & VmDirtyFlags.SendPreview) != 0)
+        {
+            var preview = _vm.SendPreview;
+            HasSendPreview = preview is not null;
+            if (preview is not null)
+            {
+                SendPreviewSummary = string.Format(
+                    CultureInfo.CurrentCulture,
+                    "{0} pending change(s) ready to send",
+                    preview.Changes.Count);
+                UiDispatcherHelper.SyncCollection(SendChangeItems, preview.Changes);
+            }
+            else if (SendChangeItems.Count > 0)
+            {
+                SendChangeItems.Clear();
+            }
+        }
+
+        if ((flags & VmDirtyFlags.Job) != 0)
+        {
+            var job = _vm.CurrentJob;
+            JobStateBadge = job is null
+                ? "idle"
+                : string.IsNullOrWhiteSpace(job.What)
+                    ? job.State
+                    : $"{job.State} · {job.What}";
+            JobErrorText = job?.Error ?? string.Empty;
+            UiDispatcherHelper.SyncCollection(JobLogLines, job?.Log ?? []);
+        }
+
+        if ((flags & VmDirtyFlags.Details) != 0)
+        {
+            RefreshSelectedResidentDetails(preserveDraftNote: true);
+        }
     }
 
     private void SyncResidentsCollectionPreservingSelection()
@@ -1174,39 +1551,102 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         }
         else if (IsLiveRelaysPane)
         {
-            LiveRelaysSettingsControl.SetExternalSection("relays", hideSelectorBar: true, disableInnerScroll: true);
-            await LiveRelaysSettingsControl.EnsureLoadedAsync(phone);
+            if (!IsLiveRelaysSettingsLoaded)
+            {
+                IsLiveRelaysSettingsLoaded = true;
+                Bindings.Update();
+            }
+
+            if (LiveRelaysSettingsControl is { } liveRelaysControl)
+            {
+                liveRelaysControl.SetExternalSection("relays", hideSelectorBar: true, disableInnerScroll: true);
+                await liveRelaysControl.EnsureLoadedAsync(phone);
+            }
+
             if (VisibleRelayItems.Count == 0 && !_vm.IsRelaysBusy)
             {
                 await _vm.RefreshRelaysAsync();
-                SyncFromVm();
+                SyncFromVm(VmDirtyFlags.Status | VmDirtyFlags.Relays);
             }
         }
         else if (IsInsightsPane)
         {
-            await InsightsPaneControl.EnsureLoadedAsync(phone);
+            if (!IsInsightsLoaded)
+            {
+                IsInsightsLoaded = true;
+                Bindings.Update();
+            }
+
+            if (InsightsPaneControl is { } insightsControl)
+            {
+                await insightsControl.EnsureLoadedAsync(phone);
+            }
         }
         else if (IsHistoryPane)
         {
-            await HistoryPaneControl.EnsureLoadedAsync(phone);
+            if (!IsHistoryLoaded)
+            {
+                IsHistoryLoaded = true;
+                Bindings.Update();
+            }
+
+            if (HistoryPaneControl is { } historyControl)
+            {
+                await historyControl.EnsureLoadedAsync(phone);
+            }
         }
         else if (IsSchedulesPane)
         {
-            await SchedulesPaneControl.EnsureLoadedAsync(phone);
+            if (!IsSchedulesLoaded)
+            {
+                IsSchedulesLoaded = true;
+                Bindings.Update();
+            }
+
+            if (SchedulesPaneControl is { } schedulesControl)
+            {
+                await schedulesControl.EnsureLoadedAsync(phone);
+            }
         }
         else if (IsBoardSettingsPane)
         {
+            if (!IsBoardSettingsLoaded)
+            {
+                IsBoardSettingsLoaded = true;
+                Bindings.Update();
+            }
+
             var section = string.Equals(tag, "board_system", StringComparison.Ordinal)
                 ? "system"
                 : tag.StartsWith("board:", StringComparison.Ordinal)
                     ? tag["board:".Length..]
                     : "facility";
-            BoardSettingsPaneControl.SetExternalSection(section, hideSelectorBar: true);
-            await BoardSettingsPaneControl.EnsureLoadedAsync(phone);
+            if (BoardSettingsPaneControl is { } boardSettingsControl)
+            {
+                boardSettingsControl.SetExternalSection(section, hideSelectorBar: true);
+                await boardSettingsControl.EnsureLoadedAsync(phone);
+            }
         }
         else if (IsSystemSettingsPane)
         {
-            await SystemSettingsPaneControl.EnsureLoadedAsync(phone);
+            if (!IsSystemSettingsLoaded)
+            {
+                IsSystemSettingsLoaded = true;
+                Bindings.Update();
+            }
+
+            if (SystemSettingsPaneControl is { } systemSettingsControl)
+            {
+                await systemSettingsControl.EnsureLoadedAsync(phone);
+            }
+        }
+        else if (IsSettingsPane)
+        {
+            if (!IsAccountLoaded)
+            {
+                IsAccountLoaded = true;
+                Bindings.Update();
+            }
         }
     }
 
@@ -1481,14 +1921,39 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             HighlightSelection();
         }
 
-        searchBox.TextChanged += (_, _) => RefreshHits();
+        var quickJumpDebounceTimer = DispatcherQueue.CreateTimer();
+        quickJumpDebounceTimer.Interval = TimeSpan.FromMilliseconds(150);
+        quickJumpDebounceTimer.IsRepeating = false;
+        quickJumpDebounceTimer.Tick += (_, _) => RefreshHits();
+
+        searchBox.TextChanged += (_, _) =>
+        {
+            quickJumpDebounceTimer.Stop();
+            if (string.IsNullOrEmpty(searchBox.Text))
+            {
+                RefreshHits();
+            }
+            else
+            {
+                quickJumpDebounceTimer.Start();
+            }
+        };
         searchBox.KeyDown += (_, keyArgs) =>
         {
-            if (keyArgs.Key == VirtualKey.Enter && currentHits.Count > 0)
+            if (keyArgs.Key == VirtualKey.Enter)
             {
-                chosenHit = currentHits[Math.Clamp(selectedIdx, 0, currentHits.Count - 1)];
-                keyArgs.Handled = true;
-                activeDialog?.Hide();
+                if (quickJumpDebounceTimer.IsRunning)
+                {
+                    quickJumpDebounceTimer.Stop();
+                    RefreshHits();
+                }
+
+                if (currentHits.Count > 0)
+                {
+                    chosenHit = currentHits[Math.Clamp(selectedIdx, 0, currentHits.Count - 1)];
+                    keyArgs.Handled = true;
+                    activeDialog?.Hide();
+                }
             }
             else if (keyArgs.Key == VirtualKey.Down && currentHits.Count > 0)
             {
@@ -1511,23 +1976,31 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         container.Children.Add(emptyText);
         container.Children.Add(resultsScroll);
 
-        await _dialogService.ShowAsync(
-            () => XamlRoot,
-            root =>
-            {
-                var dialog = new ContentDialog
+        try
+        {
+            await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
                 {
-                    XamlRoot = root,
-                    Title = "Quick Jump",
-                    Content = container,
-                    CloseButtonText = "Close",
-                    DefaultButton = ContentDialogButton.Close,
-                };
-                AutomationProperties.SetAutomationId(dialog, "QuickJumpDialog");
-                activeDialog = dialog;
-                dialog.Opened += (_, _) => searchBox.Focus(FocusState.Programmatic);
-                return dialog;
-            });
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Quick Jump",
+                        Content = container,
+                        CloseButtonText = "Close",
+                        DefaultButton = ContentDialogButton.Close,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "QuickJumpDialog");
+                    activeDialog = dialog;
+                    dialog.Opened += (_, _) => searchBox.Focus(FocusState.Programmatic);
+                    dialog.Closed += (_, _) => quickJumpDebounceTimer.Stop();
+                    return dialog;
+                });
+        }
+        finally
+        {
+            quickJumpDebounceTimer.Stop();
+        }
 
         if (chosenHit is null)
         {
@@ -1557,9 +2030,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private void OnBoardSettingsPrefsUpdated(object? sender, GatePrefsDto prefs)
     {
         _vm.Prefs = prefs;
-        BoardSettingsPaneControl.UpdateExternalPrefs(prefs);
-        LiveRelaysSettingsControl.UpdateExternalPrefs(prefs);
-        SyncFromVm();
+        BoardSettingsPaneControl?.UpdateExternalPrefs(prefs);
+        LiveRelaysSettingsControl?.UpdateExternalPrefs(prefs);
+        SyncFromVm(VmDirtyFlags.PrefsAndMeta | VmDirtyFlags.Relays | VmDirtyFlags.Details);
     }
 
     private async void OnGateDataDeleted(object? sender, EventArgs e)
@@ -1574,8 +2047,8 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             await _vm.RefreshAsync();
             if (_vm.Prefs is { } updatedPrefs)
             {
-                BoardSettingsPaneControl.UpdateExternalPrefs(updatedPrefs);
-                LiveRelaysSettingsControl.UpdateExternalPrefs(updatedPrefs);
+                BoardSettingsPaneControl?.UpdateExternalPrefs(updatedPrefs);
+                LiveRelaysSettingsControl?.UpdateExternalPrefs(updatedPrefs);
             }
 
             SyncFromVm();
@@ -2621,8 +3094,12 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.ToggleTrackerExpansionAsync(1, Tracker1Switch.IsOn);
-            await LiveRelaysSettingsControl.EnsureLoadedAsync(_vm.GatePhone, forceReload: true);
-            SyncFromVm();
+            if (LiveRelaysSettingsControl is { } liveRelaysControl)
+            {
+                await liveRelaysControl.EnsureLoadedAsync(_vm.GatePhone, forceReload: true);
+            }
+
+            SyncFromVm(VmDirtyFlags.Status | VmDirtyFlags.PrefsAndMeta | VmDirtyFlags.Relays);
         }, msg => ErrorText = msg, "StaffShellPage.OnTracker1Toggled");
     }
 
@@ -2636,8 +3113,12 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.ToggleTrackerExpansionAsync(2, Tracker2Switch.IsOn);
-            await LiveRelaysSettingsControl.EnsureLoadedAsync(_vm.GatePhone, forceReload: true);
-            SyncFromVm();
+            if (LiveRelaysSettingsControl is { } liveRelaysControl)
+            {
+                await liveRelaysControl.EnsureLoadedAsync(_vm.GatePhone, forceReload: true);
+            }
+
+            SyncFromVm(VmDirtyFlags.Status | VmDirtyFlags.PrefsAndMeta | VmDirtyFlags.Relays);
         }, msg => ErrorText = msg, "StaffShellPage.OnTracker2Toggled");
     }
 

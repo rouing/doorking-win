@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -15,8 +16,20 @@ namespace Doorking.WinUI.Views;
 
 public sealed partial class SchedulesControl : UserControl, INotifyPropertyChanged
 {
+    [Flags]
+    private enum SyncFlags
+    {
+        None = 0,
+        Status = 1 << 0,
+        Schedules = 1 << 1,
+        All = Status | Schedules,
+    }
+
     private readonly SchedulesViewModel _vm;
     private readonly DialogService _dialogService;
+
+    private int _syncQueued;
+    private int _pendingSyncFlags;
 
     private string _loadedPhone = string.Empty;
     private bool _isSyncing;
@@ -87,24 +100,68 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
 
         _loadedPhone = gatePhone;
         await _vm.LoadAsync(gatePhone);
-        SyncFromVm();
+        ApplySync(SyncFlags.All);
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _vm.PropertyChanged += OnVmPropertyChanged;
-        SyncFromVm();
+        _vm.Schedules.CollectionChanged += OnSchedulesCollectionChanged;
+        ApplySync(SyncFlags.All);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _vm.PropertyChanged -= OnVmPropertyChanged;
+        _vm.Schedules.CollectionChanged -= OnSchedulesCollectionChanged;
+        Interlocked.Exchange(ref _syncQueued, 0);
+        Interlocked.Exchange(ref _pendingSyncFlags, 0);
     }
 
-    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm, "SchedulesControl.SyncFromVm");
+    private void OnSchedulesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.Schedules);
 
-    private void SyncFromVm()
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        var flags = e.PropertyName switch
+        {
+            nameof(SchedulesViewModel.IsLoading)
+                or nameof(SchedulesViewModel.IsBusy)
+                or nameof(SchedulesViewModel.ErrorMessage)
+                or nameof(SchedulesViewModel.BannerMessage) => SyncFlags.Status,
+            _ => SyncFlags.None,
+        };
+
+        ScheduleSync(flags);
+    }
+
+    private void ScheduleSync(SyncFlags flags)
+    {
+        if (flags == SyncFlags.None)
+        {
+            return;
+        }
+
+        Interlocked.Or(ref _pendingSyncFlags, (int)flags);
+        if (Interlocked.Exchange(ref _syncQueued, 1) == 0)
+        {
+            UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, DrainPendingSync, "SchedulesControl.DrainPendingSync");
+        }
+    }
+
+    private void DrainPendingSync()
+    {
+        Interlocked.Exchange(ref _syncQueued, 0);
+        var raw = Interlocked.Exchange(ref _pendingSyncFlags, 0);
+        if (raw == 0)
+        {
+            return;
+        }
+
+        ApplySync((SyncFlags)raw);
+    }
+
+    private void ApplySync(SyncFlags flags)
     {
         if (!IsLoaded)
         {
@@ -114,10 +171,17 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
         _isSyncing = true;
         try
         {
-            IsBusy = _vm.IsLoading || _vm.IsBusy;
-            ErrorText = _vm.ErrorMessage ?? string.Empty;
-            BannerText = _vm.BannerMessage ?? string.Empty;
-            UiDispatcherHelper.SyncCollection(ScheduleItems, _vm.Snapshot(_vm.Schedules));
+            if ((flags & SyncFlags.Status) != 0)
+            {
+                IsBusy = _vm.IsLoading || _vm.IsBusy;
+                ErrorText = _vm.ErrorMessage ?? string.Empty;
+                BannerText = _vm.BannerMessage ?? string.Empty;
+            }
+
+            if ((flags & SyncFlags.Schedules) != 0)
+            {
+                UiDispatcherHelper.SyncCollection(ScheduleItems, _vm.Snapshot(_vm.Schedules));
+            }
         }
         finally
         {
@@ -130,7 +194,7 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.LoadAsync();
-            SyncFromVm();
+            ApplySync(SyncFlags.All);
         }, msg => ErrorText = msg, "SchedulesControl.OnRefreshClick");
     }
 
@@ -164,7 +228,7 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
             await UiErrorGuard.RunAsync(async () =>
             {
                 await _vm.ToggleEnabledAsync(schedule);
-                SyncFromVm();
+                ApplySync(SyncFlags.All);
             }, msg => ErrorText = msg, "SchedulesControl.OnScheduleToggled");
         }
     }
@@ -176,7 +240,7 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
             await UiErrorGuard.RunAsync(async () =>
             {
                 await _vm.RunNowAsync(schedule.Id);
-                SyncFromVm();
+                ApplySync(SyncFlags.Status);
             }, msg => ErrorText = msg, "SchedulesControl.OnRunNowClick");
         }
     }
@@ -217,7 +281,7 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
             }
 
             await _vm.DeleteScheduleAsync(schedule.Id);
-            SyncFromVm();
+            ApplySync(SyncFlags.All);
         }, msg => ErrorText = msg, "SchedulesControl.OnDeleteScheduleClick");
     }
 
@@ -378,7 +442,7 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
             await _vm.CreateScheduleAsync(builtInput);
         }
 
-        SyncFromVm();
+        ApplySync(SyncFlags.All);
     }
 
     private static TimeSpan ParseTimeOrDefault(string? raw, TimeSpan fallback)

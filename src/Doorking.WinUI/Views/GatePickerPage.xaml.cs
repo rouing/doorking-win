@@ -1,5 +1,3 @@
-using System.Collections.ObjectModel;
-using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Doorking.Core.Models;
@@ -19,6 +17,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
     private readonly AppShellViewModel _shellVm;
     private readonly GatePickerViewModel _vm;
     private readonly DialogService _dialogService;
+    private readonly UiCoalescer _vmCoalescer = new();
 
     private bool _isLoading;
     private bool _isBusy;
@@ -39,7 +38,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public ObservableCollection<GateInfoDto> GateItems { get; } = [];
+    public RangeObservableCollection<GateInfoDto> GateItems { get; } = [];
 
     public bool IsLoading
     {
@@ -117,17 +116,16 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         await UiErrorGuard.RunAsync(async () =>
         {
             _vm.PropertyChanged += OnVmPropertyChanged;
-            _vm.Gates.CollectionChanged += OnGatesCollectionChanged;
             _vm.GateOpened += OnGateOpened;
 
             await _vm.LoadGatesAsync();
+            SyncFromVm();
         }, msg => ErrorText = msg, "GatePickerPage.OnNavigatedTo");
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         _vm.PropertyChanged -= OnVmPropertyChanged;
-        _vm.Gates.CollectionChanged -= OnGatesCollectionChanged;
         _vm.GateOpened -= OnGateOpened;
         base.OnNavigatedFrom(e);
     }
@@ -138,19 +136,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm, "GatePickerPage.SyncFromVm");
-
-    private void OnGatesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
-        {
-            if (!IsLoaded)
-            {
-                return;
-            }
-
-            UiDispatcherHelper.SyncCollection(GateItems, _vm.Snapshot(_vm.Gates));
-            OnPropertyChanged(nameof(IsEmptyState));
-        }, "GatePickerPage.OnGatesCollectionChanged");
+        _vmCoalescer.Request(DispatcherQueue, SyncFromVm, "GatePickerPage.SyncFromVm");
 
     private void OnGateOpened(object? sender, GateInfoDto gate)
     {

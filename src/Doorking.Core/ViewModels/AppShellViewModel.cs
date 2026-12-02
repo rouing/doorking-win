@@ -15,6 +15,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     private readonly ISessionStore _sessionStore;
     private readonly DoorkingAuthHandler _authHandler;
     private readonly SynchronizationContext? _syncContext;
+    private int _navigationVersion;
     private bool _disposed;
 
     public AppShellViewModel(
@@ -72,6 +73,12 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     public event EventHandler<string>? SsoCallbackReceived;
     public event EventHandler<string>? DeepLinkFailed;
 
+    /// <summary>
+    /// Tracks the background session validation launched when <see cref="InitializeAsync"/>
+    /// renders optimistically from cached last-gate metadata.
+    /// </summary>
+    public Task? BackgroundValidationTask { get; private set; }
+
     [RelayCommand]
     public void SwitchToPortalMode()
     {
@@ -99,6 +106,8 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task InitializeAsync(CancellationToken ct = default)
     {
+        var version = Interlocked.Increment(ref _navigationVersion);
+        BackgroundValidationTask = null;
         IsBusy = true;
         ErrorMessage = null;
         CurrentScreen = AppScreen.Loading;
@@ -106,6 +115,11 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         try
         {
             var state = await _sessionStore.LoadAsync(ct);
+            if (!IsCurrentVersion(version))
+            {
+                return;
+            }
+
             Theme = state.Theme;
 
             if (string.IsNullOrWhiteSpace(state.ServerUrl) || !state.HasToken)
@@ -116,29 +130,89 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            if (!state.WindowsHelloLockEnabled
+                && !string.IsNullOrWhiteSpace(state.LastGatePhone)
+                && !string.IsNullOrWhiteSpace(state.CachedGateRole))
+            {
+                var cachedSiteName = !string.IsNullOrWhiteSpace(state.CachedGateSiteName)
+                    ? state.CachedGateSiteName
+                    : state.CachedGateName ?? string.Empty;
+                var cachedGate = new GateInfoDto(
+                    state.LastGatePhone,
+                    cachedSiteName,
+                    string.Empty,
+                    state.CachedGateRole);
+                var cachedIsResidentOnly = state.CachedUserIsResidentOnly
+                    ?? (state.CachedGatePortalOnly == true
+                        || string.Equals(state.CachedGateRole, "resident", StringComparison.OrdinalIgnoreCase));
+                var cachedSession = new SessionResponse
+                {
+                    LoggedIn = true,
+                    User = state.CachedUserName ?? string.Empty,
+                    Email = state.CachedUserEmail ?? string.Empty,
+                    IsResidentOnly = cachedIsResidentOnly,
+                    HasPortalUnit = state.CachedUserHasPortalUnit ?? cachedIsResidentOnly,
+                    Gate = cachedGate,
+                };
+
+                Session = cachedSession;
+                ActiveGate = cachedGate;
+                CurrentScreen = ResolveGateScreen(cachedSession, cachedGate);
+                IsBusy = false;
+
+                BackgroundValidationTask = ValidateCachedSessionAsync(version, state.LastGatePhone);
+                return;
+            }
+
             var session = await _api.GetSessionAsync(ct);
-            await ApplySessionAsync(session, ct);
+            if (!IsCurrentVersion(version))
+            {
+                return;
+            }
+
+            await ApplySessionInternalAsync(session, version, ct);
         }
         catch (DoorkingApiException ex) when (ex.IsUnauthorized)
         {
-            Session = null;
-            ActiveGate = null;
-            CurrentScreen = AppScreen.SignIn;
+            if (IsCurrentVersion(version))
+            {
+                Session = null;
+                ActiveGate = null;
+                CurrentScreen = AppScreen.SignIn;
+                await ClearCachedSummarySafeAsync();
+            }
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
-            CurrentScreen = AppScreen.SignIn;
+            if (IsCurrentVersion(version))
+            {
+                ErrorMessage = ex.Message;
+                CurrentScreen = AppScreen.SignIn;
+            }
         }
         finally
         {
-            IsBusy = false;
+            if (IsCurrentVersion(version))
+            {
+                IsBusy = false;
+            }
         }
     }
 
-    public async Task ApplySessionAsync(SessionResponse session, CancellationToken ct = default)
+    public Task ApplySessionAsync(SessionResponse session, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(session);
+        var version = Interlocked.Increment(ref _navigationVersion);
+        return ApplySessionInternalAsync(session, version, ct);
+    }
+
+    private async Task ApplySessionInternalAsync(SessionResponse session, int version, CancellationToken ct)
+    {
+        if (!IsCurrentVersion(version))
+        {
+            return;
+        }
+
         Session = session;
         ErrorMessage = null;
 
@@ -146,6 +220,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         {
             ActiveGate = null;
             CurrentScreen = AppScreen.SignIn;
+            await ClearCachedSummaryAsync(ct);
             return;
         }
 
@@ -153,6 +228,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         {
             ActiveGate = null;
             CurrentScreen = AppScreen.ForcedPasswordChange;
+            await ClearCachedSummaryAsync(ct);
             return;
         }
 
@@ -160,10 +236,18 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         {
             ActiveGate = session.Gate;
             CurrentScreen = ResolveGateScreen(session, session.Gate);
+            await SaveCachedSummaryIfChangedAsync(session, session.Gate, ct);
             return;
         }
 
+        await SaveCachedSummaryIfChangedAsync(session, null, ct);
+
         var gatesReply = await _api.ListGatesAsync(ct);
+        if (!IsCurrentVersion(version))
+        {
+            return;
+        }
+
         var lastPhone = _sessionStore.Current.LastGatePhone;
 
         GateInfoDto? autoGate = null;
@@ -183,6 +267,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             return;
         }
 
+        await ClearCachedGateSummaryAsync(ct);
         ActiveGate = null;
         CurrentScreen = AppScreen.GatePicker;
     }
@@ -195,53 +280,77 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             return;
         }
 
+        var version = Interlocked.Increment(ref _navigationVersion);
         IsBusy = true;
         ErrorMessage = null;
 
         try
         {
             await _api.OpenGateAsync(gate.PhoneNumber, ct);
-            var updatedState = _sessionStore.Current with { LastGatePhone = gate.PhoneNumber };
-            await _sessionStore.SaveAsync(updatedState, ct);
+            if (!IsCurrentVersion(version))
+            {
+                return;
+            }
+
+            await SaveCachedSummaryIfChangedAsync(Session, gate, ct);
 
             ActiveGate = gate;
             CurrentScreen = ResolveGateScreen(Session, gate);
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (IsCurrentVersion(version))
+            {
+                ErrorMessage = ex.Message;
+            }
         }
         finally
         {
-            IsBusy = false;
+            if (IsCurrentVersion(version))
+            {
+                IsBusy = false;
+            }
         }
     }
 
     [RelayCommand]
     public async Task CloseGateAsync(CancellationToken ct = default)
     {
+        var version = Interlocked.Increment(ref _navigationVersion);
         IsBusy = true;
         ErrorMessage = null;
 
         try
         {
             await _api.CloseGateAsync(ct);
+            if (!IsCurrentVersion(version))
+            {
+                return;
+            }
+
             ActiveGate = null;
             CurrentScreen = AppScreen.GatePicker;
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (IsCurrentVersion(version))
+            {
+                ErrorMessage = ex.Message;
+            }
         }
         finally
         {
-            IsBusy = false;
+            if (IsCurrentVersion(version))
+            {
+                IsBusy = false;
+            }
         }
     }
 
     [RelayCommand]
     public async Task SignOutAsync(CancellationToken ct = default)
     {
+        var version = Interlocked.Increment(ref _navigationVersion);
         IsBusy = true;
         ErrorMessage = null;
 
@@ -260,13 +369,20 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             }
 
             await _sessionStore.ClearAuthAsync(ct);
-            Session = null;
-            ActiveGate = null;
-            CurrentScreen = AppScreen.SignIn;
+            await ClearCachedSummaryAsync(ct);
+            if (IsCurrentVersion(version))
+            {
+                Session = null;
+                ActiveGate = null;
+                CurrentScreen = AppScreen.SignIn;
+            }
         }
         finally
         {
-            IsBusy = false;
+            if (IsCurrentVersion(version))
+            {
+                IsBusy = false;
+            }
         }
     }
 
@@ -400,6 +516,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         switch (parsed)
         {
             case DeepLinkResult.Invite invite:
+                Interlocked.Increment(ref _navigationVersion);
                 PendingInviteServerUrl = invite.ServerUrl;
                 PendingInviteToken = invite.Token;
                 ErrorMessage = null;
@@ -420,6 +537,200 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         return Task.CompletedTask;
     }
 
+    private bool IsCurrentVersion(int version) =>
+        Volatile.Read(ref _navigationVersion) == version;
+
+    private async Task ValidateCachedSessionAsync(int version, string cachedGatePhone)
+    {
+        try
+        {
+            var session = await _api.GetSessionAsync();
+            if (!IsCurrentVersion(version) || _disposed)
+            {
+                return;
+            }
+
+            if (!session.LoggedIn)
+            {
+                Session = null;
+                ActiveGate = null;
+                CurrentScreen = AppScreen.SignIn;
+                await ClearCachedSummarySafeAsync();
+                return;
+            }
+
+            if (session.MustChangePassword)
+            {
+                Session = session;
+                ActiveGate = null;
+                CurrentScreen = AppScreen.ForcedPasswordChange;
+                await ClearCachedSummarySafeAsync();
+                return;
+            }
+
+            if (session.Gate is not null
+                && string.Equals(session.Gate.PhoneNumber, cachedGatePhone, StringComparison.Ordinal))
+            {
+                ApplyValidatedGate(session, session.Gate);
+                await SaveCachedSummaryIfChangedAsync(session, session.Gate, CancellationToken.None);
+                return;
+            }
+
+            var gatesReply = await _api.ListGatesAsync();
+            if (!IsCurrentVersion(version) || _disposed)
+            {
+                return;
+            }
+
+            var matchingGate = gatesReply.Gates.FirstOrDefault(
+                g => string.Equals(g.PhoneNumber, cachedGatePhone, StringComparison.Ordinal));
+
+            if (matchingGate is not null)
+            {
+                await _api.OpenGateAsync(matchingGate.PhoneNumber);
+                if (!IsCurrentVersion(version) || _disposed)
+                {
+                    return;
+                }
+
+                ApplyValidatedGate(session, matchingGate);
+                await SaveCachedSummaryIfChangedAsync(session, matchingGate, CancellationToken.None);
+                return;
+            }
+
+            if (gatesReply.Gates.Count == 1)
+            {
+                var remainingGate = gatesReply.Gates[0];
+                await _api.OpenGateAsync(remainingGate.PhoneNumber);
+                if (!IsCurrentVersion(version) || _disposed)
+                {
+                    return;
+                }
+
+                Session = session;
+                ActiveGate = remainingGate;
+                CurrentScreen = ResolveGateScreen(session, remainingGate);
+                await SaveCachedSummaryIfChangedAsync(session, remainingGate, CancellationToken.None);
+                return;
+            }
+
+            Session = session;
+            ActiveGate = null;
+            CurrentScreen = AppScreen.GatePicker;
+            await ClearCachedGateSummaryAsync(CancellationToken.None);
+        }
+        catch (DoorkingApiException ex) when (ex.IsUnauthorized)
+        {
+            if (!IsCurrentVersion(version) || _disposed)
+            {
+                return;
+            }
+
+            Session = null;
+            ActiveGate = null;
+            CurrentScreen = AppScreen.SignIn;
+            await ClearCachedSummarySafeAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore cancellation during background validation.
+        }
+        catch (Exception ex)
+        {
+            if (IsCurrentVersion(version) && !_disposed)
+            {
+                ErrorMessage = ex.Message;
+            }
+        }
+    }
+
+    private void ApplyValidatedGate(SessionResponse session, GateInfoDto gate)
+    {
+        Session = session;
+        ActiveGate = gate;
+
+        var resolvedScreen = ResolveGateScreen(session, gate);
+        if (resolvedScreen == AppScreen.ResidentPortal)
+        {
+            CurrentScreen = AppScreen.ResidentPortal;
+        }
+        else if (CurrentScreen == AppScreen.ResidentPortal && CanSwitchPortalMode)
+        {
+            // Preserve user's explicit portal mode switch made before validation finished.
+        }
+        else
+        {
+            CurrentScreen = resolvedScreen;
+        }
+    }
+
+    private async Task SaveCachedSummaryIfChangedAsync(
+        SessionResponse? session,
+        GateInfoDto? gate,
+        CancellationToken ct)
+    {
+        var current = _sessionStore.Current;
+        var updated = current with
+        {
+            LastGatePhone = gate is not null ? gate.PhoneNumber : current.LastGatePhone,
+            CachedUserEmail = session is not null ? session.Email : current.CachedUserEmail,
+            CachedUserName = session is not null ? session.User : current.CachedUserName,
+            CachedUserIsResidentOnly = session is not null ? session.IsResidentOnly : current.CachedUserIsResidentOnly,
+            CachedUserHasPortalUnit = session is not null ? session.HasPortalUnit : current.CachedUserHasPortalUnit,
+            CachedGateName = gate is not null ? gate.SiteName : current.CachedGateName,
+            CachedGateSiteName = gate is not null ? gate.SiteName : current.CachedGateSiteName,
+            CachedGateRole = gate is not null ? gate.Role : current.CachedGateRole,
+            CachedGatePortalOnly = gate is not null
+                ? string.Equals(gate.Role, "resident", StringComparison.OrdinalIgnoreCase)
+                : current.CachedGatePortalOnly,
+        };
+
+        if (updated != current)
+        {
+            await _sessionStore.SaveAsync(updated, ct);
+        }
+    }
+
+    private async Task ClearCachedSummaryAsync(CancellationToken ct = default)
+    {
+        var current = _sessionStore.Current;
+        var cleared = current.WithoutCachedSummary();
+        if (cleared != current)
+        {
+            await _sessionStore.SaveAsync(cleared, ct);
+        }
+    }
+
+    private async Task ClearCachedGateSummaryAsync(CancellationToken ct = default)
+    {
+        var current = _sessionStore.Current;
+        var cleared = current with
+        {
+            LastGatePhone = null,
+            CachedGateName = null,
+            CachedGateSiteName = null,
+            CachedGateRole = null,
+            CachedGatePortalOnly = null,
+        };
+
+        if (cleared != current)
+        {
+            await _sessionStore.SaveAsync(cleared, ct);
+        }
+    }
+
+    private async Task ClearCachedSummarySafeAsync()
+    {
+        try
+        {
+            await ClearCachedSummaryAsync(CancellationToken.None);
+        }
+        catch
+        {
+            // Never throw from background cache cleanup.
+        }
+    }
+
     private static AppScreen ResolveGateScreen(SessionResponse? session, GateInfoDto gate)
     {
         if (session?.IsResidentOnly == true
@@ -433,6 +744,9 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
     private void OnSessionExpired(object? sender, EventArgs e)
     {
+        Interlocked.Increment(ref _navigationVersion);
+        _ = ClearCachedSummarySafeAsync();
+
         ViewModelSyncHelper.PostToContext(_syncContext, () =>
         {
             Session = null;
@@ -444,8 +758,12 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
     private void OnMustChangePasswordRequired(object? sender, EventArgs e)
     {
+        Interlocked.Increment(ref _navigationVersion);
+        _ = ClearCachedSummarySafeAsync();
+
         ViewModelSyncHelper.PostToContext(_syncContext, () =>
         {
+            ActiveGate = null;
             CurrentScreen = AppScreen.ForcedPasswordChange;
         });
     }

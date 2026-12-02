@@ -19,16 +19,31 @@ namespace Doorking.WinUI.Views;
 
 public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
 {
+    [Flags]
+    private enum PortalDirtyFlags
+    {
+        None = 0,
+        Status = 1 << 0,
+        UnitAndHeader = 1 << 1,
+        EntryCode = 1 << 2,
+        GateStatus = 1 << 3,
+        Collections = 1 << 4,
+        All = Status | UnitAndHeader | EntryCode | GateStatus | Collections,
+    }
+
     private readonly AppShellViewModel _shellVm;
     private readonly ResidentPortalViewModel _vm;
     private readonly MediaPreviewService _mediaPreview;
     private readonly DialogService _dialogService;
     private readonly DispatcherQueueTimer _remaskTimer;
     private readonly DispatcherQueueTimer _cooldownTimer;
+    private readonly UiCoalescer _vmCoalescer = new();
 
+    private int _dirtyVmFlags;
     private bool _isSyncingUnitSelection;
     private bool _isSyncingVisibility;
     private string _activeSection = "gate";
+    private bool _isAccountLoaded;
     private string _gateTitle = "Resident Portal";
     private string _unitSubtitle = string.Empty;
     private int _selectedUnitIndex = -1;
@@ -70,16 +85,22 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public ObservableCollection<PortalUnitSummaryDto> UnitItems { get; } = [];
-    public ObservableCollection<BuzzRelayLabelDto> RelayItems { get; } = [];
-    public ObservableCollection<PortalCardDto> CardItems { get; } = [];
-    public ObservableCollection<TransactionRowDto> ActivityItems { get; } = [];
-    public ObservableCollection<ResidentRequestDto> RequestItems { get; } = [];
+    public RangeObservableCollection<PortalUnitSummaryDto> UnitItems { get; } = [];
+    public RangeObservableCollection<BuzzRelayLabelDto> RelayItems { get; } = [];
+    public RangeObservableCollection<PortalCardDto> CardItems { get; } = [];
+    public RangeObservableCollection<TransactionRowDto> ActivityItems { get; } = [];
+    public RangeObservableCollection<ResidentRequestDto> RequestItems { get; } = [];
 
     public bool IsGateSection => string.Equals(_activeSection, "gate", StringComparison.Ordinal);
     public bool IsActivitySection => string.Equals(_activeSection, "activity", StringComparison.Ordinal);
     public bool IsRequestsSection => string.Equals(_activeSection, "requests", StringComparison.Ordinal);
     public bool IsAccountSection => string.Equals(_activeSection, "account", StringComparison.Ordinal);
+
+    public bool IsAccountLoaded
+    {
+        get => _isAccountLoaded;
+        private set => SetField(ref _isAccountLoaded, value);
+    }
 
     public bool CanSwitchGate => _shellVm.Session?.IsResidentOnly != true;
 
@@ -297,8 +318,74 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
         SyncFromVm();
     }
 
-    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, SyncFromVm, "ResidentPortalPage.SyncFromVm");
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        var flags = MapDirtyFlags(e.PropertyName);
+        if (flags == PortalDirtyFlags.None)
+        {
+            return;
+        }
+
+        Interlocked.Or(ref _dirtyVmFlags, (int)flags);
+        _vmCoalescer.Request(DispatcherQueue, FlushDirtyVmUpdates, "ResidentPortalPage.FlushDirtyVmUpdates");
+    }
+
+    private PortalDirtyFlags MapDirtyFlags(string? propertyName)
+    {
+        if (string.IsNullOrEmpty(propertyName))
+        {
+            return PortalDirtyFlags.All;
+        }
+
+        return propertyName switch
+        {
+            nameof(ResidentPortalViewModel.IsLoading) or nameof(ResidentPortalViewModel.IsRefreshing) =>
+                (_vm.IsLoading || _vm.IsRefreshing)
+                    ? PortalDirtyFlags.Status
+                    : PortalDirtyFlags.All,
+
+            nameof(ResidentPortalViewModel.Me) =>
+                PortalDirtyFlags.UnitAndHeader | PortalDirtyFlags.EntryCode | PortalDirtyFlags.Collections,
+
+            nameof(ResidentPortalViewModel.SelectedUnitCode) =>
+                PortalDirtyFlags.UnitAndHeader,
+
+            nameof(ResidentPortalViewModel.Status) or nameof(ResidentPortalViewModel.BuzzingRelay) =>
+                PortalDirtyFlags.GateStatus,
+
+            nameof(ResidentPortalViewModel.IsRerollBusy) =>
+                PortalDirtyFlags.EntryCode,
+
+            nameof(ResidentPortalViewModel.IsPdfBusy)
+            or nameof(ResidentPortalViewModel.IsRequestBusy)
+            or nameof(ResidentPortalViewModel.IsVisibilityBusy)
+            or nameof(ResidentPortalViewModel.VisibilityStatusText)
+            or nameof(ResidentPortalViewModel.ErrorMessage)
+            or nameof(ResidentPortalViewModel.BannerMessage)
+            or nameof(ResidentPortalViewModel.ShowSnapshots)
+            or nameof(ResidentPortalViewModel.GatePhone) =>
+                PortalDirtyFlags.Status,
+
+            _ => PortalDirtyFlags.Status,
+        };
+    }
+
+    private void FlushDirtyVmUpdates()
+    {
+        var flags = (PortalDirtyFlags)Interlocked.Exchange(ref _dirtyVmFlags, 0);
+        if (flags == PortalDirtyFlags.None)
+        {
+            return;
+        }
+
+        if (!IsLoaded)
+        {
+            Interlocked.Or(ref _dirtyVmFlags, (int)flags);
+            return;
+        }
+
+        SyncFromVm(flags);
+    }
 
     private void OnShellVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
@@ -312,84 +399,105 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
 
     private void SyncFromVm()
     {
-        if (!IsLoaded)
+        Interlocked.Exchange(ref _dirtyVmFlags, 0);
+        SyncFromVm(PortalDirtyFlags.All);
+    }
+
+    private void SyncFromVm(PortalDirtyFlags flags)
+    {
+        if (!IsLoaded || flags == PortalDirtyFlags.None)
         {
             return;
         }
 
-        IsBusy = _vm.IsLoading || _vm.IsRefreshing;
-        IsPdfBusy = _vm.IsPdfBusy;
-        IsRequestBusy = _vm.IsRequestBusy;
-        IsVisibilityBusy = _vm.IsVisibilityBusy;
-        VisibilityStatusText = _vm.VisibilityStatusText ?? string.Empty;
-        ErrorText = _vm.ErrorMessage ?? string.Empty;
-        BannerText = _vm.BannerMessage ?? string.Empty;
-
-        var gate = _vm.Me?.Gate;
-        var activeGate = _shellVm.ActiveGate;
-        GateTitle = XamlHelpers.FormatGateDisplayName(
-            gate?.SiteName ?? activeGate?.SiteName,
-            gate?.PhoneNumber ?? activeGate?.PhoneNumber ?? "Resident Portal");
-
-        var unit = _vm.Me?.Unit;
-        UnitSubtitle = unit is not null && !string.IsNullOrWhiteSpace(unit.DirectoryCode)
-            ? $"Unit #{unit.DirectoryCode} · {unit.Name}".Trim(' ', '·')
-            : "Resident Portal";
-
-        _isSyncingUnitSelection = true;
-        try
+        if ((flags & PortalDirtyFlags.Status) != 0)
         {
-            UiDispatcherHelper.SyncCollection(UnitItems, _vm.Snapshot(_vm.Units));
-            var idx = -1;
-            for (var i = 0; i < UnitItems.Count; i++)
+            IsBusy = _vm.IsLoading || _vm.IsRefreshing;
+            IsPdfBusy = _vm.IsPdfBusy;
+            IsRequestBusy = _vm.IsRequestBusy;
+            IsVisibilityBusy = _vm.IsVisibilityBusy;
+            VisibilityStatusText = _vm.VisibilityStatusText ?? string.Empty;
+            ErrorText = _vm.ErrorMessage ?? string.Empty;
+            BannerText = _vm.BannerMessage ?? string.Empty;
+        }
+
+        if ((flags & PortalDirtyFlags.UnitAndHeader) != 0)
+        {
+            var gate = _vm.Me?.Gate;
+            var activeGate = _shellVm.ActiveGate;
+            GateTitle = XamlHelpers.FormatGateDisplayName(
+                gate?.SiteName ?? activeGate?.SiteName,
+                gate?.PhoneNumber ?? activeGate?.PhoneNumber ?? "Resident Portal");
+
+            var unit = _vm.Me?.Unit;
+            UnitSubtitle = unit is not null && !string.IsNullOrWhiteSpace(unit.DirectoryCode)
+                ? $"Unit #{unit.DirectoryCode} · {unit.Name}".Trim(' ', '·')
+                : "Resident Portal";
+
+            _isSyncingUnitSelection = true;
+            try
             {
-                if (string.Equals(UnitItems[i].DirectoryCode, _vm.SelectedUnitCode, StringComparison.Ordinal))
+                UiDispatcherHelper.SyncCollection(UnitItems, _vm.Snapshot(_vm.Units));
+                var idx = -1;
+                for (var i = 0; i < UnitItems.Count; i++)
                 {
-                    idx = i;
-                    break;
+                    if (string.Equals(UnitItems[i].DirectoryCode, _vm.SelectedUnitCode, StringComparison.Ordinal))
+                    {
+                        idx = i;
+                        break;
+                    }
+                }
+
+                _selectedUnitIndex = idx;
+                if (UnitSelectorComboBox.SelectedIndex != idx)
+                {
+                    UnitSelectorComboBox.SelectedIndex = idx;
                 }
             }
-
-            _selectedUnitIndex = idx;
-            if (UnitSelectorComboBox.SelectedIndex != idx)
+            finally
             {
-                UnitSelectorComboBox.SelectedIndex = idx;
+                _isSyncingUnitSelection = false;
+            }
+
+            _isSyncingVisibility = true;
+            try
+            {
+                var isHidden = unit?.Hidden == true;
+                if (HideFromDirectoryToggleSwitch.IsOn != isHidden)
+                {
+                    HideFromDirectoryToggleSwitch.IsOn = isHidden;
+                }
+            }
+            finally
+            {
+                _isSyncingVisibility = false;
             }
         }
-        finally
+
+        if ((flags & PortalDirtyFlags.Collections) != 0)
         {
-            _isSyncingUnitSelection = false;
+            UiDispatcherHelper.SyncCollection(RelayItems, _vm.Snapshot(_vm.Relays));
+            UiDispatcherHelper.SyncCollection(CardItems, _vm.Snapshot(_vm.Cards));
+            UiDispatcherHelper.SyncCollection(ActivityItems, _vm.Snapshot(_vm.Activity));
+            UiDispatcherHelper.SyncCollection(RequestItems, _vm.Snapshot(_vm.Requests));
+            UpdateTrayQuickBuzzItems();
         }
 
-        _isSyncingVisibility = true;
-        try
+        if ((flags & PortalDirtyFlags.GateStatus) != 0)
         {
-            var isHidden = unit?.Hidden == true;
-            if (HideFromDirectoryToggleSwitch.IsOn != isHidden)
-            {
-                HideFromDirectoryToggleSwitch.IsOn = isHidden;
-            }
-        }
-        finally
-        {
-            _isSyncingVisibility = false;
+            UpdateCooldownFromStatus();
+            OnPropertyChanged(nameof(GateStatusBadge));
+            OnPropertyChanged(nameof(GateStatusMessage));
         }
 
-        UiDispatcherHelper.SyncCollection(RelayItems, _vm.Snapshot(_vm.Relays));
-        UiDispatcherHelper.SyncCollection(CardItems, _vm.Snapshot(_vm.Cards));
-        UiDispatcherHelper.SyncCollection(ActivityItems, _vm.Snapshot(_vm.Activity));
-        UiDispatcherHelper.SyncCollection(RequestItems, _vm.Snapshot(_vm.Requests));
-
-        UpdateCooldownFromStatus();
-        UpdateTrayQuickBuzzItems();
-
-        OnPropertyChanged(nameof(HasEntryCode));
-        OnPropertyChanged(nameof(DisplayedEntryCode));
-        OnPropertyChanged(nameof(RevealButtonText));
-        OnPropertyChanged(nameof(CanRerollCode));
-        OnPropertyChanged(nameof(EntryCodeCaption));
-        OnPropertyChanged(nameof(GateStatusBadge));
-        OnPropertyChanged(nameof(GateStatusMessage));
+        if ((flags & PortalDirtyFlags.EntryCode) != 0)
+        {
+            OnPropertyChanged(nameof(HasEntryCode));
+            OnPropertyChanged(nameof(DisplayedEntryCode));
+            OnPropertyChanged(nameof(RevealButtonText));
+            OnPropertyChanged(nameof(CanRerollCode));
+            OnPropertyChanged(nameof(EntryCodeCaption));
+        }
     }
 
     private void UpdateCooldownFromStatus()
@@ -456,6 +564,11 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
         if (sender.SelectedItem is SelectorBarItem { Tag: string tag })
         {
             _activeSection = tag;
+            if (IsAccountSection && !IsAccountLoaded)
+            {
+                IsAccountLoaded = true;
+            }
+
             OnPropertyChanged(nameof(IsGateSection));
             OnPropertyChanged(nameof(IsActivitySection));
             OnPropertyChanged(nameof(IsRequestsSection));

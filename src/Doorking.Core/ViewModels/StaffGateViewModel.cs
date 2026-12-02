@@ -52,7 +52,11 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     private readonly GateSseClient _sseClient;
     private readonly object _syncLock = new();
     private readonly SynchronizationContext? _syncContext;
+    private readonly LoadCancellationScope _loadScope = new();
+    private readonly LoadCancellationScope _olderTxScope = new();
     private CancellationTokenSource? _sseCts;
+    private string? _loadedGatePhone;
+    private (string? ServerUrl, string? Token) _loadedSession;
 
     public StaffGateViewModel(DoorkingApiClient api, GateSseClient sseClient)
     {
@@ -192,6 +196,14 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         return hasAnyContent;
     }
 
+    public void InvalidateCache()
+    {
+        _loadedGatePhone = null;
+        _loadedSession = default;
+        _loadScope.CancelActive();
+        _olderTxScope.CancelActive();
+    }
+
     [RelayCommand]
     public Task LoadAsync(string? phone = null, CancellationToken ct = default)
     {
@@ -200,11 +212,11 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             GatePhone = phone;
         }
 
-        return LoadInternalAsync(initial: true, ct);
+        return LoadInternalAsync(initial: true, force: false, ct);
     }
 
     [RelayCommand]
-    public Task RefreshAsync(CancellationToken ct = default) => LoadInternalAsync(initial: false, ct);
+    public Task RefreshAsync(CancellationToken ct = default) => LoadInternalAsync(initial: false, force: true, ct);
 
     [RelayCommand]
     public async Task LoadOlderTransactionsAsync(CancellationToken ct = default)
@@ -214,28 +226,63 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return;
         }
 
+        var targetPhone = GatePhone;
+        var nextBefore = TxNextBefore;
+        var (loadCts, version) = _olderTxScope.Begin(ct);
+        var loadToken = loadCts.Token;
+
         IsLoadingOlderTransactions = true;
         ErrorMessage = null;
 
         try
         {
-            var page = await _api.GetTransactionsAsync(GatePhone, TxNextBefore, ct);
+            var page = await _api.GetTransactionsAsync(targetPhone, nextBefore, loadToken);
+            if (loadToken.IsCancellationRequested || !_olderTxScope.IsCurrent(version))
+            {
+                return;
+            }
+
             var txPage = page.Transactions;
             TxNextBefore = txPage?.Next;
 
             if (txPage is not null)
             {
+                var combined = new List<TransactionRowDto>(Transactions.Count + txPage.Rows.Count);
+                combined.AddRange(Snapshot(Transactions));
+                combined.AddRange(txPage.Rows);
+
+                var visible = combined.Count > 0
+                    ? await Task.Run(() => TransactionHelper.HidePortalHoldNoise(combined), loadToken)
+                    : [];
+
+                if (loadToken.IsCancellationRequested || !_olderTxScope.IsCurrent(version))
+                {
+                    return;
+                }
+
                 ViewModelSyncHelper.SafeAddRange(_syncLock, Transactions, txPage.Rows);
-                RebuildVisibleTransactions();
+                ViewModelSyncHelper.SafeReplace(_syncLock, VisibleTransactions, visible);
             }
+        }
+        catch (OperationCanceledException) when (loadToken.IsCancellationRequested)
+        {
+            // Superseded by a newer load or cancelled by caller.
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (_olderTxScope.IsCurrent(version))
+            {
+                ErrorMessage = ex.Message;
+            }
         }
         finally
         {
-            IsLoadingOlderTransactions = false;
+            if (_olderTxScope.IsCurrent(version))
+            {
+                IsLoadingOlderTransactions = false;
+            }
+
+            _olderTxScope.End(loadCts);
         }
     }
 
@@ -388,7 +435,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             var timeKey = $"relay{relayNum}Time";
             var currentTracker = Prefs?.Tracker ?? new GateTrackerDto { Enabled = true };
 
-            var settingsReply = await SafeCallAsync(() => _api.GetSettingsAsync(GatePhone, ct));
+            var settingsReply = await SafeCallAsync(() => _api.GetSettingsAsync(GatePhone, ct), ct);
             var timeField = settingsReply?.Fields.FirstOrDefault(f => string.Equals(f.Key, timeKey, StringComparison.Ordinal));
             var currentTime = timeField?.Value ?? string.Empty;
 
@@ -918,12 +965,30 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task LoadInternalAsync(bool initial, CancellationToken ct)
+    private async Task LoadInternalAsync(bool initial, bool force, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(GatePhone))
+        var targetPhone = GatePhone;
+        if (string.IsNullOrWhiteSpace(targetPhone))
         {
             return;
         }
+
+        var session = _api.CurrentSessionIdentity;
+        if (!force
+            && string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal)
+            && _loadedSession == session)
+        {
+            return;
+        }
+
+        if (!string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal))
+        {
+            _loadedGatePhone = null;
+        }
+
+        _olderTxScope.CancelActive();
+        var (loadCts, version) = _loadScope.Begin(ct);
+        var loadToken = loadCts.Token;
 
         IsLoading = initial;
         IsRefreshing = !initial;
@@ -931,13 +996,55 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            var residentsTask = SafeCallAsync(() => _api.GetResidentsAsync(GatePhone, ct));
-            var txTask = SafeCallAsync(() => _api.GetTransactionsAsync(GatePhone, null, ct));
-            var jobTask = SafeCallAsync(() => _api.GetJobAsync(GatePhone, ct));
-            var camerasTask = SafeCallAsync(() => _api.GetCamerasAsync(GatePhone, ct));
-            var prefsTask = SafeCallAsync(() => _api.GetPrefsAsync(GatePhone, ct));
+            var residentsTask = SafeCallAsync(() => _api.GetResidentsAsync(targetPhone, loadToken), loadToken);
+            var txTask = SafeCallAsync(() => _api.GetTransactionsAsync(targetPhone, null, loadToken), loadToken);
+            var jobTask = SafeCallAsync(() => _api.GetJobAsync(targetPhone, loadToken), loadToken);
+            var camerasTask = SafeCallAsync(() => _api.GetCamerasAsync(targetPhone, loadToken), loadToken);
+            var prefsTask = SafeCallAsync(() => _api.GetPrefsAsync(targetPhone, loadToken), loadToken);
 
             await Task.WhenAll(residentsTask, txTask, jobTask, camerasTask, prefsTask);
+
+            if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
+            {
+                return;
+            }
+
+            var residentsReply = residentsTask.Result;
+            var txPage = txTask.Result?.Transactions;
+
+            var capturedQuery = (SearchQuery ?? string.Empty).Trim();
+            var capturedFilter = (SelectedDirectoryFilter ?? "Resident").Trim();
+            var capturedShowEmpty = ShowEmptySlots;
+
+            (int ResidentCount, int VendorCount, List<ResidentRowDto> Matched)? precomputedResidents = null;
+            IReadOnlyList<TransactionRowDto>? precomputedVisibleTx = null;
+
+            var hasResidentWork = residentsReply is { Rows.Count: > 0 };
+            var hasTxWork = txPage is { Rows.Count: > 0 };
+            if (hasResidentWork || hasTxWork)
+            {
+                await Task.Run(() =>
+                {
+                    if (hasResidentWork)
+                    {
+                        precomputedResidents = ComputeResidentFilter(
+                            residentsReply!.Rows,
+                            capturedQuery,
+                            capturedFilter,
+                            capturedShowEmpty);
+                    }
+
+                    if (hasTxWork)
+                    {
+                        precomputedVisibleTx = TransactionHelper.HidePortalHoldNoise(txPage!.Rows);
+                    }
+                }, loadToken);
+
+                if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
+                {
+                    return;
+                }
+            }
 
             if (prefsTask.Result is not null)
             {
@@ -948,40 +1055,78 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 Prefs = null;
             }
 
-            if (residentsTask.Result is not null)
+            if (residentsReply is not null)
             {
-                ApplyResidentsReply(residentsTask.Result);
+                var filterUnchanged = string.Equals((SearchQuery ?? string.Empty).Trim(), capturedQuery, StringComparison.Ordinal)
+                    && string.Equals((SelectedDirectoryFilter ?? "Resident").Trim(), capturedFilter, StringComparison.Ordinal)
+                    && ShowEmptySlots == capturedShowEmpty;
+                ApplyResidentsReply(residentsReply, filterUnchanged ? precomputedResidents : null);
             }
 
-            if (txTask.Result?.Transactions is { } txPage)
+            if (txPage is not null)
             {
                 TxNextBefore = txPage.Next;
                 ViewModelSyncHelper.SafeReplace(_syncLock, Transactions, txPage.Rows);
-                RebuildVisibleTransactions();
+                ViewModelSyncHelper.SafeReplace(
+                    _syncLock,
+                    VisibleTransactions,
+                    precomputedVisibleTx ?? Array.Empty<TransactionRowDto>());
             }
 
             ViewModelSyncHelper.SafeReplace(_syncLock, ConfiguredCameras, camerasTask.Result?.Settings?.Channels);
 
             CurrentJob = jobTask.Result;
+            _loadedGatePhone = targetPhone;
+            _loadedSession = session;
+        }
+        catch (OperationCanceledException) when (loadToken.IsCancellationRequested)
+        {
+            // Superseded by a newer load or cancelled by caller.
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (_loadScope.IsCurrent(version))
+            {
+                _loadedGatePhone = null;
+                ErrorMessage = ex.Message;
+            }
         }
         finally
         {
-            IsLoading = false;
-            IsRefreshing = false;
+            if (_loadScope.IsCurrent(version))
+            {
+                IsLoading = false;
+                IsRefreshing = false;
+            }
+
+            _loadScope.End(loadCts);
         }
     }
 
     private async Task RefreshResidentsAsync(CancellationToken ct)
     {
         var reply = await _api.GetResidentsAsync(GatePhone, ct);
-        ApplyResidentsReply(reply);
+        var capturedQuery = (SearchQuery ?? string.Empty).Trim();
+        var capturedFilter = (SelectedDirectoryFilter ?? "Resident").Trim();
+        var capturedShowEmpty = ShowEmptySlots;
+
+        (int ResidentCount, int VendorCount, List<ResidentRowDto> Matched)? precomputed = null;
+        if (reply.Rows.Count > 0)
+        {
+            precomputed = await Task.Run(
+                () => ComputeResidentFilter(reply.Rows, capturedQuery, capturedFilter, capturedShowEmpty),
+                ct);
+        }
+
+        var filterUnchanged = string.Equals((SearchQuery ?? string.Empty).Trim(), capturedQuery, StringComparison.Ordinal)
+            && string.Equals((SelectedDirectoryFilter ?? "Resident").Trim(), capturedFilter, StringComparison.Ordinal)
+            && ShowEmptySlots == capturedShowEmpty;
+        ApplyResidentsReply(reply, filterUnchanged ? precomputed : null);
     }
 
-    private void ApplyResidentsReply(ResidentsReply reply)
+    private void ApplyResidentsReply(
+        ResidentsReply reply,
+        (int ResidentCount, int VendorCount, List<ResidentRowDto> Matched)? precomputed = null)
     {
         DirDigits = reply.DirDigits;
         HasWorkingCopyEdits = reply.Cache.Edited;
@@ -991,7 +1136,16 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         ViewModelSyncHelper.SafeReplace(_syncLock, Residents, reply.Rows);
         ViewModelSyncHelper.SafeReplace(_syncLock, Conflicts, reply.Cache.Conflicts);
 
-        ApplyResidentFilter();
+        if (precomputed is var (residentCount, vendorCount, matched))
+        {
+            ResidentCount = residentCount;
+            VendorCount = vendorCount;
+            ViewModelSyncHelper.SafeReplace(_syncLock, FilteredResidents, matched);
+        }
+        else
+        {
+            ApplyResidentFilter();
+        }
     }
 
     private void ApplyResidentFilter()
@@ -999,14 +1153,33 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         var query = (SearchQuery ?? string.Empty).Trim();
         var filter = (SelectedDirectoryFilter ?? "Resident").Trim();
         var residentsSnapshot = Snapshot(Residents);
+        var (residentCount, vendorCount, matched) = ComputeResidentFilter(
+            residentsSnapshot,
+            query,
+            filter,
+            ShowEmptySlots);
 
+        ResidentCount = residentCount;
+        VendorCount = vendorCount;
+        ViewModelSyncHelper.SafeReplace(_syncLock, FilteredResidents, matched);
+    }
+
+    private static (int ResidentCount, int VendorCount, List<ResidentRowDto> Matched) ComputeResidentFilter(
+        IReadOnlyList<ResidentRowDto> residents,
+        string query,
+        string filter,
+        bool showEmptySlots)
+    {
         var residentCount = 0;
         var vendorCount = 0;
-        var matched = new List<ResidentRowDto>(residentsSnapshot.Count);
+        var matched = new List<ResidentRowDto>(residents.Count);
 
-        foreach (var row in residentsSnapshot)
+        var isAll = string.Equals(filter, "All", StringComparison.OrdinalIgnoreCase);
+        var isVendorFilter = string.Equals(filter, "Vendor", StringComparison.OrdinalIgnoreCase);
+
+        foreach (var row in residents)
         {
-            if (!ShowEmptySlots && !IsVisibleDirectoryRow(row))
+            if (!showEmptySlots && !IsVisibleDirectoryRow(row))
             {
                 continue;
             }
@@ -1021,8 +1194,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 residentCount++;
             }
 
-            var matchesType = string.Equals(filter, "All", StringComparison.OrdinalIgnoreCase)
-                || (string.Equals(filter, "Vendor", StringComparison.OrdinalIgnoreCase) ? isVendor : !isVendor);
+            var matchesType = isAll || (isVendorFilter ? isVendor : !isVendor);
             if (!matchesType)
             {
                 continue;
@@ -1040,9 +1212,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             }
         }
 
-        ResidentCount = residentCount;
-        VendorCount = vendorCount;
-        ViewModelSyncHelper.SafeReplace(_syncLock, FilteredResidents, matched);
+        return (residentCount, vendorCount, matched);
     }
 
     private void RebuildVisibleTransactions()
@@ -1105,12 +1275,16 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         return trimmed.Length == 0 ? "0" : trimmed;
     }
 
-    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action)
+    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action, CancellationToken ct)
         where T : class
     {
         try
         {
             return await action().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {
@@ -1118,5 +1292,10 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         }
     }
 
-    public void Dispose() => StopLiveUpdates();
+    public void Dispose()
+    {
+        StopLiveUpdates();
+        _loadScope.CancelActive();
+        _olderTxScope.CancelActive();
+    }
 }

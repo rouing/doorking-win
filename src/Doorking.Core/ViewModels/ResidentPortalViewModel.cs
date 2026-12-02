@@ -14,7 +14,11 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
     private readonly GateSseClient _sseClient;
     private readonly object _syncLock = new();
     private readonly SynchronizationContext? _syncContext;
+    private readonly LoadCancellationScope _loadScope = new();
     private CancellationTokenSource? _sseCts;
+    private string? _loadedGatePhone;
+    private string? _loadedUnitCode;
+    private (string? ServerUrl, string? Token) _loadedSession;
 
     public ResidentPortalViewModel(DoorkingApiClient api, GateSseClient sseClient)
     {
@@ -80,20 +84,35 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
 
+    public void InvalidateCache()
+    {
+        _loadedGatePhone = null;
+        _loadedUnitCode = null;
+        _loadedSession = default;
+        _loadScope.CancelActive();
+    }
+
     [RelayCommand]
     public Task LoadAsync(string? phone = null, CancellationToken ct = default)
     {
         if (!string.IsNullOrWhiteSpace(phone))
         {
+            if (!string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            {
+                SelectedUnitCode = null;
+                _loadedGatePhone = null;
+                _loadedUnitCode = null;
+            }
+
             GatePhone = phone;
         }
 
-        return LoadInternalAsync(initial: true, codeOverride: SelectedUnitCode, ct);
+        return LoadInternalAsync(initial: true, force: false, codeOverride: SelectedUnitCode, ct);
     }
 
     [RelayCommand]
     public Task RefreshAsync(CancellationToken ct = default) =>
-        LoadInternalAsync(initial: false, codeOverride: SelectedUnitCode, ct);
+        LoadInternalAsync(initial: false, force: true, codeOverride: SelectedUnitCode, ct);
 
     [RelayCommand]
     public async Task SelectUnitAsync(string? directoryCode, CancellationToken ct = default)
@@ -107,7 +126,7 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
         SelectedUnitCode = directoryCode;
         BannerMessage = null;
         VisibilityStatusText = null;
-        await LoadInternalAsync(initial: false, codeOverride: directoryCode, ct);
+        await LoadInternalAsync(initial: false, force: true, codeOverride: directoryCode, ct);
     }
 
     [RelayCommand]
@@ -163,7 +182,7 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
         {
             var reroll = await _api.PortalRerollCodeAsync(GatePhone, SelectedUnitCode, ct);
             BannerMessage = $"New entry code generated: {reroll.EntryCode}";
-            await LoadInternalAsync(initial: false, codeOverride: SelectedUnitCode, ct);
+            await LoadInternalAsync(initial: false, force: true, codeOverride: SelectedUnitCode, ct);
         }
         catch (Exception ex)
         {
@@ -256,7 +275,7 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
 
             await _api.ReportSuspiciousActivityAsync(GatePhone, request, ct);
             BannerMessage = "Activity reported to management.";
-            await LoadInternalAsync(initial: false, codeOverride: SelectedUnitCode, ct);
+            await LoadInternalAsync(initial: false, force: true, codeOverride: SelectedUnitCode, ct);
         }
         catch (Exception ex)
         {
@@ -284,7 +303,7 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
             var body = new CreateResidentRequestBody(kind, payload, note, SelectedUnitCode);
             await _api.CreatePortalRequestAsync(GatePhone, body, ct);
             BannerMessage = "Request submitted.";
-            await LoadInternalAsync(initial: false, codeOverride: SelectedUnitCode, ct);
+            await LoadInternalAsync(initial: false, force: true, codeOverride: SelectedUnitCode, ct);
         }
         catch (Exception ex)
         {
@@ -360,12 +379,32 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
         }
     }
 
-    private async Task LoadInternalAsync(bool initial, string? codeOverride, CancellationToken ct)
+    private async Task LoadInternalAsync(bool initial, bool force, string? codeOverride, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(GatePhone))
+        var targetPhone = GatePhone;
+        if (string.IsNullOrWhiteSpace(targetPhone))
         {
             return;
         }
+
+        var session = _api.CurrentSessionIdentity;
+        if (!force
+            && string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal)
+            && _loadedSession == session
+            && (string.IsNullOrWhiteSpace(codeOverride)
+                || string.Equals(_loadedUnitCode, codeOverride, StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        if (!string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal))
+        {
+            _loadedGatePhone = null;
+            _loadedUnitCode = null;
+        }
+
+        var (loadCts, version) = _loadScope.Begin(ct);
+        var loadToken = loadCts.Token;
 
         IsLoading = initial;
         IsRefreshing = !initial;
@@ -373,18 +412,42 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
 
         try
         {
-            var me = await _api.GetPortalMeAsync(GatePhone, codeOverride, ct);
-            var activeCode = codeOverride ?? me.Unit.DirectoryCode;
-
-            var statusTask = SafeCallAsync(() => _api.GetPortalStatusAsync(GatePhone, ct), new PortalStatusReply());
-            var activityTask = SafeCallAsync<PortalActivityReply?>(
-                async () => await _api.GetPortalActivityAsync(GatePhone, activeCode, ct).ConfigureAwait(false),
-                null);
+            var meTask = _api.GetPortalMeAsync(targetPhone, codeOverride, loadToken);
+            var statusTask = SafeCallAsync(() => _api.GetPortalStatusAsync(targetPhone, loadToken), new PortalStatusReply(), loadToken);
             var requestsTask = SafeCallAsync<PortalRequestsReply?>(
-                async () => await _api.GetPortalRequestsAsync(GatePhone, ct).ConfigureAwait(false),
-                null);
+                async () => await _api.GetPortalRequestsAsync(targetPhone, loadToken).ConfigureAwait(false),
+                null,
+                loadToken);
 
-            await Task.WhenAll(statusTask, activityTask, requestsTask);
+            Task<PortalActivityReply?> activityTask;
+            PortalMeReply me;
+
+            if (!string.IsNullOrWhiteSpace(codeOverride))
+            {
+                activityTask = SafeCallAsync<PortalActivityReply?>(
+                    async () => await _api.GetPortalActivityAsync(targetPhone, codeOverride, loadToken).ConfigureAwait(false),
+                    null,
+                    loadToken);
+
+                await Task.WhenAll(meTask, statusTask, requestsTask, activityTask);
+                me = meTask.Result;
+            }
+            else
+            {
+                me = await meTask;
+                var activeCode = me.Unit.DirectoryCode;
+                activityTask = SafeCallAsync<PortalActivityReply?>(
+                    async () => await _api.GetPortalActivityAsync(targetPhone, activeCode, loadToken).ConfigureAwait(false),
+                    null,
+                    loadToken);
+
+                await Task.WhenAll(statusTask, requestsTask, activityTask);
+            }
+
+            if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
+            {
+                return;
+            }
 
             Me = me;
             SelectedUnitCode = me.Unit.DirectoryCode;
@@ -400,23 +463,45 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
 
             var requestsReply = requestsTask.Result;
             ViewModelSyncHelper.SafeReplace(_syncLock, Requests, requestsReply?.Requests);
+
+            _loadedGatePhone = targetPhone;
+            _loadedUnitCode = me.Unit.DirectoryCode;
+            _loadedSession = session;
+        }
+        catch (OperationCanceledException) when (loadToken.IsCancellationRequested)
+        {
+            // Superseded by a newer load or cancelled by caller.
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (_loadScope.IsCurrent(version))
+            {
+                _loadedGatePhone = null;
+                _loadedUnitCode = null;
+                ErrorMessage = ex.Message;
+            }
         }
         finally
         {
-            IsLoading = false;
-            IsRefreshing = false;
+            if (_loadScope.IsCurrent(version))
+            {
+                IsLoading = false;
+                IsRefreshing = false;
+            }
+
+            _loadScope.End(loadCts);
         }
     }
 
-    private static async Task<T> SafeCallAsync<T>(Func<Task<T>> action, T fallback)
+    private static async Task<T> SafeCallAsync<T>(Func<Task<T>> action, T fallback, CancellationToken ct)
     {
         try
         {
             return await action().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {
@@ -424,5 +509,9 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
         }
     }
 
-    public void Dispose() => StopLiveUpdates();
+    public void Dispose()
+    {
+        StopLiveUpdates();
+        _loadScope.CancelActive();
+    }
 }

@@ -541,6 +541,8 @@
 
             <!-- Section 1: Security & Resident Portal -->
             <ScrollViewer
+                x:Name="PortalSectionScrollViewer"
+                x:Load="{x:Bind IsPortalSectionLoaded, Mode=OneWay}"
                 VerticalScrollBarVisibility="Auto"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsPortalSection), Mode=OneWay}">
                 <StackPanel Spacing="12" HorizontalAlignment="Stretch" Padding="0,0,0,24">
@@ -852,6 +854,8 @@
 
             <!-- Section 2: Gate Configuration -->
             <ScrollViewer
+                x:Name="GateConfigSectionScrollViewer"
+                x:Load="{x:Bind IsGateConfigSectionLoaded, Mode=OneWay}"
                 VerticalScrollBarVisibility="Auto"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsGateConfigSection), Mode=OneWay}">
                 <StackPanel Spacing="12" HorizontalAlignment="Stretch" Padding="0,0,0,24">
@@ -1054,6 +1058,8 @@
 
             <!-- Section 3: Cameras -->
             <ScrollViewer
+                x:Name="CamerasSectionScrollViewer"
+                x:Load="{x:Bind IsCamerasSectionLoaded, Mode=OneWay}"
                 VerticalScrollBarVisibility="Auto"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsCamerasSection), Mode=OneWay}">
                 <StackPanel Spacing="12" HorizontalAlignment="Stretch" Padding="0,0,0,24">
@@ -1310,6 +1316,8 @@
 
             <!-- Section 4: API Keys & Outbound Webhooks -->
             <ScrollViewer
+                x:Name="IntegrationsSectionScrollViewer"
+                x:Load="{x:Bind IsIntegrationsSectionLoaded, Mode=OneWay}"
                 VerticalScrollBarVisibility="Auto"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsIntegrationsSection), Mode=OneWay}">
                 <StackPanel Spacing="12" HorizontalAlignment="Stretch" Padding="0,0,0,24">

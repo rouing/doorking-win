@@ -1,7 +1,84 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using Microsoft.UI.Dispatching;
 
 namespace Doorking.WinUI.Helpers;
+
+public sealed class RangeObservableCollection<T> : ObservableCollection<T>
+{
+    public RangeObservableCollection()
+    {
+    }
+
+    public RangeObservableCollection(IEnumerable<T> collection)
+        : base(collection)
+    {
+    }
+
+    public void ReplaceAll(IReadOnlyList<T> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        CheckReentrancy();
+
+        Items.Clear();
+        if (Items is List<T> list && list.Capacity < items.Count)
+        {
+            list.Capacity = items.Count;
+        }
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            Items.Add(items[i]);
+        }
+
+        OnPropertyChanged(new PropertyChangedEventArgs("Count"));
+        OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+    }
+}
+
+public sealed class UiCoalescer
+{
+    private int _scheduled;
+    private Action? _latestAction;
+    private string _latestContext = "UiCoalescer.Request";
+
+    public void Request(DispatcherQueue? dispatcher, Action action, string context = "UiCoalescer.Request")
+    {
+        ArgumentNullException.ThrowIfNull(action);
+
+        Volatile.Write(ref _latestAction, action);
+        Volatile.Write(ref _latestContext, context);
+
+        if (Interlocked.Exchange(ref _scheduled, 1) != 0)
+        {
+            return;
+        }
+
+        if (dispatcher is null)
+        {
+            Flush();
+            return;
+        }
+
+        if (!dispatcher.TryEnqueue(DispatcherQueuePriority.Normal, Flush))
+        {
+            Interlocked.Exchange(ref _scheduled, 0);
+        }
+    }
+
+    private void Flush()
+    {
+        Interlocked.Exchange(ref _scheduled, 0);
+        var action = Volatile.Read(ref _latestAction);
+        var context = Volatile.Read(ref _latestContext);
+        if (action is not null)
+        {
+            UiDispatcherHelper.InvokeGuarded(action, context);
+        }
+    }
+}
 
 public static class UiDispatcherHelper
 {
@@ -96,10 +173,40 @@ public static class UiDispatcherHelper
             }
         }
 
-        target.Clear();
-        foreach (var item in snapshot)
+        if (target is RangeObservableCollection<T> rangeTarget
+            && (target.Count == 0 || snapshot.Count == 0 || Math.Abs(target.Count - snapshot.Count) > 8))
         {
-            target.Add(item);
+            rangeTarget.ReplaceAll(snapshot);
+            return;
+        }
+
+        if (snapshot.Count == 0)
+        {
+            if (target.Count > 0)
+            {
+                target.Clear();
+            }
+
+            return;
+        }
+
+        var commonCount = Math.Min(target.Count, snapshot.Count);
+        for (var i = 0; i < commonCount; i++)
+        {
+            if (!eq.Equals(target[i], snapshot[i]))
+            {
+                target[i] = snapshot[i];
+            }
+        }
+
+        for (var i = target.Count - 1; i >= snapshot.Count; i--)
+        {
+            target.RemoveAt(i);
+        }
+
+        for (var i = commonCount; i < snapshot.Count; i++)
+        {
+            target.Add(snapshot[i]);
         }
     }
 
@@ -120,7 +227,7 @@ public static class UiDispatcherHelper
         return [];
     }
 
-    private static void InvokeGuarded(Action action, string context)
+    internal static void InvokeGuarded(Action action, string context)
     {
         try
         {

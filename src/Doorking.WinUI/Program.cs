@@ -19,21 +19,27 @@ public static class Program
     private static Mutex? _singleInstanceMutex;
     private static CancellationTokenSource? _pipeCts;
 
+    internal static bool PackagedActivationCaptured { get; private set; }
+
     [STAThread]
     public static int Main(string[] args)
     {
         WinRT.ComWrappersSupport.InitializeComWrappers();
 
-        ProtocolRegistrationService.EnsureRegistered();
-
         var cliUri = TryExtractProtocolUriFromArgs(args);
+        Uri? launchUri = cliUri;
         var isPackaged = ProtocolRegistrationService.IsPackaged();
 
         if (isPackaged)
         {
-            if (DecidePackagedRedirection())
+            if (DecidePackagedRedirection(out var packagedLaunchUri))
             {
                 return 0;
+            }
+
+            if (packagedLaunchUri is not null)
+            {
+                launchUri = packagedLaunchUri;
             }
         }
         else
@@ -42,11 +48,13 @@ public static class Program
             {
                 return 0;
             }
+
+            ProtocolRegistrationService.EnsureRegisteredInBackground();
         }
 
-        if (cliUri is not null)
+        if (launchUri is not null)
         {
-            App.HandleExternalActivation(cliUri);
+            App.HandleExternalActivation(launchUri);
         }
 
         try
@@ -96,8 +104,9 @@ public static class Program
         return null;
     }
 
-    private static bool DecidePackagedRedirection()
+    private static bool DecidePackagedRedirection(out Uri? packagedLaunchUri)
     {
+        packagedLaunchUri = null;
         try
         {
             var activationArgs = AppInstance.GetCurrent().GetActivatedEventArgs();
@@ -106,6 +115,8 @@ public static class Program
             if (keyInstance.IsCurrent)
             {
                 keyInstance.Activated += OnInstanceActivated;
+                packagedLaunchUri = ExtractProtocolUri(activationArgs);
+                PackagedActivationCaptured = true;
                 return false;
             }
 

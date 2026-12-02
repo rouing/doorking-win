@@ -195,6 +195,8 @@
 
                     <!-- Section 1: Facility Codes -->
                     <StackPanel
+                        x:Name="FacilitySectionPanel"
+                        x:Load="{x:Bind IsFacilitySectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsFacilitySection), Mode=OneWay}">
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
@@ -260,6 +262,8 @@
 
                     <!-- Section 2: Holidays -->
                     <StackPanel
+                        x:Name="HolidaysSectionPanel"
+                        x:Load="{x:Bind IsHolidaysSectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsHolidaysSection), Mode=OneWay}">
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
@@ -333,6 +337,8 @@
 
                     <!-- Section 3: Security -->
                     <StackPanel
+                        x:Name="SecuritySectionPanel"
+                        x:Load="{x:Bind IsSecuritySectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSecuritySection), Mode=OneWay}">
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
@@ -366,6 +372,8 @@
 
                     <!-- Section 4: Hold Open -->
                     <StackPanel
+                        x:Name="HoldOpenSectionPanel"
+                        x:Load="{x:Bind IsHoldOpenSectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsHoldOpenSection), Mode=OneWay}">
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
@@ -399,6 +407,8 @@
 
                     <!-- Section 5: Display -->
                     <StackPanel
+                        x:Name="DisplaySectionPanel"
+                        x:Load="{x:Bind IsDisplaySectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDisplaySection), Mode=OneWay}">
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
@@ -512,6 +522,8 @@
 
                     <!-- Section 6: Anti-Pass Back -->
                     <StackPanel
+                        x:Name="ApbSectionPanel"
+                        x:Load="{x:Bind IsApbSectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsApbSection), Mode=OneWay}">
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
@@ -745,6 +757,8 @@
 
                     <!-- Section 7: System -->
                     <StackPanel
+                        x:Name="SystemSectionPanel"
+                        x:Load="{x:Bind IsSystemSectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSystemSection), Mode=OneWay}">
                         <!-- Editable System Settings -->
@@ -841,6 +855,8 @@
 
                     <!-- Section 8: Relay Settings (Timing, Tones, Entry Code Range & Inline Relay Names) -->
                     <StackPanel
+                        x:Name="RelaysSectionPanel"
+                        x:Load="{x:Bind IsRelaysSectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsRelaysSection), Mode=OneWay}">
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
@@ -883,6 +899,8 @@
 
                     <!-- Section 9: Elevator Reference (ER1-ER8) -->
                     <StackPanel
+                        x:Name="ElevatorSectionPanel"
+                        x:Load="{x:Bind IsElevatorSectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsElevatorSection), Mode=OneWay}">
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
@@ -918,6 +936,8 @@
 
                     <!-- Section 10: Relay / Elevator -->
                     <StackPanel
+                        x:Name="RelayElevatorSectionPanel"
+                        x:Load="{x:Bind IsRelayElevatorSectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsRelayElevatorSection), Mode=OneWay}">
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">

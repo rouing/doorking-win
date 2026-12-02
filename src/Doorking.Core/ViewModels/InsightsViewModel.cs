@@ -36,6 +36,11 @@ public sealed partial class InsightsViewModel : ObservableObject
 {
     private readonly DoorkingApiClient _api;
     private readonly object _syncLock = new();
+    private readonly LoadCancellationScope _loadScope = new();
+    private string? _loadedGatePhone;
+    private int _loadedDays;
+    private int _loadedRequestedDays;
+    private (string? ServerUrl, string? Token) _loadedSession;
 
     public InsightsViewModel(DoorkingApiClient api)
     {
@@ -77,10 +82,25 @@ public sealed partial class InsightsViewModel : ObservableObject
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
 
-    [RelayCommand]
-    public Task RefreshAsync(CancellationToken ct = default) => LoadAsync(GatePhone, Days, ct);
+    public void InvalidateCache()
+    {
+        _loadedGatePhone = null;
+        _loadedDays = 0;
+        _loadedRequestedDays = 0;
+        _loadedSession = default;
+        _loadScope.CancelActive();
+    }
 
-    public async Task LoadAsync(string phone, int? days = null, CancellationToken ct = default)
+    [RelayCommand]
+    public Task RefreshAsync(CancellationToken ct = default) => LoadInternalAsync(GatePhone, Days, force: true, ct);
+
+    public Task LoadAsync(string phone, int? days = null, CancellationToken ct = default) =>
+        LoadInternalAsync(phone, days, force: false, ct);
+
+    public Task SetDaysAsync(int days, CancellationToken ct = default) =>
+        LoadInternalAsync(GatePhone, days, force: false, ct);
+
+    private async Task LoadInternalAsync(string? phone, int? days, bool force, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(phone))
         {
@@ -92,31 +112,65 @@ public sealed partial class InsightsViewModel : ObservableObject
             Days = days.Value;
         }
 
-        if (string.IsNullOrWhiteSpace(GatePhone))
+        var targetPhone = GatePhone;
+        var targetDays = Days;
+        if (string.IsNullOrWhiteSpace(targetPhone))
         {
             return;
         }
+
+        var session = _api.CurrentSessionIdentity;
+        if (!force
+            && string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal)
+            && (_loadedDays == targetDays || _loadedRequestedDays == targetDays)
+            && _loadedSession == session)
+        {
+            return;
+        }
+
+        if (!string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal))
+        {
+            _loadedGatePhone = null;
+            _loadedDays = 0;
+            _loadedRequestedDays = 0;
+        }
+
+        var (loadCts, version) = _loadScope.Begin(ct);
+        var loadToken = loadCts.Token;
 
         IsLoading = true;
         ErrorMessage = null;
 
         try
         {
-            var auditTask = _api.GetAuditAsync(GatePhone, Days, ct);
-            var reportsTask = SafeCallAsync(() => _api.GetSuspiciousReportsAsync(GatePhone, ct));
-            var requestsTask = SafeCallAsync(() => _api.GetAdminResidentRequestsAsync(GatePhone, ct));
-            var snapshotsTask = SafeCallAsync(() => _api.GetSnapshotsAsync(GatePhone, ct));
-            var txTask = SafeCallAsync(() => _api.GetTransactionsAsync(GatePhone, null, ct));
+            var auditTask = _api.GetAuditAsync(targetPhone, targetDays, loadToken);
+            var reportsTask = SafeCallAsync(() => _api.GetSuspiciousReportsAsync(targetPhone, loadToken), loadToken);
+            var requestsTask = SafeCallAsync(() => _api.GetAdminResidentRequestsAsync(targetPhone, loadToken), loadToken);
+            var snapshotsTask = SafeCallAsync(() => _api.GetSnapshotsAsync(targetPhone, loadToken), loadToken);
+            var txTask = SafeCallAsync(() => _api.GetTransactionsAsync(targetPhone, null, loadToken), loadToken);
 
             await Task.WhenAll(auditTask, reportsTask, requestsTask, snapshotsTask, txTask);
 
-            var audit = auditTask.Result;
-            Audit = audit;
-            Days = audit.Days;
+            if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
+            {
+                return;
+            }
 
+            var audit = auditTask.Result;
             var snapshots = snapshotsTask.Result?.Snapshots;
             var txRows = txTask.Result?.Transactions?.Rows;
-            var unknownDisplay = BuildUnknownCardItems(audit.UnknownCards, snapshots, txRows);
+
+            List<UnknownCardDisplayItem> unknownDisplay = audit.UnknownCards.Count > 0
+                ? await Task.Run(() => BuildUnknownCardItems(audit.UnknownCards, snapshots, txRows), loadToken)
+                : [];
+
+            if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
+            {
+                return;
+            }
+
+            Audit = audit;
+            Days = audit.Days;
 
             ViewModelSyncHelper.SafeReplace(_syncLock, Dormant, audit.Dormant);
             ViewModelSyncHelper.SafeReplace(_syncLock, DormantCards, audit.DormantCards);
@@ -126,14 +180,32 @@ public sealed partial class InsightsViewModel : ObservableObject
             ViewModelSyncHelper.SafeReplace(_syncLock, EntryCodes, audit.EntryCodes);
             ViewModelSyncHelper.SafeReplace(_syncLock, SuspiciousReports, reportsTask.Result?.Reports);
             ViewModelSyncHelper.SafeReplace(_syncLock, ResidentRequests, requestsTask.Result?.Requests);
+
+            _loadedGatePhone = targetPhone;
+            _loadedDays = audit.Days;
+            _loadedRequestedDays = targetDays;
+            _loadedSession = session;
+        }
+        catch (OperationCanceledException) when (loadToken.IsCancellationRequested)
+        {
+            // Superseded by a newer load or cancelled by caller.
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (_loadScope.IsCurrent(version))
+            {
+                _loadedGatePhone = null;
+                ErrorMessage = ex.Message;
+            }
         }
         finally
         {
-            IsLoading = false;
+            if (_loadScope.IsCurrent(version))
+            {
+                IsLoading = false;
+            }
+
+            _loadScope.End(loadCts);
         }
     }
 
@@ -217,37 +289,72 @@ public sealed partial class InsightsViewModel : ObservableObject
         Dictionary<string, SnapshotMinuteDto>? snapshots,
         IReadOnlyList<TransactionRowDto>? txRows)
     {
+        Dictionary<string, TransactionRowDto>? txByNumber = null;
+        if (txRows is { Count: > 0 })
+        {
+            txByNumber = new Dictionary<string, TransactionRowDto>(txRows.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var tx in txRows)
+            {
+                if (string.IsNullOrWhiteSpace(tx.Number) || string.IsNullOrWhiteSpace(tx.Minute))
+                {
+                    continue;
+                }
+
+                var key = tx.Number.Trim();
+                if (key.Length > 0)
+                {
+                    txByNumber.TryAdd(key, tx);
+                }
+            }
+        }
+
+        Dictionary<string, (string LocalMinute, string UtcMinute)?>? parsedTimestamps = null;
         var items = new List<UnknownCardDisplayItem>(unknownCards.Count);
         foreach (var card in unknownCards)
         {
-            var matchedTx = txRows?.FirstOrDefault(tx =>
-                string.Equals(tx.Number, card.CardNumber, StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(tx.Minute));
+            TransactionRowDto? matchedTx = null;
+            if (txByNumber is not null && !string.IsNullOrWhiteSpace(card.CardNumber))
+            {
+                txByNumber.TryGetValue(card.CardNumber.Trim(), out matchedTx);
+            }
 
             var minute = matchedTx?.Minute ?? string.Empty;
             IReadOnlyList<string> files = matchedTx?.SnapshotFiles ?? [];
             var hasSnapshot = false;
 
-            if (string.IsNullOrWhiteSpace(minute)
-                && DateTimeOffset.TryParse(card.LastSeen, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
+            if (string.IsNullOrWhiteSpace(minute) && !string.IsNullOrWhiteSpace(card.LastSeen))
             {
-                var localMinute = dto.ToLocalTime().ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture);
-                var utcMinute = dto.UtcDateTime.ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture);
-                if (snapshots is not null && snapshots.TryGetValue(localMinute, out var localSnap) && localSnap.Files.Count > 0)
+                parsedTimestamps ??= new Dictionary<string, (string LocalMinute, string UtcMinute)?>(StringComparer.Ordinal);
+                if (!parsedTimestamps.TryGetValue(card.LastSeen, out var cachedMinutes))
                 {
-                    minute = localMinute;
-                    files = localSnap.Files;
-                    hasSnapshot = true;
+                    if (DateTimeOffset.TryParse(card.LastSeen, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
+                    {
+                        cachedMinutes = (
+                            dto.ToLocalTime().ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture),
+                            dto.UtcDateTime.ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture));
+                    }
+
+                    parsedTimestamps[card.LastSeen] = cachedMinutes;
                 }
-                else if (snapshots is not null && snapshots.TryGetValue(utcMinute, out var utcSnap) && utcSnap.Files.Count > 0)
+
+                if (cachedMinutes is var (localMinute, utcMinute))
                 {
-                    minute = utcMinute;
-                    files = utcSnap.Files;
-                    hasSnapshot = true;
-                }
-                else
-                {
-                    minute = localMinute;
+                    if (snapshots is not null && snapshots.TryGetValue(localMinute, out var localSnap) && localSnap.Files.Count > 0)
+                    {
+                        minute = localMinute;
+                        files = localSnap.Files;
+                        hasSnapshot = true;
+                    }
+                    else if (snapshots is not null && snapshots.TryGetValue(utcMinute, out var utcSnap) && utcSnap.Files.Count > 0)
+                    {
+                        minute = utcMinute;
+                        files = utcSnap.Files;
+                        hasSnapshot = true;
+                    }
+                    else
+                    {
+                        minute = localMinute;
+                    }
                 }
             }
 
@@ -269,12 +376,16 @@ public sealed partial class InsightsViewModel : ObservableObject
         return items;
     }
 
-    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action)
+    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action, CancellationToken ct)
         where T : class
     {
         try
         {
             return await action().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {

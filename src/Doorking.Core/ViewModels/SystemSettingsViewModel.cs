@@ -17,6 +17,9 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     private readonly DoorkingApiClient _api;
     private readonly object _syncLock = new();
+    private readonly LoadCancellationScope _loadScope = new();
+    private string? _loadedGatePhone;
+    private (string? ServerUrl, string? Token) _loadedSession;
 
     public SystemSettingsViewModel(DoorkingApiClient api)
     {
@@ -88,33 +91,64 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
 
+    public void InvalidateCache()
+    {
+        _loadedGatePhone = null;
+        _loadedSession = default;
+        _loadScope.CancelActive();
+    }
+
     [RelayCommand]
-    public async Task LoadAsync(string? phone = null, CancellationToken ct = default)
+    public Task LoadAsync(string? phone = null, CancellationToken ct = default) =>
+        LoadInternalAsync(phone, force: false, ct);
+
+    [RelayCommand]
+    public Task RefreshAsync(CancellationToken ct = default) =>
+        LoadInternalAsync(GatePhone, force: true, ct);
+
+    private async Task LoadInternalAsync(string? phone, bool force, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(phone))
         {
             GatePhone = phone;
         }
 
-        if (string.IsNullOrWhiteSpace(GatePhone))
+        var targetPhone = GatePhone;
+        if (string.IsNullOrWhiteSpace(targetPhone))
         {
             return;
         }
+
+        var session = _api.CurrentSessionIdentity;
+        if (!force
+            && string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal)
+            && _loadedSession == session)
+        {
+            return;
+        }
+
+        if (!string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal))
+        {
+            _loadedGatePhone = null;
+        }
+
+        var (loadCts, version) = _loadScope.Begin(ct);
+        var loadToken = loadCts.Token;
 
         IsLoading = true;
         ErrorMessage = null;
 
         try
         {
-            var loginTask = SafeCallAsync(() => _api.GetGateLoginAsync(GatePhone, ct));
-            var usersTask = SafeCallAsync(() => _api.GetGateUsersAsync(GatePhone, ct));
-            var prefsTask = SafeCallAsync(() => _api.GetPrefsAsync(GatePhone, ct));
-            var camerasTask = SafeCallAsync(() => _api.GetCamerasAsync(GatePhone, ct));
-            var apiKeysTask = SafeCallAsync(() => _api.GetApiKeysAsync(GatePhone, ct));
-            var webhooksTask = SafeCallAsync(() => _api.GetWebhooksAsync(GatePhone, ct));
-            var reportsTask = SafeCallAsync(() => _api.GetSuspiciousReportsAsync(GatePhone, ct));
-            var requestsTask = SafeCallAsync(() => _api.GetAdminResidentRequestsAsync(GatePhone, ct));
-            var residentsTask = SafeCallAsync(() => _api.GetResidentsAsync(GatePhone, ct));
+            var loginTask = SafeCallAsync(() => _api.GetGateLoginAsync(targetPhone, loadToken), loadToken);
+            var usersTask = SafeCallAsync(() => _api.GetGateUsersAsync(targetPhone, loadToken), loadToken);
+            var prefsTask = SafeCallAsync(() => _api.GetPrefsAsync(targetPhone, loadToken), loadToken);
+            var camerasTask = SafeCallAsync(() => _api.GetCamerasAsync(targetPhone, loadToken), loadToken);
+            var apiKeysTask = SafeCallAsync(() => _api.GetApiKeysAsync(targetPhone, loadToken), loadToken);
+            var webhooksTask = SafeCallAsync(() => _api.GetWebhooksAsync(targetPhone, loadToken), loadToken);
+            var reportsTask = SafeCallAsync(() => _api.GetSuspiciousReportsAsync(targetPhone, loadToken), loadToken);
+            var requestsTask = SafeCallAsync(() => _api.GetAdminResidentRequestsAsync(targetPhone, loadToken), loadToken);
+            var residentsTask = SafeCallAsync(() => _api.GetResidentsAsync(targetPhone, loadToken), loadToken);
 
             await Task.WhenAll(
                 loginTask,
@@ -126,6 +160,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 reportsTask,
                 requestsTask,
                 residentsTask);
+
+            if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
+            {
+                return;
+            }
 
             GateLogin = loginTask.Result;
             Prefs = prefsTask.Result;
@@ -141,14 +180,30 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             ViewModelSyncHelper.SafeReplace(_syncLock, AvailableWebhookEvents, webhooksTask.Result?.AvailableEvents);
             ViewModelSyncHelper.SafeReplace(_syncLock, SuspiciousReports, reportsTask.Result?.Reports);
             ViewModelSyncHelper.SafeReplace(_syncLock, ResidentRequests, requestsTask.Result?.Requests);
+
+            _loadedGatePhone = targetPhone;
+            _loadedSession = session;
+        }
+        catch (OperationCanceledException) when (loadToken.IsCancellationRequested)
+        {
+            // Superseded by a newer load or cancelled by caller.
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (_loadScope.IsCurrent(version))
+            {
+                _loadedGatePhone = null;
+                ErrorMessage = ex.Message;
+            }
         }
         finally
         {
-            IsLoading = false;
+            if (_loadScope.IsCurrent(version))
+            {
+                IsLoading = false;
+            }
+
+            _loadScope.End(loadCts);
         }
     }
 
@@ -1288,6 +1343,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         try
         {
             await _api.DeleteGateDataAsync(GatePhone, ct);
+            _loadedGatePhone = null;
+            _loadedSession = default;
             BannerMessage = "Local gate data deleted.";
             return true;
         }
@@ -1318,12 +1375,16 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
     }
 
-    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action)
+    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action, CancellationToken ct)
         where T : class
     {
         try
         {
             return await action().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {

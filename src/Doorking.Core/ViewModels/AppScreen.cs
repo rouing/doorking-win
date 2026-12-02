@@ -16,9 +16,28 @@ internal static class ViewModelSyncHelper
 {
     public static void SafeReplace<T>(object syncLock, ObservableCollection<T> target, IEnumerable<T>? items)
     {
-        var copy = items is null ? [] : items.ToList();
+        IList<T> copy = items is null ? Array.Empty<T>() : items.ToList();
         lock (syncLock)
         {
+            if (target.Count == copy.Count)
+            {
+                var comparer = EqualityComparer<T>.Default;
+                var identical = true;
+                for (var i = 0; i < copy.Count; i++)
+                {
+                    if (!comparer.Equals(target[i], copy[i]))
+                    {
+                        identical = false;
+                        break;
+                    }
+                }
+
+                if (identical)
+                {
+                    return;
+                }
+            }
+
             target.Clear();
             foreach (var item in copy)
             {
@@ -70,5 +89,82 @@ internal static class ViewModelSyncHelper
         }
 
         context.Post(static state => ((Action)state!)(), action);
+    }
+}
+
+internal sealed class LoadCancellationScope
+{
+    private readonly object _lock = new();
+    private CancellationTokenSource? _active;
+    private long _version;
+
+    public (CancellationTokenSource Cts, long Version) Begin(CancellationToken externalCt)
+    {
+        CancellationTokenSource? previous;
+        CancellationTokenSource next;
+        long version;
+        lock (_lock)
+        {
+            version = ++_version;
+            previous = _active;
+            next = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
+            _active = next;
+        }
+
+        if (previous is not null)
+        {
+            try
+            {
+                previous.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        return (next, version);
+    }
+
+    public bool IsCurrent(long version)
+    {
+        lock (_lock)
+        {
+            return _version == version;
+        }
+    }
+
+    public void CancelActive()
+    {
+        CancellationTokenSource? previous;
+        lock (_lock)
+        {
+            ++_version;
+            previous = _active;
+            _active = null;
+        }
+
+        if (previous is not null)
+        {
+            try
+            {
+                previous.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+    }
+
+    public void End(CancellationTokenSource cts)
+    {
+        lock (_lock)
+        {
+            if (ReferenceEquals(_active, cts))
+            {
+                _active = null;
+            }
+        }
+
+        cts.Dispose();
     }
 }

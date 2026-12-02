@@ -1472,6 +1472,7 @@
                         <!-- Relay Settings Table (relay0..2 timing & inline editable Relay Names via PUT /prefs { relayLabels }) -->
                         <views:BoardSettingsControl
                             x:Name="LiveRelaysSettingsControl"
+                            x:Load="{x:Bind IsLiveRelaysSettingsLoaded, Mode=OneWay}"
                             PrefsUpdated="OnBoardSettingsPrefsUpdated" />
                     </StackPanel>
                 </ScrollViewer>
@@ -1479,33 +1480,40 @@
                 <!-- Pane 3: Insights -->
                 <views:InsightsControl
                     x:Name="InsightsPaneControl"
+                    x:Load="{x:Bind IsInsightsLoaded, Mode=OneWay}"
                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsInsightsPane), Mode=OneWay}" />
 
                 <!-- Pane 4: History -->
                 <views:HistoryControl
                     x:Name="HistoryPaneControl"
+                    x:Load="{x:Bind IsHistoryLoaded, Mode=OneWay}"
                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsHistoryPane), Mode=OneWay}" />
 
                 <!-- Pane 5: Schedules -->
                 <views:SchedulesControl
                     x:Name="SchedulesPaneControl"
+                    x:Load="{x:Bind IsSchedulesLoaded, Mode=OneWay}"
                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSchedulesPane), Mode=OneWay}" />
 
                 <!-- Pane 6: Board Settings (driven by sidebar) -->
                 <views:BoardSettingsControl
                     x:Name="BoardSettingsPaneControl"
+                    x:Load="{x:Bind IsBoardSettingsLoaded, Mode=OneWay}"
                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsBoardSettingsPane), Mode=OneWay}"
                     PrefsUpdated="OnBoardSettingsPrefsUpdated" />
 
                 <!-- Pane 7: System Settings -->
                 <views:SystemSettingsControl
                     x:Name="SystemSettingsPaneControl"
+                    x:Load="{x:Bind IsSystemSettingsLoaded, Mode=OneWay}"
                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSystemSettingsPane), Mode=OneWay}"
                     GateDataDeleted="OnGateDataDeleted"
                     GateDataRefreshRequested="OnGateDataRefreshRequested" />
 
                 <!-- Pane 8: Account & Settings -->
                 <views:AccountSettingsControl
+                    x:Name="AccountSettingsPaneControl"
+                    x:Load="{x:Bind IsAccountLoaded, Mode=OneWay}"
                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSettingsPane), Mode=OneWay}" />
             </Grid>
         </Grid>

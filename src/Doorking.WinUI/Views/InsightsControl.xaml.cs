@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -15,13 +16,41 @@ namespace Doorking.WinUI.Views;
 
 public sealed partial class InsightsControl : UserControl, INotifyPropertyChanged
 {
+    [Flags]
+    private enum SyncFlags
+    {
+        None = 0,
+        Status = 1 << 0,
+        Days = 1 << 1,
+        AuditSummary = 1 << 2,
+        Dormant = 1 << 3,
+        DormantCards = 1 << 4,
+        DormantCodes = 1 << 5,
+        UnknownCards = 1 << 6,
+        EntryCodes = 1 << 7,
+        DailyVolume = 1 << 8,
+        AllAuditData = AuditSummary | Dormant | DormantCards | DormantCodes | UnknownCards | EntryCodes | DailyVolume,
+        All = Status | Days | AllAuditData,
+    }
+
     private readonly InsightsViewModel _vm;
     private readonly MediaPreviewService _mediaPreview;
+    private readonly Border[] _hourlyBars = new Border[24];
+
+    private int _syncQueued;
+    private int _pendingSyncFlags;
+    private SyncFlags _deferredSyncFlags = SyncFlags.None;
 
     private string _loadedPhone = string.Empty;
     private bool _isSyncingPeriod;
+    private bool _hourlyChartBuilt;
     private int _selectedPeriodIndex = 1;
     private string _activeAuditTab = "dormant";
+    private bool _isDormantCardsTabLoaded;
+    private bool _isDormantCodesTabLoaded;
+    private bool _isUnknownCardsTabLoaded;
+    private bool _isEntryCodesTabLoaded;
+    private bool _isDailyVolumeTabLoaded;
     private bool _isBusy;
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
@@ -56,6 +85,36 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
     public bool IsUnknownCardsTab => string.Equals(_activeAuditTab, "unknown", StringComparison.Ordinal);
     public bool IsEntryCodesTab => string.Equals(_activeAuditTab, "codes", StringComparison.Ordinal);
     public bool IsDailyVolumeTab => string.Equals(_activeAuditTab, "daily", StringComparison.Ordinal);
+
+    public bool IsDormantCardsTabLoaded
+    {
+        get => _isDormantCardsTabLoaded;
+        private set => SetField(ref _isDormantCardsTabLoaded, value);
+    }
+
+    public bool IsDormantCodesTabLoaded
+    {
+        get => _isDormantCodesTabLoaded;
+        private set => SetField(ref _isDormantCodesTabLoaded, value);
+    }
+
+    public bool IsUnknownCardsTabLoaded
+    {
+        get => _isUnknownCardsTabLoaded;
+        private set => SetField(ref _isUnknownCardsTabLoaded, value);
+    }
+
+    public bool IsEntryCodesTabLoaded
+    {
+        get => _isEntryCodesTabLoaded;
+        private set => SetField(ref _isEntryCodesTabLoaded, value);
+    }
+
+    public bool IsDailyVolumeTabLoaded
+    {
+        get => _isDailyVolumeTabLoaded;
+        private set => SetField(ref _isDailyVolumeTabLoaded, value);
+    }
 
     public int SelectedPeriodIndex
     {
@@ -135,96 +194,217 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
 
         _loadedPhone = gatePhone;
         await _vm.LoadAsync(gatePhone, GetSelectedDays());
-        SyncFromVm();
+        ApplySync(SyncFlags.All);
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _vm.PropertyChanged += OnVmPropertyChanged;
-        SyncFromVm();
+        _vm.Dormant.CollectionChanged += OnDormantCollectionChanged;
+        _vm.DormantCards.CollectionChanged += OnDormantCardsCollectionChanged;
+        _vm.DormantCodes.CollectionChanged += OnDormantCodesCollectionChanged;
+        _vm.UnknownCardItems.CollectionChanged += OnUnknownCardsCollectionChanged;
+        _vm.EntryCodes.CollectionChanged += OnEntryCodesCollectionChanged;
+        ApplySync(SyncFlags.All);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _vm.PropertyChanged -= OnVmPropertyChanged;
+        _vm.Dormant.CollectionChanged -= OnDormantCollectionChanged;
+        _vm.DormantCards.CollectionChanged -= OnDormantCardsCollectionChanged;
+        _vm.DormantCodes.CollectionChanged -= OnDormantCodesCollectionChanged;
+        _vm.UnknownCardItems.CollectionChanged -= OnUnknownCardsCollectionChanged;
+        _vm.EntryCodes.CollectionChanged -= OnEntryCodesCollectionChanged;
+        Interlocked.Exchange(ref _syncQueued, 0);
+        Interlocked.Exchange(ref _pendingSyncFlags, 0);
     }
 
-    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncFromVm, "InsightsControl.SyncFromVm");
+    private void OnDormantCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.Dormant);
 
-    private void SyncFromVm()
+    private void OnDormantCardsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.DormantCards);
+
+    private void OnDormantCodesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.DormantCodes);
+
+    private void OnUnknownCardsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.UnknownCards);
+
+    private void OnEntryCodesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.EntryCodes);
+
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (!IsLoaded)
+        var flags = e.PropertyName switch
+        {
+            nameof(InsightsViewModel.IsLoading)
+                or nameof(InsightsViewModel.IsBusy)
+                or nameof(InsightsViewModel.ErrorMessage)
+                or nameof(InsightsViewModel.BannerMessage) => SyncFlags.Status,
+            nameof(InsightsViewModel.Days) => SyncFlags.Days,
+            nameof(InsightsViewModel.Audit) => SyncFlags.AuditSummary | SyncFlags.DailyVolume,
+            _ => SyncFlags.None,
+        };
+
+        ScheduleSync(flags);
+    }
+
+    private void ScheduleSync(SyncFlags flags)
+    {
+        if (flags == SyncFlags.None)
         {
             return;
         }
 
-        IsBusy = _vm.IsLoading || _vm.IsBusy;
-        ErrorText = _vm.ErrorMessage ?? string.Empty;
-        BannerText = _vm.BannerMessage ?? string.Empty;
-
-        _isSyncingPeriod = true;
-        try
+        Interlocked.Or(ref _pendingSyncFlags, (int)flags);
+        if (Interlocked.Exchange(ref _syncQueued, 1) == 0)
         {
-            var nextIndex = _vm.Days switch
-            {
-                30 => 0,
-                180 => 2,
-                365 => 3,
-                _ => 1,
-            };
-            _selectedPeriodIndex = nextIndex;
-            if (PeriodComboBox.SelectedIndex != nextIndex)
-            {
-                PeriodComboBox.SelectedIndex = nextIndex;
-            }
+            UiDispatcherHelper.EnqueueOnUi(DispatcherQueue, DrainPendingSync, "InsightsControl.DrainPendingSync");
         }
-        finally
-        {
-            _isSyncingPeriod = false;
-        }
-
-        var traffic = _vm.Audit?.Traffic;
-        TotalEventsText = (traffic?.TotalEvents ?? 0).ToString("N0", CultureInfo.CurrentCulture);
-        AdmitsText = (traffic?.Admits ?? 0).ToString("N0", CultureInfo.CurrentCulture);
-        DeniesText = (traffic?.Denies ?? 0).ToString("N0", CultureInfo.CurrentCulture);
-        OpenCyclesText = (traffic?.OpenCycles ?? 0).ToString("N0", CultureInfo.CurrentCulture);
-
-        RebuildHourlyChart(traffic?.ByHour);
-
-        UiDispatcherHelper.SyncCollection(DormantItems, _vm.Snapshot(_vm.Dormant));
-        UiDispatcherHelper.SyncCollection(DormantCardItems, _vm.Snapshot(_vm.DormantCards));
-        UiDispatcherHelper.SyncCollection(DormantCodeItems, _vm.Snapshot(_vm.DormantCodes));
-        UiDispatcherHelper.SyncCollection(UnknownCardItems, _vm.Snapshot(_vm.UnknownCardItems));
-        UiDispatcherHelper.SyncCollection(EntryCodeItems, _vm.Snapshot(_vm.EntryCodes));
-        UiDispatcherHelper.SyncCollection(DailyVolumeItems, traffic?.ByDay ?? []);
     }
 
-    private void RebuildHourlyChart(IReadOnlyList<int>? byHour)
+    private void DrainPendingSync()
     {
+        Interlocked.Exchange(ref _syncQueued, 0);
+        var raw = Interlocked.Exchange(ref _pendingSyncFlags, 0);
+        if (raw == 0)
+        {
+            return;
+        }
+
+        ApplySync((SyncFlags)raw);
+    }
+
+    private void ApplySync(SyncFlags flags)
+    {
+        if (!IsLoaded)
+        {
+            _deferredSyncFlags |= flags;
+            return;
+        }
+
+        if ((flags & SyncFlags.Status) != 0)
+        {
+            IsBusy = _vm.IsLoading || _vm.IsBusy;
+            ErrorText = _vm.ErrorMessage ?? string.Empty;
+            BannerText = _vm.BannerMessage ?? string.Empty;
+        }
+
+        if ((flags & SyncFlags.Days) != 0)
+        {
+            _isSyncingPeriod = true;
+            try
+            {
+                var nextIndex = _vm.Days switch
+                {
+                    30 => 0,
+                    180 => 2,
+                    365 => 3,
+                    _ => 1,
+                };
+                _selectedPeriodIndex = nextIndex;
+                if (PeriodComboBox.SelectedIndex != nextIndex)
+                {
+                    PeriodComboBox.SelectedIndex = nextIndex;
+                }
+            }
+            finally
+            {
+                _isSyncingPeriod = false;
+            }
+        }
+
+        if ((flags & SyncFlags.AuditSummary) != 0)
+        {
+            var traffic = _vm.Audit?.Traffic;
+            TotalEventsText = (traffic?.TotalEvents ?? 0).ToString("N0", CultureInfo.CurrentCulture);
+            AdmitsText = (traffic?.Admits ?? 0).ToString("N0", CultureInfo.CurrentCulture);
+            DeniesText = (traffic?.Denies ?? 0).ToString("N0", CultureInfo.CurrentCulture);
+            OpenCyclesText = (traffic?.OpenCycles ?? 0).ToString("N0", CultureInfo.CurrentCulture);
+            UpdateHourlyChart(traffic?.ByHour);
+        }
+
+        if ((flags & SyncFlags.Dormant) != 0)
+        {
+            UiDispatcherHelper.SyncCollection(DormantItems, _vm.Snapshot(_vm.Dormant));
+        }
+
+        if ((flags & SyncFlags.DormantCards) != 0)
+        {
+            if (IsDormantCardsTabLoaded)
+            {
+                UiDispatcherHelper.SyncCollection(DormantCardItems, _vm.Snapshot(_vm.DormantCards));
+            }
+            else
+            {
+                _deferredSyncFlags |= SyncFlags.DormantCards;
+            }
+        }
+
+        if ((flags & SyncFlags.DormantCodes) != 0)
+        {
+            if (IsDormantCodesTabLoaded)
+            {
+                UiDispatcherHelper.SyncCollection(DormantCodeItems, _vm.Snapshot(_vm.DormantCodes));
+            }
+            else
+            {
+                _deferredSyncFlags |= SyncFlags.DormantCodes;
+            }
+        }
+
+        if ((flags & SyncFlags.UnknownCards) != 0)
+        {
+            if (IsUnknownCardsTabLoaded)
+            {
+                UiDispatcherHelper.SyncCollection(UnknownCardItems, _vm.Snapshot(_vm.UnknownCardItems));
+            }
+            else
+            {
+                _deferredSyncFlags |= SyncFlags.UnknownCards;
+            }
+        }
+
+        if ((flags & SyncFlags.EntryCodes) != 0)
+        {
+            if (IsEntryCodesTabLoaded)
+            {
+                UiDispatcherHelper.SyncCollection(EntryCodeItems, _vm.Snapshot(_vm.EntryCodes));
+            }
+            else
+            {
+                _deferredSyncFlags |= SyncFlags.EntryCodes;
+            }
+        }
+
+        if ((flags & SyncFlags.DailyVolume) != 0)
+        {
+            if (IsDailyVolumeTabLoaded)
+            {
+                UiDispatcherHelper.SyncCollection(DailyVolumeItems, _vm.Audit?.Traffic?.ByDay ?? []);
+            }
+            else
+            {
+                _deferredSyncFlags |= SyncFlags.DailyVolume;
+            }
+        }
+    }
+
+    private void EnsureHourlyChartBuilt()
+    {
+        if (_hourlyChartBuilt)
+        {
+            return;
+        }
+
+        _hourlyChartBuilt = true;
         HourlyChartGrid.Children.Clear();
         HourlyChartGrid.ColumnDefinitions.Clear();
         HourlyAxisGrid.Children.Clear();
         HourlyAxisGrid.ColumnDefinitions.Clear();
 
-        var counts = new int[24];
-        if (byHour is not null)
-        {
-            for (var h = 0; h < Math.Min(24, byHour.Count); h++)
-            {
-                counts[h] = Math.Max(0, byHour[h]);
-            }
-        }
-
-        var max = Math.Max(1, counts.Max());
-        var activeBrush = Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var accentObj)
-            && accentObj is Brush accent
-            ? accent
-            : null;
-        var emptyBrush = Application.Current.Resources.TryGetValue("ControlFillColorSecondaryBrush", out var emptyObj)
-            && emptyObj is Brush empty
-            ? empty
-            : null;
         var subtleBrush = Application.Current.Resources.TryGetValue("SubtleTextBrush", out var subtleObj)
             && subtleObj is Brush subtle
             ? subtle
@@ -239,21 +419,16 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
             HourlyChartGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             HourlyAxisGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            var count = counts[h];
-            var barHeight = count > 0 ? Math.Max(6.0, Math.Round((double)count / max * 104.0)) : 3.0;
             var bar = new Border
             {
-                Height = barHeight,
+                Height = 3.0,
                 VerticalAlignment = VerticalAlignment.Bottom,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 CornerRadius = new CornerRadius(3, 3, 0, 0),
-                Background = count > 0 ? activeBrush : emptyBrush,
             };
-            var hourLabel = FormatHourFull(h);
-            var tip = count == 1 ? $"{hourLabel} — 1 event" : $"{hourLabel} — {count:N0} events";
-            ToolTipService.SetToolTip(bar, tip);
             Grid.SetColumn(bar, h);
             HourlyChartGrid.Children.Add(bar);
+            _hourlyBars[h] = bar;
 
             if (h % 3 == 0)
             {
@@ -275,6 +450,47 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
                 Grid.SetColumn(axisLabel, h);
                 HourlyAxisGrid.Children.Add(axisLabel);
             }
+        }
+    }
+
+    private void UpdateHourlyChart(IReadOnlyList<int>? byHour)
+    {
+        EnsureHourlyChartBuilt();
+
+        var counts = new int[24];
+        var max = 1;
+        if (byHour is not null)
+        {
+            var len = Math.Min(24, byHour.Count);
+            for (var h = 0; h < len; h++)
+            {
+                var v = Math.Max(0, byHour[h]);
+                counts[h] = v;
+                if (v > max)
+                {
+                    max = v;
+                }
+            }
+        }
+
+        var activeBrush = Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var accentObj)
+            && accentObj is Brush accent
+            ? accent
+            : null;
+        var emptyBrush = Application.Current.Resources.TryGetValue("ControlFillColorSecondaryBrush", out var emptyObj)
+            && emptyObj is Brush empty
+            ? empty
+            : null;
+
+        for (var h = 0; h < 24; h++)
+        {
+            var count = counts[h];
+            var bar = _hourlyBars[h];
+            bar.Height = count > 0 ? Math.Max(6.0, Math.Round((double)count / max * 92.0)) : 3.0;
+            bar.Background = count > 0 ? activeBrush : emptyBrush;
+            var hourLabel = FormatHourFull(h);
+            var tip = count == 1 ? $"{hourLabel} — 1 event" : $"{hourLabel} — {count:N0} events";
+            ToolTipService.SetToolTip(bar, tip);
         }
     }
 
@@ -312,7 +528,7 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
         {
             SelectedPeriodIndex = PeriodComboBox.SelectedIndex;
             await _vm.LoadAsync(_vm.GatePhone, GetSelectedDays());
-            SyncFromVm();
+            ApplySync(SyncFlags.All);
         }, msg => ErrorText = msg, "InsightsControl.OnPeriodSelectionChanged");
     }
 
@@ -321,21 +537,87 @@ public sealed partial class InsightsControl : UserControl, INotifyPropertyChange
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.RefreshAsync();
-            SyncFromVm();
+            ApplySync(SyncFlags.All);
         }, msg => ErrorText = msg, "InsightsControl.OnRefreshClick");
     }
 
     private void OnAuditTabChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        if (sender.SelectedItem is SelectorBarItem { Tag: string tag })
+        if (sender.SelectedItem is not SelectorBarItem { Tag: string tag })
         {
-            _activeAuditTab = tag;
-            OnPropertyChanged(nameof(IsDormantTab));
-            OnPropertyChanged(nameof(IsDormantCardsTab));
-            OnPropertyChanged(nameof(IsDormantCodesTab));
-            OnPropertyChanged(nameof(IsUnknownCardsTab));
-            OnPropertyChanged(nameof(IsEntryCodesTab));
-            OnPropertyChanged(nameof(IsDailyVolumeTab));
+            return;
+        }
+
+        var newlyLoaded = false;
+        var tabFlag = SyncFlags.None;
+
+        switch (tag)
+        {
+            case "dormantCards":
+                if (!IsDormantCardsTabLoaded)
+                {
+                    IsDormantCardsTabLoaded = true;
+                    newlyLoaded = true;
+                }
+
+                tabFlag = SyncFlags.DormantCards;
+                break;
+            case "dormantCodes":
+                if (!IsDormantCodesTabLoaded)
+                {
+                    IsDormantCodesTabLoaded = true;
+                    newlyLoaded = true;
+                }
+
+                tabFlag = SyncFlags.DormantCodes;
+                break;
+            case "unknown":
+                if (!IsUnknownCardsTabLoaded)
+                {
+                    IsUnknownCardsTabLoaded = true;
+                    newlyLoaded = true;
+                }
+
+                tabFlag = SyncFlags.UnknownCards;
+                break;
+            case "codes":
+                if (!IsEntryCodesTabLoaded)
+                {
+                    IsEntryCodesTabLoaded = true;
+                    newlyLoaded = true;
+                }
+
+                tabFlag = SyncFlags.EntryCodes;
+                break;
+            case "daily":
+                if (!IsDailyVolumeTabLoaded)
+                {
+                    IsDailyVolumeTabLoaded = true;
+                    newlyLoaded = true;
+                }
+
+                tabFlag = SyncFlags.DailyVolume;
+                break;
+        }
+
+        _activeAuditTab = tag;
+        OnPropertyChanged(nameof(IsDormantTab));
+        OnPropertyChanged(nameof(IsDormantCardsTab));
+        OnPropertyChanged(nameof(IsDormantCodesTab));
+        OnPropertyChanged(nameof(IsUnknownCardsTab));
+        OnPropertyChanged(nameof(IsEntryCodesTab));
+        OnPropertyChanged(nameof(IsDailyVolumeTab));
+
+        if (newlyLoaded)
+        {
+            Bindings.Update();
+            _deferredSyncFlags &= ~tabFlag;
+            ApplySync(tabFlag);
+        }
+        else if (tabFlag != SyncFlags.None && (_deferredSyncFlags & tabFlag) != 0)
+        {
+            _deferredSyncFlags &= ~tabFlag;
+            ApplySync(tabFlag);
         }
     }
 

@@ -591,7 +591,8 @@
             <views:AccountSettingsControl
                 x:Name="PortalAccountSettingsControl"
                 IsResidentMode="True"
-                x:Load="{x:Bind IsAccountSection, Mode=OneWay}" />
+                x:Load="{x:Bind IsAccountLoaded, Mode=OneWay}"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsAccountSection), Mode=OneWay}" />
         </Grid>
     </Grid>
 </Page>

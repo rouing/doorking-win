@@ -44,6 +44,9 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private readonly List<MenuFlyoutItem> _dynamicTrayItems = [];
 
     private AppScreen? _renderedScreen;
+    private string? _appIconPath;
+    private bool _trayIconScheduled;
+    private bool _isClosed;
     private string _activeGateSubtitle = string.Empty;
     private bool _isLoadingScreen = true;
     private bool _isHelloLocked;
@@ -63,12 +66,12 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         InitializeComponent();
 
         ConfigureWindowChromeAndSize();
-        ConfigureTrayIcon();
 
         var stepUpCoordinator = _services.GetRequiredService<WinUiStepUpCoordinator>();
         stepUpCoordinator.AttachWindow(() => RootGrid.XamlRoot, () => DispatcherQueue);
 
         _shellVm.PropertyChanged += OnShellViewModelPropertyChanged;
+        Activated += OnFirstWindowActivated;
         Closed += OnWindowClosed;
 
         ApplyTheme(_shellVm.Theme);
@@ -116,13 +119,22 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     public async Task InitializeAsync(Uri? launchUri)
     {
-        await _shellVm.InitializeAsync();
-
-        var state = _sessionStore.Current;
+        var state = await _sessionStore.LoadAsync();
         if (state.HasToken && state.WindowsHelloLockEnabled)
         {
             IsHelloLocked = true;
+            var initTask = _shellVm.InitializeAsync();
             await TryUnlockWithWindowsHelloAsync();
+            await initTask;
+
+            if (IsHelloLocked && !_sessionStore.Current.HasToken)
+            {
+                IsHelloLocked = false;
+            }
+        }
+        else
+        {
+            await _shellVm.InitializeAsync();
         }
 
         if (launchUri is not null)
@@ -247,6 +259,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
         if (File.Exists(iconPath))
         {
+            _appIconPath = iconPath;
             AppWindow.SetIcon(iconPath);
         }
 
@@ -257,15 +270,28 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
+    private void OnFirstWindowActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (_trayIconScheduled)
+        {
+            return;
+        }
+
+        _trayIconScheduled = true;
+        Activated -= OnFirstWindowActivated;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ConfigureTrayIcon);
+    }
+
     private void ConfigureTrayIcon()
     {
+        if (_isClosed || string.IsNullOrEmpty(_appIconPath))
+        {
+            return;
+        }
+
         try
         {
-            var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
-            if (File.Exists(iconPath))
-            {
-                TrayIcon.IconSource = new BitmapImage(new Uri(iconPath));
-            }
+            TrayIcon.IconSource = new BitmapImage(new Uri(_appIconPath));
         }
         catch (Exception ex)
         {
@@ -401,7 +427,9 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
+        _isClosed = true;
         _shellVm.PropertyChanged -= OnShellViewModelPropertyChanged;
+        Activated -= OnFirstWindowActivated;
         Closed -= OnWindowClosed;
 
         try

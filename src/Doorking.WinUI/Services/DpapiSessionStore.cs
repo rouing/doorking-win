@@ -53,20 +53,30 @@ public sealed class DpapiSessionStore : ISessionStore
         await _ioGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (!File.Exists(_filePath))
+            var loaded = await Task.Run(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!File.Exists(_filePath))
+                {
+                    return null;
+                }
+
+                var encrypted = File.ReadAllBytes(_filePath);
+                if (encrypted.Length == 0)
+                {
+                    return null;
+                }
+
+                ct.ThrowIfCancellationRequested();
+                var decrypted = ProtectedData.Unprotect(encrypted, Entropy, DataProtectionScope.CurrentUser);
+                var json = Encoding.UTF8.GetString(decrypted);
+                return JsonSerializer.Deserialize(json, SessionJsonContext.Default.SessionState) ?? new SessionState();
+            }, ct).ConfigureAwait(false);
+
+            if (loaded is null)
             {
                 return Current;
             }
-
-            var encrypted = await File.ReadAllBytesAsync(_filePath, ct).ConfigureAwait(false);
-            if (encrypted.Length == 0)
-            {
-                return Current;
-            }
-
-            var decrypted = ProtectedData.Unprotect(encrypted, Entropy, DataProtectionScope.CurrentUser);
-            var json = Encoding.UTF8.GetString(decrypted);
-            var loaded = JsonSerializer.Deserialize(json, SessionJsonContext.Default.SessionState) ?? new SessionState();
 
             lock (_stateGate)
             {
@@ -101,19 +111,24 @@ public sealed class DpapiSessionStore : ISessionStore
         await _ioGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var directory = Path.GetDirectoryName(_filePath);
-            if (!string.IsNullOrWhiteSpace(directory))
+            await Task.Run(() =>
             {
-                Directory.CreateDirectory(directory);
-            }
+                ct.ThrowIfCancellationRequested();
+                var directory = Path.GetDirectoryName(_filePath);
+                if (!string.IsNullOrWhiteSpace(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
 
-            var json = JsonSerializer.Serialize(state, SessionJsonContext.Default.SessionState);
-            var plainBytes = Encoding.UTF8.GetBytes(json);
-            var encrypted = ProtectedData.Protect(plainBytes, Entropy, DataProtectionScope.CurrentUser);
+                var json = JsonSerializer.Serialize(state, SessionJsonContext.Default.SessionState);
+                var plainBytes = Encoding.UTF8.GetBytes(json);
+                ct.ThrowIfCancellationRequested();
+                var encrypted = ProtectedData.Protect(plainBytes, Entropy, DataProtectionScope.CurrentUser);
 
-            var tempPath = $"{_filePath}.tmp";
-            await File.WriteAllBytesAsync(tempPath, encrypted, ct).ConfigureAwait(false);
-            File.Move(tempPath, _filePath, overwrite: true);
+                var tempPath = $"{_filePath}.tmp";
+                File.WriteAllBytes(tempPath, encrypted);
+                File.Move(tempPath, _filePath, overwrite: true);
+            }, ct).ConfigureAwait(false);
 
             lock (_stateGate)
             {

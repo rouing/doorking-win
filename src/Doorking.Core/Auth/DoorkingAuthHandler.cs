@@ -100,20 +100,27 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
             request.Headers.TryAddWithoutValidation("X-Client-Auth", "bearer");
         }
 
-        // Buffer request body before sending so a 403 step-up retry can clone the request safely.
+        // Buffer request body before sending only when content exists on a body-bearing request
+        // that is eligible for interactive 403 step-up retry.
         byte[]? bufferedContent = null;
         List<KeyValuePair<string, IEnumerable<string>>>? contentHeaders = null;
-        var canRetryStepUp = !isUnauthenticated
+        var canRetryStepUp = false;
+
+        if (!isUnauthenticated
             && originMatches
             && !skipInteractiveStepUp
-            && !StepUpPaths.Contains(path)
-            && StepUpCoordinator is not null;
-
-        if (canRetryStepUp && request.Content is not null)
+            && StepUpCoordinator is not null)
         {
-            bufferedContent = await request.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-            contentHeaders = [.. request.Content.Headers];
-            request.Content = CreateBufferedContent(bufferedContent, contentHeaders);
+            canRetryStepUp = !StepUpPaths.Contains(path);
+            if (canRetryStepUp
+                && request.Content is not null
+                && request.Method != HttpMethod.Get
+                && request.Method != HttpMethod.Head)
+            {
+                bufferedContent = await request.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+                contentHeaders = [.. request.Content.Headers];
+                request.Content = CreateBufferedContent(bufferedContent, contentHeaders);
+            }
         }
 
         var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);

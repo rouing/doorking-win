@@ -13,9 +13,29 @@ public sealed record SessionState(
     string? LastGatePhone = null,
     AppThemePreference Theme = AppThemePreference.System,
     bool WindowsHelloLockEnabled = false,
-    string? BiometricKeyId = null)
+    string? BiometricKeyId = null,
+    string? CachedUserEmail = null,
+    string? CachedUserName = null,
+    bool? CachedUserIsResidentOnly = null,
+    bool? CachedUserHasPortalUnit = null,
+    string? CachedGateName = null,
+    string? CachedGateSiteName = null,
+    string? CachedGateRole = null,
+    bool? CachedGatePortalOnly = null)
 {
     public bool HasToken => !string.IsNullOrWhiteSpace(Token);
+
+    public SessionState WithoutCachedSummary() => this with
+    {
+        CachedUserEmail = null,
+        CachedUserName = null,
+        CachedUserIsResidentOnly = null,
+        CachedUserHasPortalUnit = null,
+        CachedGateName = null,
+        CachedGateSiteName = null,
+        CachedGateRole = null,
+        CachedGatePortalOnly = null,
+    };
 }
 
 public interface ISessionStore
@@ -83,7 +103,7 @@ public sealed class InMemorySessionStore : ISessionStore
         SessionState updated;
         lock (_gate)
         {
-            updated = _current with
+            updated = _current.WithoutCachedSummary() with
             {
                 Token = null,
                 LastGatePhone = null,

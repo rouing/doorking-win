@@ -10,6 +10,9 @@ public sealed partial class HistoryViewModel : ObservableObject
 {
     private readonly DoorkingApiClient _api;
     private readonly object _syncLock = new();
+    private readonly LoadCancellationScope _loadScope = new();
+    private string? _loadedGatePhone;
+    private (string? ServerUrl, string? Token) _loadedSession;
 
     public HistoryViewModel(DoorkingApiClient api)
     {
@@ -64,13 +67,31 @@ public sealed partial class HistoryViewModel : ObservableObject
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
 
+    public void InvalidateCache()
+    {
+        _loadedGatePhone = null;
+        _loadedSession = default;
+        LoginAuditLoaded = false;
+        EmailsLoaded = false;
+        _loadScope.CancelActive();
+    }
+
     [RelayCommand]
-    public async Task LoadAsync(string? phone = null, CancellationToken ct = default)
+    public Task LoadAsync(string? phone = null, CancellationToken ct = default) =>
+        LoadInternalAsync(phone, force: false, ct);
+
+    [RelayCommand]
+    public Task RefreshAsync(CancellationToken ct = default) =>
+        LoadInternalAsync(GatePhone, force: true, ct);
+
+    private async Task LoadInternalAsync(string? phone, bool force, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(phone))
         {
             if (!string.Equals(GatePhone, phone, StringComparison.Ordinal))
             {
+                _loadedGatePhone = null;
+                SelectedPullDiff = null;
                 LoginAuditLoaded = false;
                 LoginAuditError = null;
                 ViewModelSyncHelper.SafeReplace(_syncLock, LoginAudit, Array.Empty<LoginAuditEntryDto>());
@@ -84,32 +105,70 @@ public sealed partial class HistoryViewModel : ObservableObject
             GatePhone = phone;
         }
 
-        if (string.IsNullOrWhiteSpace(GatePhone))
+        var targetPhone = GatePhone;
+        if (string.IsNullOrWhiteSpace(targetPhone))
         {
             return;
         }
+
+        var session = _api.CurrentSessionIdentity;
+        if (!force
+            && string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal)
+            && _loadedSession == session)
+        {
+            return;
+        }
+
+        if (!string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal))
+        {
+            _loadedGatePhone = null;
+        }
+
+        var (loadCts, version) = _loadScope.Begin(ct);
+        var loadToken = loadCts.Token;
 
         IsLoading = true;
         ErrorMessage = null;
 
         try
         {
-            var historyTask = _api.GetHistoryAsync(GatePhone, ct);
-            var archiveTask = SafeCallAsync(() => _api.GetPullArchiveAsync(GatePhone, ct));
+            var historyTask = _api.GetHistoryAsync(targetPhone, loadToken);
+            var archiveTask = SafeCallAsync(() => _api.GetPullArchiveAsync(targetPhone, loadToken), loadToken);
 
             await Task.WhenAll(historyTask, archiveTask);
+
+            if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
+            {
+                return;
+            }
 
             var history = historyTask.Result;
             ViewModelSyncHelper.SafeReplace(_syncLock, Events, history.Events);
             ViewModelSyncHelper.SafeReplace(_syncLock, PastPulls, archiveTask.Result?.Pulls);
+
+            _loadedGatePhone = targetPhone;
+            _loadedSession = session;
+        }
+        catch (OperationCanceledException) when (loadToken.IsCancellationRequested)
+        {
+            // Superseded by a newer load or cancelled by caller.
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (_loadScope.IsCurrent(version))
+            {
+                _loadedGatePhone = null;
+                ErrorMessage = ex.Message;
+            }
         }
         finally
         {
-            IsLoading = false;
+            if (_loadScope.IsCurrent(version))
+            {
+                IsLoading = false;
+            }
+
+            _loadScope.End(loadCts);
         }
     }
 
@@ -192,7 +251,7 @@ public sealed partial class HistoryViewModel : ObservableObject
         {
             await _api.RevertHistoryAsync(GatePhone, eventId, ct);
             BannerMessage = "Change reverted in working copy.";
-            await LoadAsync(GatePhone, ct);
+            await LoadInternalAsync(GatePhone, force: true, ct);
         }
         catch (Exception ex)
         {
@@ -249,7 +308,7 @@ public sealed partial class HistoryViewModel : ObservableObject
             await _api.RestorePullArchiveAsync(GatePhone, pullId, ct);
             SelectedPullDiff = null;
             BannerMessage = "Pull archive restored to working copy.";
-            await LoadAsync(GatePhone, ct);
+            await LoadInternalAsync(GatePhone, force: true, ct);
         }
         catch (Exception ex)
         {
@@ -261,12 +320,16 @@ public sealed partial class HistoryViewModel : ObservableObject
         }
     }
 
-    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action)
+    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action, CancellationToken ct)
         where T : class
     {
         try
         {
             return await action().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {

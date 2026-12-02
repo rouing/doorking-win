@@ -21,6 +21,15 @@ public sealed class DoorkingApiClient
         _sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
     }
 
+    internal (string? ServerUrl, string? Token) CurrentSessionIdentity
+    {
+        get
+        {
+            var current = _sessionStore.Current;
+            return (current.ServerUrl, current.Token);
+        }
+    }
+
     public Uri ResolveUrl(string relativePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
@@ -656,21 +665,54 @@ public sealed class DoorkingApiClient
         using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
         await EnsureSuccessAsync(response, ct).ConfigureAwait(false);
 
-        var raw = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(raw))
+        var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        if (bytes.Length == 0)
         {
             return new CameraSettingsReply();
         }
 
-        using var doc = JsonDocument.Parse(raw);
-        if (doc.RootElement.ValueKind == JsonValueKind.Object
-            && doc.RootElement.TryGetProperty("settings", out _))
+        return ParseCameraSettingsReply(bytes);
+    }
+
+    private static CameraSettingsReply ParseCameraSettingsReply(ReadOnlySpan<byte> utf8)
+    {
+        var reader = new Utf8JsonReader(utf8);
+        if (!reader.Read() || reader.TokenType == JsonTokenType.Null)
         {
-            return JsonSerializer.Deserialize(raw, DoorkingJsonContext.Default.CameraSettingsReply)
-                ?? new CameraSettingsReply();
+            return new CameraSettingsReply();
         }
 
-        var settings = JsonSerializer.Deserialize(raw, DoorkingJsonContext.Default.CameraSettingsDto);
+        if (reader.TokenType == JsonTokenType.StartObject)
+        {
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                {
+                    continue;
+                }
+
+                var isSettingsProp = reader.ValueTextEquals("settings"u8);
+                if (!reader.Read())
+                {
+                    break;
+                }
+
+                if (isSettingsProp)
+                {
+                    if (reader.TokenType == JsonTokenType.Null)
+                    {
+                        return new CameraSettingsReply();
+                    }
+
+                    var wrapped = JsonSerializer.Deserialize(ref reader, DoorkingJsonContext.Default.CameraSettingsDto);
+                    return new CameraSettingsReply { Settings = wrapped };
+                }
+
+                reader.Skip();
+            }
+        }
+
+        var settings = JsonSerializer.Deserialize(utf8, DoorkingJsonContext.Default.CameraSettingsDto);
         return new CameraSettingsReply { Settings = settings };
     }
 

@@ -6,6 +6,7 @@ namespace Doorking.Core.Tests;
 internal sealed class StubHttpMessageHandler : HttpMessageHandler
 {
     private readonly Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> _handler;
+    private readonly object _requestsLock = new();
 
     public StubHttpMessageHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler)
     {
@@ -34,11 +35,14 @@ internal sealed class StubHttpMessageHandler : HttpMessageHandler
             h => string.Join(",", h.Value),
             StringComparer.OrdinalIgnoreCase);
 
-        Requests.Add(new CapturedRequest(
-            request.Method,
-            request.RequestUri,
-            headers,
-            body));
+        lock (_requestsLock)
+        {
+            Requests.Add(new CapturedRequest(
+                request.Method,
+                request.RequestUri,
+                headers,
+                body));
+        }
 
         return await _handler(request, cancellationToken).ConfigureAwait(false);
     }

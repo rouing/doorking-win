@@ -44,7 +44,9 @@ public partial class App : Application
         MainWindow.Activate();
 
         Uri? launchUri = Interlocked.Exchange(ref _pendingLaunchUri, null);
-        if (launchUri is null)
+        if (launchUri is null
+            && ProtocolRegistrationService.IsPackaged()
+            && !Program.PackagedActivationCaptured)
         {
             try
             {
@@ -53,7 +55,7 @@ public partial class App : Application
             }
             catch
             {
-                // Ignore if activation arguments are unavailable in unpackaged mode.
+                // Ignore if activation arguments are unavailable.
             }
         }
 
