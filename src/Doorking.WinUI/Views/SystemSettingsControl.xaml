@@ -277,6 +277,350 @@
                         </Border>
                     </StackPanel>
 
+                    <!-- Custom Domain (Admin Only) -->
+                    <StackPanel
+                        x:Name="GateCustomDomainSection"
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsAdmin), Mode=OneWay}">
+                        <TextBlock Text="Custom Domain" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+
+                        <Expander
+                            x:Name="CustomDomainExpander"
+                            AutomationProperties.AutomationId="SysCustomDomainExpander"
+                            IsExpanded="True"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch">
+                            <Expander.Header>
+                                <Grid ColumnSpacing="12" Padding="0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <FontIcon
+                                        Grid.Column="0"
+                                        Glyph="&#xE774;"
+                                        FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                        VerticalAlignment="Center" />
+
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Gate Custom Domain" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock
+                                            Text="Serve this gate's sign-in page, branding, emails, and OIDC callbacks on your own HTTPS hostname."
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+
+                                    <ProgressRing
+                                        Grid.Column="2"
+                                        Width="18"
+                                        Height="18"
+                                        IsActive="{x:Bind DomainBusy, Mode=OneWay}"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(DomainBusy), Mode=OneWay}"
+                                        VerticalAlignment="Center" />
+
+                                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Border
+                                            AutomationProperties.AutomationId="SysDomainStatusVerifiedBadge"
+                                            Background="{ThemeResource SuccessSurfaceBrush}"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            Padding="8,3"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDomainVerified), Mode=OneWay}">
+                                            <TextBlock
+                                                Text="Verified · HTTPS active"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SuccessAccentBrush}" />
+                                        </Border>
+
+                                        <Border
+                                            AutomationProperties.AutomationId="SysDomainStatusPendingBadge"
+                                            Background="{ThemeResource WarningSurfaceBrush}"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            Padding="8,3"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDomainPending), Mode=OneWay}">
+                                            <TextBlock
+                                                Text="Pending DNS"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource WarningAccentBrush}" />
+                                        </Border>
+
+                                        <Border
+                                            AutomationProperties.AutomationId="SysDomainStatusUnconfiguredBadge"
+                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDomainNotConfigured), Mode=OneWay}">
+                                            <TextBlock
+                                                Text="Not configured"
+                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                        </Border>
+                                    </StackPanel>
+                                </Grid>
+                            </Expander.Header>
+
+                            <StackPanel Spacing="12">
+                                <InfoBar
+                                    x:Name="DomainDisabledInfoBar"
+                                    AutomationProperties.AutomationId="SysDomainDisabledInfoBar"
+                                    Severity="Informational"
+                                    IsClosable="False"
+                                    IsOpen="{x:Bind ShowCustomDomainsDisabledNotice, Mode=OneWay}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowCustomDomainsDisabledNotice), Mode=OneWay}"
+                                    Message="Custom domains are not enabled on this server. Ask the server operator to enable CUSTOM_DOMAINS_ENABLED and configure DNS targets." />
+
+                                <InfoBar
+                                    x:Name="DomainTxtDisabledWarningInfoBar"
+                                    AutomationProperties.AutomationId="SysDomainTxtDisabledWarningInfoBar"
+                                    Severity="Warning"
+                                    IsClosable="False"
+                                    IsOpen="{x:Bind ShowDomainTxtDisabledWarning, Mode=OneWay}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowDomainTxtDisabledWarning), Mode=OneWay}"
+                                    Message="TXT ownership verification is disabled on this server (CUSTOM_DOMAIN_REQUIRE_TXT=false). Only CNAME or A/AAAA DNS routing is checked." />
+
+                                <InfoBar
+                                    x:Name="DomainErrorInfoBar"
+                                    AutomationProperties.AutomationId="SysDomainErrorInfoBar"
+                                    Severity="Error"
+                                    IsClosable="True"
+                                    IsOpen="{x:Bind HasDomainError, Mode=OneWay}"
+                                    Message="{x:Bind DomainErrorText, Mode=OneWay}"
+                                    Closed="OnDomainErrorClosed" />
+
+                                <InfoBar
+                                    x:Name="DomainStatusInfoBar"
+                                    AutomationProperties.AutomationId="SysDomainStatusInfoBar"
+                                    Severity="Success"
+                                    IsClosable="True"
+                                    IsOpen="{x:Bind HasDomainStatus, Mode=OneWay}"
+                                    Message="{x:Bind DomainStatusText, Mode=OneWay}"
+                                    Closed="OnDomainStatusClosed" />
+
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBox
+                                        x:Name="CustomDomainTextBox"
+                                        Grid.Column="0"
+                                        AutomationProperties.AutomationId="SysCustomDomainTextBox"
+                                        Header="Custom hostname (FQDN)"
+                                        PlaceholderText="e.g. gate.example.com"
+                                        MaxLength="253"
+                                        Text="{x:Bind DomainInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                        IsEnabled="{x:Bind CanEditDomain, Mode=OneWay}" />
+
+                                    <Button
+                                        x:Name="SaveCustomDomainButton"
+                                        Grid.Column="1"
+                                        AutomationProperties.AutomationId="SysSaveCustomDomainButton"
+                                        Content="Save"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        VerticalAlignment="Bottom"
+                                        IsEnabled="{x:Bind CanSaveDomain, Mode=OneWay}"
+                                        Click="OnSaveGateDomainClick" />
+                                </Grid>
+
+                                <TextBlock
+                                    Text="{x:Bind DomainMetaLine, Mode=OneWay}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    TextWrapping="Wrap"
+                                    Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(DomainMetaLine), Mode=OneWay}" />
+
+                                <InfoBar
+                                    x:Name="DomainLastErrorInfoBar"
+                                    AutomationProperties.AutomationId="SysDomainLastErrorInfoBar"
+                                    Severity="Warning"
+                                    IsClosable="False"
+                                    IsOpen="{x:Bind HasDomainLastCheckError, Mode=OneWay}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasDomainLastCheckError), Mode=OneWay}"
+                                    Message="{x:Bind DomainLastCheckErrorText, Mode=OneWay}" />
+
+                                <Border
+                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    Padding="12,10"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowDomainDnsSetup), Mode=OneWay}">
+                                    <StackPanel Spacing="10">
+                                        <TextBlock Text="DNS Setup" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock
+                                            Text="Point your domain to this server using either a CNAME record or A/AAAA record(s) at your DNS provider, then click Verify DNS."
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            TextWrapping="Wrap" />
+
+                                        <Grid
+                                            ColumnSpacing="8"
+                                            Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(DomainCnameTarget), Mode=OneWay}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                <TextBlock
+                                                    Text="CNAME Target (recommended)"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource SubtleTextBrush}" />
+                                                <TextBlock
+                                                    AutomationProperties.AutomationId="SysDomainCnameValueText"
+                                                    Text="{x:Bind DomainCnameTarget, Mode=OneWay}"
+                                                    Style="{StaticResource BodyTextBlockStyle}"
+                                                    IsTextSelectionEnabled="True"
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <Button
+                                                Grid.Column="1"
+                                                AutomationProperties.AutomationId="SysCopyDomainCnameButton"
+                                                Content="Copy"
+                                                VerticalAlignment="Center"
+                                                Tag="{x:Bind DomainCnameTarget, Mode=OneWay}"
+                                                Click="OnCopyDomainValueClick" />
+                                        </Grid>
+
+                                        <StackPanel
+                                            Spacing="6"
+                                            Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(DomainATargetItems.Count), Mode=OneWay}">
+                                            <TextBlock
+                                                Text="Or A / AAAA Target IP(s)"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}" />
+                                            <ItemsRepeater
+                                                x:Name="DomainATargetsRepeater"
+                                                AutomationProperties.AutomationId="SysDomainATargetsRepeater"
+                                                ItemsSource="{x:Bind DomainATargetItems, Mode=OneWay}">
+                                                <ItemsRepeater.Layout>
+                                                    <StackLayout Spacing="6" />
+                                                </ItemsRepeater.Layout>
+                                                <ItemsRepeater.ItemTemplate>
+                                                    <DataTemplate x:DataType="views:CopyableTextItem">
+                                                        <Grid ColumnSpacing="8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock
+                                                                Grid.Column="0"
+                                                                Text="{x:Bind Value}"
+                                                                Style="{StaticResource BodyTextBlockStyle}"
+                                                                IsTextSelectionEnabled="True"
+                                                                TextWrapping="Wrap"
+                                                                VerticalAlignment="Center" />
+                                                            <Button
+                                                                Grid.Column="1"
+                                                                AutomationProperties.AutomationId="SysCopyDomainATargetButton"
+                                                                Content="Copy"
+                                                                VerticalAlignment="Center"
+                                                                Tag="{x:Bind Value}"
+                                                                Click="OnCopyDomainValueClick" />
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsRepeater.ItemTemplate>
+                                            </ItemsRepeater>
+                                        </StackPanel>
+
+                                        <StackPanel
+                                            Spacing="8"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowDomainTxtRecord), Mode=OneWay}">
+                                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                            <TextBlock
+                                                Text="TXT Ownership Record (required)"
+                                                Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock
+                                                        Text="TXT Host / Name"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource SubtleTextBrush}" />
+                                                    <TextBlock
+                                                        AutomationProperties.AutomationId="SysDomainTxtNameText"
+                                                        Text="{x:Bind DomainTxtName, Mode=OneWay}"
+                                                        Style="{StaticResource BodyTextBlockStyle}"
+                                                        IsTextSelectionEnabled="True"
+                                                        TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <Button
+                                                    Grid.Column="1"
+                                                    AutomationProperties.AutomationId="SysCopyDomainTxtNameButton"
+                                                    Content="Copy"
+                                                    VerticalAlignment="Center"
+                                                    Tag="{x:Bind DomainTxtName, Mode=OneWay}"
+                                                    Click="OnCopyDomainValueClick" />
+                                            </Grid>
+
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock
+                                                        Text="TXT Value"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource SubtleTextBrush}" />
+                                                    <TextBlock
+                                                        AutomationProperties.AutomationId="SysDomainTxtValueText"
+                                                        Text="{x:Bind DomainTxtValue, Mode=OneWay}"
+                                                        Style="{StaticResource BodyTextBlockStyle}"
+                                                        IsTextSelectionEnabled="True"
+                                                        TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <Button
+                                                    Grid.Column="1"
+                                                    AutomationProperties.AutomationId="SysCopyDomainTxtValueButton"
+                                                    Content="Copy"
+                                                    VerticalAlignment="Center"
+                                                    Tag="{x:Bind DomainTxtValue, Mode=OneWay}"
+                                                    Click="OnCopyDomainValueClick" />
+                                            </Grid>
+                                        </StackPanel>
+
+                                        <TextBlock
+                                            Text="Cloudflare tip: Set the DNS record to DNS only (gray cloud) so automatic HTTPS certificate issuance and DNS verification succeed."
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <StackPanel
+                                    Orientation="Horizontal"
+                                    Spacing="8"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasConfiguredDomain), Mode=OneWay}">
+                                    <Button
+                                        x:Name="VerifyCustomDomainButton"
+                                        AutomationProperties.AutomationId="SysVerifyCustomDomainButton"
+                                        Content="Verify DNS"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        IsEnabled="{x:Bind CanVerifyDomain, Mode=OneWay}"
+                                        Click="OnVerifyGateDomainClick" />
+
+                                    <Button
+                                        x:Name="RemoveCustomDomainButton"
+                                        AutomationProperties.AutomationId="SysRemoveCustomDomainButton"
+                                        Content="Remove Domain"
+                                        Foreground="{ThemeResource DangerAccentBrush}"
+                                        IsEnabled="{x:Bind CanRemoveDomain, Mode=OneWay}"
+                                        Click="OnRemoveGateDomainClick" />
+                                </StackPanel>
+
+                                <TextBlock
+                                    Text="Passkeys are bound to each domain — register a passkey on your custom domain after switching."
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    TextWrapping="Wrap"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsCustomDomainsEnabled), Mode=OneWay}" />
+                            </StackPanel>
+                        </Expander>
+                    </StackPanel>
+
                     <!-- Gate Users & Sharing -->
                     <TextBlock Text="Gate Users &amp; Sharing" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
                     <controls:SettingsCard
@@ -549,32 +893,43 @@
                                                         Foreground="{ThemeResource SubtleTextBrush}"
                                                         TextWrapping="Wrap" />
 
-                                                    <Grid
-                                                        ColumnSpacing="8"
-                                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasRedirectUri)}">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                                                            <TextBlock
-                                                                Text="Redirect URI"
-                                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                                Foreground="{ThemeResource SubtleTextBrush}" />
-                                                            <TextBlock
-                                                                Text="{x:Bind RedirectUri}"
-                                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                                IsTextSelectionEnabled="True"
-                                                                TextWrapping="Wrap" />
-                                                        </StackPanel>
-                                                        <Button
-                                                            Grid.Column="1"
-                                                            AutomationProperties.AutomationId="SysCopyGateSsoRedirectButton"
-                                                            Content="Copy Redirect URI"
-                                                            VerticalAlignment="Center"
-                                                            Tag="{x:Bind RedirectUri}"
-                                                            Click="OnCopySsoRedirectUriClick" />
-                                                    </Grid>
+                                                    <StackPanel
+                                                        Spacing="6"
+                                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasRedirectUris)}">
+                                                        <TextBlock
+                                                            Text="{x:Bind RedirectUrisLabel}"
+                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                            Foreground="{ThemeResource SubtleTextBrush}" />
+                                                        <ItemsRepeater ItemsSource="{x:Bind RedirectUriItems}">
+                                                            <ItemsRepeater.Layout>
+                                                                <StackLayout Spacing="4" />
+                                                            </ItemsRepeater.Layout>
+                                                            <ItemsRepeater.ItemTemplate>
+                                                                <DataTemplate x:DataType="views:CopyableTextItem">
+                                                                    <Grid ColumnSpacing="8">
+                                                                        <Grid.ColumnDefinitions>
+                                                                            <ColumnDefinition Width="*" />
+                                                                            <ColumnDefinition Width="Auto" />
+                                                                        </Grid.ColumnDefinitions>
+                                                                        <TextBlock
+                                                                            Grid.Column="0"
+                                                                            Text="{x:Bind Value}"
+                                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                                            IsTextSelectionEnabled="True"
+                                                                            TextWrapping="Wrap"
+                                                                            VerticalAlignment="Center" />
+                                                                        <Button
+                                                                            Grid.Column="1"
+                                                                            AutomationProperties.AutomationId="SysCopyGateSsoRedirectButton"
+                                                                            Content="Copy"
+                                                                            VerticalAlignment="Center"
+                                                                            Tag="{x:Bind Value}"
+                                                                            Click="OnCopySsoRedirectUriClick" />
+                                                                    </Grid>
+                                                                </DataTemplate>
+                                                            </ItemsRepeater.ItemTemplate>
+                                                        </ItemsRepeater>
+                                                    </StackPanel>
 
                                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                                         <Button
@@ -604,55 +959,6 @@
                                         </DataTemplate>
                                     </ItemsRepeater.ItemTemplate>
                                 </ItemsRepeater>
-
-                                <!-- Read-Only Global SSO Providers -->
-                                <StackPanel
-                                    Spacing="8"
-                                    Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(GlobalSsoProviderItems.Count), Mode=OneWay}">
-                                    <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-                                    <StackPanel Spacing="2">
-                                        <TextBlock Text="Global SSO Providers (Read-Only)" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock
-                                            Text="Configured on the server in config.json and available globally across gates."
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Foreground="{ThemeResource SubtleTextBrush}"
-                                            TextWrapping="Wrap" />
-                                    </StackPanel>
-
-                                    <ItemsRepeater
-                                        x:Name="GlobalSsoProvidersRepeater"
-                                        AutomationProperties.AutomationId="SysGlobalSsoProvidersRepeater"
-                                        ItemsSource="{x:Bind GlobalSsoProviderItems, Mode=OneWay}">
-                                        <ItemsRepeater.Layout>
-                                            <StackLayout Spacing="6" />
-                                        </ItemsRepeater.Layout>
-                                        <ItemsRepeater.ItemTemplate>
-                                            <DataTemplate x:DataType="models:GlobalSsoSummaryDto">
-                                                <Border
-                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                    Padding="10,8">
-                                                    <StackPanel Spacing="2">
-                                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                                            <TextBlock
-                                                                Text="{x:Bind Name}"
-                                                                Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                                VerticalAlignment="Center" />
-                                                            <Border Style="{StaticResource StatusBadgeBorderStyle}" VerticalAlignment="Center">
-                                                                <TextBlock Text="Global" Style="{StaticResource CaptionTextBlockStyle}" />
-                                                            </Border>
-                                                        </StackPanel>
-                                                        <TextBlock
-                                                            Text="{x:Bind helpers:XamlHelpers.FormatGlobalSsoMeta(Issuer, AllowedDomains)}"
-                                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                                            Foreground="{ThemeResource SubtleTextBrush}"
-                                                            TextWrapping="Wrap" />
-                                                    </StackPanel>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsRepeater.ItemTemplate>
-                                    </ItemsRepeater>
-                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -746,6 +1052,316 @@
                             </Grid>
 
                             <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                            <!-- Outbound Email (Admin Only) -->
+                            <StackPanel
+                                x:Name="GateOutboundEmailSection"
+                                Spacing="14"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsAdmin), Mode=OneWay}">
+                                <Expander
+                                    x:Name="OutboundEmailExpander"
+                                    AutomationProperties.AutomationId="SysOutboundEmailExpander"
+                                    IsExpanded="True"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch">
+                                    <Expander.Header>
+                                        <Grid ColumnSpacing="12" Padding="0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <FontIcon
+                                                Grid.Column="0"
+                                                Glyph="&#xE715;"
+                                                FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                                VerticalAlignment="Center" />
+
+                                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                <TextBlock Text="Outbound Email" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                <TextBlock
+                                                    Text="Customize the sender name, Reply-To address, or use your own SMTP server for alerts, invites, and resident notifications."
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
+
+                                            <ProgressRing
+                                                Grid.Column="2"
+                                                Width="18"
+                                                Height="18"
+                                                IsActive="{x:Bind IsEmailAnyBusy, Mode=OneWay}"
+                                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsEmailAnyBusy), Mode=OneWay}"
+                                                VerticalAlignment="Center" />
+
+                                            <StackPanel
+                                                Grid.Column="3"
+                                                Orientation="Horizontal"
+                                                Spacing="6"
+                                                VerticalAlignment="Center">
+                                                <Border
+                                                    AutomationProperties.AutomationId="SysEmailModeSmtpBadge"
+                                                    Background="{ThemeResource SuccessSurfaceBrush}"
+                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                    Padding="8,3"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSavedSmtpEmailMode), Mode=OneWay}">
+                                                    <TextBlock
+                                                        Text="Custom SMTP"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource SuccessAccentBrush}" />
+                                                </Border>
+
+                                                <Border
+                                                    AutomationProperties.AutomationId="SysEmailModeDefaultBadge"
+                                                    Style="{StaticResource StatusBadgeBorderStyle}"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSavedDefaultEmailMode), Mode=OneWay}">
+                                                    <TextBlock
+                                                        Text="Platform default"
+                                                        Style="{StaticResource CaptionTextBlockStyle}" />
+                                                </Border>
+
+                                                <Border
+                                                    AutomationProperties.AutomationId="SysEmailTestedBadge"
+                                                    Background="{ThemeResource SuccessSurfaceBrush}"
+                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                    Padding="8,3"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasEmailTestedAt), Mode=OneWay}">
+                                                    <TextBlock
+                                                        Text="Tested"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource SuccessAccentBrush}" />
+                                                </Border>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Expander.Header>
+
+                                    <StackPanel Spacing="12">
+                                        <InfoBar
+                                            x:Name="EmailPlatformDisabledInfoBar"
+                                            AutomationProperties.AutomationId="SysEmailPlatformDisabledInfoBar"
+                                            Severity="Warning"
+                                            IsClosable="False"
+                                            IsOpen="{x:Bind ShowPlatformEmailDisabledNotice, Mode=OneWay}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowPlatformEmailDisabledNotice), Mode=OneWay}"
+                                            Message="Platform outbound email is disabled on this server. Switch to Custom SMTP (BYO) to send emails for this gate." />
+
+                                        <InfoBar
+                                            x:Name="EmailStatusInfoBar"
+                                            AutomationProperties.AutomationId="SysEmailStatusInfoBar"
+                                            Severity="{x:Bind EmailStatusSeverity, Mode=OneWay}"
+                                            IsClosable="True"
+                                            IsOpen="{x:Bind HasEmailStatus, Mode=OneWay}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasEmailStatus), Mode=OneWay}"
+                                            Message="{x:Bind EmailStatusText, Mode=OneWay}"
+                                            Closed="OnEmailStatusClosed" />
+
+                                        <StackPanel Spacing="4">
+                                            <ComboBox
+                                                x:Name="EmailModeComboBox"
+                                                AutomationProperties.AutomationId="SysEmailModeComboBox"
+                                                Header="Outbound email mode"
+                                                HorizontalAlignment="Stretch"
+                                                SelectedIndex="0"
+                                                IsEnabled="{x:Bind CanEditGateEmail, Mode=OneWay}"
+                                                SelectionChanged="OnEmailModeSelectionChanged">
+                                                <ComboBoxItem Content="Platform default" Tag="default" />
+                                                <ComboBoxItem Content="Custom SMTP (BYO)" Tag="smtp" />
+                                            </ComboBox>
+
+                                            <TextBlock
+                                                Text="{x:Bind EmailPlatformSummaryLine, Mode=OneWay}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}"
+                                                TextWrapping="Wrap"
+                                                Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(EmailPlatformSummaryLine), Mode=OneWay}" />
+                                        </StackPanel>
+
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <TextBox
+                                                x:Name="EmailFromNameTextBox"
+                                                Grid.Column="0"
+                                                AutomationProperties.AutomationId="SysEmailFromNameTextBox"
+                                                Header="From Name"
+                                                PlaceholderText="e.g. Oakridge Estates Gate"
+                                                MaxLength="120"
+                                                Text="{x:Bind EmailFromName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                IsEnabled="{x:Bind CanEditGateEmail, Mode=OneWay}" />
+
+                                            <TextBox
+                                                x:Name="EmailReplyToTextBox"
+                                                Grid.Column="1"
+                                                AutomationProperties.AutomationId="SysEmailReplyToTextBox"
+                                                Header="Reply-To Email"
+                                                PlaceholderText="e.g. board@example.org"
+                                                MaxLength="254"
+                                                Text="{x:Bind EmailReplyTo, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                IsEnabled="{x:Bind CanEditGateEmail, Mode=OneWay}" />
+                                        </Grid>
+
+                                        <!-- Custom SMTP Settings -->
+                                        <Border
+                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            Padding="12"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSmtpEmailMode), Mode=OneWay}">
+                                            <StackPanel Spacing="12">
+                                                <Grid ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="160" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <TextBox
+                                                        x:Name="EmailSmtpHostTextBox"
+                                                        Grid.Column="0"
+                                                        AutomationProperties.AutomationId="SysEmailSmtpHostTextBox"
+                                                        Header="SMTP Host"
+                                                        PlaceholderText="e.g. smtp.gmail.com"
+                                                        MaxLength="253"
+                                                        Text="{x:Bind EmailSmtpHost, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                        IsEnabled="{x:Bind CanEditGateEmail, Mode=OneWay}" />
+
+                                                    <ComboBox
+                                                        x:Name="EmailSmtpPortComboBox"
+                                                        Grid.Column="1"
+                                                        AutomationProperties.AutomationId="SysEmailSmtpPortComboBox"
+                                                        Header="Port"
+                                                        HorizontalAlignment="Stretch"
+                                                        SelectedIndex="0"
+                                                        IsEnabled="{x:Bind CanEditGateEmail, Mode=OneWay}"
+                                                        SelectionChanged="OnEmailSmtpPortSelectionChanged">
+                                                        <ComboBoxItem Content="587" Tag="587" />
+                                                        <ComboBoxItem Content="465" Tag="465" />
+                                                        <ComboBoxItem Content="2525" Tag="2525" />
+                                                        <ComboBoxItem Content="25" Tag="25" />
+                                                    </ComboBox>
+                                                </Grid>
+
+                                                <Grid ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <ComboBox
+                                                        x:Name="EmailSmtpSecurityComboBox"
+                                                        Grid.Column="0"
+                                                        AutomationProperties.AutomationId="SysEmailSmtpSecurityComboBox"
+                                                        Header="Security"
+                                                        HorizontalAlignment="Stretch"
+                                                        SelectedIndex="0"
+                                                        IsEnabled="{x:Bind CanEditGateEmail, Mode=OneWay}"
+                                                        SelectionChanged="OnEmailSmtpSecuritySelectionChanged">
+                                                        <ComboBoxItem Content="STARTTLS (Required)" Tag="starttls" />
+                                                        <ComboBoxItem Content="SSL / TLS (SMTPS)" Tag="smtps" />
+                                                        <ComboBoxItem Content="Auto (Opportunistic TLS)" Tag="auto" />
+                                                    </ComboBox>
+
+                                                    <TextBox
+                                                        x:Name="EmailFromAddressTextBox"
+                                                        Grid.Column="1"
+                                                        AutomationProperties.AutomationId="SysEmailFromAddressTextBox"
+                                                        Header="From Email Address"
+                                                        PlaceholderText="e.g. gate@example.org"
+                                                        MaxLength="254"
+                                                        Text="{x:Bind EmailFromAddress, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                        IsEnabled="{x:Bind CanEditGateEmail, Mode=OneWay}" />
+                                                </Grid>
+
+                                                <Grid ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <TextBox
+                                                        x:Name="EmailSmtpUsernameTextBox"
+                                                        Grid.Column="0"
+                                                        AutomationProperties.AutomationId="SysEmailSmtpUsernameTextBox"
+                                                        Header="SMTP Username"
+                                                        PlaceholderText="e.g. gate@example.org"
+                                                        MaxLength="254"
+                                                        Text="{x:Bind EmailSmtpUsername, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                        IsEnabled="{x:Bind CanEditGateEmail, Mode=OneWay}" />
+
+                                                    <PasswordBox
+                                                        x:Name="EmailSmtpPasswordBox"
+                                                        Grid.Column="1"
+                                                        AutomationProperties.AutomationId="SysEmailSmtpPasswordBox"
+                                                        Header="SMTP Password"
+                                                        PlaceholderText="{x:Bind EmailSmtpPasswordPlaceholder, Mode=OneWay}"
+                                                        IsEnabled="{x:Bind CanEditGateEmail, Mode=OneWay}"
+                                                        PasswordChanged="OnEmailSmtpPasswordChanged" />
+                                                </Grid>
+
+                                                <TextBlock
+                                                    Text="{x:Bind EmailSmtpPasswordHint, Mode=OneWay}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                                    TextWrapping="Wrap"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(ShowEmailSmtpPasswordReentryWarning), Mode=OneWay}" />
+
+                                                <TextBlock
+                                                    Text="SMTP host, port, security mode, or username changed — re-enter the SMTP password before saving."
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource WarningAccentBrush}"
+                                                    TextWrapping="Wrap"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowEmailSmtpPasswordReentryWarning), Mode=OneWay}" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <TextBlock
+                                            Text="{x:Bind EmailMetaLine, Mode=OneWay}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            TextWrapping="Wrap"
+                                            Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(EmailMetaLine), Mode=OneWay}" />
+
+                                        <StackPanel Spacing="6">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <Button
+                                                    x:Name="SaveGateEmailButton"
+                                                    AutomationProperties.AutomationId="SysSaveGateEmailButton"
+                                                    Content="Save"
+                                                    Style="{StaticResource AccentButtonStyle}"
+                                                    IsEnabled="{x:Bind CanSaveGateEmail, Mode=OneWay}"
+                                                    Click="OnSaveGateEmailClick" />
+
+                                                <Button
+                                                    x:Name="TestGateEmailButton"
+                                                    AutomationProperties.AutomationId="SysTestGateEmailButton"
+                                                    Content="Send Test Email"
+                                                    IsEnabled="{x:Bind CanTestGateEmail, Mode=OneWay}"
+                                                    Click="OnTestGateEmailClick" />
+
+                                                <Button
+                                                    x:Name="ResetGateEmailButton"
+                                                    AutomationProperties.AutomationId="SysResetGateEmailButton"
+                                                    Content="Reset to Default"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasCustomEmailSettings), Mode=OneWay}"
+                                                    IsEnabled="{x:Bind CanResetGateEmail, Mode=OneWay}"
+                                                    Click="OnResetGateEmailClick" />
+                                            </StackPanel>
+
+                                            <TextBlock
+                                                Text="Save your outbound email changes before sending a test email."
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}"
+                                                TextWrapping="Wrap"
+                                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasUnsavedEmailChanges), Mode=OneWay}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Expander>
+
+                                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            </StackPanel>
 
                             <!-- Extra Email Recipients -->
                             <StackPanel Spacing="10">

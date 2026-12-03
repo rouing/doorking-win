@@ -300,13 +300,6 @@ public static class XamlHelpers
         return issuer.Trim();
     }
 
-    public static string FormatGlobalSsoMeta(string? issuer, IReadOnlyList<string>? allowedDomains)
-    {
-        var host = FormatIssuerHost(issuer);
-        var domains = FormatStringList(allowedDomains, "Any domain");
-        return $"{host} · Domains: {domains}";
-    }
-
     public static string FormatMfaCounts(int passkeyCount, int biometricKeyCount)
     {
         var passkeyLabel = passkeyCount == 1

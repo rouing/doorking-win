@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Doorking.Core;
 using Doorking.Core.Auth;
 using Doorking.Core.Models;
@@ -2860,13 +2861,23 @@ public sealed class ViewModelsAndDiTests
                     return StubHttpMessageHandler.JsonResponse($$"""
                         {
                           "providers": {{providersJson}},
-                          "globalProviders": [
-                            { "id": "global-google", "name": "Google", "issuer": "https://accounts.google.com", "allowedDomains": ["example.com"] }
-                          ],
                           "callbackBaseUrl": "https://gate.example.com/api/sso"
                         }
                         """);
                 }),
+                ("GET", "/api/gates/5550100/domain") => StubHttpMessageHandler.JsonResponse("""
+                    {
+                      "enabled": true,
+                      "domain": null,
+                      "expected": {
+                        "cnameTarget": "hub.example.com",
+                        "aTargets": ["203.0.113.10"],
+                        "txtName": null,
+                        "txtValue": null,
+                        "requireTxt": true
+                      }
+                    }
+                    """),
                 ("POST", "/api/gates/5550100/sso") => Execute(() =>
                 {
                     providersJson = """
@@ -3001,13 +3012,12 @@ public sealed class ViewModelsAndDiTests
         Assert.Equal(0, ssoGetCount);
         Assert.Empty(vm.GateSsoProviders);
 
-        // Admin load fetches Gate SSO providers + global summaries + callbackBaseUrl
+        // Admin load fetches Gate SSO providers + callbackBaseUrl
         vm.IsAdmin = true;
         vm.InvalidateCache();
         await vm.LoadAsync("5550100");
         Assert.Equal(1, ssoGetCount);
         Assert.Equal("https://gate.example.com/api/sso", vm.SsoCallbackBaseUrl);
-        Assert.Single(vm.GlobalSsoProviders);
         Assert.Empty(vm.GateSsoProviders);
 
         // Create provider
@@ -3057,6 +3067,654 @@ public sealed class ViewModelsAndDiTests
         Assert.True(deleted);
         Assert.Empty(vm.GateSsoProviders);
         Assert.Equal("off", Assert.Single(vm.GateUsers, u => u.Username == "admin1").SsoMode);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_GateDomainLifecycle_SaveVerifyPassFailSsoReloadAndDelete()
+    {
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "tok-domain-vm"));
+        var domainGetCount = 0;
+        var ssoGetCount = 0;
+        var verifyAttempt = 0;
+        string? currentDomain = null;
+        var currentStatus = "pending";
+        string? currentRecordType = null;
+        string? currentVerifiedAt = null;
+        string? currentLastError = null;
+        var redirectUrisJson = """["https://hub.example.com/api/sso/g-okta/callback"]""";
+
+        string BuildDomainJson()
+        {
+            var domainBlock = currentDomain is null
+                ? "null"
+                : $$"""
+                  {
+                    "domain": "{{currentDomain}}",
+                    "status": "{{currentStatus}}",
+                    "recordType": {{(currentRecordType is null ? "null" : $"\"{currentRecordType}\"")}},
+                    "verifiedAt": {{(currentVerifiedAt is null ? "null" : $"\"{currentVerifiedAt}\"")}},
+                    "lastCheckedAt": "2026-12-03T12:00:00Z",
+                    "lastError": {{(currentLastError is null ? "null" : $"\"{currentLastError}\"")}}
+                  }
+                  """;
+            var txtName = currentDomain is null ? "null" : $"\"_doorking-verify.{currentDomain}\"";
+            var txtValue = currentDomain is null ? "null" : "\"doorking-verify=abcd1234\"";
+            return $$"""
+                {
+                  "enabled": true,
+                  "domain": {{domainBlock}},
+                  "expected": {
+                    "cnameTarget": "hub.example.com",
+                    "aTargets": ["203.0.113.10"],
+                    "txtName": {{txtName}},
+                    "txtValue": {{txtValue}},
+                    "requireTxt": true
+                  }
+                }
+                """;
+        }
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates") => StubHttpMessageHandler.JsonResponse("""{"gates":[{"phoneNumber":"5550100","siteName":"Main","role":"admin"}]}"""),
+            ("GET", "/api/gates/5550100/residents") => StubHttpMessageHandler.JsonResponse("""{"dirDigits":3,"residents":[]}"""),
+            ("GET", "/api/gates/5550100/login") => StubHttpMessageHandler.JsonResponse("""{"dksUser":"u","dksPasswordSet":true}"""),
+            ("GET", "/api/gates/5550100/prefs") => StubHttpMessageHandler.JsonResponse("""{"prefs":{}}"""),
+            ("GET", "/api/gates/5550100/cameras") => StubHttpMessageHandler.JsonResponse("""{"cameras":[],"snapshotSeconds":0,"clipSeconds":0}"""),
+            ("GET", "/api/gates/5550100/users") => StubHttpMessageHandler.JsonResponse("""{"users":[]}"""),
+            ("GET", "/api/gates/5550100/apikeys") => StubHttpMessageHandler.JsonResponse("""{"keys":[]}"""),
+            ("GET", "/api/gates/5550100/webhooks") => StubHttpMessageHandler.JsonResponse("""{"webhooks":[]}"""),
+            ("GET", "/api/gates/5550100/reports") => StubHttpMessageHandler.JsonResponse("""{"reports":[]}"""),
+            ("GET", "/api/gates/5550100/requests") => StubHttpMessageHandler.JsonResponse("""{"requests":[]}"""),
+            ("GET", "/api/gates/5550100/sso") => Execute(() =>
+            {
+                ssoGetCount++;
+                return StubHttpMessageHandler.JsonResponse($$"""
+                    {
+                      "providers": [
+                        {
+                          "id": "g-okta",
+                          "name": "Acme Okta",
+                          "issuer": "https://acme.okta.com/oauth2/default",
+                          "clientId": "cid-1",
+                          "hasClientSecret": true,
+                          "redirectUri": "https://hub.example.com/api/sso/g-okta/callback",
+                          "redirectUris": {{redirectUrisJson}},
+                          "allowedDomains": ["acme.com"],
+                          "enabled": true
+                        }
+                      ],
+                      "callbackBaseUrl": "https://hub.example.com/api/sso"
+                    }
+                    """);
+            }),
+            ("GET", "/api/gates/5550100/domain") => Execute(() =>
+            {
+                domainGetCount++;
+                return StubHttpMessageHandler.JsonResponse(BuildDomainJson());
+            }),
+            ("PUT", "/api/gates/5550100/domain") => Execute(() =>
+            {
+                currentDomain = "gate.example.com";
+                currentStatus = "pending";
+                currentRecordType = null;
+                currentVerifiedAt = null;
+                currentLastError = null;
+                return StubHttpMessageHandler.JsonResponse(BuildDomainJson());
+            }),
+            ("POST", "/api/gates/5550100/domain/verify") => Execute(() =>
+            {
+                verifyAttempt++;
+                if (verifyAttempt == 1)
+                {
+                    currentStatus = "pending";
+                    currentLastError = "CNAME record not found yet";
+                    return StubHttpMessageHandler.JsonResponse($$"""
+                        {
+                          "ok": false,
+                          "error": "CNAME record not found yet",
+                          "enabled": true,
+                          "domain": {
+                            "domain": "gate.example.com",
+                            "status": "pending",
+                            "recordType": null,
+                            "verifiedAt": null,
+                            "lastCheckedAt": "2026-12-03T12:01:00Z",
+                            "lastError": "CNAME record not found yet"
+                          },
+                          "expected": {
+                            "cnameTarget": "hub.example.com",
+                            "aTargets": ["203.0.113.10"],
+                            "txtName": "_doorking-verify.gate.example.com",
+                            "txtValue": "doorking-verify=abcd1234",
+                            "requireTxt": true
+                          }
+                        }
+                        """);
+                }
+
+                currentStatus = "verified";
+                currentRecordType = "cname";
+                currentVerifiedAt = "2026-12-03T12:02:00Z";
+                currentLastError = null;
+                redirectUrisJson = """["https://gate.example.com/api/sso/g-okta/callback","https://hub.example.com/api/sso/g-okta/callback"]""";
+                return StubHttpMessageHandler.JsonResponse($$"""
+                    {
+                      "ok": true,
+                      "error": null,
+                      "enabled": true,
+                      "domain": {
+                        "domain": "gate.example.com",
+                        "status": "verified",
+                        "recordType": "cname",
+                        "verifiedAt": "2026-12-03T12:02:00Z",
+                        "lastCheckedAt": "2026-12-03T12:02:00Z",
+                        "lastError": null
+                      },
+                      "expected": {
+                        "cnameTarget": "hub.example.com",
+                        "aTargets": ["203.0.113.10"],
+                        "txtName": "_doorking-verify.gate.example.com",
+                        "txtValue": "doorking-verify=abcd1234",
+                        "requireTxt": true
+                      }
+                    }
+                    """);
+            }),
+            ("DELETE", "/api/gates/5550100/domain") => Execute(() =>
+            {
+                currentDomain = null;
+                currentStatus = "pending";
+                currentRecordType = null;
+                currentVerifiedAt = null;
+                currentLastError = null;
+                redirectUrisJson = """["https://hub.example.com/api/sso/g-okta/callback"]""";
+                return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+            }),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SystemSettingsViewModel(api);
+
+        // Non-admin load skips Gate Domain endpoint
+        vm.IsAdmin = false;
+        await vm.LoadAsync("5550100");
+        Assert.Equal(0, domainGetCount);
+        Assert.Null(vm.GateDomain);
+
+        // Admin load fetches Gate Domain + Gate SSO in parallel
+        vm.IsAdmin = true;
+        vm.InvalidateCache();
+        await vm.LoadAsync("5550100");
+        Assert.Equal(1, domainGetCount);
+        Assert.Equal(1, ssoGetCount);
+        Assert.True(vm.GateDomain?.Enabled);
+        Assert.Null(vm.GateDomain?.Domain);
+        Assert.Single(vm.GateSsoProviders[0].RedirectUris);
+
+        // Blank domain fails validation locally without hitting the server
+        var blank = await vm.SaveGateDomainAsync("   ");
+        Assert.Null(blank);
+        Assert.False(string.IsNullOrWhiteSpace(vm.DomainError));
+        Assert.DoesNotContain(stub.Requests, r => r.Method == HttpMethod.Put && r.RequestUri!.AbsolutePath == "/api/gates/5550100/domain");
+
+        // Save normalizes domain to lowercase without trailing dot
+        var saved = await vm.SaveGateDomainAsync("  GATE.Example.com. ");
+        Assert.NotNull(saved);
+        Assert.Null(vm.DomainError);
+        Assert.False(string.IsNullOrWhiteSpace(vm.DomainStatusMessage));
+        Assert.Equal("gate.example.com", vm.GateDomain?.Domain?.Domain);
+        Assert.Equal("pending", vm.GateDomain?.Domain?.Status);
+        var putReq = Assert.Single(stub.Requests, r => r.Method == HttpMethod.Put && r.RequestUri!.AbsolutePath == "/api/gates/5550100/domain");
+        Assert.Contains("\"domain\":\"gate.example.com\"", putReq.Body);
+
+        // Connected-host helper matches current server URL host case-insensitively
+        Assert.True(vm.IsCurrentServerHost("GATE.EXAMPLE.COM."));
+        Assert.False(vm.IsCurrentServerHost("other.example.com"));
+
+        // Verify failure records DomainError and does NOT reload SSO providers
+        var failedVerify = await vm.VerifyGateDomainAsync();
+        Assert.NotNull(failedVerify);
+        Assert.False(failedVerify.Ok);
+        Assert.Equal("CNAME record not found yet", vm.DomainError);
+        Assert.Null(vm.DomainStatusMessage);
+        Assert.Equal("pending", vm.GateDomain?.Domain?.Status);
+        Assert.Equal(1, ssoGetCount);
+
+        // Verify success updates domain to verified AND reloads SSO providers so RedirectUris updates
+        var passedVerify = await vm.VerifyGateDomainAsync();
+        Assert.NotNull(passedVerify);
+        Assert.True(passedVerify.Ok);
+        Assert.Null(vm.DomainError);
+        Assert.Contains("verified", vm.DomainStatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("verified", vm.GateDomain?.Domain?.Status);
+        Assert.Equal("cname", vm.GateDomain?.Domain?.RecordType);
+        Assert.Equal(2, ssoGetCount);
+        Assert.Equal(2, vm.GateSsoProviders[0].RedirectUris.Count);
+        Assert.Contains("https://gate.example.com/api/sso/g-okta/callback", vm.GateSsoProviders[0].RedirectUris);
+
+        // Delete clears domain and reloads SSO providers back to single redirect URI
+        var deletedDomain = await vm.DeleteGateDomainAsync();
+        Assert.True(deletedDomain);
+        Assert.Null(vm.DomainError);
+        Assert.Null(vm.GateDomain?.Domain);
+        Assert.Equal(string.Empty, vm.DomainInput);
+        Assert.False(vm.CanSaveDomain);
+        Assert.Equal(3, ssoGetCount);
+        Assert.Single(vm.GateSsoProviders[0].RedirectUris);
+    }
+
+    [Fact]
+    public void SystemSettingsViewModel_CanSaveDomain_DisablesWhenUnchangedOrNotEditable()
+    {
+        var store = new InMemorySessionStore(new SessionState("https://hub.example.com", "tok-domain-cansave"));
+        var stub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse("{}"));
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SystemSettingsViewModel(api) { IsAdmin = true };
+
+        // Disabled / unloaded / blank input cannot save
+        Assert.False(vm.CanSaveDomain);
+        vm.DomainInput = "gate.example.com";
+        Assert.False(vm.CanSaveDomain);
+
+        vm.GateDomain = new GateDomainReply { Enabled = false };
+        Assert.False(vm.CanSaveDomain);
+
+        vm.GateDomain = new GateDomainReply { Enabled = true, Domain = null };
+        Assert.True(vm.CanSaveDomain);
+
+        vm.DomainInput = "   ";
+        Assert.False(vm.CanSaveDomain);
+
+        vm.DomainInput = "...";
+        Assert.False(vm.CanSaveDomain);
+
+        // Matches saved pending domain (exact, case-insensitive, whitespace, trailing dot) -> false
+        vm.GateDomain = new GateDomainReply
+        {
+            Enabled = true,
+            Domain = new GateDomainRecordDto { Domain = "gate.example.com", Status = "pending" },
+        };
+        vm.DomainInput = "gate.example.com";
+        Assert.False(vm.CanSaveDomain);
+        vm.DomainInput = "  GATE.Example.COM. ";
+        Assert.False(vm.CanSaveDomain);
+
+        // Matches saved verified domain -> false
+        vm.GateDomain = new GateDomainReply
+        {
+            Enabled = true,
+            Domain = new GateDomainRecordDto { Domain = "gate.example.com", Status = "verified" },
+        };
+        vm.DomainInput = "gate.example.com";
+        Assert.False(vm.CanSaveDomain);
+        vm.DomainInput = "GATE.EXAMPLE.COM.";
+        Assert.False(vm.CanSaveDomain);
+
+        // Different domain -> true (unless busy or non-admin)
+        vm.DomainInput = "portal.example.com";
+        Assert.True(vm.CanSaveDomain);
+
+        vm.DomainBusy = true;
+        Assert.False(vm.CanSaveDomain);
+        vm.DomainBusy = false;
+        Assert.True(vm.CanSaveDomain);
+
+        vm.IsAdmin = false;
+        Assert.False(vm.CanSaveDomain);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_GateEmail_LoadSavePortHelperTestAndResetFlows()
+    {
+        var store = new InMemorySessionStore(new SessionState("https://hub.example.com", "tok-gate-email-vm"));
+        var putBodies = new List<string?>();
+        var testCallCount = 0;
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates/5550100/login") => StubHttpMessageHandler.JsonResponse("""{"dksUser":"u","dksPasswordSet":true}"""),
+            ("GET", "/api/gates/5550100/users") => StubHttpMessageHandler.JsonResponse("""{"users":[]}"""),
+            ("GET", "/api/gates/5550100/prefs") => StubHttpMessageHandler.JsonResponse("""{}"""),
+            ("GET", "/api/gates/5550100/cameras") => StubHttpMessageHandler.JsonResponse("""{"settings":null}"""),
+            ("GET", "/api/gates/5550100/apikeys") => StubHttpMessageHandler.JsonResponse("""{"apiKeys":[]}"""),
+            ("GET", "/api/gates/5550100/webhooks") => StubHttpMessageHandler.JsonResponse("""{"webhooks":[],"availableEvents":[]}"""),
+            ("GET", "/api/gates/5550100/reports") => StubHttpMessageHandler.JsonResponse("""{"reports":[]}"""),
+            ("GET", "/api/gates/5550100/requests") => StubHttpMessageHandler.JsonResponse("""{"requests":[]}"""),
+            ("GET", "/api/gates/5550100/residents") => StubHttpMessageHandler.JsonResponse("""{"residents":[],"dirDigits":3}"""),
+            ("GET", "/api/gates") => StubHttpMessageHandler.JsonResponse("""{"gates":[{"phoneNumber":"5550100","role":"admin","siteName":"Main"}]}"""),
+            ("GET", "/api/gates/5550100/sso") => StubHttpMessageHandler.JsonResponse("""{"providers":[],"callbackBaseUrl":"https://hub.example.com/api/sso"}"""),
+            ("GET", "/api/gates/5550100/domain") => StubHttpMessageHandler.JsonResponse("""{"enabled":false,"domain":null,"expected":null}"""),
+            ("GET", "/api/gates/5550100/email") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "mode": "default",
+                  "fromName": null,
+                  "replyTo": null,
+                  "smtp": null,
+                  "testedAt": null,
+                  "updatedBy": null,
+                  "updatedAt": null,
+                  "platformEmailEnabled": true,
+                  "platformFromAddress": "gate@example.net"
+                }
+                """),
+            ("PUT", "/api/gates/5550100/email") => Execute(() =>
+            {
+                var body = req.Content?.ReadAsStringAsync().GetAwaiter().GetResult();
+                putBodies.Add(body);
+                if (body is not null && body.Contains("\"mode\":\"default\"", StringComparison.Ordinal))
+                {
+                    return StubHttpMessageHandler.JsonResponse("""
+                        {
+                          "mode": "default",
+                          "fromName": "Main Gate",
+                          "replyTo": "board@example.org",
+                          "smtp": null,
+                          "testedAt": null,
+                          "updatedBy": "admin",
+                          "updatedAt": "2026-12-03T12:00:00.000Z",
+                          "platformEmailEnabled": true,
+                          "platformFromAddress": "gate@example.net"
+                        }
+                        """);
+                }
+
+                using var doc = JsonDocument.Parse(body!);
+                var root = doc.RootElement;
+                var fromName = root.TryGetProperty("fromName", out var fn) ? fn.GetString() : "Skillman Bend";
+                var replyTo = root.TryGetProperty("replyTo", out var rt) ? rt.GetString() : "board@example.org";
+                var smtp = root.GetProperty("smtp");
+                var host = smtp.GetProperty("host").GetString() ?? "smtp.gmail.com";
+                var port = smtp.GetProperty("port").GetInt32();
+                var security = smtp.GetProperty("security").GetString() ?? "smtps";
+                var username = smtp.GetProperty("username").GetString() ?? "gate@example.org";
+                var fromAddress = smtp.GetProperty("fromAddress").GetString() ?? "gate@example.org";
+                return StubHttpMessageHandler.JsonResponse($$"""
+                    {
+                      "mode": "smtp",
+                      "fromName": "{{fromName}}",
+                      "replyTo": "{{replyTo}}",
+                      "smtp": {
+                        "host": "{{host}}",
+                        "port": {{port}},
+                        "security": "{{security}}",
+                        "username": "{{username}}",
+                        "hasPassword": true,
+                        "fromAddress": "{{fromAddress}}"
+                      },
+                      "testedAt": null,
+                      "updatedBy": "admin",
+                      "updatedAt": "2026-12-03T12:02:00.000Z",
+                      "platformEmailEnabled": true,
+                      "platformFromAddress": "gate@example.net"
+                    }
+                    """);
+            }),
+            ("POST", "/api/gates/5550100/email/test") => Execute(() =>
+            {
+                testCallCount++;
+                return testCallCount == 1
+                    ? StubHttpMessageHandler.JsonResponse("""
+                        {
+                          "ok": true,
+                          "mode": "smtp",
+                          "sentTo": "admin@example.org",
+                          "testedAt": "2026-12-03T12:05:00.000Z",
+                          "error": null
+                        }
+                        """)
+                    : StubHttpMessageHandler.JsonResponse("""
+                        {
+                          "ok": false,
+                          "mode": "smtp",
+                          "sentTo": null,
+                          "testedAt": null,
+                          "error": "535 Authentication failed"
+                        }
+                        """);
+            }),
+            ("DELETE", "/api/gates/5550100/email") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "ok": true,
+                  "email": {
+                    "mode": "default",
+                    "fromName": null,
+                    "replyTo": null,
+                    "smtp": null,
+                    "testedAt": null,
+                    "updatedBy": "admin",
+                    "updatedAt": "2026-12-03T12:10:00.000Z",
+                    "platformEmailEnabled": true,
+                    "platformFromAddress": "gate@example.net"
+                  }
+                }
+                """),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SystemSettingsViewModel(api) { IsAdmin = true };
+
+        // 1. Load initial platform default state
+        await vm.LoadAsync("5550100");
+        Assert.NotNull(vm.GateEmailSettings);
+        Assert.Equal("default", vm.EmailMode);
+        Assert.True(vm.EmailPlatformEnabled);
+        Assert.Equal("gate@example.net", vm.EmailPlatformFromAddress);
+        Assert.False(vm.HasUnsavedEmailChanges);
+        Assert.False(vm.HasCustomEmailSettings);
+        Assert.True(vm.CanTestGateEmail);
+        Assert.False(vm.CanResetGateEmail);
+
+        // 2. Save default mode with custom FromName + ReplyTo
+        vm.EmailFromName = "Main Gate";
+        vm.EmailReplyTo = "board@example.org";
+        Assert.True(vm.HasUnsavedEmailChanges);
+        Assert.False(vm.CanTestGateEmail);
+
+        await vm.SaveGateEmailCommand.ExecuteAsync(null);
+        Assert.False(vm.EmailStatusIsError);
+        Assert.False(vm.HasUnsavedEmailChanges);
+        Assert.True(vm.HasCustomEmailSettings);
+        Assert.True(vm.CanTestGateEmail);
+        Assert.True(vm.CanResetGateEmail);
+        Assert.Single(putBodies);
+        Assert.DoesNotContain("\"smtp\"", putBodies[0]);
+
+        // 3. Port -> Security helper auto-adjusts on 465 / 587 / 2525 and preserves on 25
+        vm.EmailMode = "smtp";
+        vm.EmailSmtpPort = 465;
+        Assert.Equal("smtps", vm.EmailSmtpSecurity);
+        vm.EmailSmtpPort = 587;
+        Assert.Equal("starttls", vm.EmailSmtpSecurity);
+        vm.EmailSmtpPort = 2525;
+        Assert.Equal("starttls", vm.EmailSmtpSecurity);
+        vm.EmailSmtpSecurity = "auto";
+        vm.EmailSmtpPort = 25;
+        Assert.Equal("auto", vm.EmailSmtpSecurity);
+        vm.EmailSmtpPort = 465;
+        Assert.Equal("smtps", vm.EmailSmtpSecurity);
+
+        // 4. Save SMTP mode with credentials
+        vm.EmailFromName = "Skillman Bend";
+        vm.EmailSmtpHost = "smtp.gmail.com";
+        vm.EmailFromAddress = "gate@example.org";
+        vm.EmailSmtpUsername = "gate@example.org";
+        vm.EmailSmtpPassword = "app-password-secret";
+
+        await vm.SaveGateEmailCommand.ExecuteAsync(null);
+        Assert.False(vm.EmailStatusIsError);
+        Assert.Equal(string.Empty, vm.EmailSmtpPassword);
+        Assert.True(vm.EmailHasSavedPassword);
+        Assert.False(vm.HasUnsavedEmailChanges);
+        Assert.Equal(2, putBodies.Count);
+        Assert.Contains("\"password\":\"app-password-secret\"", putBodies[1]);
+
+        // 5. Updating host, port, or security mode with blank password blocks save until password is re-entered
+        var changedProps = new List<string>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is not null)
+            {
+                changedProps.Add(e.PropertyName);
+            }
+        };
+
+        vm.EmailSmtpHost = "smtp.other.org";
+        Assert.True(vm.EmailSmtpCredentialsChanged);
+        await vm.SaveGateEmailCommand.ExecuteAsync(null);
+        Assert.True(vm.EmailStatusIsError);
+        Assert.Contains("Re-enter", vm.EmailStatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(2, putBodies.Count);
+
+        vm.EmailSmtpHost = "smtp.gmail.com";
+        Assert.False(vm.EmailSmtpCredentialsChanged);
+
+        // Changing port alone (465 -> 25 preserves "smtps") flips EmailSmtpCredentialsChanged and notifies bindings
+        changedProps.Clear();
+        vm.EmailSmtpPort = 25;
+        Assert.Equal("smtps", vm.EmailSmtpSecurity);
+        Assert.Contains(nameof(SystemSettingsViewModel.EmailSmtpCredentialsChanged), changedProps);
+        Assert.Contains(nameof(SystemSettingsViewModel.CanSaveGateEmail), changedProps);
+        Assert.True(vm.EmailSmtpCredentialsChanged);
+        await vm.SaveGateEmailCommand.ExecuteAsync(null);
+        Assert.True(vm.EmailStatusIsError);
+        Assert.Contains("Re-enter", vm.EmailStatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("port", vm.EmailStatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(2, putBodies.Count);
+
+        vm.EmailSmtpPassword = "port-change-secret";
+        await vm.SaveGateEmailCommand.ExecuteAsync(null);
+        Assert.False(vm.EmailStatusIsError);
+        Assert.Equal(string.Empty, vm.EmailSmtpPassword);
+        Assert.True(vm.EmailHasSavedPassword);
+        Assert.False(vm.EmailSmtpCredentialsChanged);
+        Assert.Equal(3, putBodies.Count);
+        Assert.Contains("\"port\":25", putBodies[2]);
+        Assert.Contains("\"password\":\"port-change-secret\"", putBodies[2]);
+
+        // Changing security mode alone ("smtps" -> "auto") flips EmailSmtpCredentialsChanged and notifies bindings
+        changedProps.Clear();
+        vm.EmailSmtpSecurity = "auto";
+        Assert.Contains(nameof(SystemSettingsViewModel.EmailSmtpCredentialsChanged), changedProps);
+        Assert.Contains(nameof(SystemSettingsViewModel.CanSaveGateEmail), changedProps);
+        Assert.True(vm.EmailSmtpCredentialsChanged);
+        await vm.SaveGateEmailCommand.ExecuteAsync(null);
+        Assert.True(vm.EmailStatusIsError);
+        Assert.Contains("Re-enter", vm.EmailStatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("security mode", vm.EmailStatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(3, putBodies.Count);
+
+        vm.EmailSmtpPassword = "security-change-secret";
+        await vm.SaveGateEmailCommand.ExecuteAsync(null);
+        Assert.False(vm.EmailStatusIsError);
+        Assert.Equal(string.Empty, vm.EmailSmtpPassword);
+        Assert.True(vm.EmailHasSavedPassword);
+        Assert.False(vm.EmailSmtpCredentialsChanged);
+        Assert.Equal(4, putBodies.Count);
+        Assert.Contains("\"security\":\"auto\"", putBodies[3]);
+        Assert.Contains("\"password\":\"security-change-secret\"", putBodies[3]);
+
+        // Updating only FromName and ReplyTo keeps EmailSmtpCredentialsChanged == false and preserves saved password
+        vm.EmailFromName = "Skillman Bend HOA";
+        vm.EmailReplyTo = "ops@example.org";
+        Assert.False(vm.EmailSmtpCredentialsChanged);
+        await vm.SaveGateEmailCommand.ExecuteAsync(null);
+        Assert.False(vm.EmailStatusIsError);
+        Assert.Equal(5, putBodies.Count);
+        Assert.DoesNotContain("\"password\"", putBodies[4]);
+        Assert.Contains("\"fromName\":\"Skillman Bend HOA\"", putBodies[4]);
+        Assert.Contains("\"replyTo\":\"ops@example.org\"", putBodies[4]);
+
+        // 6. Test email success + failure
+        await vm.TestGateEmailCommand.ExecuteAsync(null);
+        Assert.False(vm.EmailStatusIsError);
+        Assert.Contains("admin@example.org", vm.EmailStatusMessage);
+        Assert.Equal("2026-12-03T12:05:00.000Z", vm.EmailTestedAt);
+
+        await vm.TestGateEmailCommand.ExecuteAsync(null);
+        Assert.True(vm.EmailStatusIsError);
+        Assert.Equal("535 Authentication failed", vm.EmailStatusMessage);
+
+        // 7. Reset back to default
+        await vm.ResetGateEmailCommand.ExecuteAsync(null);
+        Assert.False(vm.EmailStatusIsError);
+        Assert.Equal("default", vm.EmailMode);
+        Assert.False(vm.EmailHasSavedPassword);
+        Assert.Null(vm.EmailTestedAt);
+        Assert.False(vm.HasCustomEmailSettings);
+        Assert.False(vm.HasUnsavedEmailChanges);
+        Assert.False(vm.CanResetGateEmail);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_GateEmail_HandlesLoadFailureGracefully_AndBlocksTestWhenPlatformEmailDisabled()
+    {
+        var store = new InMemorySessionStore(new SessionState("https://hub.example.com", "tok-gate-email-err"));
+        var emailCalls = 0;
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates/5550100/login") => StubHttpMessageHandler.JsonResponse("""{"dksUser":"u","dksPasswordSet":true}"""),
+            ("GET", "/api/gates/5550100/users") => StubHttpMessageHandler.JsonResponse("""{"users":[]}"""),
+            ("GET", "/api/gates/5550100/prefs") => StubHttpMessageHandler.JsonResponse("""{"adminPhone":"5559999"}"""),
+            ("GET", "/api/gates/5550100/cameras") => StubHttpMessageHandler.JsonResponse("""{"settings":null}"""),
+            ("GET", "/api/gates/5550100/apikeys") => StubHttpMessageHandler.JsonResponse("""{"apiKeys":[]}"""),
+            ("GET", "/api/gates/5550100/webhooks") => StubHttpMessageHandler.JsonResponse("""{"webhooks":[],"availableEvents":[]}"""),
+            ("GET", "/api/gates/5550100/reports") => StubHttpMessageHandler.JsonResponse("""{"reports":[]}"""),
+            ("GET", "/api/gates/5550100/requests") => StubHttpMessageHandler.JsonResponse("""{"requests":[]}"""),
+            ("GET", "/api/gates/5550100/residents") => StubHttpMessageHandler.JsonResponse("""{"residents":[],"dirDigits":4}"""),
+            ("GET", "/api/gates") => StubHttpMessageHandler.JsonResponse("""{"gates":[{"phoneNumber":"5550100","role":"admin","siteName":"Main"}]}"""),
+            ("GET", "/api/gates/5550100/sso") => StubHttpMessageHandler.JsonResponse("""{"providers":[],"callbackBaseUrl":"https://hub.example.com/api/sso"}"""),
+            ("GET", "/api/gates/5550100/domain") => StubHttpMessageHandler.JsonResponse("""{"enabled":false,"domain":null,"expected":null}"""),
+            ("GET", "/api/gates/5550100/email") => Execute(() =>
+            {
+                emailCalls++;
+                return emailCalls == 1
+                    ? StubHttpMessageHandler.JsonResponse("""{"error":"Temporarily unavailable"}""", HttpStatusCode.InternalServerError)
+                    : StubHttpMessageHandler.JsonResponse("""
+                        {
+                          "mode": "default",
+                          "fromName": null,
+                          "replyTo": null,
+                          "smtp": null,
+                          "testedAt": null,
+                          "updatedBy": null,
+                          "updatedAt": null,
+                          "platformEmailEnabled": false,
+                          "platformFromAddress": null
+                        }
+                        """);
+            }),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SystemSettingsViewModel(api) { IsAdmin = true };
+
+        // Load failure on /email must not break Prefs or DirDigits
+        await vm.LoadAsync("5550100");
+        Assert.Null(vm.ErrorMessage);
+        Assert.Equal("5559999", vm.Prefs?.AdminPhone);
+        Assert.Equal(4, vm.DirDigits);
+        Assert.Null(vm.GateEmailSettings);
+
+        // Refresh loads platformEmailEnabled = false -> CanTestGateEmail must be false
+        await vm.RefreshAsync();
+        Assert.NotNull(vm.GateEmailSettings);
+        Assert.False(vm.EmailPlatformEnabled);
+        Assert.False(vm.CanTestGateEmail);
+
+        var testReply = await vm.TestGateEmailAsync();
+        Assert.Null(testReply);
+        Assert.True(vm.EmailStatusIsError);
+        Assert.DoesNotContain(stub.Requests, r => r.RequestUri!.AbsolutePath.EndsWith("/email/test", StringComparison.Ordinal));
     }
 
     private static HttpResponseMessage Execute(Func<HttpResponseMessage> action) => action();

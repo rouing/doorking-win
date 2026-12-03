@@ -339,6 +339,10 @@ public sealed class DoorkingApiClientTests
                       "clientId": "cid-1",
                       "hasClientSecret": true,
                       "redirectUri": "https://gate.example.com/api/sso/gate-okta/callback",
+                      "redirectUris": [
+                        "https://gate.example.com/api/sso/gate-okta/callback",
+                        "https://hub.example.com/api/sso/gate-okta/callback"
+                      ],
                       "allowedDomains": ["acme.com"],
                       "autoCreate": true,
                       "roleMap": { "claim": "groups", "map": { "gate-admins": "admin" } },
@@ -352,14 +356,6 @@ public sealed class DoorkingApiClientTests
                       "testedAt": "2026-05-01T10:00:00Z",
                       "createdAt": "2026-05-01T09:00:00Z",
                       "updatedAt": "2026-05-01T10:00:00Z"
-                    }
-                  ],
-                  "globalProviders": [
-                    {
-                      "id": "global-google",
-                      "name": "Google",
-                      "issuer": "https://accounts.google.com",
-                      "allowedDomains": ["example.com"]
                     }
                   ],
                   "callbackBaseUrl": "https://gate.example.com/api/sso"
@@ -445,7 +441,8 @@ public sealed class DoorkingApiClientTests
         Assert.True(stub.Requests[2].Headers.ContainsKey("Authorization"));
         Assert.Equal("https://gate.example.com/api/sso", list.CallbackBaseUrl);
         Assert.Single(list.Providers);
-        Assert.Single(list.GlobalProviders);
+        Assert.Equal(2, list.Providers[0].RedirectUris.Count);
+        Assert.Equal("https://hub.example.com/api/sso/gate-okta/callback", list.Providers[0].RedirectUris[1]);
         Assert.Equal("groups", list.Providers[0].RoleMap?.Claim);
         Assert.Equal("admin", list.Providers[0].RoleMap?.Map["gate-admins"]);
         Assert.Equal(12, list.Providers[0].MaxAgeHours);
@@ -508,5 +505,210 @@ public sealed class DoorkingApiClientTests
         Assert.Equal("gate-okta", userUpdated.Users[0].SsoProviderId);
         Assert.Contains("\"ssoMode\":\"optional\"", stub.Requests[8].Body);
         Assert.Contains("\"ssoProviderId\":\"gate-okta\"", stub.Requests[8].Body);
+    }
+
+    [Fact]
+    public async Task GateDomainEndpoints_GetSetVerifyAndDelete_UseExpectedPathsAndPayloads()
+    {
+        var store = new InMemorySessionStore(new SessionState("https://hub.example.com", "tok-domain"));
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates/5550100/domain") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "enabled": true,
+                  "domain": null,
+                  "expected": {
+                    "cnameTarget": "hub.example.com",
+                    "aTargets": ["203.0.113.10"],
+                    "txtName": null,
+                    "txtValue": null,
+                    "requireTxt": true
+                  }
+                }
+                """),
+            ("PUT", "/api/gates/5550100/domain") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "enabled": true,
+                  "domain": {
+                    "domain": "gate.example.com",
+                    "status": "pending",
+                    "recordType": null,
+                    "verifiedAt": null,
+                    "lastCheckedAt": null,
+                    "lastError": null
+                  },
+                  "expected": {
+                    "cnameTarget": "hub.example.com",
+                    "aTargets": ["203.0.113.10"],
+                    "txtName": "_doorking-verify.gate.example.com",
+                    "txtValue": "doorking-verify=deadbeef",
+                    "requireTxt": true
+                  }
+                }
+                """),
+            ("POST", "/api/gates/5550100/domain/verify") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "ok": true,
+                  "error": null,
+                  "enabled": true,
+                  "domain": {
+                    "domain": "gate.example.com",
+                    "status": "verified",
+                    "recordType": "cname",
+                    "verifiedAt": "2026-12-03T11:00:00Z",
+                    "lastCheckedAt": "2026-12-03T11:00:00Z",
+                    "lastError": null
+                  },
+                  "expected": {
+                    "cnameTarget": "hub.example.com",
+                    "aTargets": ["203.0.113.10"],
+                    "txtName": "_doorking-verify.gate.example.com",
+                    "txtValue": "doorking-verify=deadbeef",
+                    "requireTxt": true
+                  }
+                }
+                """),
+            ("DELETE", "/api/gates/5550100/domain") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+
+        var initial = await api.GetGateDomainAsync("5550100");
+        Assert.Equal(HttpMethod.Get, stub.Requests[0].Method);
+        Assert.True(stub.Requests[0].Headers.ContainsKey("Authorization"));
+        Assert.True(initial.Enabled);
+        Assert.Null(initial.Domain);
+        Assert.Equal("hub.example.com", initial.Expected?.CnameTarget);
+        Assert.Equal(["203.0.113.10"], initial.Expected?.ATargets);
+
+        var saved = await api.SetGateDomainAsync("5550100", "gate.example.com");
+        Assert.Equal(HttpMethod.Put, stub.Requests[1].Method);
+        Assert.Equal("/api/gates/5550100/domain", stub.Requests[1].RequestUri!.AbsolutePath);
+        Assert.Contains("\"domain\":\"gate.example.com\"", stub.Requests[1].Body);
+        Assert.Equal("pending", saved.Domain?.Status);
+        Assert.Equal("_doorking-verify.gate.example.com", saved.Expected?.TxtName);
+
+        var verified = await api.VerifyGateDomainAsync("5550100");
+        Assert.Equal(HttpMethod.Post, stub.Requests[2].Method);
+        Assert.Equal("/api/gates/5550100/domain/verify", stub.Requests[2].RequestUri!.AbsolutePath);
+        Assert.Equal("{}", stub.Requests[2].Body);
+        Assert.True(verified.Ok);
+        Assert.Equal("verified", verified.Domain?.Status);
+        Assert.Equal("cname", verified.Domain?.RecordType);
+
+        var deleted = await api.DeleteGateDomainAsync("5550100");
+        Assert.Equal(HttpMethod.Delete, stub.Requests[3].Method);
+        Assert.Equal("/api/gates/5550100/domain", stub.Requests[3].RequestUri!.AbsolutePath);
+        Assert.True(deleted.Ok);
+    }
+
+    [Fact]
+    public async Task GateEmailEndpoints_CallExpectedRoutesAndParseResponses()
+    {
+        var store = new InMemorySessionStore(new SessionState("https://hub.example.com", "tok-email"));
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates/5550100/email") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "mode": "default",
+                  "fromName": null,
+                  "replyTo": null,
+                  "smtp": null,
+                  "testedAt": null,
+                  "updatedBy": null,
+                  "updatedAt": null,
+                  "platformEmailEnabled": true,
+                  "platformFromAddress": "gate@example.net"
+                }
+                """),
+            ("PUT", "/api/gates/5550100/email") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "mode": "smtp",
+                  "fromName": "Skillman Bend",
+                  "replyTo": "board@example.org",
+                  "smtp": {
+                    "host": "smtp.gmail.com",
+                    "port": 587,
+                    "security": "starttls",
+                    "username": "gate@example.org",
+                    "hasPassword": true,
+                    "fromAddress": "gate@example.org"
+                  },
+                  "testedAt": null,
+                  "updatedBy": "admin",
+                  "updatedAt": "2026-12-03T12:00:00.000Z",
+                  "platformEmailEnabled": true,
+                  "platformFromAddress": "gate@example.net"
+                }
+                """),
+            ("POST", "/api/gates/5550100/email/test") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "ok": true,
+                  "mode": "smtp",
+                  "sentTo": "admin@example.org",
+                  "testedAt": "2026-12-03T12:05:00.000Z",
+                  "error": null
+                }
+                """),
+            ("DELETE", "/api/gates/5550100/email") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "ok": true,
+                  "email": {
+                    "mode": "default",
+                    "fromName": null,
+                    "replyTo": null,
+                    "smtp": null,
+                    "testedAt": null,
+                    "updatedBy": "admin",
+                    "updatedAt": "2026-12-03T12:10:00.000Z",
+                    "platformEmailEnabled": true,
+                    "platformFromAddress": "gate@example.net"
+                  }
+                }
+                """),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+
+        var initial = await api.GetGateEmailAsync("5550100");
+        Assert.Equal(HttpMethod.Get, stub.Requests[0].Method);
+        Assert.True(stub.Requests[0].Headers.ContainsKey("Authorization"));
+        Assert.Equal("default", initial.Mode);
+        Assert.True(initial.PlatformEmailEnabled);
+        Assert.Equal("gate@example.net", initial.PlatformFromAddress);
+
+        var saved = await api.UpdateGateEmailAsync(
+            "5550100",
+            new UpdateGateEmailRequest(
+                "smtp",
+                "Skillman Bend",
+                "board@example.org",
+                new GateSmtpWriteRequest("smtp.gmail.com", 587, "starttls", "gate@example.org", "pw123", "gate@example.org")));
+        Assert.Equal(HttpMethod.Put, stub.Requests[1].Method);
+        Assert.Equal("/api/gates/5550100/email", stub.Requests[1].RequestUri!.AbsolutePath);
+        Assert.Contains("\"host\":\"smtp.gmail.com\"", stub.Requests[1].Body);
+        Assert.Contains("\"password\":\"pw123\"", stub.Requests[1].Body);
+        Assert.Equal("smtp", saved.Mode);
+        Assert.True(saved.Smtp?.HasPassword);
+
+        var tested = await api.TestGateEmailAsync("5550100");
+        Assert.Equal(HttpMethod.Post, stub.Requests[2].Method);
+        Assert.Equal("/api/gates/5550100/email/test", stub.Requests[2].RequestUri!.AbsolutePath);
+        Assert.Equal("{}", stub.Requests[2].Body);
+        Assert.True(tested.Ok);
+        Assert.Equal("admin@example.org", tested.SentTo);
+        Assert.Equal("2026-12-03T12:05:00.000Z", tested.TestedAt);
+
+        var deleted = await api.DeleteGateEmailAsync("5550100");
+        Assert.Equal(HttpMethod.Delete, stub.Requests[3].Method);
+        Assert.Equal("/api/gates/5550100/email", stub.Requests[3].RequestUri!.AbsolutePath);
+        Assert.True(deleted.Ok);
+        Assert.Equal("default", deleted.Email?.Mode);
     }
 }

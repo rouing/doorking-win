@@ -121,6 +121,23 @@ public sealed class GateUserDisplayItem : IEquatable<GateUserDisplayItem>
     }
 }
 
+public sealed class CopyableTextItem : IEquatable<CopyableTextItem>
+{
+    public CopyableTextItem(string value)
+    {
+        Value = value ?? string.Empty;
+    }
+
+    public string Value { get; }
+
+    public bool Equals(CopyableTextItem? other) =>
+        other is not null && string.Equals(Value, other.Value, StringComparison.Ordinal);
+
+    public override bool Equals(object? obj) => Equals(obj as CopyableTextItem);
+
+    public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Value);
+}
+
 public sealed class GateSsoProviderDisplayItem : IEquatable<GateSsoProviderDisplayItem>
 {
     public GateSsoProviderDisplayItem(GateSsoProviderDto provider)
@@ -139,6 +156,33 @@ public sealed class GateSsoProviderDisplayItem : IEquatable<GateSsoProviderDispl
         }
 
         IssuerHostLine = string.Join(" · ", metaParts);
+
+        var uris = new List<string>();
+        if (provider.RedirectUris is { Count: > 0 })
+        {
+            foreach (var rawUri in provider.RedirectUris)
+            {
+                var trimmed = (rawUri ?? string.Empty).Trim();
+                if (trimmed.Length > 0 && !uris.Contains(trimmed, StringComparison.Ordinal))
+                {
+                    uris.Add(trimmed);
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(provider.RedirectUri))
+        {
+            var primary = provider.RedirectUri.Trim();
+            if (!uris.Contains(primary, StringComparison.Ordinal))
+            {
+                uris.Insert(0, primary);
+            }
+        }
+
+        RedirectUriItems = uris.Select(static u => new CopyableTextItem(u)).ToList();
+        RedirectUrisLabel = RedirectUriItems.Count > 1
+            ? "Redirect URIs (register all in your IdP)"
+            : "Redirect URI";
     }
 
     public GateSsoProviderDto Provider { get; }
@@ -160,6 +204,12 @@ public sealed class GateSsoProviderDisplayItem : IEquatable<GateSsoProviderDispl
     public string RedirectUri => Provider.RedirectUri;
 
     public bool HasRedirectUri => !string.IsNullOrWhiteSpace(Provider.RedirectUri);
+
+    public IReadOnlyList<CopyableTextItem> RedirectUriItems { get; }
+
+    public bool HasRedirectUris => RedirectUriItems.Count > 0;
+
+    public string RedirectUrisLabel { get; }
 
     public bool Equals(GateSsoProviderDisplayItem? other)
     {
@@ -186,6 +236,7 @@ public sealed class GateSsoProviderDisplayItem : IEquatable<GateSsoProviderDispl
             && string.Equals(Provider.Issuer, other.Provider.Issuer, StringComparison.Ordinal)
             && string.Equals(Provider.ClientId, other.Provider.ClientId, StringComparison.Ordinal)
             && string.Equals(RedirectUri, other.RedirectUri, StringComparison.Ordinal)
+            && RedirectUriItems.SequenceEqual(other.RedirectUriItems)
             && string.Equals(IssuerHostLine, other.IssuerHostLine, StringComparison.Ordinal)
             && string.Equals(Provider.UpdatedAt, other.Provider.UpdatedAt, StringComparison.Ordinal)
             && string.Equals(Provider.TestedAt, other.Provider.TestedAt, StringComparison.Ordinal);
@@ -209,6 +260,11 @@ public sealed class GateSsoProviderDisplayItem : IEquatable<GateSsoProviderDispl
         hash.Add(Provider.Issuer, StringComparer.Ordinal);
         hash.Add(Provider.ClientId, StringComparer.Ordinal);
         hash.Add(RedirectUri, StringComparer.Ordinal);
+        foreach (var item in RedirectUriItems)
+        {
+            hash.Add(item);
+        }
+
         hash.Add(IssuerHostLine, StringComparer.Ordinal);
         hash.Add(Provider.UpdatedAt, StringComparer.Ordinal);
         hash.Add(Provider.TestedAt, StringComparer.Ordinal);
@@ -270,12 +326,15 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         ExtraRecipients = 1 << 12,
         Branding = 1 << 13,
         GateSso = 1 << 14,
+        CustomDomain = 1 << 15,
+        GateEmail = 1 << 16,
         PortalSection = PrefsPortal | Reports | Requests,
         GateConfigSection = PrefsGateConfig,
         CamerasSection = Cameras | CameraTest,
         IntegrationsSection = ApiKeys | Webhooks,
         All = Status | GateLogin | PrefsGeneral | PrefsPortal | PrefsGateConfig | Cameras | CameraTest
-            | GateUsers | ApiKeys | Webhooks | Reports | Requests | ExtraRecipients | Branding | GateSso,
+            | GateUsers | ApiKeys | Webhooks | Reports | Requests | ExtraRecipients | Branding | GateSso
+            | CustomDomain | GateEmail,
     }
 
     private enum EditGateUserDialogAction
@@ -364,6 +423,27 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private string _ssoStatusText = string.Empty;
     private string _ssoErrorText = string.Empty;
     private string _lastSsoTestSummary = string.Empty;
+    private bool _domainBusy;
+    private string _domainInput = string.Empty;
+    private string _lastSyncedDomainName = string.Empty;
+    private string _domainStatusText = string.Empty;
+    private string _domainErrorText = string.Empty;
+    private string _domainLastCheckErrorText = string.Empty;
+    private string _domainMetaLine = string.Empty;
+    private string _domainCnameTarget = string.Empty;
+    private string _domainTxtName = string.Empty;
+    private string _domainTxtValue = string.Empty;
+    private bool _emailBusy;
+    private bool _emailTestBusy;
+    private string _emailStatusText = string.Empty;
+    private bool _emailStatusIsError;
+    private string _emailFromName = string.Empty;
+    private string _emailReplyTo = string.Empty;
+    private string _emailSmtpHost = string.Empty;
+    private string _emailFromAddress = string.Empty;
+    private string _emailSmtpUsername = string.Empty;
+    private string _emailMetaLine = string.Empty;
+    private GateEmailSettingsReply? _lastSyncedGateEmailSettings;
 
     public SystemSettingsControl()
     {
@@ -390,7 +470,354 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public ObservableCollection<CameraTestChannelResultDto> CameraTestResults { get; } = [];
     public ObservableCollection<AlertExtraRecipientDisplayItem> ExtraRecipientItems { get; } = [];
     public ObservableCollection<GateSsoProviderDisplayItem> GateSsoProviderItems { get; } = [];
-    public ObservableCollection<GlobalSsoSummaryDto> GlobalSsoProviderItems { get; } = [];
+    public ObservableCollection<CopyableTextItem> DomainATargetItems { get; } = [];
+
+    public bool DomainBusy
+    {
+        get => _domainBusy;
+        private set
+        {
+            if (SetField(ref _domainBusy, value))
+            {
+                OnPropertyChanged(nameof(CanEditDomain));
+                OnPropertyChanged(nameof(CanSaveDomain));
+                OnPropertyChanged(nameof(CanVerifyDomain));
+                OnPropertyChanged(nameof(CanRemoveDomain));
+            }
+        }
+    }
+
+    public string DomainInput
+    {
+        get => _domainInput;
+        set
+        {
+            var safe = value ?? string.Empty;
+            if (SetField(ref _domainInput, safe))
+            {
+                if (!_isSyncingForms)
+                {
+                    _vm.DomainInput = safe;
+                }
+
+                OnPropertyChanged(nameof(CanSaveDomain));
+            }
+        }
+    }
+
+    public string DomainStatusText
+    {
+        get => _domainStatusText;
+        private set
+        {
+            if (SetField(ref _domainStatusText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasDomainStatus));
+            }
+        }
+    }
+
+    public bool HasDomainStatus => !string.IsNullOrWhiteSpace(DomainStatusText);
+
+    public string DomainErrorText
+    {
+        get => _domainErrorText;
+        private set
+        {
+            if (SetField(ref _domainErrorText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasDomainError));
+            }
+        }
+    }
+
+    public bool HasDomainError => !string.IsNullOrWhiteSpace(DomainErrorText);
+
+    public string DomainLastCheckErrorText
+    {
+        get => _domainLastCheckErrorText;
+        private set
+        {
+            if (SetField(ref _domainLastCheckErrorText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasDomainLastCheckError));
+            }
+        }
+    }
+
+    public bool HasDomainLastCheckError => !string.IsNullOrWhiteSpace(DomainLastCheckErrorText);
+
+    public string DomainMetaLine
+    {
+        get => _domainMetaLine;
+        private set => SetField(ref _domainMetaLine, value ?? string.Empty);
+    }
+
+    public string DomainCnameTarget
+    {
+        get => _domainCnameTarget;
+        private set
+        {
+            if (SetField(ref _domainCnameTarget, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(ShowDomainDnsSetup));
+            }
+        }
+    }
+
+    public string DomainTxtName
+    {
+        get => _domainTxtName;
+        private set
+        {
+            if (SetField(ref _domainTxtName, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(ShowDomainTxtRecord));
+            }
+        }
+    }
+
+    public string DomainTxtValue
+    {
+        get => _domainTxtValue;
+        private set
+        {
+            if (SetField(ref _domainTxtValue, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(ShowDomainTxtRecord));
+            }
+        }
+    }
+
+    public bool IsCustomDomainsEnabled => _vm.GateDomain?.Enabled == true;
+
+    public bool ShowCustomDomainsDisabledNotice => _vm.GateDomain is not null && !_vm.GateDomain.Enabled;
+
+    public bool ShowDomainTxtDisabledWarning => _vm.GateDomain is { Enabled: true, Expected.RequireTxt: false };
+
+    public bool HasConfiguredDomain => !string.IsNullOrWhiteSpace(_vm.GateDomain?.Domain?.Domain);
+
+    public bool IsDomainVerified =>
+        HasConfiguredDomain
+        && string.Equals(_vm.GateDomain?.Domain?.Status, "verified", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsDomainPending => HasConfiguredDomain && !IsDomainVerified;
+
+    public bool IsDomainNotConfigured => !HasConfiguredDomain;
+
+    public bool ShowDomainTxtRecord =>
+        _vm.GateDomain is { Enabled: true, Expected.RequireTxt: true }
+        && !string.IsNullOrWhiteSpace(DomainTxtName)
+        && !string.IsNullOrWhiteSpace(DomainTxtValue);
+
+    public bool ShowDomainDnsSetup =>
+        IsCustomDomainsEnabled
+        && (HasConfiguredDomain || !string.IsNullOrWhiteSpace(DomainCnameTarget) || DomainATargetItems.Count > 0);
+
+    public bool CanEditDomain => IsAdmin && !DomainBusy && IsCustomDomainsEnabled;
+
+    public bool CanSaveDomain => CanEditDomain && _vm.CanSaveDomain;
+
+    public bool CanVerifyDomain => CanEditDomain && HasConfiguredDomain;
+
+    public bool CanRemoveDomain => IsAdmin && !DomainBusy && HasConfiguredDomain;
+
+    public bool IsEmailAnyBusy => _emailBusy || _emailTestBusy;
+
+    public bool EmailBusy
+    {
+        get => _emailBusy;
+        private set
+        {
+            if (SetField(ref _emailBusy, value))
+            {
+                NotifyGateEmailComputedProperties();
+            }
+        }
+    }
+
+    public bool EmailTestBusy
+    {
+        get => _emailTestBusy;
+        private set
+        {
+            if (SetField(ref _emailTestBusy, value))
+            {
+                NotifyGateEmailComputedProperties();
+            }
+        }
+    }
+
+    public string EmailStatusText
+    {
+        get => _emailStatusText;
+        private set
+        {
+            if (SetField(ref _emailStatusText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasEmailStatus));
+            }
+        }
+    }
+
+    public bool EmailStatusIsError
+    {
+        get => _emailStatusIsError;
+        private set
+        {
+            if (SetField(ref _emailStatusIsError, value))
+            {
+                OnPropertyChanged(nameof(EmailStatusSeverity));
+            }
+        }
+    }
+
+    public bool HasEmailStatus => !string.IsNullOrWhiteSpace(EmailStatusText);
+
+    public InfoBarSeverity EmailStatusSeverity =>
+        EmailStatusIsError ? InfoBarSeverity.Error : InfoBarSeverity.Success;
+
+    public string EmailFromName
+    {
+        get => _emailFromName;
+        set
+        {
+            var safe = value ?? string.Empty;
+            if (SetField(ref _emailFromName, safe) && !_isSyncingForms)
+            {
+                _vm.EmailFromName = safe;
+                NotifyGateEmailComputedProperties();
+            }
+        }
+    }
+
+    public string EmailReplyTo
+    {
+        get => _emailReplyTo;
+        set
+        {
+            var safe = value ?? string.Empty;
+            if (SetField(ref _emailReplyTo, safe) && !_isSyncingForms)
+            {
+                _vm.EmailReplyTo = safe;
+                NotifyGateEmailComputedProperties();
+            }
+        }
+    }
+
+    public string EmailSmtpHost
+    {
+        get => _emailSmtpHost;
+        set
+        {
+            var safe = value ?? string.Empty;
+            if (SetField(ref _emailSmtpHost, safe) && !_isSyncingForms)
+            {
+                _vm.EmailSmtpHost = safe;
+                NotifyGateEmailComputedProperties();
+            }
+        }
+    }
+
+    public string EmailFromAddress
+    {
+        get => _emailFromAddress;
+        set
+        {
+            var safe = value ?? string.Empty;
+            if (SetField(ref _emailFromAddress, safe) && !_isSyncingForms)
+            {
+                _vm.EmailFromAddress = safe;
+                NotifyGateEmailComputedProperties();
+            }
+        }
+    }
+
+    public string EmailSmtpUsername
+    {
+        get => _emailSmtpUsername;
+        set
+        {
+            var safe = value ?? string.Empty;
+            if (SetField(ref _emailSmtpUsername, safe) && !_isSyncingForms)
+            {
+                _vm.EmailSmtpUsername = safe;
+                NotifyGateEmailComputedProperties();
+            }
+        }
+    }
+
+    public string EmailMetaLine
+    {
+        get => _emailMetaLine;
+        private set => SetField(ref _emailMetaLine, value ?? string.Empty);
+    }
+
+    public bool IsSmtpEmailMode => _vm.IsSmtpEmailMode;
+
+    public bool IsSavedSmtpEmailMode =>
+        string.Equals(_vm.GateEmailSettings?.Mode, "smtp", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsSavedDefaultEmailMode => !IsSavedSmtpEmailMode;
+
+    public bool HasEmailTestedAt => !string.IsNullOrWhiteSpace(_vm.EmailTestedAt);
+
+    public bool HasUnsavedEmailChanges => _vm.HasUnsavedEmailChanges;
+
+    public bool HasCustomEmailSettings => _vm.HasCustomEmailSettings;
+
+    public bool ShowPlatformEmailDisabledNotice =>
+        _vm.GateEmailSettings is not null && !_vm.EmailPlatformEnabled && !IsSmtpEmailMode;
+
+    public string EmailPlatformSummaryLine =>
+        !IsSmtpEmailMode
+        && _vm.EmailPlatformEnabled
+        && !string.IsNullOrWhiteSpace(_vm.EmailPlatformFromAddress)
+            ? $"Sending via platform default address: {_vm.EmailPlatformFromAddress}"
+            : string.Empty;
+
+    public bool ShowEmailSmtpPasswordReentryWarning =>
+        IsSmtpEmailMode && _vm.EmailSmtpCredentialsChanged && string.IsNullOrEmpty(_vm.EmailSmtpPassword);
+
+    public string EmailSmtpPasswordPlaceholder =>
+        _vm.EmailSmtpCredentialsChanged
+            ? "Re-enter password (host, port, security mode, or username changed)"
+            : _vm.EmailHasSavedPassword
+                ? "Saved (leave blank to keep)"
+                : "Enter SMTP password";
+
+    public string EmailSmtpPasswordHint =>
+        _vm.EmailHasSavedPassword
+            ? "A password is saved on the server. Leave blank to keep it unless you change the host, port, security mode, or username."
+            : "Leave blank only if your SMTP server does not require authentication.";
+
+    public bool CanEditGateEmail => IsAdmin && !IsEmailAnyBusy;
+
+    public bool CanSaveGateEmail => IsAdmin && _vm.CanSaveGateEmail;
+
+    public bool CanTestGateEmail => IsAdmin && _vm.CanTestGateEmail;
+
+    public bool CanResetGateEmail => IsAdmin && _vm.CanResetGateEmail;
+
+    private void NotifyGateEmailComputedProperties()
+    {
+        OnPropertyChanged(nameof(IsEmailAnyBusy));
+        OnPropertyChanged(nameof(IsSmtpEmailMode));
+        OnPropertyChanged(nameof(IsSavedSmtpEmailMode));
+        OnPropertyChanged(nameof(IsSavedDefaultEmailMode));
+        OnPropertyChanged(nameof(HasEmailTestedAt));
+        OnPropertyChanged(nameof(HasUnsavedEmailChanges));
+        OnPropertyChanged(nameof(HasCustomEmailSettings));
+        OnPropertyChanged(nameof(ShowPlatformEmailDisabledNotice));
+        OnPropertyChanged(nameof(EmailPlatformSummaryLine));
+        OnPropertyChanged(nameof(ShowEmailSmtpPasswordReentryWarning));
+        OnPropertyChanged(nameof(EmailSmtpPasswordPlaceholder));
+        OnPropertyChanged(nameof(EmailSmtpPasswordHint));
+        OnPropertyChanged(nameof(CanEditGateEmail));
+        OnPropertyChanged(nameof(CanSaveGateEmail));
+        OnPropertyChanged(nameof(CanTestGateEmail));
+        OnPropertyChanged(nameof(CanResetGateEmail));
+    }
 
     public bool SsoBusy
     {
@@ -788,7 +1215,6 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         _vm.ResidentRequests.CollectionChanged += OnRequestsCollectionChanged;
         _vm.ExtraRecipients.CollectionChanged += OnExtraRecipientsCollectionChanged;
         _vm.GateSsoProviders.CollectionChanged += OnGateSsoProvidersCollectionChanged;
-        _vm.GlobalSsoProviders.CollectionChanged += OnGlobalSsoProvidersCollectionChanged;
         ApplySync(SyncFlags.All, forceRebuild: false);
     }
 
@@ -805,7 +1231,6 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         _vm.ResidentRequests.CollectionChanged -= OnRequestsCollectionChanged;
         _vm.ExtraRecipients.CollectionChanged -= OnExtraRecipientsCollectionChanged;
         _vm.GateSsoProviders.CollectionChanged -= OnGateSsoProvidersCollectionChanged;
-        _vm.GlobalSsoProviders.CollectionChanged -= OnGlobalSsoProvidersCollectionChanged;
         Interlocked.Exchange(ref _syncQueued, 0);
         Interlocked.Exchange(ref _pendingSyncFlags, 0);
     }
@@ -831,9 +1256,6 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private void OnGateSsoProvidersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
         ScheduleSync(SyncFlags.GateSso | SyncFlags.GateUsers);
 
-    private void OnGlobalSsoProvidersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
-        ScheduleSync(SyncFlags.GateSso);
-
     private void OnVmGateDataRefreshRequested(object? sender, EventArgs e) =>
         UiDispatcherHelper.RunOnUi(
             DispatcherQueue,
@@ -854,7 +1276,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     {
         if (e.PropertyName is nameof(AppShellViewModel.ActiveGate) or nameof(AppShellViewModel.Session))
         {
-            ScheduleSync(SyncFlags.GateUsers | SyncFlags.PrefsGateConfig | SyncFlags.Branding | SyncFlags.GateSso);
+            ScheduleSync(SyncFlags.GateUsers | SyncFlags.PrefsGateConfig | SyncFlags.Branding | SyncFlags.GateSso | SyncFlags.CustomDomain | SyncFlags.GateEmail);
         }
     }
 
@@ -876,12 +1298,44 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 or nameof(SystemSettingsViewModel.LogoBusy)
                 or nameof(SystemSettingsViewModel.LogoStatusMessage)
                 or nameof(SystemSettingsViewModel.LogoErrorMessage) => SyncFlags.Branding,
-            nameof(SystemSettingsViewModel.IsAdmin)
-                or nameof(SystemSettingsViewModel.SsoCallbackBaseUrl)
+            nameof(SystemSettingsViewModel.IsAdmin) =>
+                SyncFlags.GateSso | SyncFlags.Branding | SyncFlags.CustomDomain | SyncFlags.GateEmail,
+            nameof(SystemSettingsViewModel.SsoCallbackBaseUrl)
                 or nameof(SystemSettingsViewModel.SsoBusy)
                 or nameof(SystemSettingsViewModel.SsoStatusMessage)
                 or nameof(SystemSettingsViewModel.SsoErrorMessage)
                 or nameof(SystemSettingsViewModel.LastSsoTestResult) => SyncFlags.GateSso,
+            nameof(SystemSettingsViewModel.GateDomain)
+                or nameof(SystemSettingsViewModel.DomainInput)
+                or nameof(SystemSettingsViewModel.CanSaveDomain)
+                or nameof(SystemSettingsViewModel.DomainBusy)
+                or nameof(SystemSettingsViewModel.DomainError)
+                or nameof(SystemSettingsViewModel.DomainStatusMessage) => SyncFlags.CustomDomain,
+            nameof(SystemSettingsViewModel.GateEmailSettings)
+                or nameof(SystemSettingsViewModel.EmailMode)
+                or nameof(SystemSettingsViewModel.EmailFromName)
+                or nameof(SystemSettingsViewModel.EmailReplyTo)
+                or nameof(SystemSettingsViewModel.EmailSmtpHost)
+                or nameof(SystemSettingsViewModel.EmailSmtpPort)
+                or nameof(SystemSettingsViewModel.EmailSmtpSecurity)
+                or nameof(SystemSettingsViewModel.EmailSmtpUsername)
+                or nameof(SystemSettingsViewModel.EmailSmtpPassword)
+                or nameof(SystemSettingsViewModel.EmailFromAddress)
+                or nameof(SystemSettingsViewModel.EmailHasSavedPassword)
+                or nameof(SystemSettingsViewModel.EmailTestedAt)
+                or nameof(SystemSettingsViewModel.EmailPlatformEnabled)
+                or nameof(SystemSettingsViewModel.EmailPlatformFromAddress)
+                or nameof(SystemSettingsViewModel.EmailBusy)
+                or nameof(SystemSettingsViewModel.EmailTestBusy)
+                or nameof(SystemSettingsViewModel.EmailStatusMessage)
+                or nameof(SystemSettingsViewModel.EmailStatusIsError)
+                or nameof(SystemSettingsViewModel.IsSmtpEmailMode)
+                or nameof(SystemSettingsViewModel.HasUnsavedEmailChanges)
+                or nameof(SystemSettingsViewModel.HasCustomEmailSettings)
+                or nameof(SystemSettingsViewModel.EmailSmtpCredentialsChanged)
+                or nameof(SystemSettingsViewModel.CanSaveGateEmail)
+                or nameof(SystemSettingsViewModel.CanTestGateEmail)
+                or nameof(SystemSettingsViewModel.CanResetGateEmail) => SyncFlags.GateEmail,
             nameof(SystemSettingsViewModel.GateLogin) => SyncFlags.GateLogin,
             nameof(SystemSettingsViewModel.Prefs) =>
                 SyncFlags.PrefsGeneral | SyncFlags.PrefsPortal | SyncFlags.PrefsGateConfig | SyncFlags.Cameras,
@@ -1064,7 +1518,121 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 .Select(static p => new GateSsoProviderDisplayItem(p))
                 .ToList();
             UiDispatcherHelper.SyncCollection(GateSsoProviderItems, gateSsoItems);
-            UiDispatcherHelper.SyncCollection(GlobalSsoProviderItems, _vm.Snapshot(_vm.GlobalSsoProviders));
+        }
+
+        if ((flags & SyncFlags.CustomDomain) != 0)
+        {
+            DomainBusy = _vm.DomainBusy;
+            DomainStatusText = _vm.DomainStatusMessage ?? string.Empty;
+            DomainErrorText = _vm.DomainError ?? string.Empty;
+
+            var domainInfo = _vm.GateDomain;
+            var record = domainInfo?.Domain;
+            var expected = domainInfo?.Expected;
+
+            var serverDomain = record?.Domain ?? string.Empty;
+            if (forceRebuild || !string.Equals(_lastSyncedDomainName, serverDomain, StringComparison.Ordinal))
+            {
+                _isSyncingForms = true;
+                try
+                {
+                    _vm.DomainInput = serverDomain;
+                    DomainInput = serverDomain;
+                    _lastSyncedDomainName = serverDomain;
+                }
+                finally
+                {
+                    _isSyncingForms = false;
+                }
+            }
+
+            DomainCnameTarget = expected?.CnameTarget ?? string.Empty;
+            DomainTxtName = expected?.TxtName ?? string.Empty;
+            DomainTxtValue = expected?.TxtValue ?? string.Empty;
+
+            var aTargets = (expected?.ATargets ?? [])
+                .Where(static ip => !string.IsNullOrWhiteSpace(ip))
+                .Select(static ip => new CopyableTextItem(ip.Trim()))
+                .ToList();
+            UiDispatcherHelper.SyncCollection(DomainATargetItems, aTargets);
+
+            var recordError = record?.LastError ?? string.Empty;
+            DomainLastCheckErrorText = !string.IsNullOrWhiteSpace(recordError)
+                && !string.Equals(recordError.Trim(), DomainErrorText.Trim(), StringComparison.OrdinalIgnoreCase)
+                ? $"Last DNS check error: {recordError.Trim()}"
+                : string.Empty;
+
+            DomainMetaLine = FormatDomainMetaLine(record);
+
+            OnPropertyChanged(nameof(IsAdmin));
+            OnPropertyChanged(nameof(IsCustomDomainsEnabled));
+            OnPropertyChanged(nameof(ShowCustomDomainsDisabledNotice));
+            OnPropertyChanged(nameof(ShowDomainTxtDisabledWarning));
+            OnPropertyChanged(nameof(HasConfiguredDomain));
+            OnPropertyChanged(nameof(IsDomainVerified));
+            OnPropertyChanged(nameof(IsDomainPending));
+            OnPropertyChanged(nameof(IsDomainNotConfigured));
+            OnPropertyChanged(nameof(ShowDomainTxtRecord));
+            OnPropertyChanged(nameof(ShowDomainDnsSetup));
+            OnPropertyChanged(nameof(CanEditDomain));
+            OnPropertyChanged(nameof(CanSaveDomain));
+            OnPropertyChanged(nameof(CanVerifyDomain));
+            OnPropertyChanged(nameof(CanRemoveDomain));
+        }
+
+        if ((flags & SyncFlags.GateEmail) != 0)
+        {
+            EmailBusy = _vm.EmailBusy;
+            EmailTestBusy = _vm.EmailTestBusy;
+            EmailStatusIsError = _vm.EmailStatusIsError;
+            EmailStatusText = _vm.EmailStatusMessage ?? string.Empty;
+
+            var serverSettings = _vm.GateEmailSettings;
+            if (forceRebuild || !ReferenceEquals(_lastSyncedGateEmailSettings, serverSettings))
+            {
+                _isSyncingForms = true;
+                try
+                {
+                    EmailFromName = _vm.EmailFromName;
+                    EmailReplyTo = _vm.EmailReplyTo;
+                    EmailSmtpHost = _vm.EmailSmtpHost;
+                    EmailFromAddress = _vm.EmailFromAddress;
+                    EmailSmtpUsername = _vm.EmailSmtpUsername;
+
+                    if (EmailModeComboBox is not null)
+                    {
+                        SelectComboByTag(EmailModeComboBox, _vm.EmailMode, 0);
+                    }
+
+                    if (EmailSmtpPortComboBox is not null)
+                    {
+                        SelectComboByTag(
+                            EmailSmtpPortComboBox,
+                            _vm.EmailSmtpPort.ToString(CultureInfo.InvariantCulture),
+                            0);
+                    }
+
+                    if (EmailSmtpSecurityComboBox is not null)
+                    {
+                        SelectComboByTag(EmailSmtpSecurityComboBox, _vm.EmailSmtpSecurity, 0);
+                    }
+
+                    if (EmailSmtpPasswordBox is not null && string.IsNullOrEmpty(_vm.EmailSmtpPassword))
+                    {
+                        EmailSmtpPasswordBox.Password = string.Empty;
+                    }
+
+                    _lastSyncedGateEmailSettings = serverSettings;
+                }
+                finally
+                {
+                    _isSyncingForms = false;
+                }
+            }
+
+            EmailMetaLine = FormatGateEmailMetaLine(serverSettings, _vm.EmailTestedAt);
+            OnPropertyChanged(nameof(IsAdmin));
+            NotifyGateEmailComputedProperties();
         }
 
         // Section 1: Security & Resident Portal (x:Load deferred)
@@ -3951,6 +4519,303 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         return contentType is null ? null : (rawBytes, contentType);
     }
 
+    // --- Per-Gate Custom Domain Handlers ---
+
+    private static string FormatDomainMetaLine(GateDomainRecordDto? record)
+    {
+        if (record is null || string.IsNullOrWhiteSpace(record.Domain))
+        {
+            return string.Empty;
+        }
+
+        var parts = new List<string>(3);
+        var isVerified = string.Equals(record.Status, "verified", StringComparison.OrdinalIgnoreCase);
+        if (isVerified)
+        {
+            parts.Add($"Active domain: {record.Domain}");
+            if (!string.IsNullOrWhiteSpace(record.RecordType))
+            {
+                var recordLabel = string.Equals(record.RecordType, "cname", StringComparison.OrdinalIgnoreCase)
+                    ? "CNAME"
+                    : string.Equals(record.RecordType, "a", StringComparison.OrdinalIgnoreCase)
+                        ? "A / AAAA"
+                        : record.RecordType.ToUpperInvariant();
+                parts.Add($"Matched via {recordLabel}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(record.VerifiedAt))
+            {
+                parts.Add($"Verified: {XamlHelpers.FormatLocalDateTimeOrFallback(record.VerifiedAt, "Just now")}");
+            }
+        }
+        else
+        {
+            parts.Add($"Pending domain: {record.Domain}");
+            if (!string.IsNullOrWhiteSpace(record.LastCheckedAt))
+            {
+                parts.Add($"Last checked: {XamlHelpers.FormatLocalDateTimeOrFallback(record.LastCheckedAt, "Never")}");
+            }
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    private void OnDomainErrorClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _vm.DomainError = null;
+        DomainErrorText = string.Empty;
+    }
+
+    private void OnDomainStatusClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _vm.DomainStatusMessage = null;
+        DomainStatusText = string.Empty;
+    }
+
+    private void OnCopyDomainValueClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string value } && TryCopyTextToClipboard(value))
+        {
+            DomainStatusText = "Copied to clipboard.";
+        }
+    }
+
+    private async void OnSaveGateDomainClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!CanSaveDomain)
+            {
+                return;
+            }
+
+            var candidate = SystemSettingsViewModel.NormalizeDomainInput(DomainInput);
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                _vm.DomainError = "Enter a custom domain name (e.g. gate.example.com).";
+                ApplySync(SyncFlags.CustomDomain, forceRebuild: false);
+                return;
+            }
+
+            if (_vm.GateDomain?.Domain is { } existing
+                && string.Equals(existing.Status, "verified", StringComparison.OrdinalIgnoreCase))
+            {
+                var hostWarning = _vm.IsCurrentServerHost(existing.Domain)
+                    ? "\n\nWarning: This app is currently connected through this domain."
+                    : string.Empty;
+
+                var message = $"Replace the verified custom domain \"{existing.Domain}\" with \"{candidate}\"? HTTPS routing on \"{existing.Domain}\" will stop until \"{candidate}\" passes DNS verification.{hostWarning}";
+
+                var confirmed = await ConfirmActionAsync(
+                    "Replace Verified Custom Domain",
+                    message,
+                    "Save Domain");
+                if (!confirmed)
+                {
+                    return;
+                }
+            }
+
+            await _vm.SaveGateDomainAsync(candidate);
+            ApplySync(SyncFlags.CustomDomain | SyncFlags.GateSso, forceRebuild: false);
+        }, msg => DomainErrorText = msg, "SystemSettingsControl.OnSaveGateDomainClick");
+    }
+
+    private async void OnVerifyGateDomainClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!CanVerifyDomain)
+            {
+                return;
+            }
+
+            await _vm.VerifyGateDomainAsync();
+            ApplySync(SyncFlags.CustomDomain | SyncFlags.GateSso, forceRebuild: false);
+        }, msg => DomainErrorText = msg, "SystemSettingsControl.OnVerifyGateDomainClick");
+    }
+
+    private async void OnRemoveGateDomainClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!CanRemoveDomain || _vm.GateDomain?.Domain is not { } existing || string.IsNullOrWhiteSpace(existing.Domain))
+            {
+                return;
+            }
+
+            var message = _vm.IsCurrentServerHost(existing.Domain)
+                ? $"Warning: You are currently connected to this app via \"{existing.Domain}\". Removing it will immediately stop HTTPS and sign-in routing on this hostname, and you will need to reconnect using the server's primary hub URL.\n\nRemove custom domain \"{existing.Domain}\"?"
+                : $"Remove custom domain \"{existing.Domain}\" from this gate? HTTPS certificate routing and custom-domain OIDC callbacks for this hostname will stop working.";
+
+            var confirmed = await ConfirmActionAsync(
+                "Remove Custom Domain",
+                message,
+                "Remove Domain");
+            if (!confirmed)
+            {
+                return;
+            }
+
+            await _vm.DeleteGateDomainAsync();
+            ApplySync(SyncFlags.CustomDomain | SyncFlags.GateSso, forceRebuild: true);
+        }, msg => DomainErrorText = msg, "SystemSettingsControl.OnRemoveGateDomainClick");
+    }
+
+    // --- Per-Gate Outbound Email Handlers ---
+
+    private static string FormatGateEmailMetaLine(GateEmailSettingsReply? settings, string? testedAt)
+    {
+        var parts = new List<string>(2);
+        var effectiveTestedAt = !string.IsNullOrWhiteSpace(testedAt) ? testedAt : settings?.TestedAt;
+        if (!string.IsNullOrWhiteSpace(effectiveTestedAt))
+        {
+            parts.Add($"Last tested: {XamlHelpers.FormatLocalDateTimeOrFallback(effectiveTestedAt, "Just now")}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(settings?.UpdatedAt))
+        {
+            var updatedAt = XamlHelpers.FormatLocalDateTimeOrFallback(settings.UpdatedAt, "Just now");
+            parts.Add(!string.IsNullOrWhiteSpace(settings.UpdatedBy)
+                ? $"Updated by {settings.UpdatedBy} · {updatedAt}"
+                : $"Updated: {updatedAt}");
+        }
+
+        return string.Join("  ·  ", parts);
+    }
+
+    private void OnEmailStatusClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _vm.EmailStatusMessage = null;
+        _vm.EmailStatusIsError = false;
+        EmailStatusIsError = false;
+        EmailStatusText = string.Empty;
+    }
+
+    private void OnEmailModeSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingForms || EmailModeComboBox is null)
+        {
+            return;
+        }
+
+        _vm.EmailMode = GetSelectedComboTag(EmailModeComboBox, "default");
+        NotifyGateEmailComputedProperties();
+    }
+
+    private void OnEmailSmtpPortSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingForms || EmailSmtpPortComboBox is null)
+        {
+            return;
+        }
+
+        var tag = GetSelectedComboTag(EmailSmtpPortComboBox, "587");
+        if (int.TryParse(tag, NumberStyles.Integer, CultureInfo.InvariantCulture, out var port))
+        {
+            _vm.EmailSmtpPort = port;
+            if (EmailSmtpSecurityComboBox is not null)
+            {
+                _isSyncingForms = true;
+                try
+                {
+                    SelectComboByTag(EmailSmtpSecurityComboBox, _vm.EmailSmtpSecurity, 0);
+                }
+                finally
+                {
+                    _isSyncingForms = false;
+                }
+            }
+
+            NotifyGateEmailComputedProperties();
+        }
+    }
+
+    private void OnEmailSmtpSecuritySelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingForms || EmailSmtpSecurityComboBox is null)
+        {
+            return;
+        }
+
+        _vm.EmailSmtpSecurity = GetSelectedComboTag(EmailSmtpSecurityComboBox, "starttls");
+        NotifyGateEmailComputedProperties();
+    }
+
+    private void OnEmailSmtpPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingForms || EmailSmtpPasswordBox is null)
+        {
+            return;
+        }
+
+        _vm.EmailSmtpPassword = EmailSmtpPasswordBox.Password ?? string.Empty;
+        NotifyGateEmailComputedProperties();
+    }
+
+    private async void OnSaveGateEmailClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!CanSaveGateEmail)
+            {
+                return;
+            }
+
+            var saved = await _vm.SaveGateEmailAsync();
+            ApplySync(SyncFlags.GateEmail, forceRebuild: saved is not null);
+        }, msg =>
+        {
+            EmailStatusIsError = true;
+            EmailStatusText = msg;
+        }, "SystemSettingsControl.OnSaveGateEmailClick");
+    }
+
+    private async void OnTestGateEmailClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!CanTestGateEmail)
+            {
+                return;
+            }
+
+            await _vm.TestGateEmailAsync();
+            ApplySync(SyncFlags.GateEmail, forceRebuild: false);
+        }, msg =>
+        {
+            EmailStatusIsError = true;
+            EmailStatusText = msg;
+        }, "SystemSettingsControl.OnTestGateEmailClick");
+    }
+
+    private async void OnResetGateEmailClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!CanResetGateEmail)
+            {
+                return;
+            }
+
+            var confirmed = await ConfirmActionAsync(
+                "Reset Outbound Email",
+                "Reset this gate's outbound email settings to the platform default? Any saved custom SMTP host, credentials, From Name, and Reply-To address will be removed.",
+                "Reset to Default");
+            if (!confirmed)
+            {
+                return;
+            }
+
+            await _vm.ResetGateEmailAsync();
+            ApplySync(SyncFlags.GateEmail, forceRebuild: true);
+        }, msg =>
+        {
+            EmailStatusIsError = true;
+            EmailStatusText = msg;
+        }, "SystemSettingsControl.OnResetGateEmailClick");
+    }
+
     // --- Per-Gate OAuth / OIDC SSO Handlers & Dialogs ---
 
     private Dictionary<string, string> BuildSsoProviderNameLookup()
@@ -3961,16 +4826,6 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             if (!string.IsNullOrWhiteSpace(provider.Id) && !string.IsNullOrWhiteSpace(provider.Name))
             {
                 map[provider.Id] = provider.Name;
-            }
-        }
-
-        foreach (var global in _vm.Snapshot(_vm.GlobalSsoProviders))
-        {
-            if (!string.IsNullOrWhiteSpace(global.Id)
-                && !string.IsNullOrWhiteSpace(global.Name)
-                && !map.ContainsKey(global.Id))
-            {
-                map[global.Id] = global.Name;
             }
         }
 
@@ -4007,27 +4862,24 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         return string.Join(" · ", parts);
     }
 
-    private void CopyTextToClipboard(string? text, string? notice = null)
+    private static bool TryCopyTextToClipboard(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
-            return;
+            return false;
         }
 
         var package = new DataPackage();
         package.SetText(text);
         Clipboard.SetContent(package);
-        if (!string.IsNullOrWhiteSpace(notice))
-        {
-            SsoStatusText = notice;
-        }
+        return true;
     }
 
     private void OnCopySsoRedirectUriClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: string uri } && !string.IsNullOrWhiteSpace(uri))
+        if (sender is FrameworkElement { Tag: string uri } && TryCopyTextToClipboard(uri))
         {
-            CopyTextToClipboard(uri, "Redirect URI copied to clipboard.");
+            SsoStatusText = "Redirect URI copied to clipboard.";
         }
     }
 
@@ -4340,8 +5192,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         var showOnLoginToggle = new ToggleSwitch
         {
             Header = "Show on Login Screen",
-            OnContent = "Always visible on sign-in screen",
-            OffContent = "Email-first discovery only (recommended)",
+            OnContent = "Shown on this gate's branded ?gate= URL (verified custom domains always show SSO; generic hub always uses email-first)",
+            OffContent = "Email-first discovery on branded ?gate= URL & generic hub (verified custom domains always show SSO)",
             IsOn = existing?.ShowOnLogin ?? false,
         };
         AutomationProperties.SetAutomationId(showOnLoginToggle, "SysGateSsoShowOnLoginToggle");
@@ -4420,21 +5272,75 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             form.Children.Add(presetCombo);
         }
 
-        if (isEditing && !string.IsNullOrWhiteSpace(existing!.RedirectUri))
+        if (isEditing)
         {
-            var redirectUriText = existing.RedirectUri;
-            var redirectBox = new TextBox
+            var existingUris = new List<string>();
+            if (existing!.RedirectUris is { Count: > 0 })
             {
-                Header = "Redirect URI (register in your IdP)",
-                Text = redirectUriText,
-                IsReadOnly = true,
-            };
-            var copyRedirectBtn = new Button { Content = "Copy Redirect URI" };
-            copyRedirectBtn.Click += (_, _) => CopyTextToClipboard(redirectUriText, "Redirect URI copied to clipboard.");
-            var redirectRow = new StackPanel { Spacing = 6 };
-            redirectRow.Children.Add(redirectBox);
-            redirectRow.Children.Add(copyRedirectBtn);
-            form.Children.Add(redirectRow);
+                foreach (var rawUri in existing.RedirectUris)
+                {
+                    var trimmedUri = (rawUri ?? string.Empty).Trim();
+                    if (trimmedUri.Length > 0 && !existingUris.Contains(trimmedUri, StringComparison.Ordinal))
+                    {
+                        existingUris.Add(trimmedUri);
+                    }
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(existing.RedirectUri))
+            {
+                var primaryUri = existing.RedirectUri.Trim();
+                if (!existingUris.Contains(primaryUri, StringComparison.Ordinal))
+                {
+                    existingUris.Insert(0, primaryUri);
+                }
+            }
+
+            if (existingUris.Count > 0)
+            {
+                var redirectSection = new StackPanel { Spacing = 8 };
+                var redirectHeader = new TextBlock
+                {
+                    Text = existingUris.Count > 1
+                        ? "Redirect URIs (register all in your IdP)"
+                        : "Redirect URI (register in your IdP)",
+                };
+                ApplyCaptionSubtleStyle(redirectHeader);
+                redirectSection.Children.Add(redirectHeader);
+
+                foreach (var uriValue in existingUris)
+                {
+                    var capturedUri = uriValue;
+                    var redirectBox = new TextBox
+                    {
+                        Text = capturedUri,
+                        IsReadOnly = true,
+                    };
+                    var copyRedirectBtn = new Button
+                    {
+                        Content = "Copy",
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    copyRedirectBtn.Click += (_, _) =>
+                    {
+                        if (TryCopyTextToClipboard(capturedUri))
+                        {
+                            SsoStatusText = "Redirect URI copied to clipboard.";
+                        }
+                    };
+
+                    var uriGrid = new Grid { ColumnSpacing = 8 };
+                    uriGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    uriGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    Grid.SetColumn(redirectBox, 0);
+                    Grid.SetColumn(copyRedirectBtn, 1);
+                    uriGrid.Children.Add(redirectBox);
+                    uriGrid.Children.Add(copyRedirectBtn);
+                    redirectSection.Children.Add(uriGrid);
+                }
+
+                form.Children.Add(redirectSection);
+            }
         }
         else if (!string.IsNullOrWhiteSpace(_vm.SsoCallbackBaseUrl))
         {

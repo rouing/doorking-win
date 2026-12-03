@@ -442,4 +442,293 @@ public sealed class ModelsAndJsonTests
         Assert.True(meReply.AlertPrefs["gateFailures"].Email);
         Assert.False(meReply.AlertPrefs["gateFailures"].Push);
     }
+
+    [Fact]
+    public void GateDomainModelsAndSsoRedirectUris_SerializeAndDeserializeViaSourceGenContext()
+    {
+        var writeReq = new GateDomainWriteRequest("gate.example.com");
+        var writeJson = JsonSerializer.Serialize(writeReq, DoorkingJsonContext.Default.GateDomainWriteRequest);
+        using (var doc = JsonDocument.Parse(writeJson))
+        {
+            Assert.Equal("gate.example.com", doc.RootElement.GetProperty("domain").GetString());
+        }
+
+        var domainReply = JsonSerializer.Deserialize(
+            """
+            {
+              "enabled": true,
+              "domain": {
+                "domain": "gate.example.com",
+                "status": "pending",
+                "recordType": null,
+                "verifiedAt": null,
+                "lastCheckedAt": "2026-12-03T10:00:00Z",
+                "lastError": "TXT record not found"
+              },
+              "expected": {
+                "cnameTarget": "hub.example.com",
+                "aTargets": ["203.0.113.10", "2001:db8::10"],
+                "txtName": "_doorking-verify.gate.example.com",
+                "txtValue": "doorking-verify=0123456789abcdef0123456789abcdef",
+                "requireTxt": true
+              }
+            }
+            """,
+            DoorkingJsonContext.Default.GateDomainReply);
+
+        Assert.NotNull(domainReply);
+        Assert.True(domainReply.Enabled);
+        Assert.NotNull(domainReply.Domain);
+        Assert.Equal("gate.example.com", domainReply.Domain.Domain);
+        Assert.Equal("pending", domainReply.Domain.Status);
+        Assert.Null(domainReply.Domain.RecordType);
+        Assert.Null(domainReply.Domain.VerifiedAt);
+        Assert.Equal("2026-12-03T10:00:00Z", domainReply.Domain.LastCheckedAt);
+        Assert.Equal("TXT record not found", domainReply.Domain.LastError);
+
+        Assert.NotNull(domainReply.Expected);
+        Assert.Equal("hub.example.com", domainReply.Expected.CnameTarget);
+        Assert.Equal(["203.0.113.10", "2001:db8::10"], domainReply.Expected.ATargets);
+        Assert.Equal("_doorking-verify.gate.example.com", domainReply.Expected.TxtName);
+        Assert.Equal("doorking-verify=0123456789abcdef0123456789abcdef", domainReply.Expected.TxtValue);
+        Assert.True(domainReply.Expected.RequireTxt);
+
+        var serializedReply = JsonSerializer.Serialize(domainReply, DoorkingJsonContext.Default.GateDomainReply);
+        using (var doc = JsonDocument.Parse(serializedReply))
+        {
+            var expectedEl = doc.RootElement.GetProperty("expected");
+            Assert.Equal("hub.example.com", expectedEl.GetProperty("cnameTarget").GetString());
+            Assert.Equal(2, expectedEl.GetProperty("aTargets").GetArrayLength());
+            Assert.Equal("203.0.113.10", expectedEl.GetProperty("aTargets")[0].GetString());
+        }
+
+        var verifyOk = JsonSerializer.Deserialize(
+            """
+            {
+              "ok": true,
+              "error": null,
+              "enabled": true,
+              "domain": {
+                "domain": "gate.example.com",
+                "status": "verified",
+                "recordType": "cname",
+                "verifiedAt": "2026-12-03T10:05:00Z",
+                "lastCheckedAt": "2026-12-03T10:05:00Z",
+                "lastError": null
+              },
+              "expected": {
+                "cnameTarget": "hub.example.com",
+                "aTargets": ["203.0.113.10"],
+                "txtName": null,
+                "txtValue": null,
+                "requireTxt": false
+              }
+            }
+            """,
+            DoorkingJsonContext.Default.GateDomainVerifyReply);
+
+        Assert.NotNull(verifyOk);
+        Assert.True(verifyOk.Ok);
+        Assert.Null(verifyOk.Error);
+        Assert.True(verifyOk.Enabled);
+        Assert.Equal("verified", verifyOk.Domain?.Status);
+        Assert.Equal("cname", verifyOk.Domain?.RecordType);
+        Assert.False(verifyOk.Expected?.RequireTxt);
+
+        var verifyFail = JsonSerializer.Deserialize(
+            """
+            {
+              "ok": false,
+              "error": "CNAME does not point to hub.example.com",
+              "enabled": true,
+              "domain": {
+                "domain": "gate.example.com",
+                "status": "pending",
+                "recordType": null,
+                "verifiedAt": null,
+                "lastCheckedAt": "2026-12-03T10:06:00Z",
+                "lastError": "CNAME does not point to hub.example.com"
+              },
+              "expected": {
+                "cnameTarget": "hub.example.com",
+                "aTargets": ["203.0.113.10"],
+                "txtName": "_doorking-verify.gate.example.com",
+                "txtValue": "doorking-verify=abc",
+                "requireTxt": true
+              }
+            }
+            """,
+            DoorkingJsonContext.Default.GateDomainVerifyReply);
+
+        Assert.NotNull(verifyFail);
+        Assert.False(verifyFail.Ok);
+        Assert.Equal("CNAME does not point to hub.example.com", verifyFail.Error);
+        Assert.Equal("pending", verifyFail.Domain?.Status);
+
+        var ssoList = JsonSerializer.Deserialize(
+            """
+            {
+              "providers": [
+                {
+                  "id": "g-okta",
+                  "name": "Acme Okta",
+                  "issuer": "https://acme.okta.com/oauth2/default",
+                  "clientId": "cid-1",
+                  "hasClientSecret": true,
+                  "redirectUri": "https://gate.example.com/api/sso/g-okta/callback",
+                  "redirectUris": [
+                    "https://gate.example.com/api/sso/g-okta/callback",
+                    "https://hub.example.com/api/sso/g-okta/callback"
+                  ],
+                  "allowedDomains": ["acme.com"],
+                  "enabled": true
+                }
+              ],
+              "callbackBaseUrl": "https://gate.example.com/api/sso"
+            }
+            """,
+            DoorkingJsonContext.Default.GateSsoListReply);
+
+        Assert.NotNull(ssoList);
+        var provider = Assert.Single(ssoList.Providers);
+        Assert.Equal(2, provider.RedirectUris.Count);
+        Assert.Equal("https://gate.example.com/api/sso/g-okta/callback", provider.RedirectUris[0]);
+        Assert.Equal("https://hub.example.com/api/sso/g-okta/callback", provider.RedirectUris[1]);
+    }
+
+    [Fact]
+    public void GateEmailDtos_JsonRoundTrip_WithSourceGeneratedContext()
+    {
+        var smtpReply = JsonSerializer.Deserialize(
+            """
+            {
+              "mode": "smtp",
+              "fromName": "Skillman Bend",
+              "replyTo": "board@example.org",
+              "smtp": {
+                "host": "smtp.gmail.com",
+                "port": 587,
+                "security": "starttls",
+                "username": "gate@example.org",
+                "hasPassword": true,
+                "fromAddress": "gate@example.org"
+              },
+              "testedAt": "2026-12-03T12:00:00.000Z",
+              "updatedBy": "admin",
+              "updatedAt": "2026-12-03T12:00:00.000Z",
+              "platformEmailEnabled": true,
+              "platformFromAddress": "gate@example.net"
+            }
+            """,
+            DoorkingJsonContext.Default.GateEmailSettingsReply);
+
+        Assert.NotNull(smtpReply);
+        Assert.Equal("smtp", smtpReply.Mode);
+        Assert.Equal("Skillman Bend", smtpReply.FromName);
+        Assert.Equal("board@example.org", smtpReply.ReplyTo);
+        Assert.NotNull(smtpReply.Smtp);
+        Assert.Equal("smtp.gmail.com", smtpReply.Smtp.Host);
+        Assert.Equal(587, smtpReply.Smtp.Port);
+        Assert.Equal("starttls", smtpReply.Smtp.Security);
+        Assert.Equal("gate@example.org", smtpReply.Smtp.Username);
+        Assert.True(smtpReply.Smtp.HasPassword);
+        Assert.Equal("gate@example.org", smtpReply.Smtp.FromAddress);
+        Assert.Equal("2026-12-03T12:00:00.000Z", smtpReply.TestedAt);
+        Assert.Equal("admin", smtpReply.UpdatedBy);
+        Assert.Equal("2026-12-03T12:00:00.000Z", smtpReply.UpdatedAt);
+        Assert.True(smtpReply.PlatformEmailEnabled);
+        Assert.Equal("gate@example.net", smtpReply.PlatformFromAddress);
+
+        var smtpReplyRoundTrip = JsonSerializer.Deserialize(
+            JsonSerializer.Serialize(smtpReply, DoorkingJsonContext.Default.GateEmailSettingsReply),
+            DoorkingJsonContext.Default.GateEmailSettingsReply);
+        Assert.Equal(smtpReply, smtpReplyRoundTrip);
+
+        var defaultWrite = new UpdateGateEmailRequest("default", "Gate Alerts", "board@example.org", smtp: null);
+        var defaultWriteJson = JsonSerializer.Serialize(defaultWrite, DoorkingJsonContext.Default.UpdateGateEmailRequest);
+        Assert.DoesNotContain("\"smtp\"", defaultWriteJson);
+        Assert.Contains("\"mode\":\"default\"", defaultWriteJson);
+        Assert.Equal(
+            defaultWrite,
+            JsonSerializer.Deserialize(defaultWriteJson, DoorkingJsonContext.Default.UpdateGateEmailRequest));
+
+        var smtpWriteNoPass = new UpdateGateEmailRequest(
+            "smtp",
+            "Gate Alerts",
+            "board@example.org",
+            new GateSmtpWriteRequest("smtp.gmail.com", 465, "smtps", "gate@example.org", password: null, "gate@example.org"));
+        var smtpWriteNoPassJson = JsonSerializer.Serialize(smtpWriteNoPass, DoorkingJsonContext.Default.UpdateGateEmailRequest);
+        Assert.DoesNotContain("\"password\"", smtpWriteNoPassJson);
+        Assert.Contains("\"port\":465", smtpWriteNoPassJson);
+        Assert.Contains("\"security\":\"smtps\"", smtpWriteNoPassJson);
+        Assert.Equal(
+            smtpWriteNoPass,
+            JsonSerializer.Deserialize(smtpWriteNoPassJson, DoorkingJsonContext.Default.UpdateGateEmailRequest));
+
+        var smtpWriteWithPass = new UpdateGateEmailRequest(
+            "smtp",
+            "Gate Alerts",
+            null,
+            new GateSmtpWriteRequest("smtp.gmail.com", 587, "starttls", "gate@example.org", "app-pw-123", "gate@example.org"));
+        var smtpWriteWithPassJson = JsonSerializer.Serialize(smtpWriteWithPass, DoorkingJsonContext.Default.UpdateGateEmailRequest);
+        Assert.Contains("\"password\":\"app-pw-123\"", smtpWriteWithPassJson);
+        Assert.Equal(
+            smtpWriteWithPass,
+            JsonSerializer.Deserialize(smtpWriteWithPassJson, DoorkingJsonContext.Default.UpdateGateEmailRequest));
+
+        var deleteReply = JsonSerializer.Deserialize(
+            """
+            {
+              "ok": true,
+              "email": {
+                "mode": "default",
+                "fromName": null,
+                "replyTo": null,
+                "smtp": null,
+                "testedAt": null,
+                "updatedBy": "admin",
+                "updatedAt": "2026-12-03T12:10:00.000Z",
+                "platformEmailEnabled": true,
+                "platformFromAddress": "gate@example.net"
+              }
+            }
+            """,
+            DoorkingJsonContext.Default.DeleteGateEmailReply);
+        Assert.NotNull(deleteReply);
+        Assert.True(deleteReply.Ok);
+        Assert.NotNull(deleteReply.Email);
+        Assert.Equal("default", deleteReply.Email.Mode);
+        Assert.Null(deleteReply.Email.Smtp);
+
+        var testOk = JsonSerializer.Deserialize(
+            """
+            {
+              "ok": true,
+              "mode": "smtp",
+              "sentTo": "admin@example.org",
+              "testedAt": "2026-12-03T12:15:00.000Z",
+              "error": null
+            }
+            """,
+            DoorkingJsonContext.Default.GateEmailTestReply);
+        Assert.NotNull(testOk);
+        Assert.True(testOk.Ok);
+        Assert.Equal("smtp", testOk.Mode);
+        Assert.Equal("admin@example.org", testOk.SentTo);
+        Assert.Equal("2026-12-03T12:15:00.000Z", testOk.TestedAt);
+        Assert.Null(testOk.Error);
+
+        var testFail = JsonSerializer.Deserialize(
+            """
+            {
+              "ok": false,
+              "mode": "smtp",
+              "error": "535 Authentication failed"
+            }
+            """,
+            DoorkingJsonContext.Default.GateEmailTestReply);
+        Assert.NotNull(testFail);
+        Assert.False(testFail.Ok);
+        Assert.Equal("535 Authentication failed", testFail.Error);
+    }
 }
