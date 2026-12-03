@@ -60,6 +60,21 @@ jobs:
           $exe.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           & $exe.FullName --version
 
+      - name: Stamp MSIX manifest version from git tag
+        shell: pwsh
+        run: |
+          $manifestPath = "src/Doorking.WinUI/Package.appxmanifest"
+          [xml]$xml = Get-Content -Path $manifestPath -Raw
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -match '^v(\d+\.\d+\.\d+)$') {
+            $storeVersion = "$($Matches[1]).0"
+            $xml.Package.Identity.Version = $storeVersion
+            $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+            [System.IO.File]::WriteAllText((Resolve-Path $manifestPath), $xml.OuterXml, $utf8NoBom)
+            Write-Host "Stamped Package.appxmanifest Identity Version = $storeVersion"
+          } else {
+            Write-Host "Keeping Package.appxmanifest Identity Version = $($xml.Package.Identity.Version)"
+          }
+
       - name: Generate app visual assets from SVG
         shell: pwsh
         run: |
@@ -112,9 +127,91 @@ jobs:
             artifacts/DoorkingGate-win-${{ matrix.arch }}-portable.zip
           if-no-files-found: error
 
+  bundle-store:
+    name: Bundle Microsoft Store MSIXBundle
+    needs: build-winui
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download MSIX artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: downloaded-artifacts
+          merge-multiple: true
+
+      - name: Create combined ARM64 + x64 MSIXBundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path bundle-input, bundle-out | Out-Null
+          Copy-Item "downloaded-artifacts/DoorkingGate-win-arm64.msix" "bundle-input/"
+          Copy-Item "downloaded-artifacts/DoorkingGate-win-x64.msix" "bundle-input/"
+
+          [xml]$xml = Get-Content -Path "src/Doorking.WinUI/Package.appxmanifest" -Raw
+          $bundleVersion = $xml.Package.Identity.Version
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -match '^v(\d+\.\d+\.\d+)$') {
+            $bundleVersion = "$($Matches[1]).0"
+          }
+
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "makeappx.exe" |
+            Where-Object { $_.FullName -like "*\x64\makeappx.exe" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if ($null -eq $makeappx) { throw "makeappx.exe not found in Windows Kits" }
+
+          & $makeappx.FullName bundle /d bundle-input /p "bundle-out/DoorkingGate-store.msixbundle" /bv $bundleVersion /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx bundle failed with exit code $LASTEXITCODE" }
+
+      - name: Upload Store MSIXBundle artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: doorking-gate-store-bundle
+          path: bundle-out/DoorkingGate-store.msixbundle
+          if-no-files-found: error
+
+      - name: Check Microsoft Store publishing credentials
+        id: store_creds
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+          CLIENT_ID: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+          SELLER_ID: ${{ secrets.SELLER_ID }}
+          PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
+        run: |
+          $ready = (-not [string]::IsNullOrWhiteSpace($env:TENANT_ID)) `
+            -and (-not [string]::IsNullOrWhiteSpace($env:CLIENT_ID)) `
+            -and (-not [string]::IsNullOrWhiteSpace($env:CLIENT_SECRET)) `
+            -and (-not [string]::IsNullOrWhiteSpace($env:SELLER_ID)) `
+            -and (-not [string]::IsNullOrWhiteSpace($env:PRODUCT_ID))
+          "enabled=$($ready.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Setup Microsoft Store CLI
+        if: startsWith(github.ref, 'refs/tags/v') && steps.store_creds.outputs.enabled == 'true'
+        uses: microsoft/microsoft-store-apppublisher@v1.4
+
+      - name: Publish MSIXBundle to Microsoft Store
+        if: startsWith(github.ref, 'refs/tags/v') && steps.store_creds.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+          CLIENT_ID: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+          SELLER_ID: ${{ secrets.SELLER_ID }}
+          PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
+        run: |
+          msstore reconfigure `
+            --tenantId $env:TENANT_ID `
+            --sellerId $env:SELLER_ID `
+            --clientId $env:CLIENT_ID `
+            --clientSecret $env:CLIENT_SECRET
+          msstore publish "bundle-out/DoorkingGate-store.msixbundle" -id $env:PRODUCT_ID
+
   release:
     name: Publish GitHub Release
-    needs: build-winui
+    needs: [ build-winui, bundle-store ]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -132,4 +229,5 @@ jobs:
           generate_release_notes: true
           files: |
             release-artifacts/*.msix
+            release-artifacts/*.msixbundle
             release-artifacts/*.zip
