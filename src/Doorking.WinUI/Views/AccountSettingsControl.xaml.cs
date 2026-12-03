@@ -1036,12 +1036,6 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         await UiErrorGuard.RunAsync(async () =>
         {
             var uri = _vm.GetPrivacyPolicyUri();
-            if (uri is null)
-            {
-                ErrorText = "Server URL is not configured.";
-                return;
-            }
-
             await Launcher.LaunchUriAsync(uri);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnPrivacyPolicyClick");
     }

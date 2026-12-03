@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 
 namespace Doorking.WinUI.Services;
@@ -73,6 +74,45 @@ public sealed class DialogService : IDisposable
     {
         ArgumentNullException.ThrowIfNull(dialog);
         return ShowAsync(() => xamlRoot, _ => dialog, ct);
+    }
+
+    public async Task<bool> ShowConfirmAsync(
+        Func<XamlRoot?> getXamlRoot,
+        string title,
+        string message,
+        string primaryButtonText = "Continue",
+        string closeButtonText = "Cancel",
+        string? automationId = null,
+        CancellationToken ct = default)
+    {
+        var result = await ShowAsync(
+            getXamlRoot,
+            root =>
+            {
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = root,
+                    Title = title,
+                    Content = new TextBlock
+                    {
+                        Text = message,
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    PrimaryButtonText = primaryButtonText,
+                    CloseButtonText = closeButtonText,
+                    DefaultButton = ContentDialogButton.Close,
+                };
+
+                if (!string.IsNullOrWhiteSpace(automationId))
+                {
+                    AutomationProperties.SetAutomationId(dialog, automationId);
+                }
+
+                return dialog;
+            },
+            ct);
+
+        return result == ContentDialogResult.Primary;
     }
 
     public void Dispose() => _gate.Dispose();

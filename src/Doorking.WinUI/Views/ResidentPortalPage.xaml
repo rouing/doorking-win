@@ -27,14 +27,30 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0" Spacing="4">
-                <TextBlock
-                    Text="{x:Bind GateTitle, Mode=OneWay}"
-                    Style="{StaticResource TitleTextBlockStyle}" />
-                <TextBlock
-                    Text="{x:Bind UnitSubtitle, Mode=OneWay}"
-                    Style="{StaticResource BodyTextBlockStyle}"
-                    Foreground="{ThemeResource SubtleTextBrush}" />
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                <Border
+                    x:Name="PortalGateLogoPill"
+                    Style="{StaticResource BrandingLogoPillBorderStyle}"
+                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowGateLogo), Mode=OneWay}">
+                    <Image
+                        x:Name="PortalGateLogoImage"
+                        Source="{x:Bind GateLogoSource, Mode=OneWay}"
+                        MaxHeight="32"
+                        MaxWidth="160"
+                        Stretch="Uniform"
+                        AutomationProperties.Name="{x:Bind GateTitle, Mode=OneWay}"
+                        ImageFailed="OnGateLogoImageFailed" />
+                </Border>
+                <StackPanel Spacing="4" VerticalAlignment="Center">
+                    <TextBlock
+                        Text="{x:Bind GateTitle, Mode=OneWay}"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowGateTitle), Mode=OneWay}" />
+                    <TextBlock
+                        Text="{x:Bind UnitSubtitle, Mode=OneWay}"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Foreground="{ThemeResource SubtleTextBrush}" />
+                </StackPanel>
             </StackPanel>
 
             <ComboBox

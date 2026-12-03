@@ -53,7 +53,34 @@ public sealed class DoorkingApiClient
     // --- Session & Auth ---
 
     public Task<SessionResponse> GetSessionAsync(CancellationToken ct = default) =>
-        SendJsonAsync(HttpMethod.Get, "api/session", DoorkingJsonContext.Default.SessionResponse, ct);
+        GetSessionAsync(gateSlug: null, ct);
+
+    public Task<SessionResponse> GetSessionAsync(string? gateSlug, CancellationToken ct = default)
+    {
+        var trimmed = gateSlug?.Trim();
+        var path = string.IsNullOrEmpty(trimmed)
+            ? "api/session"
+            : $"api/session?gate={Uri.EscapeDataString(trimmed)}";
+        return SendJsonAsync(HttpMethod.Get, path, DoorkingJsonContext.Default.SessionResponse, ct);
+    }
+
+    public Task<AuthLookupResponse> LookupAuthAsync(string identifier, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            "api/auth/lookup",
+            new AuthLookupRequest(identifier),
+            DoorkingJsonContext.Default.AuthLookupRequest,
+            DoorkingJsonContext.Default.AuthLookupResponse,
+            ct);
+
+    public Task<SsoDiscoverReply> DiscoverSsoAsync(string identifier, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            "api/sso/discover",
+            new AuthLookupRequest(identifier),
+            DoorkingJsonContext.Default.AuthLookupRequest,
+            DoorkingJsonContext.Default.SsoDiscoverReply,
+            ct);
 
     public Task<LoginResponse> SignInAsync(string user, string password, CancellationToken ct = default) =>
         SendJsonAsync(
@@ -1188,6 +1215,120 @@ public sealed class DoorkingApiClient
             $"api/gates/{EscapeSegment(phone)}/delete-data",
             new ConfirmRequest(true),
             DoorkingJsonContext.Default.ConfirmRequest,
+            ct);
+
+    // --- Per-Gate OAuth / OIDC SSO (Staff/Admin Only) ---
+
+    public Task<GateSsoListReply> GetGateSsoProvidersAsync(string phone, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            $"api/gates/{EscapeSegment(phone)}/sso",
+            DoorkingJsonContext.Default.GateSsoListReply,
+            ct);
+
+    public Task<GateSsoProviderReply> CreateGateSsoProviderAsync(
+        string phone,
+        GateSsoWriteRequest body,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        return SendJsonAsync(
+            HttpMethod.Post,
+            $"api/gates/{EscapeSegment(phone)}/sso",
+            body,
+            DoorkingJsonContext.Default.GateSsoWriteRequest,
+            DoorkingJsonContext.Default.GateSsoProviderReply,
+            ct);
+    }
+
+    public Task<GateSsoProviderReply> UpdateGateSsoProviderAsync(
+        string phone,
+        string id,
+        GateSsoWriteRequest body,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        return SendJsonAsync(
+            HttpMethod.Put,
+            $"api/gates/{EscapeSegment(phone)}/sso/{EscapeSegment(id)}",
+            body,
+            DoorkingJsonContext.Default.GateSsoWriteRequest,
+            DoorkingJsonContext.Default.GateSsoProviderReply,
+            ct);
+    }
+
+    public Task<OkResponse> DeleteGateSsoProviderAsync(
+        string phone,
+        string id,
+        CancellationToken ct = default) =>
+        SendAndExpectOkAsync(
+            HttpMethod.Delete,
+            $"api/gates/{EscapeSegment(phone)}/sso/{EscapeSegment(id)}",
+            ct);
+
+    public Task<GateSsoTestReply> TestGateSsoProviderAsync(
+        string phone,
+        string id,
+        CancellationToken ct = default) =>
+        SendEmptyJsonObjectAsync(
+            HttpMethod.Post,
+            $"api/gates/{EscapeSegment(phone)}/sso/{EscapeSegment(id)}/test",
+            DoorkingJsonContext.Default.GateSsoTestReply,
+            ct);
+
+    public Task<GateSsoApplyAllReply> ApplyAllGateSsoAsync(
+        string phone,
+        string id,
+        string ssoMode,
+        CancellationToken ct = default)
+    {
+        var normalized = string.IsNullOrWhiteSpace(ssoMode) ? "optional" : ssoMode.Trim();
+        return SendJsonAsync(
+            HttpMethod.Post,
+            $"api/gates/{EscapeSegment(phone)}/sso/{EscapeSegment(id)}/apply-all",
+            new GateSsoApplyAllRequest(normalized),
+            DoorkingJsonContext.Default.GateSsoApplyAllRequest,
+            DoorkingJsonContext.Default.GateSsoApplyAllReply,
+            ct);
+    }
+
+    // --- Gate Branding ---
+
+    public Task<LogoActionResponse> UploadGateLogoAsync(
+        string phone,
+        LogoUploadRequest body,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        return SendJsonAsync(
+            HttpMethod.Put,
+            $"api/gates/{EscapeSegment(phone)}/logo",
+            body,
+            DoorkingJsonContext.Default.LogoUploadRequest,
+            DoorkingJsonContext.Default.LogoActionResponse,
+            ct);
+    }
+
+    public Task<LogoActionResponse> UpdateGateLogoSettingsAsync(
+        string phone,
+        LogoSettingsRequest body,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        return SendJsonAsync(
+            HttpMethod.Put,
+            $"api/gates/{EscapeSegment(phone)}/logo/settings",
+            body,
+            DoorkingJsonContext.Default.LogoSettingsRequest,
+            DoorkingJsonContext.Default.LogoActionResponse,
+            ct);
+    }
+
+    public Task<OkResponse> DeleteGateLogoAsync(string phone, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Delete,
+            $"api/gates/{EscapeSegment(phone)}/logo",
+            DoorkingJsonContext.Default.OkResponse,
             ct);
 
     // --- Resident Self-Service Portal ---

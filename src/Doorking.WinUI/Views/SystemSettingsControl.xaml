@@ -157,6 +157,126 @@
                         </controls:SettingsExpander.Items>
                     </controls:SettingsExpander>
 
+                    <!-- Gate Branding (Admin Only) -->
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsAdmin), Mode=OneWay}">
+                        <TextBlock Text="Gate Branding" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="12">
+                                <TextBlock
+                                    Text="Customize the logo shown in the header, gate picker, resident portal, and sign-in screen."
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    TextWrapping="Wrap" />
+
+                                <InfoBar
+                                    Severity="Error"
+                                    IsClosable="True"
+                                    IsOpen="{x:Bind HasLogoError, Mode=OneWay}"
+                                    Message="{x:Bind LogoErrorText, Mode=OneWay}"
+                                    Closed="OnLogoErrorClosed" />
+
+                                <InfoBar
+                                    Severity="Success"
+                                    IsClosable="True"
+                                    IsOpen="{x:Bind HasLogoStatus, Mode=OneWay}"
+                                    Message="{x:Bind LogoStatusText, Mode=OneWay}"
+                                    Closed="OnLogoStatusClosed" />
+
+                                <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                                    <Border
+                                        x:Name="BrandingLogoPreviewPill"
+                                        Style="{StaticResource BrandingLogoPillBorderStyle}"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowLogoPreview), Mode=OneWay}">
+                                        <Image
+                                            x:Name="BrandingLogoPreviewImage"
+                                            Source="{x:Bind LogoPreviewSource, Mode=OneWay}"
+                                            MaxHeight="44"
+                                            MaxWidth="200"
+                                            Stretch="Uniform"
+                                            AutomationProperties.Name="{x:Bind GateDisplayName, Mode=OneWay}"
+                                            ImageFailed="OnBrandingLogoPreviewImageFailed" />
+                                    </Border>
+
+                                    <StackPanel
+                                        Spacing="2"
+                                        VerticalAlignment="Center"
+                                        Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(ShowLogoPreview), Mode=OneWay}">
+                                        <TextBlock
+                                            Text="{x:Bind GateDisplayName, Mode=OneWay}"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock
+                                            Text="No custom logo uploaded."
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(HasLogo), Mode=OneWay}" />
+                                    </StackPanel>
+
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Button
+                                            x:Name="ChooseUploadLogoButton"
+                                            AutomationProperties.AutomationId="SysUploadLogoButton"
+                                            Content="Choose &amp; Upload Logo"
+                                            Style="{StaticResource AccentButtonStyle}"
+                                            IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}"
+                                            Click="OnChooseAndUploadLogoClick" />
+
+                                        <Button
+                                            x:Name="RemoveLogoButton"
+                                            AutomationProperties.AutomationId="SysRemoveLogoButton"
+                                            Content="Remove Logo"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasLogo), Mode=OneWay}"
+                                            IsEnabled="{x:Bind CanRemoveLogo, Mode=OneWay}"
+                                            Click="OnRemoveLogoClick" />
+
+                                        <ProgressRing
+                                            IsActive="{x:Bind LogoBusy, Mode=OneWay}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(LogoBusy), Mode=OneWay}"
+                                            Width="20"
+                                            Height="20"
+                                            VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <ToggleSwitch
+                                    x:Name="LogoReplaceNameToggleSwitch"
+                                    AutomationProperties.AutomationId="SysLogoReplaceNameSwitch"
+                                    Header="Replace gate name in header"
+                                    OnContent="Logo replaces gate name"
+                                    OffContent="Show logo alongside gate name"
+                                    IsOn="{x:Bind ReplaceGateName, Mode=TwoWay}"
+                                    IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}" />
+
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBox
+                                        x:Name="LogoSlugTextBox"
+                                        Grid.Column="0"
+                                        AutomationProperties.AutomationId="SysLogoSlugTextBox"
+                                        Header="Direct sign-in URL slug"
+                                        PlaceholderText="e.g. oakwood-estates (optional)"
+                                        MaxLength="64"
+                                        Text="{x:Bind LogoSlug, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                        IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}" />
+
+                                    <Button
+                                        x:Name="SaveLogoSettingsButton"
+                                        Grid.Column="1"
+                                        AutomationProperties.AutomationId="SysSaveLogoSettingsButton"
+                                        Content="Save Branding Settings"
+                                        VerticalAlignment="Bottom"
+                                        IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}"
+                                        Click="OnSaveLogoSettingsClick" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
                     <!-- Gate Users & Sharing -->
                     <TextBlock Text="Gate Users &amp; Sharing" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
                     <controls:SettingsCard
@@ -244,6 +364,15 @@
 
                                                         <Border
                                                             Style="{StaticResource StatusBadgeBorderStyle}"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(SsoModeBadgeText)}">
+                                                            <TextBlock
+                                                                Text="{x:Bind SsoModeBadgeText}"
+                                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                                        </Border>
+
+                                                        <Border
+                                                            Style="{StaticResource StatusBadgeBorderStyle}"
                                                             VerticalAlignment="Center">
                                                             <TextBlock
                                                                 Text="{x:Bind MfaBadgeText}"
@@ -287,6 +416,246 @@
                             </ItemsRepeater>
                         </StackPanel>
                     </Border>
+
+                    <!-- Single Sign-On (Staff & Admin Only) -->
+                    <StackPanel
+                        x:Name="GateSsoSection"
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsAdmin), Mode=OneWay}">
+                        <TextBlock Text="Single Sign-On (Staff &amp; Admin)" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+
+                        <controls:SettingsCard
+                            Header="Per-Gate OIDC Providers"
+                            Description="Configure OAuth / OIDC single sign-on for staff and admin accounts on this gate. Resident portal accounts are excluded.">
+                            <controls:SettingsCard.HeaderIcon>
+                                <FontIcon Glyph="&#xE774;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                            </controls:SettingsCard.HeaderIcon>
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <ProgressRing
+                                    Width="18"
+                                    Height="18"
+                                    IsActive="{x:Bind SsoBusy, Mode=OneWay}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SsoBusy), Mode=OneWay}" />
+                                <Button
+                                    x:Name="AddGateSsoProviderButton"
+                                    AutomationProperties.AutomationId="SysAddGateSsoProviderButton"
+                                    Content="Add SSO Provider"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    IsEnabled="{x:Bind CanEditSso, Mode=OneWay}"
+                                    Click="OnAddGateSsoProviderClick" />
+                            </StackPanel>
+                        </controls:SettingsCard>
+
+                        <InfoBar
+                            x:Name="SsoErrorInfoBar"
+                            AutomationProperties.AutomationId="SysSsoErrorInfoBar"
+                            Severity="Error"
+                            IsClosable="False"
+                            IsOpen="{x:Bind HasSsoError, Mode=OneWay}"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasSsoError), Mode=OneWay}"
+                            Message="{x:Bind SsoErrorText, Mode=OneWay}" />
+
+                        <InfoBar
+                            x:Name="SsoStatusInfoBar"
+                            AutomationProperties.AutomationId="SysSsoStatusInfoBar"
+                            Severity="Success"
+                            IsClosable="False"
+                            IsOpen="{x:Bind HasSsoStatus, Mode=OneWay}"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasSsoStatus), Mode=OneWay}"
+                            Message="{x:Bind SsoStatusText, Mode=OneWay}" />
+
+                        <InfoBar
+                            x:Name="SsoTestInfoBar"
+                            AutomationProperties.AutomationId="SysSsoTestInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="{x:Bind HasLastSsoTestSummary, Mode=OneWay}"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasLastSsoTestSummary), Mode=OneWay}"
+                            Message="{x:Bind LastSsoTestSummary, Mode=OneWay}" />
+
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="12">
+                                <TextBlock
+                                    Text="No per-gate SSO providers configured."
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(GateSsoProviderItems.Count), Mode=OneWay}" />
+
+                                <ItemsRepeater
+                                    x:Name="GateSsoProvidersRepeater"
+                                    AutomationProperties.AutomationId="SysGateSsoProvidersRepeater"
+                                    ItemsSource="{x:Bind GateSsoProviderItems, Mode=OneWay}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="10" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="views:GateSsoProviderDisplayItem">
+                                            <Border
+                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                Padding="12,10">
+                                                <StackPanel Spacing="8">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <TextBlock
+                                                            Text="{x:Bind Name}"
+                                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                            VerticalAlignment="Center" />
+
+                                                        <Border
+                                                            Background="{ThemeResource SuccessSurfaceBrush}"
+                                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                            Padding="6,2"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Enabled)}">
+                                                            <TextBlock
+                                                                Text="Enabled"
+                                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                                Foreground="{ThemeResource SuccessAccentBrush}" />
+                                                        </Border>
+
+                                                        <Border
+                                                            Background="{ThemeResource WarningSurfaceBrush}"
+                                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                            Padding="6,2"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Disabled)}">
+                                                            <TextBlock
+                                                                Text="Disabled"
+                                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                                Foreground="{ThemeResource WarningAccentBrush}" />
+                                                        </Border>
+
+                                                        <Border
+                                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                                            VerticalAlignment="Center">
+                                                            <TextBlock
+                                                                Text="{x:Bind VisibilityPillText}"
+                                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                                        </Border>
+
+                                                        <Border
+                                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDefaultForNew)}">
+                                                            <TextBlock
+                                                                Text="Default for new"
+                                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                                        </Border>
+                                                    </StackPanel>
+
+                                                    <TextBlock
+                                                        Text="{x:Bind IssuerHostLine}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                                        TextWrapping="Wrap" />
+
+                                                    <Grid
+                                                        ColumnSpacing="8"
+                                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasRedirectUri)}">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                            <TextBlock
+                                                                Text="Redirect URI"
+                                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                                Foreground="{ThemeResource SubtleTextBrush}" />
+                                                            <TextBlock
+                                                                Text="{x:Bind RedirectUri}"
+                                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                                IsTextSelectionEnabled="True"
+                                                                TextWrapping="Wrap" />
+                                                        </StackPanel>
+                                                        <Button
+                                                            Grid.Column="1"
+                                                            AutomationProperties.AutomationId="SysCopyGateSsoRedirectButton"
+                                                            Content="Copy Redirect URI"
+                                                            VerticalAlignment="Center"
+                                                            Tag="{x:Bind RedirectUri}"
+                                                            Click="OnCopySsoRedirectUriClick" />
+                                                    </Grid>
+
+                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                        <Button
+                                                            AutomationProperties.AutomationId="SysTestGateSsoButton"
+                                                            Content="Test Discovery"
+                                                            Tag="{x:Bind Provider}"
+                                                            Click="OnTestGateSsoProviderClick" />
+                                                        <Button
+                                                            AutomationProperties.AutomationId="SysApplyAllGateSsoButton"
+                                                            Content="Apply to Staff"
+                                                            Tag="{x:Bind Provider}"
+                                                            Click="OnApplyAllGateSsoClick" />
+                                                        <Button
+                                                            AutomationProperties.AutomationId="SysEditGateSsoButton"
+                                                            Content="Edit"
+                                                            Tag="{x:Bind Provider}"
+                                                            Click="OnEditGateSsoProviderClick" />
+                                                        <Button
+                                                            AutomationProperties.AutomationId="SysDeleteGateSsoButton"
+                                                            Content="Delete"
+                                                            Foreground="{ThemeResource DangerAccentBrush}"
+                                                            Tag="{x:Bind Provider}"
+                                                            Click="OnDeleteGateSsoProviderClick" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+
+                                <!-- Read-Only Global SSO Providers -->
+                                <StackPanel
+                                    Spacing="8"
+                                    Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(GlobalSsoProviderItems.Count), Mode=OneWay}">
+                                    <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="Global SSO Providers (Read-Only)" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock
+                                            Text="Configured on the server in config.json and available globally across gates."
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+
+                                    <ItemsRepeater
+                                        x:Name="GlobalSsoProvidersRepeater"
+                                        AutomationProperties.AutomationId="SysGlobalSsoProvidersRepeater"
+                                        ItemsSource="{x:Bind GlobalSsoProviderItems, Mode=OneWay}">
+                                        <ItemsRepeater.Layout>
+                                            <StackLayout Spacing="6" />
+                                        </ItemsRepeater.Layout>
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="models:GlobalSsoSummaryDto">
+                                                <Border
+                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                    Padding="10,8">
+                                                    <StackPanel Spacing="2">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <TextBlock
+                                                                Text="{x:Bind Name}"
+                                                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                                VerticalAlignment="Center" />
+                                                            <Border Style="{StaticResource StatusBadgeBorderStyle}" VerticalAlignment="Center">
+                                                                <TextBlock Text="Global" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                            </Border>
+                                                        </StackPanel>
+                                                        <TextBlock
+                                                            Text="{x:Bind helpers:XamlHelpers.FormatGlobalSsoMeta(Issuer, AllowedDomains)}"
+                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                                            TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
 
                     <!-- Device Association -->
                     <TextBlock Text="Device Association" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />

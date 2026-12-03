@@ -17,10 +17,12 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
 
     private static readonly HashSet<string> UnauthenticatedPaths = new(StringComparer.OrdinalIgnoreCase)
     {
+        "/api/auth/lookup",
         "/api/invite/check",
         "/api/invite",
         "/api/password-reset/request",
         "/api/server-info",
+        "/api/sso/discover",
         "/api/sso/start",
         "/api/sso/native-exchange",
         "/api/sso/google-nonce",

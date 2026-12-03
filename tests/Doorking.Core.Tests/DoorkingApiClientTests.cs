@@ -211,4 +211,302 @@ public sealed class DoorkingApiClientTests
         Assert.Equal(2, testReply.Pushed);
         Assert.Contains("\"category\":\"repeatedDenied\"", stub.Requests[1].Body);
     }
+
+    [Fact]
+    public async Task BrandingEndpoints_UseExpectedAuthQueryPathsAndPayloads()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "secret-bearer-token"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/session") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "loggedIn": false,
+                  "branding": {
+                    "siteName": "Oakwood Estates",
+                    "logoUrl": "/api/branding/0123456789abcdef0123456789abcdef",
+                    "logoMode": "replace_name",
+                    "slug": "oakwood-estates"
+                  }
+                }
+                """),
+            ("POST", "/api/auth/lookup") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "branding": {
+                    "siteName": "Maple Ridge",
+                    "logoUrl": "/api/branding/fedcba9876543210fedcba9876543210",
+                    "logoMode": "with_name",
+                    "slug": "maple-ridge"
+                  },
+                  "providers": [
+                    { "id": "oidc-1", "name": "Okta", "type": "oidc" }
+                  ]
+                }
+                """),
+            ("PUT", "/api/gates/5550100/logo") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "ok": true,
+                  "logoUrl": "/api/branding/0123456789abcdef0123456789abcdef",
+                  "logoMode": "with_name",
+                  "logoSlug": "oakwood"
+                }
+                """),
+            ("PUT", "/api/gates/5550100/logo/settings") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "ok": true,
+                  "logoUrl": "/api/branding/0123456789abcdef0123456789abcdef",
+                  "logoMode": "replace_name",
+                  "logoSlug": "oakwood-estates"
+                }
+                """),
+            ("DELETE", "/api/gates/5550100/logo") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+
+        var session = await api.GetSessionAsync(gateSlug: "oakwood-estates");
+        Assert.Equal("?gate=oakwood-estates", stub.Requests[0].RequestUri!.Query);
+        Assert.NotNull(session.Branding);
+        Assert.Equal("Oakwood Estates", session.Branding!.SiteName);
+        Assert.Equal("replace_name", session.Branding.LogoMode);
+
+        var lookup = await api.LookupAuthAsync("alice@example.com");
+        Assert.False(stub.Requests[1].Headers.ContainsKey("Authorization"));
+        Assert.Contains("\"identifier\":\"alice@example.com\"", stub.Requests[1].Body);
+        Assert.Equal("Maple Ridge", lookup.Branding?.SiteName);
+        Assert.Single(lookup.Providers);
+
+        var upload = await api.UploadGateLogoAsync(
+            "5550100",
+            new LogoUploadRequest("AQID", "image/png", "with_name", "oakwood"));
+        Assert.True(upload.Ok);
+        Assert.True(stub.Requests[2].Headers.ContainsKey("Authorization"));
+        Assert.Contains("\"data\":\"AQID\"", stub.Requests[2].Body);
+        Assert.Contains("\"contentType\":\"image/png\"", stub.Requests[2].Body);
+        Assert.Equal("oakwood", upload.LogoSlug);
+
+        var settings = await api.UpdateGateLogoSettingsAsync(
+            "5550100",
+            new LogoSettingsRequest("replace_name", "oakwood-estates"));
+        Assert.True(settings.Ok);
+        Assert.Equal("replace_name", settings.LogoMode);
+        Assert.Equal("oakwood-estates", settings.LogoSlug);
+        Assert.Contains("\"logoMode\":\"replace_name\"", stub.Requests[3].Body);
+
+        var deleted = await api.DeleteGateLogoAsync("5550100");
+        Assert.True(deleted.Ok);
+        Assert.Equal(HttpMethod.Delete, stub.Requests[4].Method);
+    }
+
+    [Fact]
+    public async Task GateSsoEndpoints_CrudTestApplyAllDiscoverAndAuthLookup_UseExpectedPathsAndPayloads()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "[redacted]]"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("POST", "/api/auth/lookup") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "branding": { "siteName": "Acme HQ", "logoMode": "with_name" },
+                  "providers": [
+                    { "id": "gate-okta", "name": "Acme Okta" }
+                  ],
+                  "ssoRequired": true
+                }
+                """),
+            ("POST", "/api/sso/discover") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "providers": [
+                    { "id": "gate-okta", "name": "Acme Okta" }
+                  ],
+                  "ssoRequired": true
+                }
+                """),
+            ("GET", "/api/gates/5550100/sso") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "providers": [
+                    {
+                      "id": "gate-okta",
+                      "name": "Acme Okta",
+                      "issuer": "https://acme.okta.com/oauth2/default",
+                      "clientId": "cid-1",
+                      "hasClientSecret": true,
+                      "redirectUri": "https://gate.example.com/api/sso/gate-okta/callback",
+                      "allowedDomains": ["acme.com"],
+                      "autoCreate": true,
+                      "roleMap": { "claim": "groups", "map": { "gate-admins": "admin" } },
+                      "strongAcrs": ["urn:acr:strong"],
+                      "maxAgeHours": 12,
+                      "passwords": false,
+                      "defaultForNew": true,
+                      "showOnLogin": false,
+                      "nativeGoogle": false,
+                      "enabled": true,
+                      "testedAt": "2026-05-01T10:00:00Z",
+                      "createdAt": "2026-05-01T09:00:00Z",
+                      "updatedAt": "2026-05-01T10:00:00Z"
+                    }
+                  ],
+                  "globalProviders": [
+                    {
+                      "id": "global-google",
+                      "name": "Google",
+                      "issuer": "https://accounts.google.com",
+                      "allowedDomains": ["example.com"]
+                    }
+                  ],
+                  "callbackBaseUrl": "https://gate.example.com/api/sso"
+                }
+                """),
+            ("POST", "/api/gates/5550100/sso") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "provider": {
+                    "id": "gate-okta",
+                    "name": "Acme Okta",
+                    "issuer": "https://acme.okta.com/oauth2/default",
+                    "clientId": "cid-1",
+                    "hasClientSecret": true,
+                    "redirectUri": "https://gate.example.com/api/sso/gate-okta/callback",
+                    "allowedDomains": ["acme.com"],
+                    "enabled": true
+                  }
+                }
+                """),
+            ("PUT", "/api/gates/5550100/sso/gate-okta") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "provider": {
+                    "id": "gate-okta",
+                    "name": "Acme Okta Updated",
+                    "issuer": "https://acme.okta.com/oauth2/default",
+                    "clientId": "cid-1",
+                    "hasClientSecret": true,
+                    "redirectUri": "https://gate.example.com/api/sso/gate-okta/callback",
+                    "allowedDomains": ["acme.com"],
+                    "enabled": true
+                  }
+                }
+                """),
+            ("POST", "/api/gates/5550100/sso/gate-okta/test") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "ok": true,
+                  "issuerMatch": true,
+                  "issuer": "https://acme.okta.com/oauth2/default",
+                  "authorizationEndpoint": "https://acme.okta.com/oauth2/default/v1/authorize",
+                  "tokenEndpoint": "https://acme.okta.com/oauth2/default/v1/token",
+                  "jwksCount": 2,
+                  "testedAt": "2026-05-01T12:00:00Z",
+                  "error": null
+                }
+                """),
+            ("POST", "/api/gates/5550100/sso/gate-okta/apply-all") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "ok": true,
+                  "updatedCount": 2,
+                  "users": [
+                    { "username": "alice", "role": "admin", "ssoProviderId": "gate-okta", "ssoMode": "required" },
+                    { "username": "res1", "role": "resident", "ssoProviderId": null, "ssoMode": "off" }
+                  ]
+                }
+                """),
+            ("DELETE", "/api/gates/5550100/sso/gate-okta") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            ("PUT", "/api/gates/5550100/users/alice") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "users": [
+                    { "username": "alice", "role": "admin", "ssoProviderId": "gate-okta", "ssoMode": "optional" }
+                  ]
+                }
+                """),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+
+        var lookup = await api.LookupAuthAsync("alice@acme.com");
+        Assert.False(stub.Requests[0].Headers.ContainsKey("Authorization"));
+        Assert.True(lookup.SsoRequired);
+        Assert.Single(lookup.Providers);
+        Assert.Equal("gate-okta", lookup.Providers[0].Id);
+
+        var discovered = await api.DiscoverSsoAsync("alice@acme.com");
+        Assert.False(stub.Requests[1].Headers.ContainsKey("Authorization"));
+        Assert.True(discovered.SsoRequired);
+        Assert.Single(discovered.Providers);
+
+        var list = await api.GetGateSsoProvidersAsync("5550100");
+        Assert.True(stub.Requests[2].Headers.ContainsKey("Authorization"));
+        Assert.Equal("https://gate.example.com/api/sso", list.CallbackBaseUrl);
+        Assert.Single(list.Providers);
+        Assert.Single(list.GlobalProviders);
+        Assert.Equal("groups", list.Providers[0].RoleMap?.Claim);
+        Assert.Equal("admin", list.Providers[0].RoleMap?.Map["gate-admins"]);
+        Assert.Equal(12, list.Providers[0].MaxAgeHours);
+        Assert.False(list.Providers[0].ShowOnLogin);
+
+        var createReq = new GateSsoWriteRequest(
+            name: "Acme Okta",
+            issuer: "https://acme.okta.com/oauth2/default",
+            clientId: "cid-1",
+            clientSecret: "top-secret-value",
+            allowedDomains: ["acme.com"],
+            autoCreate: true,
+            roleMap: new GateSsoRoleMapDto("groups", new Dictionary<string, string> { ["gate-admins"] = "admin" }),
+            strongAcrs: ["urn:acr:strong"],
+            maxAgeHours: 12,
+            passwords: false,
+            defaultForNew: true,
+            showOnLogin: false,
+            nativeGoogle: false,
+            enabled: true);
+        var created = await api.CreateGateSsoProviderAsync("5550100", createReq);
+        Assert.Equal("gate-okta", created.Provider.Id);
+        Assert.Contains("\"clientSecret\":\"top-secret-value\"", stub.Requests[3].Body);
+        Assert.Contains("\"showOnLogin\":false", stub.Requests[3].Body);
+
+        var updateReq = new GateSsoWriteRequest(
+            name: "Acme Okta Updated",
+            issuer: "https://acme.okta.com/oauth2/default",
+            clientId: "cid-1",
+            clientSecret: null,
+            allowedDomains: ["acme.com"]);
+        var updated = await api.UpdateGateSsoProviderAsync("5550100", "gate-okta", updateReq);
+        Assert.Equal("Acme Okta Updated", updated.Provider.Name);
+        Assert.DoesNotContain("\"clientSecret\"", stub.Requests[4].Body);
+
+        var test = await api.TestGateSsoProviderAsync("5550100", "gate-okta");
+        Assert.True(test.Ok);
+        Assert.True(test.IssuerMatch);
+        Assert.Equal(2, test.JwksCount);
+        Assert.Equal("2026-05-01T12:00:00Z", test.TestedAt);
+
+        var applied = await api.ApplyAllGateSsoAsync("5550100", "gate-okta", "required");
+        Assert.True(applied.Ok);
+        Assert.Equal(2, applied.UpdatedCount);
+        Assert.Equal(2, applied.Users.Count);
+        Assert.Equal("required", applied.Users[0].SsoMode);
+        Assert.Equal("gate-okta", applied.Users[0].SsoProviderId);
+        Assert.Equal("off", applied.Users[1].SsoMode);
+        Assert.Contains("\"ssoMode\":\"required\"", stub.Requests[6].Body);
+
+        var deleted = await api.DeleteGateSsoProviderAsync("5550100", "gate-okta");
+        Assert.True(deleted.Ok);
+        Assert.Equal(HttpMethod.Delete, stub.Requests[7].Method);
+
+        var userUpdated = await api.UpdateGateUserAsync(
+            "5550100",
+            "alice",
+            new UpdateGateUserRequest(ssoMode: "optional", ssoProviderId: "gate-okta"));
+        Assert.Equal("optional", userUpdated.Users[0].SsoMode);
+        Assert.Equal("gate-okta", userUpdated.Users[0].SsoProviderId);
+        Assert.Contains("\"ssoMode\":\"optional\"", stub.Requests[8].Body);
+        Assert.Contains("\"ssoProviderId\":\"gate-okta\"", stub.Requests[8].Body);
+    }
 }

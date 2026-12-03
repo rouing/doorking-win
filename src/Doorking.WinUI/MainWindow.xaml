@@ -53,16 +53,28 @@
                 Margin="8,0,0,0" />
         </Grid>
 
-        <!-- Shell-level Error Banner -->
-        <InfoBar
-            x:Name="ShellErrorBar"
-            Grid.Row="1"
-            Margin="16,4,16,8"
-            Severity="Error"
-            IsClosable="True"
-            IsOpen="{x:Bind HasShellError, Mode=OneWay}"
-            Message="{x:Bind ShellErrorMessage, Mode=OneWay}"
-            Closed="OnShellErrorBarClosed" />
+        <!-- Shell-level Banners -->
+        <StackPanel Grid.Row="1">
+            <InfoBar
+                x:Name="ShellErrorBar"
+                Margin="16,4,16,8"
+                Severity="Error"
+                IsClosable="True"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasShellError), Mode=OneWay}"
+                IsOpen="{x:Bind HasShellError, Mode=OneWay}"
+                Message="{x:Bind ShellErrorMessage, Mode=OneWay}"
+                Closed="OnShellErrorBarClosed" />
+
+            <InfoBar
+                x:Name="ShellNoticeBar"
+                Margin="16,4,16,8"
+                Severity="Informational"
+                IsClosable="True"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasShellNotice), Mode=OneWay}"
+                IsOpen="{x:Bind HasShellNotice, Mode=OneWay}"
+                Message="{x:Bind ShellNoticeMessage, Mode=OneWay}"
+                Closed="OnShellNoticeBarClosed" />
+        </StackPanel>
 
         <!-- Primary Content Host -->
         <Grid Grid.Row="2">

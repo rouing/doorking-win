@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Doorking.Core.Auth;
@@ -12,6 +13,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.System;
@@ -25,6 +27,9 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     private readonly AccountSettingsViewModel _accountVm;
     private readonly DialogService _dialogService;
     private readonly UiCoalescer _vmCoalescer = new();
+    private CancellationTokenSource? _lookupDebounceCts;
+    private int _probeVersion;
+    private string _lastProbedServerUrl = string.Empty;
 
     private string _serverUrl = string.Empty;
     private string _username = string.Empty;
@@ -32,6 +37,8 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     private string _setupUsername = string.Empty;
     private string _setupEmail = string.Empty;
     private bool _passwordAllowed = true;
+    private bool _isSsoRequired;
+    private bool _showPasswordForm = true;
     private bool _emailEnabled;
     private bool _serverRequiresSetup;
     private bool _isInviteMode;
@@ -41,6 +48,10 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
     private string _inviteSummaryText = string.Empty;
+    private Uri? _brandingLogoUri;
+    private ImageSource? _brandingLogoSource;
+    private bool _brandingLogoFailed;
+    private string _brandingTitle = "DoorKing Gate Manager";
 
     public SignInPage()
     {
@@ -62,11 +73,13 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         _serverUrl = _vm.ServerUrl;
         _username = _vm.Username;
         _passwordAllowed = _vm.PasswordAllowed;
+        _isSsoRequired = _vm.IsSsoRequired;
+        _showPasswordForm = _vm.ShowPasswordForm;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public RangeObservableCollection<SsoProviderInfo> SsoProviderItems { get; } = [];
+    public RangeObservableCollection<SsoProviderInfo> EffectiveSsoProviderItems { get; } = [];
 
     public string ServerUrl
     {
@@ -90,8 +103,27 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
             if (SetField(ref _username, safe))
             {
                 _vm.Username = safe;
+                ScheduleBrandingLookup(safe);
             }
         }
+    }
+
+    public ImageSource? BrandingLogoSource
+    {
+        get => _brandingLogoSource;
+        private set => SetField(ref _brandingLogoSource, value);
+    }
+
+    public bool ShowBrandingLogo => _brandingLogoUri is not null && !_brandingLogoFailed;
+
+    public bool ShowDefaultAppLogo => !ShowBrandingLogo;
+
+    public bool ShowBrandText => !ShowBrandingLogo || _vm.ShowBrandText;
+
+    public string BrandingTitle
+    {
+        get => _brandingTitle;
+        private set => SetField(ref _brandingTitle, value ?? "DoorKing Gate Manager");
     }
 
     public string SetupCode
@@ -117,6 +149,29 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         get => _passwordAllowed;
         private set => SetField(ref _passwordAllowed, value);
     }
+
+    public bool IsSsoRequired
+    {
+        get => _isSsoRequired;
+        private set
+        {
+            if (SetField(ref _isSsoRequired, value))
+            {
+                OnPropertyChanged(nameof(ShowRequiredSsoButtons));
+                OnPropertyChanged(nameof(ShowOptionalSsoButtons));
+            }
+        }
+    }
+
+    public bool ShowPasswordForm
+    {
+        get => _showPasswordForm;
+        private set => SetField(ref _showPasswordForm, value);
+    }
+
+    public bool ShowRequiredSsoButtons => IsSsoRequired && EffectiveSsoProviderItems.Count > 0;
+
+    public bool ShowOptionalSsoButtons => !IsSsoRequired && EffectiveSsoProviderItems.Count > 0;
 
     public bool EmailEnabled
     {
@@ -218,12 +273,14 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         await UiErrorGuard.RunAsync(async () =>
         {
             _vm.PropertyChanged += OnSignInVmPropertyChanged;
+            _vm.EffectiveSsoProviders.CollectionChanged += OnEffectiveSsoProvidersChanged;
             _vm.SignedIn += OnSignedIn;
             _vm.SsoLaunchRequested += OnSsoLaunchRequested;
             _accountVm.PropertyChanged += OnAccountVmPropertyChanged;
             _accountVm.PasswordChanged += OnForcedPasswordChanged;
             _shellVm.SsoCallbackReceived += OnShellSsoCallbackReceived;
             _shellVm.DeepLinkFailed += OnShellDeepLinkFailed;
+            _shellVm.ServerConfigured += OnShellServerConfigured;
             _shellVm.PropertyChanged += OnShellPropertyChanged;
 
             IsForcedPasswordChangeMode = e.Parameter is AppScreen screen && screen == AppScreen.ForcedPasswordChange;
@@ -232,7 +289,8 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
             if (!IsForcedPasswordChangeMode)
             {
                 await TryLoadPendingInviteAsync();
-                if (!IsInviteMode && !string.IsNullOrWhiteSpace(_vm.ServerUrl))
+                var appliedConfigure = await TryApplyPendingConfiguredServerAsync();
+                if (!IsInviteMode && !appliedConfigure && !string.IsNullOrWhiteSpace(_vm.ServerUrl))
                 {
                     await ProbeServerAndSyncAsync();
                 }
@@ -242,13 +300,16 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        CancelBrandingLookupDebounce();
         _vm.PropertyChanged -= OnSignInVmPropertyChanged;
+        _vm.EffectiveSsoProviders.CollectionChanged -= OnEffectiveSsoProvidersChanged;
         _vm.SignedIn -= OnSignedIn;
         _vm.SsoLaunchRequested -= OnSsoLaunchRequested;
         _accountVm.PropertyChanged -= OnAccountVmPropertyChanged;
         _accountVm.PasswordChanged -= OnForcedPasswordChanged;
         _shellVm.SsoCallbackReceived -= OnShellSsoCallbackReceived;
         _shellVm.DeepLinkFailed -= OnShellDeepLinkFailed;
+        _shellVm.ServerConfigured -= OnShellServerConfigured;
         _shellVm.PropertyChanged -= OnShellPropertyChanged;
         base.OnNavigatedFrom(e);
     }
@@ -267,12 +328,31 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         await _vm.LoadInviteAsync(server, token);
     }
 
+    private async Task<bool> TryApplyPendingConfiguredServerAsync()
+    {
+        var configuredServer = _shellVm.PendingServerUrl;
+        if (string.IsNullOrWhiteSpace(configuredServer))
+        {
+            return false;
+        }
+
+        _shellVm.PendingServerUrl = null;
+        _vm.ApplyConfiguredServer(configuredServer);
+        BannerText = $"Server configured: {ServerUrlHelper.GetDisplayHost(configuredServer)}.";
+        SyncFromVm();
+        await ProbeServerAndSyncAsync();
+        return true;
+    }
+
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
         SyncFromVm();
     }
 
     private void OnSignInVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
+        _vmCoalescer.Request(DispatcherQueue, SyncFromVm, "SignInPage.SyncFromVm");
+
+    private void OnEffectiveSsoProvidersChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
         _vmCoalescer.Request(DispatcherQueue, SyncFromVm, "SignInPage.SyncFromVm");
 
     private void OnAccountVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
@@ -323,6 +403,18 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         {
             BannerText = string.Empty;
             ErrorText = reason ?? string.Empty;
+        });
+    }
+
+    private void OnShellServerConfigured(object? sender, string serverUrl)
+    {
+        _ = serverUrl;
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
+        {
+            _ = UiErrorGuard.RunAsync(
+                async () => { _ = await TryApplyPendingConfiguredServerAsync(); },
+                msg => ErrorText = msg,
+                "SignInPage.OnShellServerConfigured");
         });
     }
 
@@ -389,6 +481,8 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         }
 
         PasswordAllowed = _vm.PasswordAllowed;
+        IsSsoRequired = _vm.IsSsoRequired;
+        ShowPasswordForm = _vm.ShowPasswordForm;
         IsInviteMode = _vm.IsInviteMode;
         IsBusy = _isLocalBusy || (IsForcedPasswordChangeMode ? _accountVm.IsBusy : _vm.IsBusy);
         var vmError = IsForcedPasswordChangeMode ? _accountVm.ErrorMessage : _vm.ErrorMessage;
@@ -405,12 +499,108 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
             ? $"You have been invited as {_vm.InviteUsername} on {_vm.ServerUrl}."
             : $"You have been invited as {_vm.InviteUsername} ({_vm.InviteEmail}) on {_vm.ServerUrl}.";
 
-        UiDispatcherHelper.SyncCollection(SsoProviderItems, _vm.Snapshot(_vm.SsoProviders));
+        SyncBrandingFromVm();
+        UiDispatcherHelper.SyncCollection(EffectiveSsoProviderItems, _vm.Snapshot(_vm.EffectiveSsoProviders));
+        OnPropertyChanged(nameof(ShowRequiredSsoButtons));
+        OnPropertyChanged(nameof(ShowOptionalSsoButtons));
+    }
+
+    private void SyncBrandingFromVm()
+    {
+        BrandingTitle = _vm.BrandingTitle;
+
+        var nextUri = _vm.BrandingLogoUri;
+        if (!Equals(_brandingLogoUri, nextUri))
+        {
+            _brandingLogoUri = nextUri;
+            _brandingLogoFailed = false;
+            BrandingLogoSource = nextUri is null ? null : new BitmapImage(nextUri);
+        }
+
+        OnPropertyChanged(nameof(ShowBrandingLogo));
+        OnPropertyChanged(nameof(ShowDefaultAppLogo));
+        OnPropertyChanged(nameof(ShowBrandText));
+    }
+
+    private void OnBrandingLogoImageFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (!_brandingLogoFailed)
+        {
+            _brandingLogoFailed = true;
+            OnPropertyChanged(nameof(ShowBrandingLogo));
+            OnPropertyChanged(nameof(ShowDefaultAppLogo));
+            OnPropertyChanged(nameof(ShowBrandText));
+        }
+    }
+
+    private void CancelBrandingLookupDebounce()
+    {
+        var previous = Interlocked.Exchange(ref _lookupDebounceCts, null);
+        if (previous is not null)
+        {
+            try
+            {
+                previous.Cancel();
+            }
+            catch
+            {
+                // Ignore already-cancelled CTS.
+            }
+
+            previous.Dispose();
+        }
+    }
+
+    private void ScheduleBrandingLookup(string identifier)
+    {
+        CancelBrandingLookupDebounce();
+
+        if (IsInviteMode || IsForcedPasswordChangeMode || ServerRequiresSetup)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(identifier))
+        {
+            SyncFromVm();
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _lookupDebounceCts = cts;
+        var token = cts.Token;
+
+        _ = UiErrorGuard.RunAsync(async () =>
+        {
+            try
+            {
+                await Task.Delay(450, token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            if (token.IsCancellationRequested || !IsLoaded)
+            {
+                return;
+            }
+
+            await _vm.LookupAuthAsync(identifier, token);
+        }, context: "SignInPage.ScheduleBrandingLookup");
     }
 
     private async Task ProbeServerAndSyncAsync()
     {
-        await _vm.LoadServerInfoAsync();
+        CancelBrandingLookupDebounce();
+        var probeVersion = ++_probeVersion;
+        var gateSlug = _shellVm.PendingGateSlug;
+        await _vm.LoadServerInfoAsync(gateSlug);
+        if (probeVersion != _probeVersion)
+        {
+            return;
+        }
+
         if (!string.IsNullOrWhiteSpace(_vm.ErrorMessage))
         {
             SyncFromVm();
@@ -418,8 +608,15 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         }
 
         var probe = await _shellVm.ProbeServerAsync(_vm.ServerUrl);
+        if (probeVersion != _probeVersion)
+        {
+            return;
+        }
+
+        _lastProbedServerUrl = _vm.ServerUrl;
         ServerRequiresSetup = probe.Setup;
         EmailEnabled = probe.EmailEnabled;
+        _vm.ApplyServerProbe(probe);
         SyncFromVm();
     }
 
@@ -429,6 +626,15 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         {
             BannerText = string.Empty;
             ErrorText = string.Empty;
+
+            var normalized = ServerUrlHelper.NormalizeServerUrl(ServerUrl);
+            if (!string.IsNullOrWhiteSpace(_lastProbedServerUrl)
+                && !ServerUrlHelper.OriginsMatch(_lastProbedServerUrl, normalized))
+            {
+                _shellVm.ClearPendingGateSlug();
+                _vm.ClearBranding();
+            }
+
             await ProbeServerAndSyncAsync();
         }, msg => ErrorText = msg, "SignInPage.OnCheckServerClick");
     }
@@ -615,12 +821,6 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         {
             ErrorText = string.Empty;
             var uri = _shellVm.GetPrivacyPolicyUri(ServerUrl);
-            if (uri is null)
-            {
-                ErrorText = "Enter a valid server URL first to open its Privacy Policy.";
-                return;
-            }
-
             await Launcher.LaunchUriAsync(uri);
         }, msg => ErrorText = msg, "SignInPage.OnPrivacyPolicyClick");
     }

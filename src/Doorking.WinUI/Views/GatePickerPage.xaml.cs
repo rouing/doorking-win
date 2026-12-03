@@ -38,7 +38,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public RangeObservableCollection<GateInfoDto> GateItems { get; } = [];
+    public RangeObservableCollection<GatePickerItem> GateItems { get; } = [];
 
     public bool IsLoading
     {
@@ -161,9 +161,17 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             || !string.IsNullOrWhiteSpace(_vm.LeavingPhone);
         ErrorText = _vm.ErrorMessage ?? string.Empty;
         BannerText = _vm.BannerMessage ?? string.Empty;
-        UiDispatcherHelper.SyncCollection(GateItems, _vm.Snapshot(_vm.Gates));
+        UiDispatcherHelper.SyncCollection(GateItems, _vm.Snapshot(_vm.GateCards));
         OnPropertyChanged(nameof(IsEmptyState));
         OnPropertyChanged(nameof(IsResidentOnlyUser));
+    }
+
+    private void OnGateCardLogoFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: GatePickerItem item })
+        {
+            item.MarkLogoLoadFailed();
+        }
     }
 
     private async void OnAddGateClick(object sender, RoutedEventArgs e)

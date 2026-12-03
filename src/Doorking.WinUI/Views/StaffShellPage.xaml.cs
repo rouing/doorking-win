@@ -17,6 +17,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
 using Microsoft.Windows.Storage.Pickers;
@@ -346,7 +347,11 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private bool _hasOlderTransactions;
     private bool _hasSendPreview;
     private bool _hasConfiguredCameras;
+    private string _gateDisplayName = "DoorKing Gate Manager";
     private string _gateSubtitle = string.Empty;
+    private Uri? _gateLogoUri;
+    private ImageSource? _gateLogoSource;
+    private bool _gateLogoFailed;
     private string _relaysStatusText = "Click Refresh State to view live relay state.";
     private string _sendPreviewSummary = string.Empty;
     private string _jobStateBadge = "idle";
@@ -711,6 +716,22 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         private set => SetField(ref _hasConfiguredCameras, value);
     }
 
+    public string GateDisplayName
+    {
+        get => _gateDisplayName;
+        private set => SetField(ref _gateDisplayName, value ?? string.Empty);
+    }
+
+    public ImageSource? GateLogoSource
+    {
+        get => _gateLogoSource;
+        private set => SetField(ref _gateLogoSource, value);
+    }
+
+    public bool ShowGateLogo => _gateLogoUri is not null && !_gateLogoFailed;
+
+    public bool ShowGateSiteName => !ShowGateLogo || _shellVm.ShowActiveGateSiteName;
+
     public string GateSubtitle
     {
         get => _gateSubtitle;
@@ -781,7 +802,8 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             var gate = _shellVm.ActiveGate;
             if (gate is not null)
             {
-                GateSubtitle = $"{XamlHelpers.FormatGateDisplayName(gate.SiteName, gate.PhoneNumber)} · {gate.PhoneNumber} ({gate.Role})";
+                _vm.ApplyGateBranding(gate);
+                SyncGateBranding();
                 await _vm.LoadAsync(gate.PhoneNumber);
                 _vm.StartLiveUpdates();
             }
@@ -906,8 +928,44 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             if (IsLoaded)
             {
                 OnPropertyChanged(nameof(CanSwitchPortalMode));
+                SyncGateBranding();
             }
         }, "StaffShellPage.OnShellVmPropertyChanged");
+
+    private void SyncGateBranding()
+    {
+        var gate = _shellVm.ActiveGate;
+        GateDisplayName = gate is not null
+            ? XamlHelpers.FormatGateDisplayName(gate.SiteName, gate.PhoneNumber)
+            : "DoorKing Gate Manager";
+
+        var nextUri = _shellVm.ActiveGateLogoUri ?? _vm.LogoUri;
+        if (!Equals(_gateLogoUri, nextUri))
+        {
+            _gateLogoUri = nextUri;
+            _gateLogoFailed = false;
+            GateLogoSource = nextUri is null ? null : new BitmapImage(nextUri);
+        }
+
+        OnPropertyChanged(nameof(ShowGateLogo));
+        OnPropertyChanged(nameof(ShowGateSiteName));
+
+        if (gate is not null)
+        {
+            GateSubtitle = ShowGateSiteName
+                ? $"{GateDisplayName} · {gate.PhoneNumber} ({gate.Role})"
+                : $"{gate.PhoneNumber} ({gate.Role})";
+        }
+    }
+
+    private void OnGateLogoImageFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (!_gateLogoFailed)
+        {
+            _gateLogoFailed = true;
+            SyncGateBranding();
+        }
+    }
 
     private void SyncFromVm()
     {
@@ -2039,6 +2097,14 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     {
         await UiErrorGuard.RunAsync(() => _shellVm.CloseGateAsync(), msg => ErrorText = msg, "StaffShellPage.OnGateDataDeleted");
     }
+
+    private void OnGateBrandingChanged(object? sender, GateBrandingChangedEventArgs e) =>
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
+        {
+            _shellVm.UpdateActiveGateBranding(e.LogoUrl, e.LogoMode, e.LogoSlug);
+            _vm.ApplyGateBranding(e.LogoUrl, e.LogoMode);
+            SyncGateBranding();
+        }, "StaffShellPage.OnGateBrandingChanged");
 
     private async void OnGateDataRefreshRequested(object? sender, EventArgs e)
     {

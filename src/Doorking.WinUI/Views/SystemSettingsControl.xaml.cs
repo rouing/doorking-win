@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Doorking.Core.ViewModels;
@@ -12,19 +13,36 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Windows.Storage.Pickers;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
 
 namespace Doorking.WinUI.Views;
 
 public sealed class GateUserDisplayItem : IEquatable<GateUserDisplayItem>
 {
-    public GateUserDisplayItem(GateUserDto user, bool canEdit)
+    public GateUserDisplayItem(
+        GateUserDto user,
+        bool canEdit,
+        IReadOnlyDictionary<string, string>? ssoProviderNames = null)
     {
         User = user ?? throw new ArgumentNullException(nameof(user));
         CanEdit = canEdit;
         ContactLine = XamlHelpers.FormatGateUserContact(user.Email, user.PendingEmail, user.Phone);
         SsoBadgeText = XamlHelpers.FormatSsoBadge(user.SsoProviders);
+        string? resolvedProviderName = null;
+        if (!string.IsNullOrWhiteSpace(user.SsoProviderId))
+        {
+            resolvedProviderName = ssoProviderNames is not null
+                && ssoProviderNames.TryGetValue(user.SsoProviderId, out var name)
+                ? name
+                : user.SsoProviderId;
+        }
+
+        SsoModeBadgeText = XamlHelpers.FormatSsoModeBadge(user.SsoMode, resolvedProviderName);
         MfaBadgeText = XamlHelpers.FormatMfaBadge(user.PasskeyCount, user.BiometricKeyCount);
         PortalUnitsLine = XamlHelpers.FormatPortalUnits(user.PortalUnits);
         LastSignInLine = XamlHelpers.FormatPrefixedLocalDateTime("Last sign-in", user.LastSignIn, "Never");
@@ -43,6 +61,8 @@ public sealed class GateUserDisplayItem : IEquatable<GateUserDisplayItem>
     public string ContactLine { get; }
 
     public string SsoBadgeText { get; }
+
+    public string SsoModeBadgeText { get; }
 
     public string MfaBadgeText { get; }
 
@@ -70,6 +90,9 @@ public sealed class GateUserDisplayItem : IEquatable<GateUserDisplayItem>
             && string.Equals(Role, other.Role, StringComparison.Ordinal)
             && string.Equals(ContactLine, other.ContactLine, StringComparison.Ordinal)
             && string.Equals(SsoBadgeText, other.SsoBadgeText, StringComparison.Ordinal)
+            && string.Equals(SsoModeBadgeText, other.SsoModeBadgeText, StringComparison.Ordinal)
+            && string.Equals(User.SsoMode, other.User.SsoMode, StringComparison.Ordinal)
+            && string.Equals(User.SsoProviderId, other.User.SsoProviderId, StringComparison.Ordinal)
             && string.Equals(MfaBadgeText, other.MfaBadgeText, StringComparison.Ordinal)
             && string.Equals(PortalUnitsLine, other.PortalUnitsLine, StringComparison.Ordinal)
             && string.Equals(LastSignInLine, other.LastSignInLine, StringComparison.Ordinal);
@@ -88,9 +111,107 @@ public sealed class GateUserDisplayItem : IEquatable<GateUserDisplayItem>
         hash.Add(Role, StringComparer.Ordinal);
         hash.Add(ContactLine, StringComparer.Ordinal);
         hash.Add(SsoBadgeText, StringComparer.Ordinal);
+        hash.Add(SsoModeBadgeText, StringComparer.Ordinal);
+        hash.Add(User.SsoMode, StringComparer.Ordinal);
+        hash.Add(User.SsoProviderId, StringComparer.Ordinal);
         hash.Add(MfaBadgeText, StringComparer.Ordinal);
         hash.Add(PortalUnitsLine, StringComparer.Ordinal);
         hash.Add(LastSignInLine, StringComparer.Ordinal);
+        return hash.ToHashCode();
+    }
+}
+
+public sealed class GateSsoProviderDisplayItem : IEquatable<GateSsoProviderDisplayItem>
+{
+    public GateSsoProviderDisplayItem(GateSsoProviderDto provider)
+    {
+        Provider = provider ?? throw new ArgumentNullException(nameof(provider));
+        VisibilityPillText = provider.ShowOnLogin ? "Show on login" : "Email-first";
+
+        var metaParts = new List<string>(3)
+        {
+            XamlHelpers.FormatIssuerHost(provider.Issuer),
+            $"Domains: {XamlHelpers.FormatStringList(provider.AllowedDomains, "Any")}",
+        };
+        if (!string.IsNullOrWhiteSpace(provider.TestedAt))
+        {
+            metaParts.Add($"Tested: {XamlHelpers.FormatLocalDateTimeOrFallback(provider.TestedAt, "Never")}");
+        }
+
+        IssuerHostLine = string.Join(" · ", metaParts);
+    }
+
+    public GateSsoProviderDto Provider { get; }
+
+    public string Id => Provider.Id;
+
+    public string Name => Provider.Name;
+
+    public bool Enabled => Provider.Enabled;
+
+    public bool Disabled => !Provider.Enabled;
+
+    public string VisibilityPillText { get; }
+
+    public bool IsDefaultForNew => Provider.DefaultForNew;
+
+    public string IssuerHostLine { get; }
+
+    public string RedirectUri => Provider.RedirectUri;
+
+    public bool HasRedirectUri => !string.IsNullOrWhiteSpace(Provider.RedirectUri);
+
+    public bool Equals(GateSsoProviderDisplayItem? other)
+    {
+        if (other is null)
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(this, other))
+        {
+            return true;
+        }
+
+        return Enabled == other.Enabled
+            && IsDefaultForNew == other.IsDefaultForNew
+            && Provider.ShowOnLogin == other.Provider.ShowOnLogin
+            && Provider.Passwords == other.Provider.Passwords
+            && Provider.AutoCreate == other.Provider.AutoCreate
+            && Provider.NativeGoogle == other.Provider.NativeGoogle
+            && Provider.HasClientSecret == other.Provider.HasClientSecret
+            && Provider.MaxAgeHours == other.Provider.MaxAgeHours
+            && string.Equals(Id, other.Id, StringComparison.Ordinal)
+            && string.Equals(Name, other.Name, StringComparison.Ordinal)
+            && string.Equals(Provider.Issuer, other.Provider.Issuer, StringComparison.Ordinal)
+            && string.Equals(Provider.ClientId, other.Provider.ClientId, StringComparison.Ordinal)
+            && string.Equals(RedirectUri, other.RedirectUri, StringComparison.Ordinal)
+            && string.Equals(IssuerHostLine, other.IssuerHostLine, StringComparison.Ordinal)
+            && string.Equals(Provider.UpdatedAt, other.Provider.UpdatedAt, StringComparison.Ordinal)
+            && string.Equals(Provider.TestedAt, other.Provider.TestedAt, StringComparison.Ordinal);
+    }
+
+    public override bool Equals(object? obj) => Equals(obj as GateSsoProviderDisplayItem);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Enabled);
+        hash.Add(IsDefaultForNew);
+        hash.Add(Provider.ShowOnLogin);
+        hash.Add(Provider.Passwords);
+        hash.Add(Provider.AutoCreate);
+        hash.Add(Provider.NativeGoogle);
+        hash.Add(Provider.HasClientSecret);
+        hash.Add(Provider.MaxAgeHours);
+        hash.Add(Id, StringComparer.Ordinal);
+        hash.Add(Name, StringComparer.Ordinal);
+        hash.Add(Provider.Issuer, StringComparer.Ordinal);
+        hash.Add(Provider.ClientId, StringComparer.Ordinal);
+        hash.Add(RedirectUri, StringComparer.Ordinal);
+        hash.Add(IssuerHostLine, StringComparer.Ordinal);
+        hash.Add(Provider.UpdatedAt, StringComparer.Ordinal);
+        hash.Add(Provider.TestedAt, StringComparer.Ordinal);
         return hash.ToHashCode();
     }
 }
@@ -147,12 +268,14 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         Reports = 1 << 10,
         Requests = 1 << 11,
         ExtraRecipients = 1 << 12,
+        Branding = 1 << 13,
+        GateSso = 1 << 14,
         PortalSection = PrefsPortal | Reports | Requests,
         GateConfigSection = PrefsGateConfig,
         CamerasSection = Cameras | CameraTest,
         IntegrationsSection = ApiKeys | Webhooks,
         All = Status | GateLogin | PrefsGeneral | PrefsPortal | PrefsGateConfig | Cameras | CameraTest
-            | GateUsers | ApiKeys | Webhooks | Reports | Requests | ExtraRecipients,
+            | GateUsers | ApiKeys | Webhooks | Reports | Requests | ExtraRecipients | Branding | GateSso,
     }
 
     private enum EditGateUserDialogAction
@@ -228,6 +351,19 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private string _errorText = string.Empty;
     private string _warningText = string.Empty;
     private string _bannerText = string.Empty;
+    private Uri? _logoUri;
+    private ImageSource? _logoPreviewSource;
+    private bool _logoPreviewFailed;
+    private bool _hasLogo;
+    private bool _logoBusy;
+    private bool _replaceGateName;
+    private string _logoSlug = string.Empty;
+    private string _logoStatusText = string.Empty;
+    private string _logoErrorText = string.Empty;
+    private bool _ssoBusy;
+    private string _ssoStatusText = string.Empty;
+    private string _ssoErrorText = string.Empty;
+    private string _lastSsoTestSummary = string.Empty;
 
     public SystemSettingsControl()
     {
@@ -244,6 +380,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public event PropertyChangedEventHandler? PropertyChanged;
     public event EventHandler? GateDataDeleted;
     public event EventHandler? GateDataRefreshRequested;
+    public event EventHandler<GateBrandingChangedEventArgs>? BrandingChanged;
 
     public ObservableCollection<GateUserDisplayItem> GateUserItems { get; } = [];
     public ObservableCollection<ApiKeyInfoDto> ApiKeyItems { get; } = [];
@@ -252,9 +389,169 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public ObservableCollection<ResidentRequestDto> PendingRequests { get; } = [];
     public ObservableCollection<CameraTestChannelResultDto> CameraTestResults { get; } = [];
     public ObservableCollection<AlertExtraRecipientDisplayItem> ExtraRecipientItems { get; } = [];
+    public ObservableCollection<GateSsoProviderDisplayItem> GateSsoProviderItems { get; } = [];
+    public ObservableCollection<GlobalSsoSummaryDto> GlobalSsoProviderItems { get; } = [];
 
-    private bool IsAdmin =>
+    public bool SsoBusy
+    {
+        get => _ssoBusy;
+        private set
+        {
+            if (SetField(ref _ssoBusy, value))
+            {
+                OnPropertyChanged(nameof(CanEditSso));
+            }
+        }
+    }
+
+    public bool CanEditSso => IsAdmin && !SsoBusy;
+
+    public string SsoStatusText
+    {
+        get => _ssoStatusText;
+        private set
+        {
+            if (SetField(ref _ssoStatusText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasSsoStatus));
+            }
+        }
+    }
+
+    public bool HasSsoStatus => !string.IsNullOrWhiteSpace(SsoStatusText);
+
+    public string SsoErrorText
+    {
+        get => _ssoErrorText;
+        private set
+        {
+            if (SetField(ref _ssoErrorText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasSsoError));
+            }
+        }
+    }
+
+    public bool HasSsoError => !string.IsNullOrWhiteSpace(SsoErrorText);
+
+    public string LastSsoTestSummary
+    {
+        get => _lastSsoTestSummary;
+        private set
+        {
+            if (SetField(ref _lastSsoTestSummary, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasLastSsoTestSummary));
+            }
+        }
+    }
+
+    public bool HasLastSsoTestSummary => !string.IsNullOrWhiteSpace(LastSsoTestSummary);
+
+    public bool IsAdmin =>
         string.Equals(_shellVm.ActiveGate?.Role, "admin", StringComparison.OrdinalIgnoreCase);
+
+    public string GateDisplayName
+    {
+        get
+        {
+            var gate = _shellVm.ActiveGate;
+            return gate is not null
+                ? XamlHelpers.FormatGateDisplayName(gate.SiteName, gate.PhoneNumber)
+                : "Gate Logo";
+        }
+    }
+
+    public ImageSource? LogoPreviewSource
+    {
+        get => _logoPreviewSource;
+        private set => SetField(ref _logoPreviewSource, value);
+    }
+
+    public bool HasLogo
+    {
+        get => _hasLogo;
+        private set
+        {
+            if (SetField(ref _hasLogo, value))
+            {
+                OnPropertyChanged(nameof(ShowLogoPreview));
+                OnPropertyChanged(nameof(CanRemoveLogo));
+            }
+        }
+    }
+
+    public bool ShowLogoPreview => HasLogo && !_logoPreviewFailed;
+
+    public bool LogoBusy
+    {
+        get => _logoBusy;
+        private set
+        {
+            if (SetField(ref _logoBusy, value))
+            {
+                OnPropertyChanged(nameof(CanEditBranding));
+                OnPropertyChanged(nameof(CanRemoveLogo));
+            }
+        }
+    }
+
+    public bool CanEditBranding => IsAdmin && !LogoBusy;
+
+    public bool CanRemoveLogo => CanEditBranding && HasLogo;
+
+    public bool ReplaceGateName
+    {
+        get => _replaceGateName;
+        set
+        {
+            if (SetField(ref _replaceGateName, value) && !_isSyncingForms)
+            {
+                _vm.ReplaceGateName = value;
+            }
+        }
+    }
+
+    public string LogoSlug
+    {
+        get => _logoSlug;
+        set
+        {
+            var safe = value ?? string.Empty;
+            if (SetField(ref _logoSlug, safe) && !_isSyncingForms)
+            {
+                _vm.LogoSlug = safe;
+            }
+        }
+    }
+
+    public string LogoStatusText
+    {
+        get => _logoStatusText;
+        private set
+        {
+            if (SetField(ref _logoStatusText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasLogoStatus));
+            }
+        }
+    }
+
+    public bool HasLogoStatus => !string.IsNullOrWhiteSpace(LogoStatusText);
+
+    public string LogoErrorText
+    {
+        get => _logoErrorText;
+        private set
+        {
+            if (SetField(ref _logoErrorText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasLogoError));
+            }
+        }
+    }
+
+    public bool HasLogoError => !string.IsNullOrWhiteSpace(LogoErrorText);
 
     private string CurrentUsername => _shellVm.Session?.User ?? string.Empty;
 
@@ -473,6 +770,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         }
 
         _loadedPhone = gatePhone;
+        _vm.ApplyGateBranding(_shellVm.ActiveGate);
         await _vm.LoadAsync(gatePhone);
         ApplySync(SyncFlags.All, forceRebuild: true);
     }
@@ -481,6 +779,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     {
         _vm.PropertyChanged += OnVmPropertyChanged;
         _vm.GateDataRefreshRequested += OnVmGateDataRefreshRequested;
+        _vm.BrandingChanged += OnVmBrandingChanged;
         _shellVm.PropertyChanged += OnShellVmPropertyChanged;
         _vm.GateUsers.CollectionChanged += OnGateUsersCollectionChanged;
         _vm.ApiKeys.CollectionChanged += OnApiKeysCollectionChanged;
@@ -488,6 +787,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         _vm.SuspiciousReports.CollectionChanged += OnReportsCollectionChanged;
         _vm.ResidentRequests.CollectionChanged += OnRequestsCollectionChanged;
         _vm.ExtraRecipients.CollectionChanged += OnExtraRecipientsCollectionChanged;
+        _vm.GateSsoProviders.CollectionChanged += OnGateSsoProvidersCollectionChanged;
+        _vm.GlobalSsoProviders.CollectionChanged += OnGlobalSsoProvidersCollectionChanged;
         ApplySync(SyncFlags.All, forceRebuild: false);
     }
 
@@ -495,6 +796,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     {
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _vm.GateDataRefreshRequested -= OnVmGateDataRefreshRequested;
+        _vm.BrandingChanged -= OnVmBrandingChanged;
         _shellVm.PropertyChanged -= OnShellVmPropertyChanged;
         _vm.GateUsers.CollectionChanged -= OnGateUsersCollectionChanged;
         _vm.ApiKeys.CollectionChanged -= OnApiKeysCollectionChanged;
@@ -502,6 +804,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         _vm.SuspiciousReports.CollectionChanged -= OnReportsCollectionChanged;
         _vm.ResidentRequests.CollectionChanged -= OnRequestsCollectionChanged;
         _vm.ExtraRecipients.CollectionChanged -= OnExtraRecipientsCollectionChanged;
+        _vm.GateSsoProviders.CollectionChanged -= OnGateSsoProvidersCollectionChanged;
+        _vm.GlobalSsoProviders.CollectionChanged -= OnGlobalSsoProvidersCollectionChanged;
         Interlocked.Exchange(ref _syncQueued, 0);
         Interlocked.Exchange(ref _pendingSyncFlags, 0);
     }
@@ -524,17 +828,33 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private void OnExtraRecipientsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
         ScheduleSync(SyncFlags.ExtraRecipients);
 
+    private void OnGateSsoProvidersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.GateSso | SyncFlags.GateUsers);
+
+    private void OnGlobalSsoProvidersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.GateSso);
+
     private void OnVmGateDataRefreshRequested(object? sender, EventArgs e) =>
         UiDispatcherHelper.RunOnUi(
             DispatcherQueue,
             () => GateDataRefreshRequested?.Invoke(this, EventArgs.Empty),
             "SystemSettingsControl.GateDataRefreshRequested");
 
+    private void OnVmBrandingChanged(object? sender, GateBrandingChangedEventArgs e) =>
+        UiDispatcherHelper.RunOnUi(
+            DispatcherQueue,
+            () =>
+            {
+                _shellVm.UpdateActiveGateBranding(e.LogoUrl, e.LogoMode, e.LogoSlug);
+                BrandingChanged?.Invoke(this, e);
+            },
+            "SystemSettingsControl.BrandingChanged");
+
     private void OnShellVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(AppShellViewModel.ActiveGate) or nameof(AppShellViewModel.Session))
         {
-            ScheduleSync(SyncFlags.GateUsers | SyncFlags.PrefsGateConfig);
+            ScheduleSync(SyncFlags.GateUsers | SyncFlags.PrefsGateConfig | SyncFlags.Branding | SyncFlags.GateSso);
         }
     }
 
@@ -547,6 +867,21 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 or nameof(SystemSettingsViewModel.ErrorMessage)
                 or nameof(SystemSettingsViewModel.WarningMessage)
                 or nameof(SystemSettingsViewModel.BannerMessage) => SyncFlags.Status,
+            nameof(SystemSettingsViewModel.LogoUrl)
+                or nameof(SystemSettingsViewModel.LogoUri)
+                or nameof(SystemSettingsViewModel.HasLogo)
+                or nameof(SystemSettingsViewModel.LogoMode)
+                or nameof(SystemSettingsViewModel.ReplaceGateName)
+                or nameof(SystemSettingsViewModel.LogoSlug)
+                or nameof(SystemSettingsViewModel.LogoBusy)
+                or nameof(SystemSettingsViewModel.LogoStatusMessage)
+                or nameof(SystemSettingsViewModel.LogoErrorMessage) => SyncFlags.Branding,
+            nameof(SystemSettingsViewModel.IsAdmin)
+                or nameof(SystemSettingsViewModel.SsoCallbackBaseUrl)
+                or nameof(SystemSettingsViewModel.SsoBusy)
+                or nameof(SystemSettingsViewModel.SsoStatusMessage)
+                or nameof(SystemSettingsViewModel.SsoErrorMessage)
+                or nameof(SystemSettingsViewModel.LastSsoTestResult) => SyncFlags.GateSso,
             nameof(SystemSettingsViewModel.GateLogin) => SyncFlags.GateLogin,
             nameof(SystemSettingsViewModel.Prefs) =>
                 SyncFlags.PrefsGeneral | SyncFlags.PrefsPortal | SyncFlags.PrefsGateConfig | SyncFlags.Cameras,
@@ -618,6 +953,40 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 : "Enter DKS password";
         }
 
+        if ((flags & SyncFlags.Branding) != 0)
+        {
+            OnPropertyChanged(nameof(IsAdmin));
+            OnPropertyChanged(nameof(GateDisplayName));
+            OnPropertyChanged(nameof(CanEditBranding));
+            OnPropertyChanged(nameof(CanRemoveLogo));
+
+            LogoBusy = _vm.LogoBusy;
+            LogoStatusText = _vm.LogoStatusMessage ?? string.Empty;
+            LogoErrorText = _vm.LogoErrorMessage ?? string.Empty;
+
+            var nextUri = _vm.LogoUri;
+            if (!Equals(_logoUri, nextUri))
+            {
+                _logoUri = nextUri;
+                _logoPreviewFailed = false;
+                LogoPreviewSource = nextUri is null ? null : new BitmapImage(nextUri);
+            }
+
+            HasLogo = _vm.HasLogo;
+            OnPropertyChanged(nameof(ShowLogoPreview));
+
+            _isSyncingForms = true;
+            try
+            {
+                ReplaceGateName = _vm.ReplaceGateName;
+                LogoSlug = _vm.LogoSlug;
+            }
+            finally
+            {
+                _isSyncingForms = false;
+            }
+        }
+
         if ((flags & SyncFlags.PrefsGeneral) != 0)
         {
             _isSyncingForms = true;
@@ -672,12 +1041,30 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         {
             var isAdmin = IsAdmin;
             var currentUser = CurrentUsername;
+            var providerNames = BuildSsoProviderNameLookup();
             var userItems = _vm.Snapshot(_vm.GateUsers)
                 .Select(u => new GateUserDisplayItem(
                     u,
-                    isAdmin && !string.Equals(u.Username, currentUser, StringComparison.OrdinalIgnoreCase)))
+                    isAdmin && !string.Equals(u.Username, currentUser, StringComparison.OrdinalIgnoreCase),
+                    providerNames))
                 .ToList();
             UiDispatcherHelper.SyncCollection(GateUserItems, userItems);
+        }
+
+        if ((flags & SyncFlags.GateSso) != 0)
+        {
+            OnPropertyChanged(nameof(IsAdmin));
+            OnPropertyChanged(nameof(CanEditSso));
+            SsoBusy = _vm.SsoBusy;
+            SsoStatusText = _vm.SsoStatusMessage ?? string.Empty;
+            SsoErrorText = _vm.SsoErrorMessage ?? string.Empty;
+            LastSsoTestSummary = FormatSsoTestSummary(_vm.LastSsoTestResult);
+
+            var gateSsoItems = _vm.Snapshot(_vm.GateSsoProviders)
+                .Select(static p => new GateSsoProviderDisplayItem(p))
+                .ToList();
+            UiDispatcherHelper.SyncCollection(GateSsoProviderItems, gateSsoItems);
+            UiDispatcherHelper.SyncCollection(GlobalSsoProviderItems, _vm.Snapshot(_vm.GlobalSsoProviders));
         }
 
         // Section 1: Security & Resident Portal (x:Load deferred)
@@ -2275,6 +2662,12 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         var draftEmail = user.Email ?? string.Empty;
         var draftPhone = user.Phone ?? string.Empty;
         var draftTempPassword = string.Empty;
+        var initialSsoMode = string.IsNullOrWhiteSpace(user.SsoMode)
+            ? "off"
+            : user.SsoMode.Trim().ToLowerInvariant();
+        var draftSsoMode = isResident ? "off" : initialSsoMode;
+        var draftSsoProviderId = isResident ? null : user.SsoProviderId;
+        var gateSsoProviders = _vm.Snapshot(_vm.GateSsoProviders);
 
         while (true)
         {
@@ -2374,6 +2767,80 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             };
             AutomationProperties.SetAutomationId(phoneBox, "EditGateUserPhoneBox");
 
+            var ssoModeCombo = new ComboBox
+            {
+                Header = "Single Sign-On",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            ssoModeCombo.Items.Add(new ComboBoxItem { Content = "Off (password / passkey)", Tag = "off" });
+            ssoModeCombo.Items.Add(new ComboBoxItem { Content = "Optional (SSO or password)", Tag = "optional" });
+            ssoModeCombo.Items.Add(new ComboBoxItem { Content = "Required (SSO only)", Tag = "required" });
+            SelectComboByTag(ssoModeCombo, draftSsoMode, 0);
+            AutomationProperties.SetAutomationId(ssoModeCombo, "EditGateUserSsoModeComboBox");
+
+            var ssoProviderCombo = new ComboBox
+            {
+                Header = "SSO Provider",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            var matchedProviderIndex = -1;
+            var firstEnabledIndex = -1;
+            for (var i = 0; i < gateSsoProviders.Count; i++)
+            {
+                var provider = gateSsoProviders[i];
+                var label = provider.Enabled ? provider.Name : $"{provider.Name} (Disabled)";
+                ssoProviderCombo.Items.Add(new ComboBoxItem { Content = label, Tag = provider.Id });
+                if (firstEnabledIndex < 0 && provider.Enabled)
+                {
+                    firstEnabledIndex = i;
+                }
+
+                if (!string.IsNullOrWhiteSpace(draftSsoProviderId)
+                    && string.Equals(provider.Id, draftSsoProviderId, StringComparison.OrdinalIgnoreCase))
+                {
+                    matchedProviderIndex = i;
+                }
+            }
+
+            if (matchedProviderIndex >= 0)
+            {
+                ssoProviderCombo.SelectedIndex = matchedProviderIndex;
+            }
+            else if (!string.Equals(draftSsoMode, "off", StringComparison.OrdinalIgnoreCase) && gateSsoProviders.Count > 0)
+            {
+                ssoProviderCombo.SelectedIndex = firstEnabledIndex >= 0 ? firstEnabledIndex : 0;
+            }
+
+            AutomationProperties.SetAutomationId(ssoProviderCombo, "EditGateUserSsoProviderComboBox");
+
+            var ssoSectionPanel = new StackPanel { Spacing = 8 };
+            ssoSectionPanel.Children.Add(ssoModeCombo);
+            ssoSectionPanel.Children.Add(ssoProviderCombo);
+
+            var editUserValidationText = CreateValidationTextBlock();
+
+            void UpdateSsoFieldVisibility()
+            {
+                var currentRoleTag = (roleCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? draftRole;
+                var isResidentRole = string.Equals(currentRoleTag, "resident", StringComparison.OrdinalIgnoreCase);
+                ssoSectionPanel.Visibility = !isResidentRole && gateSsoProviders.Count > 0
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+
+                var currentModeTag = (ssoModeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "off";
+                var ssoActive = !string.Equals(currentModeTag, "off", StringComparison.OrdinalIgnoreCase);
+                ssoProviderCombo.IsEnabled = ssoActive;
+                ssoProviderCombo.Visibility = ssoActive ? Visibility.Visible : Visibility.Collapsed;
+                if (ssoActive && ssoProviderCombo.SelectedIndex < 0 && gateSsoProviders.Count > 0)
+                {
+                    ssoProviderCombo.SelectedIndex = firstEnabledIndex >= 0 ? firstEnabledIndex : 0;
+                }
+            }
+
+            roleCombo.SelectionChanged += (_, _) => UpdateSsoFieldVisibility();
+            ssoModeCombo.SelectionChanged += (_, _) => UpdateSsoFieldVisibility();
+            UpdateSsoFieldVisibility();
+
             var tempPasswordBox = new PasswordBox
             {
                 Header = "Temporary password (optional)",
@@ -2423,6 +2890,18 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 draftEmail = emailBox.Text ?? string.Empty;
                 draftPhone = phoneBox.Text ?? string.Empty;
                 draftTempPassword = tempPasswordBox.Password ?? string.Empty;
+                if (string.Equals(draftRole, "resident", StringComparison.OrdinalIgnoreCase))
+                {
+                    draftSsoMode = "off";
+                    draftSsoProviderId = null;
+                }
+                else
+                {
+                    draftSsoMode = (ssoModeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "off";
+                    draftSsoProviderId = string.Equals(draftSsoMode, "off", StringComparison.OrdinalIgnoreCase)
+                        ? null
+                        : (ssoProviderCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+                }
             }
 
             forceResetButton.Click += (_, _) =>
@@ -2511,6 +2990,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             }
 
             formStack.Children.Add(phoneBox);
+            formStack.Children.Add(ssoSectionPanel);
+            formStack.Children.Add(editUserValidationText);
             formStack.Children.Add(actionsCard);
 
             var result = await _dialogService.ShowAsync(
@@ -2532,6 +3013,26 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                         DefaultButton = ContentDialogButton.Primary,
                     };
                     AutomationProperties.SetAutomationId(dialog, "EditGateUserDialog");
+                    dialog.PrimaryButtonClick += (_, args) =>
+                    {
+                        var selectedRoleTag = (roleCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? user.Role;
+                        var isResTarget = string.Equals(selectedRoleTag, "resident", StringComparison.OrdinalIgnoreCase);
+                        if (!isResTarget && gateSsoProviders.Count > 0)
+                        {
+                            var selectedModeTag = (ssoModeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "off";
+                            var selectedProviderTag = (ssoProviderCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+                            if (!string.Equals(selectedModeTag, "off", StringComparison.OrdinalIgnoreCase)
+                                && string.IsNullOrWhiteSpace(selectedProviderTag))
+                            {
+                                editUserValidationText.Text = "Select an SSO provider when Single Sign-On is enabled.";
+                                editUserValidationText.Visibility = Visibility.Visible;
+                                args.Cancel = true;
+                                return;
+                            }
+                        }
+
+                        editUserValidationText.Visibility = Visibility.Collapsed;
+                    };
                     activeDialog = dialog;
                     return dialog;
                 });
@@ -2541,6 +3042,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 var selectedRole = (roleCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? user.Role;
                 var trimmedEmail = (emailBox.Text ?? string.Empty).Trim();
                 var trimmedPhone = (phoneBox.Text ?? string.Empty).Trim();
+                var isResidentTarget = string.Equals(selectedRole, "resident", StringComparison.OrdinalIgnoreCase);
 
                 var nextRole = !string.Equals(selectedRole, user.Role, StringComparison.OrdinalIgnoreCase)
                     ? selectedRole
@@ -2552,14 +3054,47 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                     ? trimmedPhone
                     : null;
 
-                if (nextRole is null && nextEmail is null && nextPhone is null)
+                string? nextSsoMode = null;
+                string? nextSsoProviderId = null;
+                if (isResidentTarget)
+                {
+                    if (!string.Equals(initialSsoMode, "off", StringComparison.OrdinalIgnoreCase)
+                        || !string.IsNullOrWhiteSpace(user.SsoProviderId))
+                    {
+                        nextSsoMode = "off";
+                        nextSsoProviderId = null;
+                    }
+                }
+                else if (gateSsoProviders.Count > 0)
+                {
+                    var selectedMode = (ssoModeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "off";
+                    var selectedProviderId = string.Equals(selectedMode, "off", StringComparison.OrdinalIgnoreCase)
+                        ? null
+                        : (ssoProviderCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+                    var modeChanged = !string.Equals(selectedMode, initialSsoMode, StringComparison.OrdinalIgnoreCase);
+                    var providerChanged = !string.Equals(
+                        selectedProviderId ?? string.Empty,
+                        user.SsoProviderId ?? string.Empty,
+                        StringComparison.OrdinalIgnoreCase);
+                    if (modeChanged || providerChanged)
+                    {
+                        nextSsoMode = selectedMode;
+                        nextSsoProviderId = selectedProviderId;
+                    }
+                }
+
+                if (nextRole is null
+                    && nextEmail is null
+                    && nextPhone is null
+                    && nextSsoMode is null
+                    && nextSsoProviderId is null)
                 {
                     return;
                 }
 
                 await _vm.UpdateGateUserAsync(
                     user.Username,
-                    new UpdateGateUserRequest(nextRole, nextEmail, nextPhone));
+                    new UpdateGateUserRequest(nextRole, nextEmail, nextPhone, nextSsoMode, nextSsoProviderId));
                 SyncFromVm(syncFormFields: false);
                 return;
             }
@@ -3197,6 +3732,878 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     {
         _vm.BannerMessage = null;
         BannerText = string.Empty;
+    }
+
+    private void OnLogoErrorClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _vm.LogoErrorMessage = null;
+        LogoErrorText = string.Empty;
+    }
+
+    private void OnLogoStatusClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _vm.LogoStatusMessage = null;
+        LogoStatusText = string.Empty;
+    }
+
+    private void OnBrandingLogoPreviewImageFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (!_logoPreviewFailed)
+        {
+            _logoPreviewFailed = true;
+            OnPropertyChanged(nameof(ShowLogoPreview));
+        }
+    }
+
+    private async void OnChooseAndUploadLogoClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!IsAdmin || LogoBusy)
+            {
+                return;
+            }
+
+            var window = App.CurrentApp.MainWindow;
+            if (window is null)
+            {
+                return;
+            }
+
+            var picker = new FileOpenPicker(window.AppWindow.Id)
+            {
+                SuggestedStartLocation = PickerLocationId.PicturesLibrary,
+                ViewMode = PickerViewMode.Thumbnail,
+            };
+            picker.FileTypeFilter.Add(".png");
+            picker.FileTypeFilter.Add(".jpg");
+            picker.FileTypeFilter.Add(".jpeg");
+            picker.FileTypeFilter.Add(".webp");
+
+            var file = await picker.PickSingleFileAsync();
+            if (file is null || string.IsNullOrWhiteSpace(file.Path))
+            {
+                return;
+            }
+
+            var payload = await PrepareLogoPayloadAsync(file.Path);
+            if (payload is null)
+            {
+                _vm.LogoErrorMessage = "Select a valid PNG, JPEG, or WebP image (512 KB or smaller).";
+                _vm.LogoStatusMessage = null;
+                ApplySync(SyncFlags.Branding, forceRebuild: false);
+                return;
+            }
+
+            _vm.ReplaceGateName = ReplaceGateName;
+            _vm.LogoSlug = LogoSlug;
+            await _vm.UploadLogoAsync(payload.Value.Bytes, payload.Value.ContentType);
+            ApplySync(SyncFlags.Branding, forceRebuild: false);
+        }, msg => LogoErrorText = msg, "SystemSettingsControl.OnChooseAndUploadLogoClick");
+    }
+
+    private async void OnSaveLogoSettingsClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!IsAdmin || LogoBusy)
+            {
+                return;
+            }
+
+            _vm.ReplaceGateName = ReplaceGateName;
+            _vm.LogoSlug = LogoSlug;
+            await _vm.SaveLogoSettingsAsync();
+            ApplySync(SyncFlags.Branding, forceRebuild: false);
+        }, msg => LogoErrorText = msg, "SystemSettingsControl.OnSaveLogoSettingsClick");
+    }
+
+    private async void OnRemoveLogoClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!IsAdmin || LogoBusy || !HasLogo)
+            {
+                return;
+            }
+
+            var confirmed = await _dialogService.ShowConfirmAsync(
+                () => XamlRoot,
+                "Remove Gate Logo",
+                "Remove the custom logo and direct sign-in slug for this gate?",
+                primaryButtonText: "Remove",
+                closeButtonText: "Cancel",
+                automationId: "RemoveGateLogoConfirmDialog");
+
+            if (!confirmed)
+            {
+                return;
+            }
+
+            await _vm.DeleteLogoAsync();
+            ApplySync(SyncFlags.Branding, forceRebuild: false);
+        }, msg => LogoErrorText = msg, "SystemSettingsControl.OnRemoveLogoClick");
+    }
+
+    private static async Task<(byte[] Bytes, string ContentType)?> PrepareLogoPayloadAsync(string filePath)
+    {
+        const uint maxDimension = 256;
+        var rawBytes = await File.ReadAllBytesAsync(filePath);
+        if (rawBytes.Length == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var inputStream = new InMemoryRandomAccessStream();
+            await inputStream.WriteAsync(rawBytes.AsBuffer());
+            inputStream.Seek(0);
+
+            var decoder = await BitmapDecoder.CreateAsync(inputStream);
+            var pixelWidth = decoder.PixelWidth;
+            var pixelHeight = decoder.PixelHeight;
+            var orientedWidth = decoder.OrientedPixelWidth;
+            var orientedHeight = decoder.OrientedPixelHeight;
+            if (pixelWidth == 0 || pixelHeight == 0 || orientedWidth == 0 || orientedHeight == 0)
+            {
+                return FallbackRawLogo(filePath, rawBytes);
+            }
+
+            var swappedAxes = orientedWidth != pixelWidth
+                && orientedWidth == pixelHeight
+                && orientedHeight == pixelWidth;
+            var scale = Math.Min(
+                1.0,
+                Math.Min((double)maxDimension / orientedWidth, (double)maxDimension / orientedHeight));
+            var scaledPixelWidth = Math.Max(1u, (uint)Math.Round(pixelWidth * scale));
+            var scaledPixelHeight = Math.Max(1u, (uint)Math.Round(pixelHeight * scale));
+            var finalWidth = swappedAxes ? scaledPixelHeight : scaledPixelWidth;
+            var finalHeight = swappedAxes ? scaledPixelWidth : scaledPixelHeight;
+
+            var transform = new BitmapTransform
+            {
+                ScaledWidth = scaledPixelWidth,
+                ScaledHeight = scaledPixelHeight,
+                InterpolationMode = BitmapInterpolationMode.Fant,
+            };
+
+            var pixelData = await decoder.GetPixelDataAsync(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Straight,
+                transform,
+                ExifOrientationMode.RespectExifOrientation,
+                ColorManagementMode.ColorManageToSRgb);
+
+            var pixels = pixelData.DetachPixelData();
+            if (pixels.Length != finalWidth * finalHeight * 4)
+            {
+                return FallbackRawLogo(filePath, rawBytes);
+            }
+
+            using var outputStream = new InMemoryRandomAccessStream();
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outputStream);
+            encoder.SetPixelData(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Straight,
+                finalWidth,
+                finalHeight,
+                96,
+                96,
+                pixels);
+            await encoder.FlushAsync();
+
+            var encodedSize = checked((uint)outputStream.Size);
+            using var reader = new DataReader(outputStream.GetInputStreamAt(0));
+            var loaded = await reader.LoadAsync(encodedSize);
+            var pngBytes = new byte[loaded];
+            reader.ReadBytes(pngBytes);
+
+            if (pngBytes.Length <= SystemSettingsViewModel.MaxLogoBytes)
+            {
+                return (pngBytes, "image/png");
+            }
+
+            return FallbackRawLogo(filePath, rawBytes) ?? (pngBytes, "image/png");
+        }
+        catch
+        {
+            return FallbackRawLogo(filePath, rawBytes);
+        }
+    }
+
+    private static (byte[] Bytes, string ContentType)? FallbackRawLogo(string filePath, byte[] rawBytes)
+    {
+        if (rawBytes.Length == 0 || rawBytes.Length > SystemSettingsViewModel.MaxLogoBytes)
+        {
+            return null;
+        }
+
+        var ext = Path.GetExtension(filePath);
+        string? contentType = ext.ToLowerInvariant() switch
+        {
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".webp" => "image/webp",
+            _ => null,
+        };
+
+        return contentType is null ? null : (rawBytes, contentType);
+    }
+
+    // --- Per-Gate OAuth / OIDC SSO Handlers & Dialogs ---
+
+    private Dictionary<string, string> BuildSsoProviderNameLookup()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var provider in _vm.Snapshot(_vm.GateSsoProviders))
+        {
+            if (!string.IsNullOrWhiteSpace(provider.Id) && !string.IsNullOrWhiteSpace(provider.Name))
+            {
+                map[provider.Id] = provider.Name;
+            }
+        }
+
+        foreach (var global in _vm.Snapshot(_vm.GlobalSsoProviders))
+        {
+            if (!string.IsNullOrWhiteSpace(global.Id)
+                && !string.IsNullOrWhiteSpace(global.Name)
+                && !map.ContainsKey(global.Id))
+            {
+                map[global.Id] = global.Name;
+            }
+        }
+
+        return map;
+    }
+
+    private static string FormatSsoTestSummary(GateSsoTestReply? result)
+    {
+        if (result is null)
+        {
+            return string.Empty;
+        }
+
+        if (!result.Ok)
+        {
+            return string.IsNullOrWhiteSpace(result.Error)
+                ? "Last OIDC discovery test failed."
+                : $"Last OIDC discovery test failed: {result.Error}";
+        }
+
+        var parts = new List<string>(4);
+        if (!string.IsNullOrWhiteSpace(result.Issuer))
+        {
+            parts.Add($"Issuer: {result.Issuer}");
+        }
+
+        parts.Add(result.IssuerMatch ? "Issuer verified" : "Issuer mismatch");
+        parts.Add($"JWKS keys: {result.JwksCount}");
+        if (!string.IsNullOrWhiteSpace(result.TestedAt))
+        {
+            parts.Add($"Tested: {XamlHelpers.FormatLocalDateTimeOrFallback(result.TestedAt, "Just now")}");
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    private void CopyTextToClipboard(string? text, string? notice = null)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        var package = new DataPackage();
+        package.SetText(text);
+        Clipboard.SetContent(package);
+        if (!string.IsNullOrWhiteSpace(notice))
+        {
+            SsoStatusText = notice;
+        }
+    }
+
+    private void OnCopySsoRedirectUriClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string uri } && !string.IsNullOrWhiteSpace(uri))
+        {
+            CopyTextToClipboard(uri, "Redirect URI copied to clipboard.");
+        }
+    }
+
+    private async void OnAddGateSsoProviderClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!IsAdmin)
+            {
+                return;
+            }
+
+            await ShowGateSsoProviderDialogAsync(existing: null);
+        }, msg => SsoErrorText = msg, "SystemSettingsControl.OnAddGateSsoProviderClick");
+    }
+
+    private async void OnEditGateSsoProviderClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!IsAdmin || sender is not FrameworkElement { Tag: GateSsoProviderDto provider })
+            {
+                return;
+            }
+
+            await ShowGateSsoProviderDialogAsync(provider);
+        }, msg => SsoErrorText = msg, "SystemSettingsControl.OnEditGateSsoProviderClick");
+    }
+
+    private async void OnTestGateSsoProviderClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!IsAdmin || sender is not FrameworkElement { Tag: GateSsoProviderDto provider })
+            {
+                return;
+            }
+
+            await _vm.TestGateSsoProviderAsync(provider.Id);
+            ApplySync(SyncFlags.GateSso, forceRebuild: false);
+        }, msg => SsoErrorText = msg, "SystemSettingsControl.OnTestGateSsoProviderClick");
+    }
+
+    private async void OnApplyAllGateSsoClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!IsAdmin || sender is not FrameworkElement { Tag: GateSsoProviderDto provider })
+            {
+                return;
+            }
+
+            var modeCombo = new ComboBox
+            {
+                Header = "SSO policy for all staff accounts on this gate",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            modeCombo.Items.Add(new ComboBoxItem { Content = "Optional (allow SSO or password)", Tag = "optional" });
+            modeCombo.Items.Add(new ComboBoxItem { Content = "Required (SSO only)", Tag = "required" });
+            modeCombo.SelectedIndex = 0;
+            AutomationProperties.SetAutomationId(modeCombo, "SysApplyAllGateSsoModeCombo");
+
+            var noteBlock = new TextBlock
+            {
+                Text = $"Assign \"{provider.Name}\" to all staff and admin accounts on this gate. Resident portal accounts are never modified.",
+                TextWrapping = TextWrapping.Wrap,
+            };
+            ApplyCaptionSubtleStyle(noteBlock);
+
+            var content = new StackPanel { Spacing = 12, MinWidth = 400 };
+            content.Children.Add(noteBlock);
+            content.Children.Add(modeCombo);
+
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = $"Apply \"{provider.Name}\" to Staff",
+                        Content = content,
+                        PrimaryButtonText = "Apply to Staff",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Primary,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "SysApplyAllGateSsoDialog");
+                    return dialog;
+                });
+
+            if (result != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            var selectedMode = (modeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "optional";
+            await _vm.ApplyAllGateSsoAsync(provider.Id, selectedMode);
+            ApplySync(SyncFlags.GateSso | SyncFlags.GateUsers, forceRebuild: false);
+        }, msg => SsoErrorText = msg, "SystemSettingsControl.OnApplyAllGateSsoClick");
+    }
+
+    private async void OnDeleteGateSsoProviderClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!IsAdmin || sender is not FrameworkElement { Tag: GateSsoProviderDto provider })
+            {
+                return;
+            }
+
+            var confirmed = await ConfirmActionAsync(
+                "Delete SSO Provider",
+                $"Delete \"{provider.Name}\"? Staff accounts assigned to this provider will be reverted to SSO Off.",
+                "Delete Provider");
+            if (!confirmed)
+            {
+                return;
+            }
+
+            await _vm.DeleteGateSsoProviderAsync(provider.Id);
+            ApplySync(SyncFlags.GateSso | SyncFlags.GateUsers, forceRebuild: false);
+        }, msg => SsoErrorText = msg, "SystemSettingsControl.OnDeleteGateSsoProviderClick");
+    }
+
+    private async Task ShowGateSsoProviderDialogAsync(GateSsoProviderDto? existing)
+    {
+        var isEditing = existing is not null;
+
+        var presetCombo = new ComboBox
+        {
+            Header = "Quick Preset",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            PlaceholderText = "Choose a provider preset (optional)",
+        };
+        presetCombo.Items.Add(new ComboBoxItem { Content = "Custom OIDC", Tag = "custom" });
+        presetCombo.Items.Add(new ComboBoxItem { Content = "Google Workspace", Tag = "google" });
+        presetCombo.Items.Add(new ComboBoxItem { Content = "Microsoft Entra ID", Tag = "entra" });
+        presetCombo.Items.Add(new ComboBoxItem { Content = "Okta", Tag = "okta" });
+        presetCombo.SelectedIndex = 0;
+        AutomationProperties.SetAutomationId(presetCombo, "SysGateSsoPresetCombo");
+
+        var nameBox = new TextBox
+        {
+            Header = "Provider Name",
+            PlaceholderText = "e.g. Acme Okta",
+            Text = existing?.Name ?? string.Empty,
+        };
+        AutomationProperties.SetAutomationId(nameBox, "SysGateSsoNameBox");
+
+        var issuerBox = new TextBox
+        {
+            Header = "OIDC Issuer URL",
+            PlaceholderText = "https://accounts.google.com",
+            Text = existing?.Issuer ?? string.Empty,
+        };
+        AutomationProperties.SetAutomationId(issuerBox, "SysGateSsoIssuerBox");
+
+        var clientIdBox = new TextBox
+        {
+            Header = "Client ID",
+            PlaceholderText = "OAuth 2.0 client identifier",
+            Text = existing?.ClientId ?? string.Empty,
+        };
+        AutomationProperties.SetAutomationId(clientIdBox, "SysGateSsoClientIdBox");
+
+        var clientSecretBox = new PasswordBox
+        {
+            Header = existing?.HasClientSecret == true
+                ? "Client Secret (leave blank to keep existing)"
+                : "Client Secret",
+            PlaceholderText = existing?.HasClientSecret == true
+                ? "Stored on server — leave blank to keep"
+                : "Enter client secret",
+        };
+        AutomationProperties.SetAutomationId(clientSecretBox, "SysGateSsoClientSecretBox");
+
+        var domainsBox = new TextBox
+        {
+            Header = "Allowed Email Domains (comma-separated)",
+            PlaceholderText = "example.com, corp.example.com",
+            Text = existing?.AllowedDomains is { Count: > 0 }
+                ? string.Join(", ", existing.AllowedDomains)
+                : string.Empty,
+        };
+        AutomationProperties.SetAutomationId(domainsBox, "SysGateSsoDomainsBox");
+
+        var groupClaimBox = new TextBox
+        {
+            Header = "Group / Role Claim (optional)",
+            PlaceholderText = "e.g. groups",
+            Text = existing?.RoleMap?.Claim ?? string.Empty,
+        };
+        AutomationProperties.SetAutomationId(groupClaimBox, "SysGateSsoGroupClaimBox");
+
+        var roleMapRows = new List<(TextBox GroupBox, ComboBox RoleCombo, Grid RowContainer)>();
+        var roleMapPanel = new StackPanel { Spacing = 8 };
+
+        void AddRoleMapRow(string groupValue, string roleValue)
+        {
+            var groupInput = new TextBox
+            {
+                PlaceholderText = "IdP group name or ID",
+                Text = groupValue,
+            };
+
+            var roleSelect = new ComboBox
+            {
+                MinWidth = 120,
+            };
+            roleSelect.Items.Add(new ComboBoxItem { Content = "Admin", Tag = "admin" });
+            roleSelect.Items.Add(new ComboBoxItem { Content = "Editor", Tag = "editor" });
+            roleSelect.Items.Add(new ComboBoxItem { Content = "Read-Only", Tag = "readonly" });
+            SelectComboByTag(roleSelect, roleValue, 2);
+
+            var removeBtn = new Button { Content = "Remove" };
+            var rowGrid = new Grid { ColumnSpacing = 8 };
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(groupInput, 0);
+            Grid.SetColumn(roleSelect, 1);
+            Grid.SetColumn(removeBtn, 2);
+            rowGrid.Children.Add(groupInput);
+            rowGrid.Children.Add(roleSelect);
+            rowGrid.Children.Add(removeBtn);
+
+            var entry = (groupInput, roleSelect, rowGrid);
+            roleMapRows.Add(entry);
+            roleMapPanel.Children.Add(rowGrid);
+
+            removeBtn.Click += (_, _) =>
+            {
+                roleMapRows.Remove(entry);
+                roleMapPanel.Children.Remove(rowGrid);
+            };
+        }
+
+        if (existing?.RoleMap?.Map is { Count: > 0 } existingRoleMap)
+        {
+            foreach (var (groupKey, roleVal) in existingRoleMap)
+            {
+                AddRoleMapRow(groupKey, roleVal);
+            }
+        }
+
+        var addRoleMapButton = new Button
+        {
+            Content = "Add Role Mapping",
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        AutomationProperties.SetAutomationId(addRoleMapButton, "SysGateSsoAddRoleMapButton");
+        addRoleMapButton.Click += (_, _) => AddRoleMapRow(string.Empty, "readonly");
+
+        var strongAcrsBox = new TextBox
+        {
+            Header = "Strong ACR Values (optional, comma-separated)",
+            PlaceholderText = "e.g. urn:mace:incommon:iap:silver",
+            Text = existing?.StrongAcrs is { Count: > 0 }
+                ? string.Join(", ", existing.StrongAcrs)
+                : string.Empty,
+        };
+        AutomationProperties.SetAutomationId(strongAcrsBox, "SysGateSsoStrongAcrsBox");
+
+        var maxAgeBox = new NumberBox
+        {
+            Header = "Max Session Age in Hours (0 = no limit, max 720)",
+            Minimum = 0,
+            Maximum = 720,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            Value = existing?.MaxAgeHours ?? 0,
+        };
+        AutomationProperties.SetAutomationId(maxAgeBox, "SysGateSsoMaxAgeBox");
+
+        var enabledToggle = new ToggleSwitch
+        {
+            Header = "Enabled",
+            OnContent = "Enabled",
+            OffContent = "Disabled",
+            IsOn = existing?.Enabled ?? true,
+        };
+        AutomationProperties.SetAutomationId(enabledToggle, "SysGateSsoEnabledToggle");
+
+        var passwordsToggle = new ToggleSwitch
+        {
+            Header = "Allow Passwords",
+            OnContent = "Allowed alongside SSO",
+            OffContent = "Disabled for users linked to this provider",
+            IsOn = existing?.Passwords ?? true,
+        };
+        AutomationProperties.SetAutomationId(passwordsToggle, "SysGateSsoPasswordsToggle");
+
+        var autoCreateToggle = new ToggleSwitch
+        {
+            Header = "Auto-Create Staff Accounts",
+            OnContent = "Auto-create matching domain users",
+            OffContent = "Pre-provisioned staff only",
+            IsOn = existing?.AutoCreate ?? false,
+        };
+        AutomationProperties.SetAutomationId(autoCreateToggle, "SysGateSsoAutoCreateToggle");
+
+        var defaultForNewToggle = new ToggleSwitch
+        {
+            Header = "Default for New Staff",
+            OnContent = "Assign automatically to new staff accounts",
+            OffContent = "Manual assignment",
+            IsOn = existing?.DefaultForNew ?? false,
+        };
+        AutomationProperties.SetAutomationId(defaultForNewToggle, "SysGateSsoDefaultForNewToggle");
+
+        var showOnLoginToggle = new ToggleSwitch
+        {
+            Header = "Show on Login Screen",
+            OnContent = "Always visible on sign-in screen",
+            OffContent = "Email-first discovery only (recommended)",
+            IsOn = existing?.ShowOnLogin ?? false,
+        };
+        AutomationProperties.SetAutomationId(showOnLoginToggle, "SysGateSsoShowOnLoginToggle");
+
+        var nativeGoogleToggle = new ToggleSwitch
+        {
+            Header = "Native Android Google Sign-In",
+            OnContent = "Enabled for Android Credential Manager",
+            OffContent = "Browser OIDC flow only",
+            IsOn = existing?.NativeGoogle ?? false,
+        };
+        AutomationProperties.SetAutomationId(nativeGoogleToggle, "SysGateSsoNativeGoogleToggle");
+
+        if (!isEditing)
+        {
+            presetCombo.SelectionChanged += (_, _) =>
+            {
+                var presetTag = (presetCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "custom";
+                switch (presetTag)
+                {
+                    case "google":
+                        if (string.IsNullOrWhiteSpace(nameBox.Text)
+                            || nameBox.Text is "Microsoft Entra ID" or "Okta")
+                        {
+                            nameBox.Text = "Google Workspace";
+                        }
+
+                        issuerBox.Text = "https://accounts.google.com";
+                        break;
+
+                    case "entra":
+                        if (string.IsNullOrWhiteSpace(nameBox.Text)
+                            || nameBox.Text is "Google Workspace" or "Okta")
+                        {
+                            nameBox.Text = "Microsoft Entra ID";
+                        }
+
+                        issuerBox.Text = "https://login.microsoftonline.com/<tenant-id>/v2.0";
+                        if (string.IsNullOrWhiteSpace(groupClaimBox.Text))
+                        {
+                            groupClaimBox.Text = "groups";
+                        }
+
+                        break;
+
+                    case "okta":
+                        if (string.IsNullOrWhiteSpace(nameBox.Text)
+                            || nameBox.Text is "Google Workspace" or "Microsoft Entra ID")
+                        {
+                            nameBox.Text = "Okta";
+                        }
+
+                        issuerBox.Text = "https://<your-domain>.okta.com/oauth2/default";
+                        if (string.IsNullOrWhiteSpace(groupClaimBox.Text))
+                        {
+                            groupClaimBox.Text = "groups";
+                        }
+
+                        break;
+                }
+            };
+        }
+
+        var roleMapHeader = new TextBlock { Text = "Group-to-Role Mapping (optional)" };
+        if (Application.Current.Resources.TryGetValue("BodyStrongTextBlockStyle", out var strongObj)
+            && strongObj is Style strongStyle)
+        {
+            roleMapHeader.Style = strongStyle;
+        }
+
+        var validationText = CreateValidationTextBlock();
+        var form = new StackPanel { Spacing = 12, MinWidth = 480 };
+
+        if (!isEditing)
+        {
+            form.Children.Add(presetCombo);
+        }
+
+        if (isEditing && !string.IsNullOrWhiteSpace(existing!.RedirectUri))
+        {
+            var redirectUriText = existing.RedirectUri;
+            var redirectBox = new TextBox
+            {
+                Header = "Redirect URI (register in your IdP)",
+                Text = redirectUriText,
+                IsReadOnly = true,
+            };
+            var copyRedirectBtn = new Button { Content = "Copy Redirect URI" };
+            copyRedirectBtn.Click += (_, _) => CopyTextToClipboard(redirectUriText, "Redirect URI copied to clipboard.");
+            var redirectRow = new StackPanel { Spacing = 6 };
+            redirectRow.Children.Add(redirectBox);
+            redirectRow.Children.Add(copyRedirectBtn);
+            form.Children.Add(redirectRow);
+        }
+        else if (!string.IsNullOrWhiteSpace(_vm.SsoCallbackBaseUrl))
+        {
+            var callbackHint = new TextBlock
+            {
+                Text = $"After creating this provider, register its generated Redirect URI ({_vm.SsoCallbackBaseUrl.TrimEnd('/')}/<provider-id>/callback) in your identity provider.",
+                TextWrapping = TextWrapping.Wrap,
+            };
+            ApplyCaptionSubtleStyle(callbackHint);
+            form.Children.Add(callbackHint);
+        }
+
+        form.Children.Add(nameBox);
+        form.Children.Add(issuerBox);
+        form.Children.Add(clientIdBox);
+        form.Children.Add(clientSecretBox);
+        form.Children.Add(domainsBox);
+        form.Children.Add(roleMapHeader);
+        form.Children.Add(groupClaimBox);
+        form.Children.Add(roleMapPanel);
+        form.Children.Add(addRoleMapButton);
+        form.Children.Add(strongAcrsBox);
+        form.Children.Add(maxAgeBox);
+        form.Children.Add(enabledToggle);
+        form.Children.Add(passwordsToggle);
+        form.Children.Add(autoCreateToggle);
+        form.Children.Add(defaultForNewToggle);
+        form.Children.Add(showOnLoginToggle);
+        form.Children.Add(nativeGoogleToggle);
+        form.Children.Add(validationText);
+
+        var result = await _dialogService.ShowAsync(
+            () => XamlRoot,
+            root =>
+            {
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = root,
+                    Title = isEditing ? $"Edit SSO Provider — {existing!.Name}" : "Add SSO Provider",
+                    Content = new ScrollViewer
+                    {
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        MaxHeight = 560,
+                        Content = form,
+                    },
+                    PrimaryButtonText = isEditing ? "Save Provider" : "Create Provider",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Primary,
+                };
+                AutomationProperties.SetAutomationId(dialog, "SysGateSsoProviderDialog");
+
+                dialog.PrimaryButtonClick += (_, args) =>
+                {
+                    var name = (nameBox.Text ?? string.Empty).Trim();
+                    var issuer = (issuerBox.Text ?? string.Empty).Trim();
+                    var clientId = (clientIdBox.Text ?? string.Empty).Trim();
+
+                    if (string.IsNullOrWhiteSpace(name))
+                    {
+                        validationText.Text = "Provider name is required.";
+                        validationText.Visibility = Visibility.Visible;
+                        args.Cancel = true;
+                        return;
+                    }
+
+                    if (issuer.Contains('<', StringComparison.Ordinal)
+                        || issuer.Contains('>', StringComparison.Ordinal)
+                        || !Uri.TryCreate(issuer, UriKind.Absolute, out var parsedIssuer)
+                        || (!string.Equals(parsedIssuer.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                            && !(string.Equals(parsedIssuer.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                                && (parsedIssuer.IsLoopback || string.Equals(parsedIssuer.Host, "localhost", StringComparison.OrdinalIgnoreCase)))))
+                    {
+                        validationText.Text = "Enter a valid https:// OIDC issuer URL (replace any placeholder values).";
+                        validationText.Visibility = Visibility.Visible;
+                        args.Cancel = true;
+                        return;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(clientId))
+                    {
+                        validationText.Text = "Client ID is required.";
+                        validationText.Visibility = Visibility.Visible;
+                        args.Cancel = true;
+                        return;
+                    }
+
+                    var parsedDomains = ParseCommaSeparatedList(domainsBox.Text);
+                    if (autoCreateToggle.IsOn && parsedDomains.Count == 0)
+                    {
+                        validationText.Text = "Auto-create requires at least one allowed email domain.";
+                        validationText.Visibility = Visibility.Visible;
+                        args.Cancel = true;
+                        return;
+                    }
+
+                    if (!double.IsNaN(maxAgeBox.Value) && (maxAgeBox.Value < 0 || maxAgeBox.Value > 720))
+                    {
+                        validationText.Text = "Max session age must be between 0 and 720 hours.";
+                        validationText.Visibility = Visibility.Visible;
+                        args.Cancel = true;
+                        return;
+                    }
+
+                    validationText.Visibility = Visibility.Collapsed;
+                };
+
+                return dialog;
+            });
+
+        if (result != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        var allowedDomains = ParseCommaSeparatedList(domainsBox.Text);
+        var strongAcrs = ParseCommaSeparatedList(strongAcrsBox.Text);
+        var roleMapDict = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (groupInput, roleSelect, _) in roleMapRows)
+        {
+            var groupKey = (groupInput.Text ?? string.Empty).Trim();
+            var roleVal = (roleSelect.SelectedItem as ComboBoxItem)?.Tag as string ?? "readonly";
+            if (!string.IsNullOrWhiteSpace(groupKey))
+            {
+                roleMapDict[groupKey] = roleVal;
+            }
+        }
+
+        var claimText = (groupClaimBox.Text ?? string.Empty).Trim();
+        GateSsoRoleMapDto? roleMap = !string.IsNullOrEmpty(claimText) || roleMapDict.Count > 0
+            ? new GateSsoRoleMapDto(string.IsNullOrEmpty(claimText) ? null : claimText, roleMapDict)
+            : null;
+
+        var maxAgeHours = double.IsNaN(maxAgeBox.Value)
+            ? 0
+            : Math.Clamp((int)Math.Round(maxAgeBox.Value), 0, 720);
+
+        var secretInput = clientSecretBox.Password;
+        var request = new GateSsoWriteRequest(
+            name: (nameBox.Text ?? string.Empty).Trim(),
+            issuer: (issuerBox.Text ?? string.Empty).Trim(),
+            clientId: (clientIdBox.Text ?? string.Empty).Trim(),
+            clientSecret: string.IsNullOrEmpty(secretInput) ? null : secretInput,
+            allowedDomains: allowedDomains,
+            autoCreate: autoCreateToggle.IsOn,
+            roleMap: roleMap,
+            strongAcrs: strongAcrs.Count > 0 ? strongAcrs : null,
+            maxAgeHours: maxAgeHours,
+            passwords: passwordsToggle.IsOn,
+            defaultForNew: defaultForNewToggle.IsOn,
+            showOnLogin: showOnLoginToggle.IsOn,
+            nativeGoogle: nativeGoogleToggle.IsOn,
+            enabled: enabledToggle.IsOn);
+
+        await _vm.SaveGateSsoProviderAsync(existing?.Id, request);
+        ApplySync(SyncFlags.GateSso | SyncFlags.GateUsers, forceRebuild: false);
+    }
+
+    private static List<string> ParseCommaSeparatedList(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return [];
+        }
+
+        return raw
+            .Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(static s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

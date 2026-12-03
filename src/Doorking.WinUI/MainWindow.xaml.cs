@@ -41,6 +41,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private readonly AppShellViewModel _shellVm;
     private readonly ISessionStore _sessionStore;
     private readonly WindowsHelloService _helloService;
+    private readonly DialogService _dialogService;
     private readonly List<MenuFlyoutItem> _dynamicTrayItems = [];
 
     private AppScreen? _renderedScreen;
@@ -53,6 +54,8 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private string _helloErrorMessage = string.Empty;
     private string _shellErrorMessage = string.Empty;
     private bool _hasShellError;
+    private string _shellNoticeMessage = string.Empty;
+    private bool _hasShellNotice;
 
     public MainWindow(IServiceProvider services)
     {
@@ -60,6 +63,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         _shellVm = _services.GetRequiredService<AppShellViewModel>();
         _sessionStore = _services.GetRequiredService<ISessionStore>();
         _helloService = _services.GetRequiredService<WindowsHelloService>();
+        _dialogService = _services.GetRequiredService<DialogService>();
 
         ShowWindowCommand = new RelayCommand(BringToFront);
 
@@ -70,6 +74,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         var stepUpCoordinator = _services.GetRequiredService<WinUiStepUpCoordinator>();
         stepUpCoordinator.AttachWindow(() => RootGrid.XamlRoot, () => DispatcherQueue);
 
+        _shellVm.ConfirmServerSwitchAsync = ConfirmServerSwitchOnUiAsync;
         _shellVm.PropertyChanged += OnShellViewModelPropertyChanged;
         Activated += OnFirstWindowActivated;
         Closed += OnWindowClosed;
@@ -115,6 +120,18 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     {
         get => _hasShellError;
         private set => SetField(ref _hasShellError, value);
+    }
+
+    public string ShellNoticeMessage
+    {
+        get => _shellNoticeMessage;
+        private set => SetField(ref _shellNoticeMessage, value ?? string.Empty);
+    }
+
+    public bool HasShellNotice
+    {
+        get => _hasShellNotice;
+        private set => SetField(ref _hasShellNotice, value);
     }
 
     public async Task InitializeAsync(Uri? launchUri)
@@ -318,9 +335,16 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     {
         ApplyTheme(_shellVm.Theme);
 
+        if (IsHelloLocked && !_sessionStore.Current.HasToken)
+        {
+            IsHelloLocked = false;
+        }
+
         IsLoadingScreen = _shellVm.CurrentScreen == AppScreen.Loading;
         ShellErrorMessage = _shellVm.ErrorMessage ?? string.Empty;
         HasShellError = !string.IsNullOrWhiteSpace(_shellVm.ErrorMessage);
+        ShellNoticeMessage = _shellVm.StatusNotice ?? string.Empty;
+        HasShellNotice = !string.IsNullOrWhiteSpace(_shellVm.StatusNotice);
 
         var gate = _shellVm.ActiveGate;
         ActiveGateSubtitle = gate is not null
@@ -415,6 +439,83 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         HasShellError = false;
     }
 
+    private void OnShellNoticeBarClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _shellVm.StatusNotice = null;
+        HasShellNotice = false;
+    }
+
+    private async Task<bool> ConfirmServerSwitchOnUiAsync(string currentHost, string newHost)
+    {
+        if (_isClosed || DispatcherQueue is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await UiDispatcherHelper.RunOnUiAsync(DispatcherQueue, async () =>
+            {
+                if (_isClosed)
+                {
+                    return false;
+                }
+
+                BringToFront();
+                await WaitForXamlRootAsync();
+                if (_isClosed)
+                {
+                    return false;
+                }
+
+                var fromLabel = string.IsNullOrWhiteSpace(currentHost) ? "your current server" : currentHost;
+                var toLabel = string.IsNullOrWhiteSpace(newHost) ? "the requested server" : newHost;
+                return await _dialogService.ShowConfirmAsync(
+                    () => RootGrid.XamlRoot,
+                    title: "Switch DoorKing Server?",
+                    message: $"You are currently signed in to {fromLabel}. Switching to {toLabel} will sign you out of your current session. Continue?",
+                    primaryButtonText: "Switch Server",
+                    closeButtonText: "Cancel",
+                    automationId: "SwitchServerConfirmDialog");
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            App.WriteCrashLog("MainWindow.ConfirmServerSwitchOnUiAsync", ex);
+            return false;
+        }
+    }
+
+    private async Task WaitForXamlRootAsync()
+    {
+        if (RootGrid.XamlRoot is not null || _isClosed)
+        {
+            return;
+        }
+
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnLoaded(object sender, RoutedEventArgs args) => tcs.TrySetResult();
+
+        RootGrid.Loaded += OnLoaded;
+        try
+        {
+            if (RootGrid.XamlRoot is not null)
+            {
+                return;
+            }
+
+            await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(2)));
+        }
+        finally
+        {
+            RootGrid.Loaded -= OnLoaded;
+        }
+    }
+
     private void OnTrayShowWindowClick(object sender, RoutedEventArgs e)
     {
         BringToFront();
@@ -428,6 +529,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        _shellVm.ConfirmServerSwitchAsync = null;
         _shellVm.PropertyChanged -= OnShellViewModelPropertyChanged;
         Activated -= OnFirstWindowActivated;
         Closed -= OnWindowClosed;

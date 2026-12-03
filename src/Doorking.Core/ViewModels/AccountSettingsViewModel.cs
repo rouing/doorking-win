@@ -106,16 +106,8 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial int PasskeyApprovalExpiresInSeconds { get; set; }
 
-    public Uri? GetPrivacyPolicyUri()
-    {
-        var normalized = ServerUrlHelper.NormalizeServerUrl(_sessionStore.Current.ServerUrl);
-        if (!ServerUrlHelper.TryParseServerUri(normalized, out var baseUri) || baseUri is null)
-        {
-            return null;
-        }
-
-        return new Uri(new Uri(baseUri.ToString().TrimEnd('/') + "/"), "privacy");
-    }
+    public Uri GetPrivacyPolicyUri() =>
+        ServerUrlHelper.GetPrivacyPolicyUri(_sessionStore.Current.ServerUrl);
 
     public string? GetWebAuthnOrigin()
     {

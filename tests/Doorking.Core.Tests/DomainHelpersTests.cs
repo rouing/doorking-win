@@ -1,4 +1,5 @@
 using System.Globalization;
+using Doorking.Core.Auth;
 using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Xunit;
@@ -167,6 +168,85 @@ public sealed class DomainHelpersTests
             new Uri("doorking://sso/callback?error=Access%20denied"));
         var invalidPercent = Assert.IsType<DeepLinkResult.Invalid>(percentOnly);
         Assert.Equal("Access denied", invalidPercent.Reason);
+    }
+
+    [Fact]
+    public void DeepLinkParser_ValidatesConfigureLinksAndRejectsUnsafeInputs()
+    {
+        // Valid HTTPS with uppercase host, default port, and path -> normalized to origin
+        var basic = DeepLinkParser.Parse(
+            new Uri("doorking://configure?server=https%3A%2F%2FGATE.Example.COM%3A443%2Fsome%2Fpath%2F"));
+        var basicResult = Assert.IsType<DeepLinkResult.Configure>(basic);
+        Assert.Equal("https://gate.example.com", basicResult.ServerUrl);
+        Assert.Null(basicResult.GateSlug);
+
+        // Valid HTTPS with non-default port and optional gate slug (lowercased)
+        var withGate = DeepLinkParser.Parse(
+            new Uri("doorking://configure?server=https%3A%2F%2Fgate.example.com%3A8443%2Fapp&gate=North-Gate-1"));
+        var withGateResult = Assert.IsType<DeepLinkResult.Configure>(withGate);
+        Assert.Equal("https://gate.example.com:8443", withGateResult.ServerUrl);
+        Assert.Equal("north-gate-1", withGateResult.GateSlug);
+
+        // Valid localhost / 127.0.0.1 over HTTP and 1-char / 64-char slugs
+        var local = DeepLinkParser.Parse(
+            new Uri("doorking://configure?server=http%3A%2F%2Flocalhost%3A3000%2F&gate=a"));
+        var localResult = Assert.IsType<DeepLinkResult.Configure>(local);
+        Assert.Equal("http://localhost:3000", localResult.ServerUrl);
+        Assert.Equal("a", localResult.GateSlug);
+
+        var maxSlug = new string('a', 64);
+        var loopback = DeepLinkParser.Parse(
+            new Uri($"doorking://configure?server=http%3A%2F%2F127.0.0.1%3A8080&gate={maxSlug}"));
+        var loopbackResult = Assert.IsType<DeepLinkResult.Configure>(loopback);
+        Assert.Equal("http://127.0.0.1:8080", loopbackResult.ServerUrl);
+        Assert.Equal(maxSlug, loopbackResult.GateSlug);
+
+        // Empty gate parameter treated as omitted
+        var emptyGate = DeepLinkParser.Parse(
+            new Uri("doorking://configure?server=https%3A%2F%2Fgate.example.com&gate="));
+        var emptyGateResult = Assert.IsType<DeepLinkResult.Configure>(emptyGate);
+        Assert.Null(emptyGateResult.GateSlug);
+
+        // Missing server URL
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://configure?gate=north")));
+
+        // Invalid gate slugs (leading hyphen, underscore, slash, >64 chars, whitespace)
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://configure?server=https%3A%2F%2Fgate.example.com&gate=-leading")));
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://configure?server=https%3A%2F%2Fgate.example.com&gate=bad_slug")));
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://configure?server=https%3A%2F%2Fgate.example.com&gate=bad%2Fslug")));
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri($"doorking://configure?server=https%3A%2F%2Fgate.example.com&gate={new string('a', 65)}")));
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://configure?server=https%3A%2F%2Fgate.example.com&gate=%20")));
+
+        // Reject non-HTTPS remote server & unsupported schemes
+        var httpRemote = Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://configure?server=http%3A%2F%2Fgate.example.com")));
+        Assert.Contains("Non-HTTPS", httpRemote.Reason);
+
+        var ftpScheme = Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://configure?server=ftp%3A%2F%2Fgate.example.com")));
+        Assert.StartsWith("Server URL ", ftpScheme.Reason);
+
+        // Reject embedded credentials, query string, fragment, and unexpected path
+        var creds = Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://configure?server=https%3A%2F%2Fuser%3Apass%40gate.example.com")));
+        Assert.StartsWith("Server URL ", creds.Reason);
+
+        var withQuery = Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://configure?server=https%3A%2F%2Fgate.example.com%3Ffoo%3Dbar")));
+        Assert.StartsWith("Server URL ", withQuery.Reason);
+
+        var withFragment = Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://configure?server=https%3A%2F%2Fgate.example.com%23frag")));
+        Assert.StartsWith("Server URL ", withFragment.Reason);
+
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://configure/extra?server=https%3A%2F%2Fgate.example.com")));
     }
 
     [Fact]
@@ -486,5 +566,35 @@ public sealed class DomainHelpersTests
         Assert.Equal(["", "", "", "", ""], BoardFieldCodec.ParseResyncSlots(""));
         Assert.Equal("1001,,2002,,", BoardFieldCodec.FormatResyncSlots(["1001", "", "2002"]));
         Assert.Equal(string.Empty, BoardFieldCodec.FormatResyncSlots(["", " ", ""]));
+    }
+
+    [Fact]
+    public void ServerUrlHelper_ResolveBrandingImageUri_ValidatesStrictBrandingPathAndServerOrigin()
+    {
+        const string validPath = "/api/branding/0123456789abcdef0123456789abcdef";
+
+        var resolved = ServerUrlHelper.ResolveBrandingImageUri("https://gate.example.com/", validPath);
+        Assert.Equal(new Uri("https://gate.example.com/api/branding/0123456789abcdef0123456789abcdef"), resolved);
+
+        var resolvedLocal = ServerUrlHelper.ResolveBrandingImageUri("http://127.0.0.1:8080", validPath);
+        Assert.Equal(new Uri("http://127.0.0.1:8080/api/branding/0123456789abcdef0123456789abcdef"), resolvedLocal);
+
+        // External URLs, protocol-relative URLs, path traversal, uppercase/invalid token length, whitespace, query strings, invalid server URLs
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("https://gate.example.com", "https://evil.example.com/logo.png"));
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("https://gate.example.com", "//evil.example.com/api/branding/0123456789abcdef0123456789abcdef"));
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("https://gate.example.com", "/api/branding/../admin"));
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("https://gate.example.com", "/api/branding/0123456789abcdef0123456789abcdef/../secret"));
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("https://gate.example.com", "/api/branding/0123456789ABCDEF0123456789abcdef"));
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("https://gate.example.com", "/api/branding/0123456789abcdef"));
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("https://gate.example.com", "/api/branding/0123456789abcdef0123456789abcdef0"));
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("https://gate.example.com", "/api/branding/0123456789abcdef0123456789abcdef?v=1"));
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("https://gate.example.com", $" {validPath} "));
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("https://gate.example.com", ""));
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("https://gate.example.com", null));
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("https://user:pass@gate.example.com", validPath));
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("https://gate.example.com?foo=bar", validPath));
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("https://gate.example.com#frag", validPath));
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("javascript:alert(1)", validPath));
+        Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("", validPath));
     }
 }

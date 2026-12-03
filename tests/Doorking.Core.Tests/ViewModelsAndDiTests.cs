@@ -1980,5 +1980,1084 @@ public sealed class ViewModelsAndDiTests
         Assert.Null(shell.Session);
     }
 
+    [Fact]
+    public async Task AppShellViewModel_FreshInstallDefaultsServerUrlAndPreservesSavedUrl()
+    {
+        // Fresh install: no saved ServerUrl -> pre-fills DoorkingDefaults.DefaultServerUrl
+        var freshStore = new InMemorySessionStore(new SessionState());
+        var freshStub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
+        using var freshAuth = new DoorkingAuthHandler(freshStore, freshStub);
+        using var freshHttp = new HttpClient(freshAuth);
+        var freshApi = new DoorkingApiClient(freshHttp, freshStore);
+        using var freshShell = new AppShellViewModel(freshApi, freshStore, freshAuth);
+
+        var signInBeforeInit = new SignInViewModel(freshApi, freshStore);
+        Assert.Equal(DoorkingDefaults.DefaultServerUrl, signInBeforeInit.ServerUrl);
+
+        await freshShell.InitializeAsync();
+        Assert.Equal(AppScreen.SignIn, freshShell.CurrentScreen);
+        Assert.Equal(DoorkingDefaults.DefaultServerUrl, freshStore.Current.ServerUrl);
+        Assert.Empty(freshStub.Requests);
+
+        var signInAfterInit = new SignInViewModel(freshApi, freshStore);
+        Assert.Equal(DoorkingDefaults.DefaultServerUrl, signInAfterInit.ServerUrl);
+
+        // Existing saved ServerUrl must be preserved untouched
+        const string savedUrl = "https://gate.example-condos.test";
+        var savedStore = new InMemorySessionStore(new SessionState(ServerUrl: savedUrl));
+        var savedStub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
+        using var savedAuth = new DoorkingAuthHandler(savedStore, savedStub);
+        using var savedHttp = new HttpClient(savedAuth);
+        var savedApi = new DoorkingApiClient(savedHttp, savedStore);
+        using var savedShell = new AppShellViewModel(savedApi, savedStore, savedAuth);
+
+        await savedShell.InitializeAsync();
+        Assert.Equal(AppScreen.SignIn, savedShell.CurrentScreen);
+        Assert.Equal(savedUrl, savedStore.Current.ServerUrl);
+
+        var savedSignIn = new SignInViewModel(savedApi, savedStore);
+        Assert.Equal(savedUrl, savedSignIn.ServerUrl);
+
+        // Corrupted state with empty ServerUrl and orphaned token must never send token to DefaultServerUrl
+        var orphanStore = new InMemorySessionStore(new SessionState(ServerUrl: "", Token: "orphaned-token"));
+        var orphanStub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
+        using var orphanAuth = new DoorkingAuthHandler(orphanStore, orphanStub);
+        using var orphanHttp = new HttpClient(orphanAuth);
+        var orphanApi = new DoorkingApiClient(orphanHttp, orphanStore);
+        using var orphanShell = new AppShellViewModel(orphanApi, orphanStore, orphanAuth);
+
+        await orphanShell.InitializeAsync();
+        Assert.Equal(AppScreen.SignIn, orphanShell.CurrentScreen);
+        Assert.Equal(DoorkingDefaults.DefaultServerUrl, orphanStore.Current.ServerUrl);
+        Assert.False(orphanStore.Current.HasToken);
+        Assert.Empty(orphanStub.Requests);
+    }
+
+    [Fact]
+    public void PrivacyPolicyUri_UsesHttpsServerUrlOrFallsBackToDefault()
+    {
+        var store = new InMemorySessionStore(new SessionState());
+        var stub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        using var shell = new AppShellViewModel(api, store, authHandler);
+        var accountVm = new AccountSettingsViewModel(api, store);
+
+        Assert.Equal(new Uri(DoorkingDefaults.DefaultPrivacyPolicyUrl), shell.GetPrivacyPolicyUri());
+        Assert.Equal(new Uri(DoorkingDefaults.DefaultPrivacyPolicyUrl), shell.GetPrivacyPolicyUri(""));
+        Assert.Equal(new Uri(DoorkingDefaults.DefaultPrivacyPolicyUrl), shell.GetPrivacyPolicyUri("not a url"));
+        Assert.Equal(new Uri(DoorkingDefaults.DefaultPrivacyPolicyUrl), shell.GetPrivacyPolicyUri("http://gate.example.com"));
+        Assert.Equal(new Uri(DoorkingDefaults.DefaultPrivacyPolicyUrl), shell.GetPrivacyPolicyUri("https://user:pass@gate.example.com"));
+        Assert.Equal(new Uri(DoorkingDefaults.DefaultPrivacyPolicyUrl), accountVm.GetPrivacyPolicyUri());
+
+        Assert.Equal(
+            new Uri("https://gate.example.com/privacy"),
+            shell.GetPrivacyPolicyUri("https://gate.example.com"));
+        Assert.Equal(
+            new Uri("https://gate.example.com:8443/privacy"),
+            shell.GetPrivacyPolicyUri("https://gate.example.com:8443/"));
+
+        var savedStore = new InMemorySessionStore(new SessionState(ServerUrl: "https://gate.custom.example"));
+        var savedAccountVm = new AccountSettingsViewModel(api, savedStore);
+        Assert.Equal(new Uri("https://gate.custom.example/privacy"), savedAccountVm.GetPrivacyPolicyUri());
+    }
+
+    [Fact]
+    public async Task AppShellViewModel_HandleDeepLinkConfigure_SignedOutSetsServerAndNotifies()
+    {
+        var store = new InMemorySessionStore(new SessionState(ServerUrl: DoorkingDefaults.DefaultServerUrl));
+        var stub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        using var shell = new AppShellViewModel(api, store, authHandler);
+        var signInVm = new SignInViewModel(api, store)
+        {
+            IsInviteMode = true,
+            InviteToken = "stale-token",
+        };
+
+        var confirmCalled = false;
+        shell.ConfirmServerSwitchAsync = (_, _) =>
+        {
+            confirmCalled = true;
+            return Task.FromResult(true);
+        };
+
+        string? configuredEventUrl = null;
+        shell.ServerConfigured += (_, url) =>
+        {
+            configuredEventUrl = url;
+            signInVm.ApplyConfiguredServer(url);
+        };
+
+        await shell.HandleDeepLinkAsync(new Uri(
+            "doorking://configure?server=https%3A%2F%2Fgate.new.example.com%2Fsub&gate=North-Entry"));
+
+        Assert.False(confirmCalled);
+        Assert.Equal(AppScreen.SignIn, shell.CurrentScreen);
+        Assert.Equal("https://gate.new.example.com", store.Current.ServerUrl);
+        Assert.Equal("https://gate.new.example.com", shell.PendingServerUrl);
+        Assert.Equal("north-entry", shell.PendingGateSlug);
+        Assert.Equal("https://gate.new.example.com", configuredEventUrl);
+        Assert.Equal("https://gate.new.example.com", signInVm.ServerUrl);
+        Assert.False(signInVm.IsInviteMode);
+        Assert.Null(shell.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task AppShellViewModel_HandleDeepLinkConfigure_SignedInSameOriginIsBenignNoOp()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "active-session-token"));
+
+        var stub = new StubHttpMessageHandler(req => req.RequestUri!.AbsolutePath switch
+        {
+            "/api/session" => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "loggedIn": true,
+                  "user": "admin",
+                  "gate": { "phoneNumber": "5550100", "siteName": "North Gate", "role": "admin" }
+                }
+                """),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        using var shell = new AppShellViewModel(api, store, authHandler);
+
+        await shell.InitializeAsync();
+        Assert.Equal(AppScreen.StaffConsole, shell.CurrentScreen);
+
+        var confirmCalled = false;
+        shell.ConfirmServerSwitchAsync = (_, _) =>
+        {
+            confirmCalled = true;
+            return Task.FromResult(true);
+        };
+
+        string? receivedNotice = null;
+        shell.StatusNoticeReceived += (_, notice) => receivedNotice = notice;
+
+        var requestsBefore = stub.Requests.Count;
+        await shell.HandleDeepLinkAsync(new Uri(
+            "doorking://configure?server=https%3A%2F%2FGATE.EXAMPLE.COM%3A443%2F&gate=north"));
+
+        Assert.False(confirmCalled);
+        Assert.Equal(requestsBefore, stub.Requests.Count);
+        Assert.Equal(AppScreen.StaffConsole, shell.CurrentScreen);
+        Assert.True(store.Current.HasToken);
+        Assert.Equal("5550100", shell.ActiveGate?.PhoneNumber);
+        Assert.Null(shell.PendingServerUrl);
+        Assert.Null(shell.PendingGateSlug);
+        Assert.Contains("gate.example.com", shell.StatusNotice);
+        Assert.Equal(shell.StatusNotice, receivedNotice);
+    }
+
+    [Fact]
+    public async Task AppShellViewModel_HandleDeepLinkConfigure_SignedInDifferentOriginRequiresConfirmation()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.old.example.com",
+            Token: "active-session-token"));
+
+        var logoutHosts = new List<string>();
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Delete && req.RequestUri!.AbsolutePath == "/api/session")
+            {
+                logoutHosts.Add(req.RequestUri.Host);
+                return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+            }
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/api/session")
+            {
+                return StubHttpMessageHandler.JsonResponse("""
+                    {
+                      "loggedIn": true,
+                      "user": "admin",
+                      "gate": { "phoneNumber": "5550100", "siteName": "Old Gate", "role": "admin" }
+                    }
+                    """);
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        using var shell = new AppShellViewModel(api, store, authHandler);
+
+        await shell.InitializeAsync();
+        Assert.Equal(AppScreen.StaffConsole, shell.CurrentScreen);
+
+        var targetUri = new Uri(
+            "doorking://configure?server=https%3A%2F%2Fgate.new.example.com%3A8443&gate=East-Entry");
+
+        // Unassigned confirmation callback defaults to false (does not sign out)
+        await shell.HandleDeepLinkAsync(targetUri);
+        Assert.Equal(AppScreen.StaffConsole, shell.CurrentScreen);
+        Assert.Equal("https://gate.old.example.com", store.Current.ServerUrl);
+        Assert.True(store.Current.HasToken);
+        Assert.Empty(logoutHosts);
+
+        // Explicitly cancelled by user
+        (string Current, string New)? cancelArgs = null;
+        shell.ConfirmServerSwitchAsync = (currentHost, newHost) =>
+        {
+            cancelArgs = (currentHost, newHost);
+            return Task.FromResult(false);
+        };
+
+        await shell.HandleDeepLinkAsync(targetUri);
+        Assert.Equal(("gate.old.example.com", "gate.new.example.com:8443"), cancelArgs);
+        Assert.Equal(AppScreen.StaffConsole, shell.CurrentScreen);
+        Assert.Equal("https://gate.old.example.com", store.Current.ServerUrl);
+        Assert.True(store.Current.HasToken);
+        Assert.Null(shell.PendingServerUrl);
+        Assert.Empty(logoutHosts);
+
+        // Confirmed by user -> signs out of old server, switches to new server, navigates to SignIn
+        (string Current, string New)? confirmArgs = null;
+        shell.ConfirmServerSwitchAsync = (currentHost, newHost) =>
+        {
+            confirmArgs = (currentHost, newHost);
+            return Task.FromResult(true);
+        };
+
+        string? configuredUrl = null;
+        shell.ServerConfigured += (_, url) => configuredUrl = url;
+
+        await shell.HandleDeepLinkAsync(targetUri);
+
+        Assert.Equal(("gate.old.example.com", "gate.new.example.com:8443"), confirmArgs);
+        Assert.Equal(["gate.old.example.com"], logoutHosts);
+        Assert.False(store.Current.HasToken);
+        Assert.Equal("https://gate.new.example.com:8443", store.Current.ServerUrl);
+        Assert.Null(shell.Session);
+        Assert.Null(shell.ActiveGate);
+        Assert.Equal(AppScreen.SignIn, shell.CurrentScreen);
+        Assert.Equal("https://gate.new.example.com:8443", shell.PendingServerUrl);
+        Assert.Equal("east-entry", shell.PendingGateSlug);
+        Assert.Equal("https://gate.new.example.com:8443", configuredUrl);
+    }
+
+    [Fact]
+    public async Task AppShellViewModel_HandleDeepLinkInvite_SignedInDifferentOriginRequiresConfirmation()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.old.example.com",
+            Token: "active-session-token"));
+
+        var logoutHosts = new List<string>();
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Delete && req.RequestUri!.AbsolutePath == "/api/session")
+            {
+                logoutHosts.Add(req.RequestUri.Host);
+                return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+            }
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/api/session")
+            {
+                return StubHttpMessageHandler.JsonResponse("""
+                    {
+                      "loggedIn": true,
+                      "user": "admin",
+                      "gate": { "phoneNumber": "5550100", "siteName": "Old Gate", "role": "admin" }
+                    }
+                    """);
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        using var shell = new AppShellViewModel(api, store, authHandler);
+
+        await shell.InitializeAsync();
+        Assert.Equal(AppScreen.StaffConsole, shell.CurrentScreen);
+
+        var inviteUri = new Uri(
+            "doorking://invite?server=https%3A%2F%2Fgate.other.example.com&token=InviteToken_0123456789");
+
+        // Unassigned callback -> cancelled safely
+        await shell.HandleDeepLinkAsync(inviteUri);
+        Assert.Equal(AppScreen.StaffConsole, shell.CurrentScreen);
+        Assert.True(store.Current.HasToken);
+        Assert.Null(shell.PendingInviteToken);
+
+        // Confirmed -> signs out of old server and applies pending invite
+        (string Current, string New)? confirmArgs = null;
+        shell.ConfirmServerSwitchAsync = (currentHost, newHost) =>
+        {
+            confirmArgs = (currentHost, newHost);
+            return Task.FromResult(true);
+        };
+
+        await shell.HandleDeepLinkAsync(inviteUri);
+
+        Assert.Equal(("gate.old.example.com", "gate.other.example.com"), confirmArgs);
+        Assert.Equal(["gate.old.example.com"], logoutHosts);
+        Assert.False(store.Current.HasToken);
+        Assert.Null(shell.Session);
+        Assert.Null(shell.ActiveGate);
+        Assert.Equal(AppScreen.SignIn, shell.CurrentScreen);
+        Assert.Equal("https://gate.other.example.com", store.Current.ServerUrl);
+        Assert.Equal("https://gate.other.example.com", shell.PendingInviteServerUrl);
+        Assert.Equal("InviteToken_0123456789", shell.PendingInviteToken);
+    }
+
+    [Fact]
+    public async Task SignInAndAppShell_SingleGateAndPendingSlugBranding_ForwardedAndClearedOnSignIn()
+    {
+        var store = new InMemorySessionStore(new SessionState(ServerUrl: "https://gate.example.com"));
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/api/session")
+            {
+                if (req.RequestUri.Query == "?gate=oakwood")
+                {
+                    return StubHttpMessageHandler.JsonResponse("""
+                        {
+                          "loggedIn": false,
+                          "branding": {
+                            "siteName": "Oakwood Estates",
+                            "logoUrl": "/api/branding/0123456789abcdef0123456789abcdef",
+                            "logoMode": "replace_name",
+                            "slug": "oakwood"
+                          }
+                        }
+                        """);
+                }
+
+                return StubHttpMessageHandler.JsonResponse("""
+                    {
+                      "loggedIn": false,
+                      "branding": {
+                        "siteName": "Default Gate",
+                        "logoUrl": "/api/branding/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "logoMode": "with_name",
+                        "slug": null
+                      }
+                    }
+                    """);
+            }
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/api/sso/providers")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"providers":[],"passwordAllowed":true}""");
+            }
+
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/api/auth/lookup")
+            {
+                throw new InvalidOperationException("LookupAuthAsync should not be called when session branding is present.");
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        using var shell = new AppShellViewModel(api, store, authHandler);
+        var signIn = new SignInViewModel(api, store);
+
+        // Deep link configures server + gate slug before sign-in
+        await shell.HandleDeepLinkAsync(new Uri("doorking://configure?server=https%3A%2F%2Fgate.example.com&gate=oakwood"));
+        Assert.Equal("oakwood", shell.PendingGateSlug);
+
+        // AppShell probe forwards ?gate=oakwood
+        var probe = await shell.ProbeServerAsync("https://gate.example.com");
+        Assert.Equal("Oakwood Estates", probe.Branding?.SiteName);
+        Assert.Contains(stub.Requests, r => r.RequestUri!.AbsolutePath == "/api/session" && r.RequestUri.Query == "?gate=oakwood");
+
+        // SignInViewModel reflects replace_name branding and ignores lookup when session branding is set
+        signIn.ServerUrl = "https://gate.example.com";
+        await signIn.LoadServerInfoAsync(shell.PendingGateSlug);
+        Assert.Equal("Oakwood Estates", signIn.BrandingTitle);
+        Assert.True(signIn.ShowBrandingLogo);
+        Assert.False(signIn.ShowBrandText);
+        Assert.Equal(
+            new Uri("https://gate.example.com/api/branding/0123456789abcdef0123456789abcdef"),
+            signIn.BrandingLogoUri);
+
+        // Lookup is skipped when session branding is already active
+        await signIn.LookupBrandingAsync("user@example.com");
+        Assert.DoesNotContain(stub.Requests, r => r.RequestUri!.AbsolutePath == "/api/auth/lookup");
+
+        // Completing sign-in clears PendingGateSlug
+        await shell.ApplySessionAsync(new SessionResponse
+        {
+            LoggedIn = true,
+            User = "admin",
+            Gate = new GateInfoDto(
+                phoneNumber: "5550100",
+                siteName: "Oakwood Estates",
+                addedAt: "",
+                role: "admin",
+                logoUrl: "/api/branding/0123456789abcdef0123456789abcdef",
+                logoMode: "replace_name",
+                logoSlug: "oakwood"),
+        });
+
+        Assert.Null(shell.PendingGateSlug);
+        Assert.Equal(
+            new Uri("https://gate.example.com/api/branding/0123456789abcdef0123456789abcdef"),
+            shell.ActiveGateLogoUri);
+        Assert.True(shell.ShowActiveGateLogo);
+        Assert.False(shell.ShowActiveGateSiteName);
+    }
+
+    [Fact]
+    public async Task SignInViewModel_LookupBrandingAsync_MultiGateCancelsStaleAndSwallowsErrors()
+    {
+        var store = new InMemorySessionStore(new SessionState(ServerUrl: "https://gate.example.com"));
+        var firstLookupStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirstLookup = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var stub = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/api/session")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"loggedIn":false,"branding":null}""");
+            }
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/api/sso/providers")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"providers":[],"passwordAllowed":true}""");
+            }
+
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/api/auth/lookup")
+            {
+                var body = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
+                if (body.Contains("slow@example.com"))
+                {
+                    firstLookupStarted.TrySetResult();
+                    using var reg = ct.Register(() => releaseFirstLookup.TrySetCanceled(ct));
+                    await releaseFirstLookup.Task;
+                    return StubHttpMessageHandler.JsonResponse("""
+                        {
+                          "branding": {
+                            "siteName": "Stale Slow Gate",
+                            "logoUrl": "/api/branding/11111111111111111111111111111111",
+                            "logoMode": "with_name"
+                          },
+                          "providers": []
+                        }
+                        """);
+                }
+
+                if (body.Contains("fast@example.com"))
+                {
+                    return StubHttpMessageHandler.JsonResponse("""
+                        {
+                          "branding": {
+                            "siteName": "Fast Gate",
+                            "logoUrl": "/api/branding/22222222222222222222222222222222",
+                            "logoMode": "with_name",
+                            "slug": "fast"
+                          },
+                          "providers": []
+                        }
+                        """);
+                }
+
+                if (body.Contains("boom@example.com"))
+                {
+                    return StubHttpMessageHandler.JsonResponse("""{"error":"Server exploded"}""", HttpStatusCode.InternalServerError);
+                }
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"branding":null,"providers":[]}""");
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        var signIn = new SignInViewModel(api, store) { ServerUrl = "https://gate.example.com" };
+
+        await signIn.LoadServerInfoAsync();
+        Assert.False(signIn.HasSessionBranding);
+        Assert.False(signIn.ShowBrandingLogo);
+        Assert.True(signIn.ShowBrandText);
+        Assert.Equal("DoorKing Gate Manager", signIn.BrandingTitle);
+
+        // Start a slow lookup, then supersede it with a fast lookup
+        var slowTask = signIn.LookupBrandingAsync("slow@example.com");
+        await firstLookupStarted.Task;
+
+        var fastTask = signIn.LookupBrandingAsync("fast@example.com");
+        await Task.WhenAll(slowTask, fastTask);
+
+        Assert.Equal("Fast Gate", signIn.BrandingTitle);
+        Assert.True(signIn.ShowBrandingLogo);
+        Assert.True(signIn.ShowBrandText);
+        Assert.Equal(
+            new Uri("https://gate.example.com/api/branding/22222222222222222222222222222222"),
+            signIn.BrandingLogoUri);
+
+        // Error in lookup never throws and never surfaces ErrorMessage
+        await signIn.LookupBrandingAsync("boom@example.com");
+        Assert.Null(signIn.ErrorMessage);
+
+        // Clearing identifier resets dynamic branding
+        await signIn.LookupBrandingAsync("   ");
+        Assert.Null(signIn.ActiveBranding);
+        Assert.False(signIn.ShowBrandingLogo);
+        Assert.Equal("DoorKing Gate Manager", signIn.BrandingTitle);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_BrandingUploadSaveAndDelete_ValidateAndRaiseBrandingChanged()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "admin-token"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("PUT", "/api/gates/5550100/logo") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "ok": true,
+                  "logoUrl": "/api/branding/abcdef0123456789abcdef0123456789",
+                  "logoMode": "with_name",
+                  "logoSlug": "oakwood"
+                }
+                """),
+            ("PUT", "/api/gates/5550100/logo/settings") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "ok": true,
+                  "logoUrl": "/api/branding/abcdef0123456789abcdef0123456789",
+                  "logoMode": "replace_name",
+                  "logoSlug": "oakwood-estates"
+                }
+                """),
+            ("DELETE", "/api/gates/5550100/logo") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SystemSettingsViewModel(api) { GatePhone = "5550100" };
+
+        var events = new List<GateBrandingChangedEventArgs>();
+        vm.BrandingChanged += (_, args) => events.Add(args);
+
+        // Reject oversized upload locally without sending network request
+        var oversized = new byte[SystemSettingsViewModel.MaxLogoBytes + 1];
+        Assert.False(await vm.UploadLogoAsync(oversized, "image/png"));
+        Assert.Contains("512 KB", vm.LogoErrorMessage);
+        Assert.Empty(stub.Requests);
+
+        // Reject invalid slug locally without sending network request
+        vm.LogoSlug = "Bad_Slug!";
+        Assert.False(await vm.SaveLogoSettingsAsync());
+        Assert.Contains("lowercase letters", vm.LogoErrorMessage);
+        Assert.Empty(stub.Requests);
+
+        // Valid upload succeeds and raises BrandingChanged
+        vm.LogoSlug = "oakwood";
+        vm.ReplaceGateName = false;
+        Assert.True(await vm.UploadLogoAsync([1, 2, 3, 4], "image/png"));
+        Assert.True(vm.HasLogo);
+        Assert.Equal("/api/branding/abcdef0123456789abcdef0123456789", vm.LogoUrl);
+        Assert.Equal(
+            new Uri("https://gate.example.com/api/branding/abcdef0123456789abcdef0123456789"),
+            vm.LogoUri);
+        Assert.Equal("with_name", vm.LogoMode);
+        Assert.False(vm.ReplaceGateName);
+        Assert.Equal("oakwood", vm.LogoSlug);
+        Assert.Single(events);
+        Assert.Equal("5550100", events[0].GatePhone);
+
+        // Valid settings update succeeds and raises BrandingChanged
+        vm.ReplaceGateName = true;
+        vm.LogoSlug = "oakwood-estates";
+        Assert.True(await vm.SaveLogoSettingsAsync());
+        Assert.Equal("replace_name", vm.LogoMode);
+        Assert.True(vm.ReplaceGateName);
+        Assert.Equal("oakwood-estates", vm.LogoSlug);
+        Assert.Equal(2, events.Count);
+        Assert.Equal("replace_name", events[1].LogoMode);
+        Assert.Equal("oakwood-estates", events[1].LogoSlug);
+
+        // Delete logo clears state and raises BrandingChanged
+        Assert.True(await vm.DeleteLogoAsync());
+        Assert.False(vm.HasLogo);
+        Assert.Null(vm.LogoUrl);
+        Assert.Null(vm.LogoUri);
+        Assert.Equal("with_name", vm.LogoMode);
+        Assert.False(vm.ReplaceGateName);
+        Assert.Equal(string.Empty, vm.LogoSlug);
+        Assert.Equal(3, events.Count);
+        Assert.Null(events[2].LogoUrl);
+    }
+
+    [Fact]
+    public async Task ResidentPortalAndGatePicker_BrandingLogoModeAndFallbackVisibility()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "resident-token"));
+
+        var mode = "replace_name";
+        var logoUrl = "\"/api/branding/0123456789abcdef0123456789abcdef\"";
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/portal/gates/5550100/me") => StubHttpMessageHandler.JsonResponse($$"""
+                {
+                  "gate": { "phoneNumber": "5550100", "siteName": "Oakwood Estates", "logoUrl": {{logoUrl}}, "logoMode": "{{mode}}" },
+                  "unit": { "directoryCode": "101", "name": "Jane Doe", "cards": [] },
+                  "units": [{ "directoryCode": "101", "name": "Jane Doe" }],
+                  "portal": { "buzzRelayLabels": [] },
+                  "logoUrl": {{logoUrl}},
+                  "logoMode": "{{mode}}"
+                }
+                """),
+            ("GET", "/api/portal/gates/5550100/status") => StubHttpMessageHandler.JsonResponse("""{"available":true}"""),
+            ("GET", "/api/portal/gates/5550100/activity") => StubHttpMessageHandler.JsonResponse("""{"rows":[],"showSnapshots":false}"""),
+            ("GET", "/api/portal/gates/5550100/requests") => StubHttpMessageHandler.JsonResponse("""{"requests":[]}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        var sseClient = new GateSseClient(httpClient, store);
+        using var portal = new ResidentPortalViewModel(api, sseClient);
+
+        // replace_name with valid logo -> ShowLogo = true, ShowSiteName = false
+        await portal.LoadAsync("5550100");
+        Assert.True(portal.ShowLogo);
+        Assert.False(portal.ShowSiteName);
+        Assert.Equal("replace_name", portal.LogoMode);
+        Assert.Equal(
+            new Uri("https://gate.example.com/api/branding/0123456789abcdef0123456789abcdef"),
+            portal.LogoUri);
+
+        // with_name with valid logo -> ShowLogo = true, ShowSiteName = true
+        mode = "with_name";
+        await portal.RefreshAsync();
+        Assert.True(portal.ShowLogo);
+        Assert.True(portal.ShowSiteName);
+
+        // invalid / untrusted external logo URL even in replace_name -> falls back to showing site name!
+        mode = "replace_name";
+        logoUrl = "\"https://evil.example.com/logo.png\"";
+        await portal.RefreshAsync();
+        Assert.Null(portal.LogoUri);
+        Assert.False(portal.ShowLogo);
+        Assert.True(portal.ShowSiteName);
+
+        // GatePickerItem per-gate logo & fallback visibility
+        var brandedGate = new GateInfoDto(
+            phoneNumber: "5550100",
+            siteName: "Oakwood Estates",
+            addedAt: "",
+            role: "admin",
+            logoUrl: "/api/branding/0123456789abcdef0123456789abcdef",
+            logoMode: "replace_name");
+        var plainGate = new GateInfoDto(
+            phoneNumber: "5550200",
+            siteName: "Plain Gate",
+            addedAt: "",
+            role: "viewer");
+
+        var brandedItem = new GatePickerItem(brandedGate, "https://gate.example.com");
+        var plainItem = new GatePickerItem(plainGate, "https://gate.example.com");
+
+        Assert.Equal(
+            new Uri("https://gate.example.com/api/branding/0123456789abcdef0123456789abcdef"),
+            brandedItem.LogoUri);
+        Assert.True(brandedItem.ShowLogo);
+        Assert.False(brandedItem.ShowSiteName);
+        brandedItem.MarkLogoLoadFailed();
+        Assert.False(brandedItem.ShowLogo);
+        Assert.True(brandedItem.ShowSiteName);
+
+        Assert.Null(plainItem.LogoUri);
+        Assert.False(plainItem.ShowLogo);
+        Assert.True(plainItem.ShowSiteName);
+    }
+
+    [Fact]
+    public async Task SignInViewModel_DynamicSsoDiscovery_OptionalRequiredAndResetBehavior()
+    {
+        var store = new InMemorySessionStore(new SessionState(ServerUrl: "https://gate.example.com"));
+        var includeSessionProvider = true;
+
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/api/session")
+            {
+                return StubHttpMessageHandler.JsonResponse(includeSessionProvider
+                    ? """{"loggedIn":false,"sso":[{"id":"global-google","name":"Google"}]}"""
+                    : """{"loggedIn":false,"sso":[]}""");
+            }
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/api/sso/providers")
+            {
+                return StubHttpMessageHandler.JsonResponse(includeSessionProvider
+                    ? """{"providers":[{"id":"global-google","name":"Google"}],"passwordAllowed":true}"""
+                    : """{"providers":[],"passwordAllowed":true}""");
+            }
+
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/api/auth/lookup")
+            {
+                var body = req.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? string.Empty;
+                if (body.Contains("\"optional@acme.com\"", StringComparison.Ordinal))
+                {
+                    return StubHttpMessageHandler.JsonResponse("""
+                        {
+                          "providers": [
+                            { "id": "global-google", "name": "Google" },
+                            { "id": "gate-okta", "name": "Acme Okta" }
+                          ],
+                          "ssoRequired": false
+                        }
+                        """);
+                }
+
+                if (body.Contains("\"required@acme.com\"", StringComparison.Ordinal))
+                {
+                    return StubHttpMessageHandler.JsonResponse("""
+                        {
+                          "providers": [
+                            { "id": "gate-okta", "name": "Acme Okta" }
+                          ],
+                          "ssoRequired": true
+                        }
+                        """);
+                }
+
+                if (body.Contains("\"empty-required@acme.com\"", StringComparison.Ordinal))
+                {
+                    return StubHttpMessageHandler.JsonResponse("""
+                        {
+                          "providers": [],
+                          "ssoRequired": true
+                        }
+                        """);
+                }
+
+                if (body.Contains("\"fail@acme.com\"", StringComparison.Ordinal))
+                {
+                    return StubHttpMessageHandler.JsonResponse("""{"error":"boom"}""", HttpStatusCode.InternalServerError);
+                }
+
+                return StubHttpMessageHandler.JsonResponse("""{"providers":[],"ssoRequired":false}""");
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SignInViewModel(api, store) { ServerUrl = "https://gate.example.com" };
+
+        await vm.LoadServerInfoAsync();
+        Assert.Single(vm.EffectiveSsoProviders);
+        Assert.Equal("global-google", vm.EffectiveSsoProviders[0].Id);
+        Assert.False(vm.IsSsoRequired);
+        Assert.True(vm.ShowPasswordForm);
+
+        // Optional SSO: merges & deduplicates providers, keeps password form visible
+        vm.Username = "optional@acme.com";
+        await vm.LookupAuthAsync(vm.Username);
+        Assert.Equal(2, vm.EffectiveSsoProviders.Count);
+        Assert.Contains(vm.EffectiveSsoProviders, p => p.Id == "global-google");
+        Assert.Contains(vm.EffectiveSsoProviders, p => p.Id == "gate-okta");
+        Assert.False(vm.IsSsoRequired);
+        Assert.True(vm.ShowPasswordForm);
+
+        // Required SSO: collapses password form and exposes discovered provider
+        vm.Username = "required@acme.com";
+        await vm.LookupAuthAsync(vm.Username);
+        Assert.True(vm.IsSsoRequired);
+        Assert.False(vm.ShowPasswordForm);
+        Assert.Contains(vm.EffectiveSsoProviders, p => p.Id == "gate-okta");
+
+        // Clearing username resets lookup providers and restores password form
+        vm.Username = string.Empty;
+        Assert.False(vm.IsSsoRequired);
+        Assert.True(vm.ShowPasswordForm);
+        Assert.Single(vm.EffectiveSsoProviders);
+        Assert.Equal("global-google", vm.EffectiveSsoProviders[0].Id);
+
+        // Lookup failure resets discovered providers & ssoRequired cleanly
+        vm.Username = "required@acme.com";
+        await vm.LookupAuthAsync(vm.Username);
+        Assert.True(vm.IsSsoRequired);
+        vm.Username = "fail@acme.com";
+        await vm.LookupAuthAsync(vm.Username);
+        Assert.False(vm.IsSsoRequired);
+        Assert.True(vm.ShowPasswordForm);
+        Assert.Single(vm.EffectiveSsoProviders);
+
+        // Server switch resets discovered SSO state cleanly
+        vm.Username = "required@acme.com";
+        await vm.LookupAuthAsync(vm.Username);
+        Assert.True(vm.IsSsoRequired);
+        vm.ServerUrl = "https://other.example.com";
+        Assert.False(vm.IsSsoRequired);
+        Assert.True(vm.ShowPasswordForm);
+        Assert.Empty(vm.LookupSsoProviders);
+
+        // Safety guard: ssoRequired=true with ZERO effective providers keeps password form visible
+        includeSessionProvider = false;
+        vm.ServerUrl = "https://gate.example.com";
+        await vm.LoadServerInfoAsync();
+        Assert.Empty(vm.EffectiveSsoProviders);
+        vm.Username = "empty-required@acme.com";
+        await vm.LookupAuthAsync(vm.Username);
+        Assert.False(vm.IsSsoRequired);
+        Assert.True(vm.ShowPasswordForm);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_GateSsoLifecycle_AndResidentSsoExclusion()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "[redacted]]"));
+
+        var providersJson = "[]";
+        var usersJson = """
+            [
+              { "username": "admin1", "role": "admin", "email": "admin1@acme.com", "ssoMode": "off", "ssoProviderId": null },
+              { "username": "res1", "role": "resident", "email": "res1@example.com", "ssoMode": "off", "ssoProviderId": null }
+            ]
+            """;
+        var ssoGetCount = 0;
+
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            var method = req.Method.Method;
+            var path = req.RequestUri!.AbsolutePath;
+            return (method, path) switch
+            {
+                ("GET", "/api/gates/5550100/login") => StubHttpMessageHandler.JsonResponse("""{"hasLogin":true}"""),
+                ("GET", "/api/gates/5550100/prefs") => StubHttpMessageHandler.JsonResponse("""{"prefs":{}}"""),
+                ("GET", "/api/gates/5550100/cameras") => StubHttpMessageHandler.JsonResponse("""{"cameras":[],"snapshotSeconds":0,"clipSeconds":0}"""),
+                ("GET", "/api/gates/5550100/users") => StubHttpMessageHandler.JsonResponse($$"""{"users":{{usersJson}}}"""),
+                ("GET", "/api/gates/5550100/apikeys") => StubHttpMessageHandler.JsonResponse("""{"keys":[]}"""),
+                ("GET", "/api/gates/5550100/webhooks") => StubHttpMessageHandler.JsonResponse("""{"webhooks":[]}"""),
+                ("GET", "/api/gates/5550100/reports") => StubHttpMessageHandler.JsonResponse("""{"reports":[]}"""),
+                ("GET", "/api/gates/5550100/requests") => StubHttpMessageHandler.JsonResponse("""{"requests":[]}"""),
+                ("GET", "/api/gates/5550100/sso") => Execute(() =>
+                {
+                    ssoGetCount++;
+                    return StubHttpMessageHandler.JsonResponse($$"""
+                        {
+                          "providers": {{providersJson}},
+                          "globalProviders": [
+                            { "id": "global-google", "name": "Google", "issuer": "https://accounts.google.com", "allowedDomains": ["example.com"] }
+                          ],
+                          "callbackBaseUrl": "https://gate.example.com/api/sso"
+                        }
+                        """);
+                }),
+                ("POST", "/api/gates/5550100/sso") => Execute(() =>
+                {
+                    providersJson = """
+                        [
+                          {
+                            "id": "gate-okta",
+                            "name": "Acme Okta",
+                            "issuer": "https://acme.okta.com/oauth2/default",
+                            "clientId": "cid-1",
+                            "hasClientSecret": true,
+                            "redirectUri": "https://gate.example.com/api/sso/gate-okta/callback",
+                            "allowedDomains": ["acme.com"],
+                            "enabled": true,
+                            "showOnLogin": false
+                          }
+                        ]
+                        """;
+                    return StubHttpMessageHandler.JsonResponse("""
+                        {
+                          "provider": {
+                            "id": "gate-okta",
+                            "name": "Acme Okta",
+                            "issuer": "https://acme.okta.com/oauth2/default",
+                            "clientId": "cid-1",
+                            "hasClientSecret": true,
+                            "redirectUri": "https://gate.example.com/api/sso/gate-okta/callback",
+                            "allowedDomains": ["acme.com"],
+                            "enabled": true
+                          }
+                        }
+                        """);
+                }),
+                ("PUT", "/api/gates/5550100/sso/gate-okta") => Execute(() =>
+                {
+                    providersJson = """
+                        [
+                          {
+                            "id": "gate-okta",
+                            "name": "Acme Okta v2",
+                            "issuer": "https://acme.okta.com/oauth2/default",
+                            "clientId": "cid-1",
+                            "hasClientSecret": true,
+                            "redirectUri": "https://gate.example.com/api/sso/gate-okta/callback",
+                            "allowedDomains": ["acme.com"],
+                            "enabled": true,
+                            "showOnLogin": true
+                          }
+                        ]
+                        """;
+                    return StubHttpMessageHandler.JsonResponse("""
+                        {
+                          "provider": {
+                            "id": "gate-okta",
+                            "name": "Acme Okta v2",
+                            "issuer": "https://acme.okta.com/oauth2/default",
+                            "clientId": "cid-1",
+                            "hasClientSecret": true,
+                            "enabled": true,
+                            "showOnLogin": true
+                          }
+                        }
+                        """);
+                }),
+                ("POST", "/api/gates/5550100/sso/gate-okta/test") => Execute(() =>
+                {
+                    providersJson = """
+                        [
+                          {
+                            "id": "gate-okta",
+                            "name": "Acme Okta v2",
+                            "issuer": "https://acme.okta.com/oauth2/default",
+                            "clientId": "cid-1",
+                            "hasClientSecret": true,
+                            "redirectUri": "https://gate.example.com/api/sso/gate-okta/callback",
+                            "allowedDomains": ["acme.com"],
+                            "enabled": true,
+                            "showOnLogin": true,
+                            "testedAt": "2026-05-01T12:30:00Z"
+                          }
+                        ]
+                        """;
+                    return StubHttpMessageHandler.JsonResponse("""
+                        {
+                          "ok": true,
+                          "issuerMatch": true,
+                          "issuer": "https://acme.okta.com/oauth2/default",
+                          "jwksCount": 2,
+                          "testedAt": "2026-05-01T12:30:00Z"
+                        }
+                        """);
+                }),
+                ("POST", "/api/gates/5550100/sso/gate-okta/apply-all") => Execute(() =>
+                {
+                    usersJson = """
+                        [
+                          { "username": "admin1", "role": "admin", "email": "admin1@acme.com", "ssoMode": "required", "ssoProviderId": "gate-okta" },
+                          { "username": "res1", "role": "resident", "email": "res1@example.com", "ssoMode": "off", "ssoProviderId": null }
+                        ]
+                        """;
+                    return StubHttpMessageHandler.JsonResponse($$"""
+                        {
+                          "ok": true,
+                          "updatedCount": 1,
+                          "users": {{usersJson}}
+                        }
+                        """);
+                }),
+                ("PUT", "/api/gates/5550100/users/res1") => StubHttpMessageHandler.JsonResponse($$"""{"users":{{usersJson}}}"""),
+                ("DELETE", "/api/gates/5550100/sso/gate-okta") => Execute(() =>
+                {
+                    providersJson = "[]";
+                    usersJson = """
+                        [
+                          { "username": "admin1", "role": "admin", "email": "admin1@acme.com", "ssoMode": "off", "ssoProviderId": null },
+                          { "username": "res1", "role": "resident", "email": "res1@example.com", "ssoMode": "off", "ssoProviderId": null }
+                        ]
+                        """;
+                    return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+                }),
+                _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            };
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SystemSettingsViewModel(api);
+
+        // Non-admin load skips Gate SSO endpoint
+        vm.IsAdmin = false;
+        await vm.LoadAsync("5550100");
+        Assert.Equal(0, ssoGetCount);
+        Assert.Empty(vm.GateSsoProviders);
+
+        // Admin load fetches Gate SSO providers + global summaries + callbackBaseUrl
+        vm.IsAdmin = true;
+        vm.InvalidateCache();
+        await vm.LoadAsync("5550100");
+        Assert.Equal(1, ssoGetCount);
+        Assert.Equal("https://gate.example.com/api/sso", vm.SsoCallbackBaseUrl);
+        Assert.Single(vm.GlobalSsoProviders);
+        Assert.Empty(vm.GateSsoProviders);
+
+        // Create provider
+        var created = await vm.SaveGateSsoProviderAsync(
+            null,
+            new GateSsoWriteRequest("Acme Okta", "https://acme.okta.com/oauth2/default", "cid-1", "secret"));
+        Assert.NotNull(created);
+        Assert.Single(vm.GateSsoProviders);
+        Assert.Equal("Acme Okta", vm.GateSsoProviders[0].Name);
+
+        // Update provider
+        var updated = await vm.SaveGateSsoProviderAsync(
+            "gate-okta",
+            new GateSsoWriteRequest("Acme Okta v2", "https://acme.okta.com/oauth2/default", "cid-1", showOnLogin: true));
+        Assert.NotNull(updated);
+        Assert.Equal("Acme Okta v2", vm.GateSsoProviders[0].Name);
+        Assert.True(vm.GateSsoProviders[0].ShowOnLogin);
+
+        // Test discovery populates LastSsoTestResult and reloads testedAt
+        var test = await vm.TestGateSsoProviderAsync("gate-okta");
+        Assert.NotNull(test);
+        Assert.True(test.Ok);
+        Assert.Equal(2, vm.LastSsoTestResult?.JwksCount);
+        Assert.Equal("2026-05-01T12:30:00Z", vm.GateSsoProviders[0].TestedAt);
+
+        // Apply-all updates GateUsers immediately (staff updated, resident stays off)
+        var applied = await vm.ApplyAllGateSsoAsync("gate-okta", "required");
+        Assert.NotNull(applied);
+        Assert.Equal(1, applied.UpdatedCount);
+        var adminUser = Assert.Single(vm.GateUsers, u => u.Username == "admin1");
+        var resUser = Assert.Single(vm.GateUsers, u => u.Username == "res1");
+        Assert.Equal("required", adminUser.SsoMode);
+        Assert.Equal("gate-okta", adminUser.SsoProviderId);
+        Assert.Equal("off", resUser.SsoMode);
+        Assert.Null(resUser.SsoProviderId);
+
+        // Resident exclusion guard: trying to assign SSO to a resident forces ssoMode=off & ssoProviderId=null
+        await vm.UpdateGateUserAsync(
+            "res1",
+            new UpdateGateUserRequest(email: "res1@example.com", ssoMode: "required", ssoProviderId: "gate-okta"));
+        var resPut = Assert.Single(stub.Requests, r => r.Method == HttpMethod.Put && r.RequestUri!.AbsolutePath == "/api/gates/5550100/users/res1");
+        Assert.Contains("\"ssoMode\":\"off\"", resPut.Body);
+        Assert.DoesNotContain("gate-okta", resPut.Body);
+
+        // Delete provider reloads providers AND gate users
+        var deleted = await vm.DeleteGateSsoProviderAsync("gate-okta");
+        Assert.True(deleted);
+        Assert.Empty(vm.GateSsoProviders);
+        Assert.Equal("off", Assert.Single(vm.GateUsers, u => u.Username == "admin1").SsoMode);
+    }
+
     private static HttpResponseMessage Execute(Func<HttpResponseMessage> action) => action();
 }

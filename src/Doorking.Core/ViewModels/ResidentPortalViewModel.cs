@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Doorking.Core.Auth;
 using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
@@ -46,7 +47,42 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
     public partial string? SelectedUnitCode { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LogoUri))]
+    [NotifyPropertyChangedFor(nameof(LogoMode))]
+    [NotifyPropertyChangedFor(nameof(ShowLogo))]
+    [NotifyPropertyChangedFor(nameof(ShowSiteName))]
     public partial PortalMeReply? Me { get; set; }
+
+    public Uri? LogoUri => ServerUrlHelper.ResolveBrandingImageUri(
+        _api.CurrentSessionIdentity.ServerUrl,
+        !string.IsNullOrWhiteSpace(Me?.LogoUrl) ? Me!.LogoUrl : Me?.Gate?.LogoUrl);
+
+    public string LogoMode
+    {
+        get
+        {
+            var top = Me?.LogoMode;
+            var nested = Me?.Gate?.LogoMode;
+            if (!string.IsNullOrWhiteSpace(top)
+                && !string.Equals(top, "with_name", StringComparison.OrdinalIgnoreCase))
+            {
+                return top;
+            }
+
+            if (!string.IsNullOrWhiteSpace(nested))
+            {
+                return nested;
+            }
+
+            return string.IsNullOrWhiteSpace(top) ? "with_name" : top;
+        }
+    }
+
+    public bool ShowLogo => LogoUri is not null;
+
+    public bool ShowSiteName =>
+        !ShowLogo
+        || !string.Equals(LogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
 
     [ObservableProperty]
     public partial PortalStatusReply Status { get; set; }

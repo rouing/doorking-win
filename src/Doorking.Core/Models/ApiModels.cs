@@ -230,6 +230,109 @@ public sealed record GateConfigDto
     public string Interface1816 { get; set; } = "N";
 }
 
+public sealed record GateBranding
+{
+    public GateBranding()
+    {
+    }
+
+    [JsonConstructor]
+    public GateBranding(
+        string siteName = "",
+        string logoUrl = "",
+        string logoMode = "with_name",
+        string? slug = null)
+    {
+        SiteName = siteName ?? string.Empty;
+        LogoUrl = logoUrl ?? string.Empty;
+        LogoMode = string.IsNullOrWhiteSpace(logoMode) ? "with_name" : logoMode;
+        Slug = slug;
+    }
+
+    public string SiteName { get; set; } = string.Empty;
+    public string LogoUrl { get; set; } = string.Empty;
+    public string LogoMode { get; set; } = "with_name";
+    public string? Slug { get; set; }
+}
+
+public sealed record AuthLookupRequest
+{
+    public AuthLookupRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public AuthLookupRequest(string identifier)
+    {
+        Identifier = identifier ?? string.Empty;
+    }
+
+    public string Identifier { get; set; } = string.Empty;
+}
+
+public sealed record AuthLookupResponse
+{
+    public GateBranding? Branding { get; set; }
+    public IReadOnlyList<SsoProviderInfo> Providers { get; set; } = [];
+    public bool SsoRequired { get; set; }
+}
+
+public sealed record SsoDiscoverReply
+{
+    public IReadOnlyList<SsoProviderInfo> Providers { get; set; } = [];
+    public bool SsoRequired { get; set; }
+}
+
+public sealed record LogoUploadRequest
+{
+    public LogoUploadRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public LogoUploadRequest(
+        string data,
+        string contentType,
+        string? logoMode = null,
+        string? slug = null)
+    {
+        Data = data ?? string.Empty;
+        ContentType = contentType ?? string.Empty;
+        LogoMode = logoMode;
+        Slug = slug;
+    }
+
+    public string Data { get; set; } = string.Empty;
+    public string ContentType { get; set; } = string.Empty;
+    public string? LogoMode { get; set; }
+    public string? Slug { get; set; }
+}
+
+public sealed record LogoSettingsRequest
+{
+    public LogoSettingsRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public LogoSettingsRequest(string? logoMode = null, string? slug = null)
+    {
+        LogoMode = logoMode;
+        Slug = slug;
+    }
+
+    public string? LogoMode { get; set; }
+    public string? Slug { get; set; }
+}
+
+public sealed record LogoActionResponse
+{
+    public bool Ok { get; set; } = true;
+    public string? LogoUrl { get; set; }
+    public string LogoMode { get; set; } = "with_name";
+    public string? LogoSlug { get; set; }
+}
+
 public sealed record GateInfoDto
 {
     public GateInfoDto()
@@ -237,18 +340,31 @@ public sealed record GateInfoDto
     }
 
     [JsonConstructor]
-    public GateInfoDto(string phoneNumber, string siteName = "", string addedAt = "", string role = "readonly")
+    public GateInfoDto(
+        string phoneNumber,
+        string siteName = "",
+        string addedAt = "",
+        string role = "readonly",
+        string? logoUrl = null,
+        string logoMode = "with_name",
+        string? logoSlug = null)
     {
         PhoneNumber = phoneNumber;
         SiteName = siteName;
         AddedAt = addedAt;
         Role = role;
+        LogoUrl = logoUrl;
+        LogoMode = string.IsNullOrWhiteSpace(logoMode) ? "with_name" : logoMode;
+        LogoSlug = logoSlug;
     }
 
     public string PhoneNumber { get; set; } = string.Empty;
     public string SiteName { get; set; } = string.Empty;
     public string AddedAt { get; set; } = string.Empty;
     public string Role { get; set; } = "readonly";
+    public string? LogoUrl { get; set; }
+    public string LogoMode { get; set; } = "with_name";
+    public string? LogoSlug { get; set; }
 
     [JsonIgnore]
     public bool CanLeave => !string.Equals(Role, "resident", StringComparison.OrdinalIgnoreCase);
@@ -284,6 +400,7 @@ public sealed record SessionResponse
     public bool IsResidentOnly { get; set; }
     public bool HasPortalUnit { get; set; }
     public GateInfoDto? Gate { get; set; }
+    public GateBranding? Branding { get; set; }
     public GateConfigDto? Defaults { get; set; }
     public IReadOnlyList<HolidayItemDto> HolidayList { get; set; } = [];
 }
@@ -684,6 +801,8 @@ public sealed record PortalGateDto
     public string SiteName { get; set; } = string.Empty;
     public string AdminPhone { get; set; } = string.Empty;
     public string GrantAccessDigit { get; set; } = "9";
+    public string? LogoUrl { get; set; }
+    public string? LogoMode { get; set; }
 }
 
 public sealed record PortalUnitSummaryDto
@@ -758,6 +877,8 @@ public sealed record PortalMeReply
     public PortalUnitDto Unit { get; set; } = new();
     public PortalCapabilitiesDto Portal { get; set; } = new();
     public PortalRerollStatusDto Reroll { get; set; } = new();
+    public string? LogoUrl { get; set; }
+    public string LogoMode { get; set; } = "with_name";
 }
 
 public sealed record PortalStatusReply
@@ -1452,6 +1573,12 @@ public sealed record GateUserDto
     public string? LastSignIn { get; set; }
     public IReadOnlyList<string> SsoProviders { get; set; } = [];
 
+    [JsonPropertyName("ssoProviderId")]
+    public string? SsoProviderId { get; set; }
+
+    [JsonPropertyName("ssoMode")]
+    public string SsoMode { get; set; } = "off";
+
     [JsonPropertyName("passkeyCount")]
     public int PasskeyCount { get; set; }
 
@@ -1496,11 +1623,18 @@ public sealed record UpdateGateUserRequest
     }
 
     [JsonConstructor]
-    public UpdateGateUserRequest(string? role = null, string? email = null, string? phone = null)
+    public UpdateGateUserRequest(
+        string? role = null,
+        string? email = null,
+        string? phone = null,
+        string? ssoMode = null,
+        string? ssoProviderId = null)
     {
         Role = role;
         Email = email;
         Phone = phone;
+        SsoMode = ssoMode;
+        SsoProviderId = ssoProviderId;
     }
 
     [JsonPropertyName("role")]
@@ -1514,6 +1648,14 @@ public sealed record UpdateGateUserRequest
     [JsonPropertyName("phone")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Phone { get; set; }
+
+    [JsonPropertyName("ssoMode")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SsoMode { get; set; }
+
+    [JsonPropertyName("ssoProviderId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SsoProviderId { get; set; }
 }
 
 public sealed record UpdateGateUserReply
@@ -2224,4 +2366,155 @@ public static class AlertCategories
 
         return resolved;
     }
+}
+
+// --- Per-Gate OAuth / OIDC SSO (Staff/Admin Only) ---
+
+public sealed record GateSsoRoleMapDto
+{
+    public GateSsoRoleMapDto()
+    {
+    }
+
+    [JsonConstructor]
+    public GateSsoRoleMapDto(string? claim = null, Dictionary<string, string>? map = null)
+    {
+        Claim = claim;
+        Map = map ?? new Dictionary<string, string>(StringComparer.Ordinal);
+    }
+
+    public string? Claim { get; set; }
+    public Dictionary<string, string> Map { get; set; } = new(StringComparer.Ordinal);
+}
+
+public sealed record GateSsoProviderDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Issuer { get; set; } = string.Empty;
+    public string ClientId { get; set; } = string.Empty;
+    public bool HasClientSecret { get; set; }
+    public string RedirectUri { get; set; } = string.Empty;
+    public IReadOnlyList<string> AllowedDomains { get; set; } = [];
+    public bool AutoCreate { get; set; }
+    public GateSsoRoleMapDto? RoleMap { get; set; }
+    public IReadOnlyList<string> StrongAcrs { get; set; } = [];
+    public int MaxAgeHours { get; set; }
+    public bool Passwords { get; set; } = true;
+    public bool DefaultForNew { get; set; }
+    public bool ShowOnLogin { get; set; }
+    public bool NativeGoogle { get; set; }
+    public bool Enabled { get; set; } = true;
+    public string? TestedAt { get; set; }
+    public string CreatedAt { get; set; } = string.Empty;
+    public string UpdatedAt { get; set; } = string.Empty;
+}
+
+public sealed record GlobalSsoSummaryDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Issuer { get; set; } = string.Empty;
+    public IReadOnlyList<string> AllowedDomains { get; set; } = [];
+}
+
+public sealed record GateSsoListReply
+{
+    public IReadOnlyList<GateSsoProviderDto> Providers { get; set; } = [];
+    public IReadOnlyList<GlobalSsoSummaryDto> GlobalProviders { get; set; } = [];
+    public string CallbackBaseUrl { get; set; } = string.Empty;
+}
+
+public sealed record GateSsoProviderReply
+{
+    public GateSsoProviderDto Provider { get; set; } = new();
+}
+
+public sealed record GateSsoWriteRequest
+{
+    public GateSsoWriteRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public GateSsoWriteRequest(
+        string name,
+        string issuer,
+        string clientId,
+        string? clientSecret = null,
+        List<string>? allowedDomains = null,
+        bool autoCreate = false,
+        GateSsoRoleMapDto? roleMap = null,
+        List<string>? strongAcrs = null,
+        int maxAgeHours = 0,
+        bool passwords = true,
+        bool defaultForNew = false,
+        bool showOnLogin = false,
+        bool nativeGoogle = false,
+        bool enabled = true)
+    {
+        Name = name ?? string.Empty;
+        Issuer = issuer ?? string.Empty;
+        ClientId = clientId ?? string.Empty;
+        ClientSecret = clientSecret;
+        AllowedDomains = allowedDomains ?? [];
+        AutoCreate = autoCreate;
+        RoleMap = roleMap;
+        StrongAcrs = strongAcrs;
+        MaxAgeHours = maxAgeHours;
+        Passwords = passwords;
+        DefaultForNew = defaultForNew;
+        ShowOnLogin = showOnLogin;
+        NativeGoogle = nativeGoogle;
+        Enabled = enabled;
+    }
+
+    public string Name { get; set; } = string.Empty;
+    public string Issuer { get; set; } = string.Empty;
+    public string ClientId { get; set; } = string.Empty;
+    public string? ClientSecret { get; set; }
+    public List<string> AllowedDomains { get; set; } = [];
+    public bool AutoCreate { get; set; }
+    public GateSsoRoleMapDto? RoleMap { get; set; }
+    public List<string>? StrongAcrs { get; set; }
+    public int MaxAgeHours { get; set; }
+    public bool Passwords { get; set; } = true;
+    public bool DefaultForNew { get; set; }
+    public bool ShowOnLogin { get; set; }
+    public bool NativeGoogle { get; set; }
+    public bool Enabled { get; set; } = true;
+}
+
+public sealed record GateSsoTestReply
+{
+    public bool Ok { get; set; }
+    public bool IssuerMatch { get; set; }
+    public string? Issuer { get; set; }
+    public string? AuthorizationEndpoint { get; set; }
+    public string? TokenEndpoint { get; set; }
+    public int JwksCount { get; set; }
+    public string? TestedAt { get; set; }
+    public string? Error { get; set; }
+}
+
+public sealed record GateSsoApplyAllRequest
+{
+    public GateSsoApplyAllRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public GateSsoApplyAllRequest(string ssoMode)
+    {
+        SsoMode = ssoMode ?? "optional";
+    }
+
+    public string SsoMode { get; set; } = "optional";
+}
+
+public sealed record GateSsoApplyAllReply
+{
+    public bool Ok { get; set; } = true;
+    public int UpdatedCount { get; set; }
+    public IReadOnlyList<GateUserDto> Users { get; set; } = [];
 }

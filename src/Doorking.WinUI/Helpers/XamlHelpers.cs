@@ -2,6 +2,8 @@ using System.Globalization;
 using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace Doorking.WinUI.Helpers;
 
@@ -30,6 +32,9 @@ public static class XamlHelpers
         count > 1 ? Visibility.Visible : Visibility.Collapsed;
 
     public static string BoolToYesNo(bool value) => value ? "Yes" : "No";
+
+    public static ImageSource? UriToImageSource(Uri? uri) =>
+        uri is null ? null : new BitmapImage(uri);
 
     public static string FormatTransactionHeadline(
         string name,
@@ -263,6 +268,44 @@ public static class XamlHelpers
 
     public static string FormatSsoBadge(IReadOnlyList<string>? ssoProviders) =>
         ssoProviders is { Count: > 0 } ? $"SSO: {string.Join(", ", ssoProviders)}" : string.Empty;
+
+    public static string FormatSsoSignInLabel(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? "Continue with Single Sign-On" : $"Sign in with {name.Trim()}";
+
+    public static string FormatSsoModeBadge(string? ssoMode, string? providerName = null)
+    {
+        var mode = (ssoMode ?? "off").Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(mode) || string.Equals(mode, "off", StringComparison.Ordinal))
+        {
+            return string.Empty;
+        }
+
+        var modeLabel = string.Equals(mode, "required", StringComparison.Ordinal) ? "Required" : "Optional";
+        var provider = (providerName ?? string.Empty).Trim();
+        return provider.Length > 0 ? $"SSO: {modeLabel} ({provider})" : $"SSO: {modeLabel}";
+    }
+
+    public static string FormatIssuerHost(string? issuer)
+    {
+        if (string.IsNullOrWhiteSpace(issuer))
+        {
+            return "—";
+        }
+
+        if (Uri.TryCreate(issuer.Trim(), UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(uri.Host))
+        {
+            return uri.IsDefaultPort ? uri.Host : $"{uri.Host}:{uri.Port}";
+        }
+
+        return issuer.Trim();
+    }
+
+    public static string FormatGlobalSsoMeta(string? issuer, IReadOnlyList<string>? allowedDomains)
+    {
+        var host = FormatIssuerHost(issuer);
+        var domains = FormatStringList(allowedDomains, "Any domain");
+        return $"{host} · Domains: {domains}";
+    }
 
     public static string FormatMfaCounts(int passkeyCount, int biometricKeyCount)
     {

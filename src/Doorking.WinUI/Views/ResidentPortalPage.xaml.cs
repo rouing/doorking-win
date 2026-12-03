@@ -11,6 +11,8 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
 using Microsoft.Windows.Storage.Pickers;
 using Windows.ApplicationModel.DataTransfer;
@@ -46,6 +48,9 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
     private bool _isAccountLoaded;
     private string _gateTitle = "Resident Portal";
     private string _unitSubtitle = string.Empty;
+    private Uri? _gateLogoUri;
+    private ImageSource? _gateLogoSource;
+    private bool _gateLogoFailed;
     private int _selectedUnitIndex = -1;
     private bool _isBusy;
     private bool _isPdfBusy;
@@ -110,6 +115,27 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
     {
         get => _gateTitle;
         private set => SetField(ref _gateTitle, value ?? string.Empty);
+    }
+
+    public ImageSource? GateLogoSource
+    {
+        get => _gateLogoSource;
+        private set => SetField(ref _gateLogoSource, value);
+    }
+
+    public bool ShowGateLogo => _gateLogoUri is not null && !_gateLogoFailed;
+
+    public bool ShowGateTitle
+    {
+        get
+        {
+            if (!ShowGateLogo)
+            {
+                return true;
+            }
+
+            return _vm.Me is not null ? _vm.ShowSiteName : _shellVm.ShowActiveGateSiteName;
+        }
     }
 
     public string UnitSubtitle
@@ -394,8 +420,33 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
             {
                 OnPropertyChanged(nameof(CanSwitchGate));
                 OnPropertyChanged(nameof(CanSwitchPortalMode));
+                SyncGateBranding();
             }
         }, "ResidentPortalPage.OnShellVmPropertyChanged");
+
+    private void SyncGateBranding()
+    {
+        var nextUri = _vm.LogoUri ?? _shellVm.ActiveGateLogoUri;
+        if (!Equals(_gateLogoUri, nextUri))
+        {
+            _gateLogoUri = nextUri;
+            _gateLogoFailed = false;
+            GateLogoSource = nextUri is null ? null : new BitmapImage(nextUri);
+        }
+
+        OnPropertyChanged(nameof(ShowGateLogo));
+        OnPropertyChanged(nameof(ShowGateTitle));
+    }
+
+    private void OnGateLogoImageFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (!_gateLogoFailed)
+        {
+            _gateLogoFailed = true;
+            OnPropertyChanged(nameof(ShowGateLogo));
+            OnPropertyChanged(nameof(ShowGateTitle));
+        }
+    }
 
     private void SyncFromVm()
     {
@@ -428,6 +479,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
             GateTitle = XamlHelpers.FormatGateDisplayName(
                 gate?.SiteName ?? activeGate?.SiteName,
                 gate?.PhoneNumber ?? activeGate?.PhoneNumber ?? "Resident Portal");
+            SyncGateBranding();
 
             var unit = _vm.Me?.Unit;
             UnitSubtitle = unit is not null && !string.IsNullOrWhiteSpace(unit.DirectoryCode)

@@ -12,13 +12,20 @@ public sealed partial class SignInViewModel : ObservableObject
     private readonly DoorkingApiClient _api;
     private readonly ISessionStore _sessionStore;
     private readonly object _syncLock = new();
+    private readonly LoadCancellationScope _lookupScope = new();
+    private GateBranding? _sessionBranding;
+    private IReadOnlyList<SsoProviderInfo> _sessionSsoProviders = [];
+    private IReadOnlyList<SsoProviderInfo> _lookupSsoProviders = [];
+    private bool _lookupSsoRequired;
 
     public SignInViewModel(DoorkingApiClient api, ISessionStore sessionStore)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
 
-        ServerUrl = _sessionStore.Current.ServerUrl;
+        ServerUrl = string.IsNullOrWhiteSpace(_sessionStore.Current.ServerUrl)
+            ? DoorkingDefaults.DefaultServerUrl
+            : _sessionStore.Current.ServerUrl;
         Username = string.Empty;
         Password = string.Empty;
         InviteToken = string.Empty;
@@ -31,8 +38,15 @@ public sealed partial class SignInViewModel : ObservableObject
         ViewModelSyncHelper.Snapshot(_syncLock, source);
 
     public ObservableCollection<SsoProviderInfo> SsoProviders { get; } = [];
+    public ObservableCollection<SsoProviderInfo> EffectiveSsoProviders { get; } = [];
+
+    public IReadOnlyList<SsoProviderInfo> SessionSsoProviders => _sessionSsoProviders;
+    public IReadOnlyList<SsoProviderInfo> LookupSsoProviders => _lookupSsoProviders;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BrandingLogoUri))]
+    [NotifyPropertyChangedFor(nameof(ShowBrandingLogo))]
+    [NotifyPropertyChangedFor(nameof(ShowBrandText))]
     public partial string ServerUrl { get; set; }
 
     [ObservableProperty]
@@ -54,7 +68,14 @@ public sealed partial class SignInViewModel : ObservableObject
     public partial bool IsInviteMode { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowPasswordForm))]
     public partial bool PasswordAllowed { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowPasswordForm))]
+    public partial bool IsSsoRequired { get; set; }
+
+    public bool ShowPasswordForm => PasswordAllowed && !IsSsoRequired;
 
     [ObservableProperty]
     public partial bool IsBusy { get; set; }
@@ -68,11 +89,110 @@ public sealed partial class SignInViewModel : ObservableObject
     [ObservableProperty]
     public partial string? PendingSsoUrl { get; set; }
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BrandingLogoUri))]
+    [NotifyPropertyChangedFor(nameof(ShowBrandingLogo))]
+    [NotifyPropertyChangedFor(nameof(ShowBrandText))]
+    [NotifyPropertyChangedFor(nameof(BrandingTitle))]
+    public partial GateBranding? ActiveBranding { get; set; }
+
+    public Uri? BrandingLogoUri =>
+        ServerUrlHelper.ResolveBrandingImageUri(ServerUrl, ActiveBranding?.LogoUrl);
+
+    public bool ShowBrandingLogo => BrandingLogoUri is not null;
+
+    public bool ShowBrandText =>
+        !ShowBrandingLogo
+        || !string.Equals(ActiveBranding?.LogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
+
+    public string BrandingTitle =>
+        !string.IsNullOrWhiteSpace(ActiveBranding?.SiteName)
+            ? ActiveBranding!.SiteName
+            : "DoorKing Gate Manager";
+
+    public bool HasSessionBranding => _sessionBranding is not null;
+
     public event EventHandler<SessionResponse>? SignedIn;
     public event EventHandler<string>? SsoLaunchRequested;
 
+    public void ClearBranding()
+    {
+        _lookupScope.CancelActive();
+        _sessionBranding = null;
+        ActiveBranding = null;
+        _lookupSsoProviders = [];
+        _lookupSsoRequired = false;
+        RebuildEffectiveSsoState();
+    }
+
+    public void ApplyServerProbe(SessionResponse session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        _lookupScope.CancelActive();
+        PasswordAllowed = session.PasswordAllowed;
+        _sessionSsoProviders = session.Sso ?? [];
+        _lookupSsoProviders = [];
+        _lookupSsoRequired = false;
+        RebuildEffectiveSsoState();
+        _sessionBranding = session.Branding;
+        ActiveBranding = session.Branding;
+    }
+
+    public void ApplyConfiguredServer(string serverUrl)
+    {
+        var normalized = ServerUrlHelper.NormalizeServerUrl(serverUrl);
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return;
+        }
+
+        _sessionSsoProviders = [];
+        ClearBranding();
+        IsInviteMode = false;
+        InviteToken = string.Empty;
+        InviteUsername = string.Empty;
+        InviteEmail = string.Empty;
+        ErrorMessage = null;
+        ServerUrl = normalized;
+    }
+
+    partial void OnUsernameChanged(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            _lookupScope.CancelActive();
+            if (_sessionBranding is null)
+            {
+                ActiveBranding = null;
+            }
+
+            if (_lookupSsoProviders.Count > 0 || _lookupSsoRequired)
+            {
+                _lookupSsoProviders = [];
+                _lookupSsoRequired = false;
+                RebuildEffectiveSsoState();
+            }
+        }
+    }
+
+    partial void OnServerUrlChanged(string oldValue, string newValue)
+    {
+        if (!string.IsNullOrWhiteSpace(oldValue)
+            && !ServerUrlHelper.OriginsMatch(oldValue, newValue))
+        {
+            _lookupScope.CancelActive();
+            _sessionSsoProviders = [];
+            _lookupSsoProviders = [];
+            _lookupSsoRequired = false;
+            RebuildEffectiveSsoState();
+        }
+    }
+
     [RelayCommand]
-    public async Task LoadServerInfoAsync(CancellationToken ct = default)
+    public Task LoadServerInfoAsync(CancellationToken ct = default) =>
+        LoadServerInfoAsync(gateSlug: null, ct);
+
+    public async Task LoadServerInfoAsync(string? gateSlug, CancellationToken ct = default)
     {
         var normalized = ServerUrlHelper.NormalizeServerUrl(ServerUrl);
         if (!ServerUrlHelper.TryParseServerUri(normalized, out _))
@@ -89,10 +209,8 @@ public sealed partial class SignInViewModel : ObservableObject
             ServerUrl = normalized;
             await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
 
-            var session = await _api.GetSessionAsync(ct);
-            PasswordAllowed = session.PasswordAllowed;
-
-            ViewModelSyncHelper.SafeReplace(_syncLock, SsoProviders, session.Sso);
+            var session = await _api.GetSessionAsync(gateSlug, ct);
+            ApplyServerProbe(session);
         }
         catch (Exception ex)
         {
@@ -102,6 +220,117 @@ public sealed partial class SignInViewModel : ObservableObject
         {
             IsBusy = false;
         }
+    }
+
+    public Task LookupBrandingAsync(string identifier, CancellationToken ct = default) =>
+        LookupAuthCoreAsync(identifier, skipWhenSessionBranding: true, ct);
+
+    public Task LookupAuthAsync(string identifier, CancellationToken ct = default) =>
+        LookupAuthCoreAsync(identifier, skipWhenSessionBranding: false, ct);
+
+    private async Task LookupAuthCoreAsync(
+        string identifier,
+        bool skipWhenSessionBranding,
+        CancellationToken ct)
+    {
+        if (skipWhenSessionBranding && _sessionBranding is not null)
+        {
+            return;
+        }
+
+        var trimmed = (identifier ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            _lookupScope.CancelActive();
+            if (_sessionBranding is null)
+            {
+                ActiveBranding = null;
+            }
+
+            _lookupSsoProviders = [];
+            _lookupSsoRequired = false;
+            RebuildEffectiveSsoState();
+            return;
+        }
+
+        var normalized = ServerUrlHelper.NormalizeServerUrl(ServerUrl);
+        if (!ServerUrlHelper.TryParseServerUri(normalized, out _))
+        {
+            return;
+        }
+
+        var (lookupCts, version) = _lookupScope.Begin(ct);
+        var lookupToken = lookupCts.Token;
+
+        try
+        {
+            var reply = await _api.LookupAuthAsync(trimmed, lookupToken).ConfigureAwait(false);
+            if (lookupToken.IsCancellationRequested
+                || !_lookupScope.IsCurrent(version)
+                || (skipWhenSessionBranding && _sessionBranding is not null))
+            {
+                return;
+            }
+
+            if (_sessionBranding is null)
+            {
+                ActiveBranding = reply.Branding;
+            }
+
+            _lookupSsoProviders = reply.Providers ?? [];
+            _lookupSsoRequired = reply.SsoRequired;
+            RebuildEffectiveSsoState();
+        }
+        catch (OperationCanceledException) when (lookupToken.IsCancellationRequested)
+        {
+            // Superseded by newer input or cancelled by caller.
+        }
+        catch
+        {
+            // Best-effort lookup must never block typing or sign-in; reset stale SSO enforcement on error.
+            if (_lookupScope.IsCurrent(version))
+            {
+                _lookupSsoProviders = [];
+                _lookupSsoRequired = false;
+                RebuildEffectiveSsoState();
+            }
+        }
+        finally
+        {
+            _lookupScope.End(lookupCts);
+        }
+    }
+
+    private void RebuildEffectiveSsoState()
+    {
+        var merged = new List<SsoProviderInfo>(_sessionSsoProviders.Count + _lookupSsoProviders.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var provider in _sessionSsoProviders)
+        {
+            if (provider is not null
+                && !string.IsNullOrWhiteSpace(provider.Id)
+                && seen.Add(provider.Id))
+            {
+                merged.Add(provider);
+            }
+        }
+
+        foreach (var provider in _lookupSsoProviders)
+        {
+            if (provider is not null
+                && !string.IsNullOrWhiteSpace(provider.Id)
+                && seen.Add(provider.Id))
+            {
+                merged.Add(provider);
+            }
+        }
+
+        ViewModelSyncHelper.SafeReplace(_syncLock, EffectiveSsoProviders, merged);
+        ViewModelSyncHelper.SafeReplace(_syncLock, SsoProviders, merged);
+        IsSsoRequired = _lookupSsoRequired && merged.Count > 0;
+        OnPropertyChanged(nameof(EffectiveSsoProviders));
+        OnPropertyChanged(nameof(SsoProviders));
     }
 
     [RelayCommand]

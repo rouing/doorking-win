@@ -3,6 +3,7 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CsvHelper;
+using Doorking.Core.Auth;
 using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
@@ -91,6 +92,34 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     public partial string GatePhone { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LogoUri))]
+    [NotifyPropertyChangedFor(nameof(ShowLogo))]
+    [NotifyPropertyChangedFor(nameof(ShowSiteName))]
+    public partial string? LogoUrl { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSiteName))]
+    public partial string LogoMode { get; set; } = "with_name";
+
+    public Uri? LogoUri =>
+        ServerUrlHelper.ResolveBrandingImageUri(_api.CurrentSessionIdentity.ServerUrl, LogoUrl);
+
+    public bool ShowLogo => LogoUri is not null;
+
+    public bool ShowSiteName =>
+        !ShowLogo
+        || !string.Equals(LogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
+
+    public void ApplyGateBranding(GateInfoDto? gate) =>
+        ApplyGateBranding(gate?.LogoUrl, gate?.LogoMode);
+
+    public void ApplyGateBranding(string? logoUrl, string? logoMode)
+    {
+        LogoUrl = logoUrl;
+        LogoMode = string.IsNullOrWhiteSpace(logoMode) ? "with_name" : logoMode;
+    }
 
     [ObservableProperty]
     public partial string SearchQuery { get; set; }

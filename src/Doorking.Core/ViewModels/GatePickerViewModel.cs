@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Doorking.Core.Auth;
@@ -6,6 +7,69 @@ using Doorking.Core.Models;
 using Doorking.Core.Network;
 
 namespace Doorking.Core.ViewModels;
+
+/// <summary>
+/// Presentation row for a gate card in the gate picker (get-only properties for WinUI XAML codegen compatibility).
+/// </summary>
+public sealed class GatePickerItem : INotifyPropertyChanged, IEquatable<GatePickerItem>
+{
+    private bool _logoLoadFailed;
+
+    public GatePickerItem(GateInfoDto gate, string? serverUrl)
+    {
+        Gate = gate ?? throw new ArgumentNullException(nameof(gate));
+        LogoUri = ServerUrlHelper.ResolveBrandingImageUri(serverUrl, gate.LogoUrl);
+        LogoMode = string.IsNullOrWhiteSpace(gate.LogoMode) ? "with_name" : gate.LogoMode;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public GateInfoDto Gate { get; }
+    public string PhoneNumber => Gate.PhoneNumber;
+    public string SiteName => Gate.SiteName;
+    public string Role => Gate.Role;
+    public bool CanLeave => Gate.CanLeave;
+    public Uri? LogoUri { get; }
+    public string LogoMode { get; }
+    public bool ShowLogo => LogoUri is not null && !_logoLoadFailed;
+    public bool ShowSiteName =>
+        !ShowLogo
+        || !string.Equals(LogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
+
+    public void MarkLogoLoadFailed()
+    {
+        if (_logoLoadFailed)
+        {
+            return;
+        }
+
+        _logoLoadFailed = true;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowLogo)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowSiteName)));
+    }
+
+    public bool Equals(GatePickerItem? other)
+    {
+        if (other is null)
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(this, other))
+        {
+            return true;
+        }
+
+        return _logoLoadFailed == other._logoLoadFailed
+            && Equals(Gate, other.Gate)
+            && Equals(LogoUri, other.LogoUri)
+            && string.Equals(LogoMode, other.LogoMode, StringComparison.Ordinal);
+    }
+
+    public override bool Equals(object? obj) => obj is GatePickerItem other && Equals(other);
+
+    public override int GetHashCode() => HashCode.Combine(Gate, LogoUri, LogoMode, _logoLoadFailed);
+}
 
 public sealed partial class GatePickerViewModel : ObservableObject
 {
@@ -23,7 +87,11 @@ public sealed partial class GatePickerViewModel : ObservableObject
         ViewModelSyncHelper.Snapshot(_syncLock, source);
 
     public ObservableCollection<GateInfoDto> Gates { get; } = [];
+    public ObservableCollection<GatePickerItem> GateCards { get; } = [];
     public ObservableCollection<string> AddGateLog { get; } = [];
+
+    public GatePickerItem CreateGateItem(GateInfoDto gate) =>
+        new(gate, _sessionStore.Current.ServerUrl);
 
     [ObservableProperty]
     public partial bool IsLoading { get; set; }
@@ -197,6 +265,10 @@ public sealed partial class GatePickerViewModel : ObservableObject
                 _syncLock,
                 Gates,
                 g => string.Equals(g.PhoneNumber, gate.PhoneNumber, StringComparison.Ordinal));
+            ViewModelSyncHelper.SafeRemoveFirst(
+                _syncLock,
+                GateCards,
+                g => string.Equals(g.PhoneNumber, gate.PhoneNumber, StringComparison.Ordinal));
             var displayName = string.IsNullOrWhiteSpace(gate.SiteName) ? gate.PhoneNumber : gate.SiteName;
             BannerMessage = $"Left gate {displayName}.";
             return true;
@@ -221,7 +293,12 @@ public sealed partial class GatePickerViewModel : ObservableObject
         try
         {
             var reply = await _api.ListGatesAsync(ct);
+            var serverUrl = _sessionStore.Current.ServerUrl;
             ViewModelSyncHelper.SafeReplace(_syncLock, Gates, reply.Gates);
+            ViewModelSyncHelper.SafeReplace(
+                _syncLock,
+                GateCards,
+                reply.Gates.Select(g => new GatePickerItem(g, serverUrl)));
         }
         catch (Exception ex)
         {

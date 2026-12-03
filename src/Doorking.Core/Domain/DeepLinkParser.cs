@@ -6,6 +6,7 @@ public abstract record DeepLinkResult
 {
     public sealed record SsoCallback(string Code) : DeepLinkResult;
     public sealed record Invite(string ServerUrl, string Token) : DeepLinkResult;
+    public sealed record Configure(string ServerUrl, string? GateSlug = null) : DeepLinkResult;
     public sealed record Invalid(string Reason) : DeepLinkResult;
 }
 
@@ -14,6 +15,7 @@ public abstract record DeepLinkResult
 /// <list type="bullet">
 ///   <item><c>doorking://sso/callback?code=...</c></item>
 ///   <item><c>doorking://invite?server=https://...&amp;token=...</c></item>
+///   <item><c>doorking://configure?server=https://...[&amp;gate=...]</c></item>
 /// </list>
 /// </summary>
 public static partial class DeepLinkParser
@@ -23,6 +25,9 @@ public static partial class DeepLinkParser
 
     [GeneratedRegex(@"^[A-Za-z0-9_-]{16,128}$", RegexOptions.CultureInvariant)]
     private static partial Regex InviteTokenRegex();
+
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,63}$", RegexOptions.CultureInvariant)]
+    private static partial Regex GateSlugRegex();
 
     public static DeepLinkResult Parse(Uri? uri)
     {
@@ -66,7 +71,7 @@ public static partial class DeepLinkParser
         {
             if (!query.TryGetValue("server", out var rawServer) || string.IsNullOrWhiteSpace(rawServer))
             {
-                return new DeepLinkResult.Invalid("Missing invite server URL.");
+                return new DeepLinkResult.Invalid("Missing server URL.");
             }
 
             if (!query.TryGetValue("token", out var token) || !InviteTokenRegex().IsMatch(token))
@@ -82,6 +87,34 @@ public static partial class DeepLinkParser
             return new DeepLinkResult.Invite(normalizedServer, token);
         }
 
+        if (string.Equals(host, "configure", StringComparison.OrdinalIgnoreCase)
+            && string.IsNullOrEmpty(path))
+        {
+            if (!query.TryGetValue("server", out var rawServer) || string.IsNullOrWhiteSpace(rawServer))
+            {
+                return new DeepLinkResult.Invalid("Missing server URL.");
+            }
+
+            if (!TryValidateServerUrl(rawServer, out var normalizedServer, out var reason))
+            {
+                return new DeepLinkResult.Invalid(reason);
+            }
+
+            string? gateSlug = null;
+            if (query.TryGetValue("gate", out var rawGate) && !string.IsNullOrEmpty(rawGate))
+            {
+                var candidate = rawGate.Trim().ToLowerInvariant();
+                if (!GateSlugRegex().IsMatch(candidate))
+                {
+                    return new DeepLinkResult.Invalid("Invalid gate slug.");
+                }
+
+                gateSlug = candidate;
+            }
+
+            return new DeepLinkResult.Configure(normalizedServer, gateSlug);
+        }
+
         return new DeepLinkResult.Invalid("Unrecognized DoorKing deep link.");
     }
 
@@ -92,19 +125,19 @@ public static partial class DeepLinkParser
 
         if (!Uri.TryCreate(rawServer.Trim(), UriKind.Absolute, out var serverUri))
         {
-            reason = "Invite server URL is not a valid absolute URI.";
+            reason = "Server URL is not a valid absolute URI.";
             return false;
         }
 
         if (!string.IsNullOrEmpty(serverUri.UserInfo))
         {
-            reason = "Invite server URL must not contain embedded credentials.";
+            reason = "Server URL must not contain embedded credentials.";
             return false;
         }
 
         if (!string.IsNullOrEmpty(serverUri.Query) || !string.IsNullOrEmpty(serverUri.Fragment))
         {
-            reason = "Invite server URL must not contain a query string or fragment.";
+            reason = "Server URL must not contain a query string or fragment.";
             return false;
         }
 
@@ -113,7 +146,7 @@ public static partial class DeepLinkParser
 
         if (!isHttps && !isHttp)
         {
-            reason = "Invite server URL must use HTTPS.";
+            reason = "Server URL must use HTTPS.";
             return false;
         }
 
@@ -125,18 +158,11 @@ public static partial class DeepLinkParser
 
         if (string.IsNullOrWhiteSpace(serverUri.Host))
         {
-            reason = "Invite server URL is missing a host.";
+            reason = "Server URL is missing a host.";
             return false;
         }
 
-        var builder = new UriBuilder(serverUri)
-        {
-            Path = serverUri.AbsolutePath.TrimEnd('/'),
-            Query = string.Empty,
-            Fragment = string.Empty,
-        };
-
-        normalizedServer = builder.Uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+        normalizedServer = serverUri.GetLeftPart(UriPartial.Authority);
         return true;
     }
 

@@ -8,7 +8,7 @@
   <Identity
     Name="Rouing.DoorkingGate"
     Publisher="CN=546B0168-C802-45D1-918C-016FD044F2DB"
-    Version="1.0.13.0" />
+    Version="1.0.14.0" />
 
   <Properties>
     <DisplayName>Doorking Gate</DisplayName>

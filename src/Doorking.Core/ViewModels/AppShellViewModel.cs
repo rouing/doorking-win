@@ -48,12 +48,51 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSwitchPortalMode))]
+    [NotifyPropertyChangedFor(nameof(ActiveGateLogoUri))]
+    [NotifyPropertyChangedFor(nameof(ActiveGateLogoMode))]
+    [NotifyPropertyChangedFor(nameof(ShowActiveGateLogo))]
+    [NotifyPropertyChangedFor(nameof(ShowActiveGateSiteName))]
     public partial GateInfoDto? ActiveGate { get; set; }
 
     public bool CanSwitchPortalMode =>
         Session?.HasPortalUnit == true
         && Session?.IsResidentOnly != true
         && ActiveGate is not null;
+
+    public Uri? ActiveGateLogoUri =>
+        ServerUrlHelper.ResolveBrandingImageUri(_sessionStore.Current.ServerUrl, ActiveGate?.LogoUrl);
+
+    public string ActiveGateLogoMode =>
+        !string.IsNullOrWhiteSpace(ActiveGate?.LogoMode) ? ActiveGate!.LogoMode : "with_name";
+
+    public bool ShowActiveGateLogo => ActiveGateLogoUri is not null;
+
+    public bool ShowActiveGateSiteName =>
+        !ShowActiveGateLogo
+        || !string.Equals(ActiveGateLogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
+
+    public void UpdateActiveGateBranding(string? logoUrl, string? logoMode, string? logoSlug)
+    {
+        if (ActiveGate is null)
+        {
+            return;
+        }
+
+        var normalizedMode = string.IsNullOrWhiteSpace(logoMode) ? "with_name" : logoMode;
+        var updatedGate = ActiveGate with
+        {
+            LogoUrl = logoUrl,
+            LogoMode = normalizedMode,
+            LogoSlug = logoSlug,
+        };
+        ActiveGate = updatedGate;
+
+        if (Session?.Gate is not null
+            && string.Equals(Session.Gate.PhoneNumber, updatedGate.PhoneNumber, StringComparison.Ordinal))
+        {
+            Session = Session with { Gate = updatedGate };
+        }
+    }
 
     [ObservableProperty]
     public partial AppThemePreference Theme { get; set; }
@@ -65,13 +104,31 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     public partial string? ErrorMessage { get; set; }
 
     [ObservableProperty]
+    public partial string? StatusNotice { get; set; }
+
+    [ObservableProperty]
+    public partial string? PendingServerUrl { get; set; }
+
+    [ObservableProperty]
+    public partial string? PendingGateSlug { get; set; }
+
+    [ObservableProperty]
     public partial string? PendingInviteServerUrl { get; set; }
 
     [ObservableProperty]
     public partial string? PendingInviteToken { get; set; }
 
+    /// <summary>
+    /// Confirmation callback invoked when a deep link targets a different server origin while signed in.
+    /// Arguments are <c>(currentHost, newHost)</c>. Returning <c>true</c> signs out and switches servers;
+    /// returning <c>false</c> (or leaving this unassigned) keeps the current session untouched.
+    /// </summary>
+    public Func<string, string, Task<bool>>? ConfirmServerSwitchAsync { get; set; }
+
     public event EventHandler<string>? SsoCallbackReceived;
     public event EventHandler<string>? DeepLinkFailed;
+    public event EventHandler<string>? ServerConfigured;
+    public event EventHandler<string>? StatusNoticeReceived;
 
     /// <summary>
     /// Tracks the background session validation launched when <see cref="InitializeAsync"/>
@@ -110,6 +167,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         BackgroundValidationTask = null;
         IsBusy = true;
         ErrorMessage = null;
+        StatusNotice = null;
         CurrentScreen = AppScreen.Loading;
 
         try
@@ -122,7 +180,24 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
             Theme = state.Theme;
 
-            if (string.IsNullOrWhiteSpace(state.ServerUrl) || !state.HasToken)
+            var hadSavedServerUrl = !string.IsNullOrWhiteSpace(state.ServerUrl);
+            if (!hadSavedServerUrl)
+            {
+                state = state.WithoutCachedSummary() with
+                {
+                    ServerUrl = DoorkingDefaults.DefaultServerUrl,
+                    Token = null,
+                    LastGatePhone = null,
+                    BiometricKeyId = null,
+                };
+                await _sessionStore.SaveAsync(state, ct);
+                if (!IsCurrentVersion(version))
+                {
+                    return;
+                }
+            }
+
+            if (!hadSavedServerUrl || !state.HasToken)
             {
                 Session = null;
                 ActiveGate = null;
@@ -164,10 +239,15 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var session = await _api.GetSessionAsync(ct);
+            var session = await _api.GetSessionAsync(PendingGateSlug, ct);
             if (!IsCurrentVersion(version))
             {
                 return;
+            }
+
+            if (!session.LoggedIn)
+            {
+                ServerProbe = session;
             }
 
             await ApplySessionInternalAsync(session, version, ct);
@@ -223,6 +303,9 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             await ClearCachedSummaryAsync(ct);
             return;
         }
+
+        PendingGateSlug = null;
+        PendingServerUrl = null;
 
         if (session.MustChangePassword)
         {
@@ -348,11 +431,15 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public async Task SignOutAsync(CancellationToken ct = default)
+    public async Task SignOutAsync(CancellationToken ct = default) =>
+        await SignOutCoreAsync(afterClearBeforeNavigate: null, ct);
+
+    private async Task<bool> SignOutCoreAsync(Func<Task>? afterClearBeforeNavigate, CancellationToken ct)
     {
         var version = Interlocked.Increment(ref _navigationVersion);
         IsBusy = true;
         ErrorMessage = null;
+        StatusNotice = null;
 
         try
         {
@@ -370,12 +457,27 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
             await _sessionStore.ClearAuthAsync(ct);
             await ClearCachedSummaryAsync(ct);
-            if (IsCurrentVersion(version))
+            PendingServerUrl = null;
+            PendingGateSlug = null;
+
+            if (!IsCurrentVersion(version))
             {
-                Session = null;
-                ActiveGate = null;
-                CurrentScreen = AppScreen.SignIn;
+                return false;
             }
+
+            if (afterClearBeforeNavigate is not null)
+            {
+                await afterClearBeforeNavigate();
+                if (!IsCurrentVersion(version))
+                {
+                    return false;
+                }
+            }
+
+            Session = null;
+            ActiveGate = null;
+            CurrentScreen = AppScreen.SignIn;
+            return true;
         }
         finally
         {
@@ -394,10 +496,27 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             throw new ArgumentException("Enter a valid server URL.", nameof(serverUrl));
         }
 
+        var pendingTarget = !string.IsNullOrWhiteSpace(PendingServerUrl)
+            ? PendingServerUrl
+            : _sessionStore.Current.ServerUrl;
+        if (!string.IsNullOrWhiteSpace(PendingGateSlug)
+            && !string.IsNullOrWhiteSpace(pendingTarget)
+            && !ServerUrlHelper.OriginsMatch(pendingTarget, normalized))
+        {
+            PendingGateSlug = null;
+            PendingServerUrl = null;
+        }
+
         await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
-        var probe = await _api.GetSessionAsync(ct);
+        var probe = await _api.GetSessionAsync(PendingGateSlug, ct);
         ServerProbe = probe;
         return probe;
+    }
+
+    public void ClearPendingGateSlug()
+    {
+        PendingGateSlug = null;
+        PendingServerUrl = null;
     }
 
     public async Task<SessionResponse> CompleteFirstSetupAsync(
@@ -495,31 +614,102 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             : null;
     }
 
-    public Uri? GetPrivacyPolicyUri(string? serverUrlOverride = null)
+    public Uri GetPrivacyPolicyUri(string? serverUrlOverride = null)
     {
-        var raw = string.IsNullOrWhiteSpace(serverUrlOverride)
-            ? _sessionStore.Current.ServerUrl
-            : serverUrlOverride;
-        var normalized = ServerUrlHelper.NormalizeServerUrl(raw);
-        if (!ServerUrlHelper.TryParseServerUri(normalized, out var baseUri) || baseUri is null)
-        {
-            return null;
-        }
-
-        return new Uri(new Uri(baseUri.ToString().TrimEnd('/') + "/"), "privacy");
+        var raw = serverUrlOverride ?? _sessionStore.Current.ServerUrl;
+        return ServerUrlHelper.GetPrivacyPolicyUri(raw);
     }
 
-    public Task HandleDeepLinkAsync(Uri? uri, CancellationToken ct = default)
+    private bool IsSignedIn => Session?.LoggedIn == true || _sessionStore.Current.HasToken;
+
+    public async Task HandleDeepLinkAsync(Uri? uri, CancellationToken ct = default)
     {
-        _ = ct;
         var parsed = DeepLinkParser.Parse(uri);
         switch (parsed)
         {
-            case DeepLinkResult.Invite invite:
+            case DeepLinkResult.Configure configure:
+                if (IsSignedIn)
+                {
+                    if (ServerUrlHelper.OriginsMatch(_sessionStore.Current.ServerUrl, configure.ServerUrl))
+                    {
+                        ErrorMessage = null;
+                        var host = ServerUrlHelper.GetDisplayHost(configure.ServerUrl);
+                        var notice = $"Already connected to {host}.";
+                        StatusNotice = notice;
+                        StatusNoticeReceived?.Invoke(this, notice);
+                        return;
+                    }
+
+                    var currentHost = ServerUrlHelper.GetDisplayHost(_sessionStore.Current.ServerUrl);
+                    var newHost = ServerUrlHelper.GetDisplayHost(configure.ServerUrl);
+                    var confirmed = ConfirmServerSwitchAsync is not null
+                        && await ConfirmServerSwitchAsync(currentHost, newHost);
+                    if (!confirmed)
+                    {
+                        return;
+                    }
+
+                    var switched = await SignOutCoreAsync(
+                        async () =>
+                        {
+                            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = configure.ServerUrl }, ct);
+                            PendingInviteServerUrl = null;
+                            PendingInviteToken = null;
+                            PendingServerUrl = configure.ServerUrl;
+                            PendingGateSlug = configure.GateSlug;
+                        },
+                        ct);
+                    if (switched)
+                    {
+                        ServerConfigured?.Invoke(this, configure.ServerUrl);
+                    }
+                    return;
+                }
+
                 Interlocked.Increment(ref _navigationVersion);
+                ErrorMessage = null;
+                StatusNotice = null;
+                PendingInviteServerUrl = null;
+                PendingInviteToken = null;
+                await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = configure.ServerUrl }, ct);
+                PendingServerUrl = configure.ServerUrl;
+                PendingGateSlug = configure.GateSlug;
+                CurrentScreen = AppScreen.SignIn;
+                ServerConfigured?.Invoke(this, configure.ServerUrl);
+                break;
+
+            case DeepLinkResult.Invite invite:
+                if (IsSignedIn && !ServerUrlHelper.OriginsMatch(_sessionStore.Current.ServerUrl, invite.ServerUrl))
+                {
+                    var currentHost = ServerUrlHelper.GetDisplayHost(_sessionStore.Current.ServerUrl);
+                    var newHost = ServerUrlHelper.GetDisplayHost(invite.ServerUrl);
+                    var confirmed = ConfirmServerSwitchAsync is not null
+                        && await ConfirmServerSwitchAsync(currentHost, newHost);
+                    if (!confirmed)
+                    {
+                        return;
+                    }
+
+                    await SignOutCoreAsync(
+                        async () =>
+                        {
+                            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = invite.ServerUrl }, ct);
+                            PendingServerUrl = null;
+                            PendingGateSlug = null;
+                            PendingInviteServerUrl = invite.ServerUrl;
+                            PendingInviteToken = invite.Token;
+                        },
+                        ct);
+                    return;
+                }
+
+                Interlocked.Increment(ref _navigationVersion);
+                PendingServerUrl = null;
+                PendingGateSlug = null;
                 PendingInviteServerUrl = invite.ServerUrl;
                 PendingInviteToken = invite.Token;
                 ErrorMessage = null;
+                StatusNotice = null;
                 CurrentScreen = AppScreen.SignIn;
                 break;
 
@@ -529,12 +719,11 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                 break;
 
             case DeepLinkResult.Invalid invalid:
+                StatusNotice = null;
                 ErrorMessage = invalid.Reason;
                 DeepLinkFailed?.Invoke(this, invalid.Reason);
                 break;
         }
-
-        return Task.CompletedTask;
     }
 
     private bool IsCurrentVersion(int version) =>

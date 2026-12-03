@@ -22,13 +22,28 @@
                             x:Name="SignInLogoImage"
                             Width="56"
                             Height="56"
-                            HorizontalAlignment="Center" />
+                            HorizontalAlignment="Center"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowDefaultAppLogo), Mode=OneWay}" />
+                        <Border
+                            x:Name="SignInBrandingLogoPill"
+                            Style="{StaticResource BrandingLogoPillBorderStyle}"
+                            HorizontalAlignment="Center"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowBrandingLogo), Mode=OneWay}">
+                            <Image
+                                x:Name="SignInBrandingLogoImage"
+                                Source="{x:Bind BrandingLogoSource, Mode=OneWay}"
+                                MaxHeight="44"
+                                MaxWidth="200"
+                                Stretch="Uniform"
+                                AutomationProperties.Name="{x:Bind BrandingTitle, Mode=OneWay}"
+                                ImageFailed="OnBrandingLogoImageFailed" />
+                        </Border>
                         <TextBlock
-                            x:Uid="SignInTitle"
-                            Text="DoorKing Gate Manager"
+                            Text="{x:Bind BrandingTitle, Mode=OneWay}"
                             Style="{StaticResource TitleTextBlockStyle}"
                             HorizontalAlignment="Center"
-                            TextAlignment="Center" />
+                            TextAlignment="Center"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowBrandText), Mode=OneWay}" />
                         <TextBlock
                             x:Uid="SignInSubtitle"
                             Text="Sign in to manage gates, directory entries, and access."
@@ -68,7 +83,7 @@
                             Grid.Column="0"
                             AutomationProperties.AutomationId="SignInServerUrlTextBox"
                             Header="Server URL"
-                            PlaceholderText="https://gate.example.com"
+                            PlaceholderText="https://doorking.ardoin.me"
                             Text="{x:Bind ServerUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                             IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
 
@@ -155,38 +170,77 @@
                             <TextBox
                                 x:Name="UsernameTextBox"
                                 AutomationProperties.AutomationId="SignInUsernameTextBox"
-                                Header="Username"
-                                PlaceholderText="Enter your username"
+                                Header="Username or email"
+                                PlaceholderText="Enter your username or email"
                                 Text="{x:Bind Username, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                 IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
 
-                            <PasswordBox
-                                x:Name="SignInPasswordBox"
-                                AutomationProperties.AutomationId="SignInPasswordBox"
-                                Header="Password"
-                                PlaceholderText="Enter your password"
-                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
-                                PasswordChanged="OnSignInPasswordChanged"
-                                KeyDown="OnSignInPasswordKeyDown" />
+                            <InfoBar
+                                x:Name="SsoRequiredInfoBar"
+                                AutomationProperties.AutomationId="SsoRequiredInfoBar"
+                                Severity="Informational"
+                                IsClosable="False"
+                                IsOpen="{x:Bind IsSsoRequired, Mode=OneWay}"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSsoRequired), Mode=OneWay}"
+                                Message="Your organization requires single sign-on for this account." />
 
-                            <Button
-                                x:Name="SignInSubmitButton"
-                                AutomationProperties.AutomationId="SignInSubmitButton"
-                                Content="Sign In"
-                                Style="{StaticResource AccentButtonStyle}"
-                                HorizontalAlignment="Stretch"
-                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
-                                Click="OnSignInClick" />
+                            <StackPanel
+                                Spacing="12"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowPasswordForm), Mode=OneWay}">
+                                <PasswordBox
+                                    x:Name="SignInPasswordBox"
+                                    AutomationProperties.AutomationId="SignInPasswordBox"
+                                    Header="Password"
+                                    PlaceholderText="Enter your password"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    PasswordChanged="OnSignInPasswordChanged"
+                                    KeyDown="OnSignInPasswordKeyDown" />
 
-                            <HyperlinkButton
-                                x:Name="ForgotPasswordButton"
-                                AutomationProperties.AutomationId="ForgotPasswordButton"
-                                Content="Forgot password?"
-                                HorizontalAlignment="Right"
-                                Padding="4,2"
-                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(EmailEnabled), Mode=OneWay}"
-                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
-                                Click="OnForgotPasswordClick" />
+                                <Button
+                                    x:Name="SignInSubmitButton"
+                                    AutomationProperties.AutomationId="SignInSubmitButton"
+                                    Content="Sign In"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    HorizontalAlignment="Stretch"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    Click="OnSignInClick" />
+
+                                <HyperlinkButton
+                                    x:Name="ForgotPasswordButton"
+                                    AutomationProperties.AutomationId="ForgotPasswordButton"
+                                    Content="Forgot password?"
+                                    HorizontalAlignment="Right"
+                                    Padding="4,2"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(EmailEnabled), Mode=OneWay}"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    Click="OnForgotPasswordClick" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Required SSO Providers (Promoted Accent Buttons) -->
+                        <StackPanel
+                            Spacing="8"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowRequiredSsoButtons), Mode=OneWay}">
+                            <ItemsRepeater ItemsSource="{x:Bind EffectiveSsoProviderItems}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="models:SsoProviderInfo">
+                                        <Button
+                                            AutomationProperties.AutomationId="SsoRequiredProviderButton"
+                                            Style="{StaticResource AccentButtonStyle}"
+                                            HorizontalAlignment="Stretch"
+                                            Tag="{x:Bind Id}"
+                                            Click="OnSsoProviderClick">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <FontIcon Glyph="&#xE774;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                                <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatSsoSignInLabel(Name)}" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
                         </StackPanel>
 
                         <Button
@@ -201,10 +255,10 @@
                             </StackPanel>
                         </Button>
 
-                        <!-- SSO Providers -->
+                        <!-- Optional / Standard SSO Providers -->
                         <StackPanel
                             Spacing="8"
-                            Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(SsoProviderItems.Count), Mode=OneWay}">
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowOptionalSsoButtons), Mode=OneWay}">
                             <TextBlock
                                 Text="Or continue with single sign-on"
                                 Style="{StaticResource CaptionTextBlockStyle}"
@@ -212,7 +266,7 @@
                                 HorizontalAlignment="Center"
                                 Margin="0,4,0,0" />
 
-                            <ItemsRepeater ItemsSource="{x:Bind SsoProviderItems}">
+                            <ItemsRepeater ItemsSource="{x:Bind EffectiveSsoProviderItems}">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Spacing="8" />
                                 </ItemsRepeater.Layout>

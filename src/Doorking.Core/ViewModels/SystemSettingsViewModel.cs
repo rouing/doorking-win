@@ -1,10 +1,32 @@
 using System.Collections.ObjectModel;
+using System.Text.RegularExpressions;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Doorking.Core.Auth;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 
 namespace Doorking.Core.ViewModels;
+
+public sealed class GateBrandingChangedEventArgs : EventArgs
+{
+    public GateBrandingChangedEventArgs(
+        string gatePhone,
+        string? logoUrl,
+        string logoMode,
+        string? logoSlug)
+    {
+        GatePhone = gatePhone ?? string.Empty;
+        LogoUrl = logoUrl;
+        LogoMode = string.IsNullOrWhiteSpace(logoMode) ? "with_name" : logoMode;
+        LogoSlug = logoSlug;
+    }
+
+    public string GatePhone { get; }
+    public string? LogoUrl { get; }
+    public string LogoMode { get; }
+    public string? LogoSlug { get; }
+}
 
 public sealed partial class SystemSettingsViewModel : ObservableObject
 {
@@ -14,6 +36,17 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     public const int MaxRepeatedDeniedThreshold = 20;
     public const int MinRepeatedDeniedWindowMinutes = 1;
     public const int MaxRepeatedDeniedWindowMinutes = 120;
+    public const int MaxLogoBytes = 512 * 1024;
+
+    private static readonly HashSet<string> AllowedLogoContentTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+    };
+
+    [GeneratedRegex(@"\A[a-z0-9][a-z0-9-]{0,63}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex LogoSlugRegex();
 
     private readonly DoorkingApiClient _api;
     private readonly object _syncLock = new();
@@ -31,6 +64,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         ViewModelSyncHelper.Snapshot(_syncLock, source);
 
     public event EventHandler? GateDataRefreshRequested;
+    public event EventHandler<GateBrandingChangedEventArgs>? BrandingChanged;
 
     public ObservableCollection<GateUserDto> GateUsers { get; } = [];
     public ObservableCollection<ApiKeyInfoDto> ApiKeys { get; } = [];
@@ -39,6 +73,26 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     public ObservableCollection<SuspiciousReportDto> SuspiciousReports { get; } = [];
     public ObservableCollection<ResidentRequestDto> ResidentRequests { get; } = [];
     public ObservableCollection<AlertExtraRecipient> ExtraRecipients { get; } = [];
+    public ObservableCollection<GateSsoProviderDto> GateSsoProviders { get; } = [];
+    public ObservableCollection<GlobalSsoSummaryDto> GlobalSsoProviders { get; } = [];
+
+    [ObservableProperty]
+    public partial bool IsAdmin { get; set; } = true;
+
+    [ObservableProperty]
+    public partial string SsoCallbackBaseUrl { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool SsoBusy { get; set; }
+
+    [ObservableProperty]
+    public partial string? SsoStatusMessage { get; set; }
+
+    [ObservableProperty]
+    public partial string? SsoErrorMessage { get; set; }
+
+    [ObservableProperty]
+    public partial GateSsoTestReply? LastSsoTestResult { get; set; }
 
     [ObservableProperty]
     public partial string GatePhone { get; set; }
@@ -91,6 +145,62 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LogoUri))]
+    [NotifyPropertyChangedFor(nameof(HasLogo))]
+    public partial string? LogoUrl { get; set; }
+
+    public Uri? LogoUri =>
+        ServerUrlHelper.ResolveBrandingImageUri(_api.CurrentSessionIdentity.ServerUrl, LogoUrl);
+
+    public bool HasLogo => LogoUri is not null;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ReplaceGateName))]
+    public partial string LogoMode { get; set; } = "with_name";
+
+    public bool ReplaceGateName
+    {
+        get => string.Equals(LogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
+        set
+        {
+            var next = value ? "replace_name" : "with_name";
+            if (!string.Equals(LogoMode, next, StringComparison.Ordinal))
+            {
+                LogoMode = next;
+            }
+        }
+    }
+
+    [ObservableProperty]
+    public partial string LogoSlug { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool LogoBusy { get; set; }
+
+    [ObservableProperty]
+    public partial string? LogoStatusMessage { get; set; }
+
+    [ObservableProperty]
+    public partial string? LogoErrorMessage { get; set; }
+
+    public void ApplyGateBranding(GateInfoDto? gate)
+    {
+        if (gate is null)
+        {
+            IsAdmin = true;
+            LogoUrl = null;
+            LogoMode = "with_name";
+            LogoSlug = string.Empty;
+            return;
+        }
+
+        IsAdmin = string.Equals(gate.Role, "admin", StringComparison.OrdinalIgnoreCase);
+        LogoUrl = gate.LogoUrl;
+        LogoMode = string.IsNullOrWhiteSpace(gate.LogoMode) ? "with_name" : gate.LogoMode;
+        LogoSlug = gate.LogoSlug ?? string.Empty;
+    }
+
     public void InvalidateCache()
     {
         _loadedGatePhone = null;
@@ -130,6 +240,14 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         if (!string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal))
         {
             _loadedGatePhone = null;
+            LogoStatusMessage = null;
+            LogoErrorMessage = null;
+            SsoStatusMessage = null;
+            SsoErrorMessage = null;
+            LastSsoTestResult = null;
+            SsoCallbackBaseUrl = string.Empty;
+            ViewModelSyncHelper.SafeReplace(_syncLock, GateSsoProviders, null);
+            ViewModelSyncHelper.SafeReplace(_syncLock, GlobalSsoProviders, null);
         }
 
         var (loadCts, version) = _loadScope.Begin(ct);
@@ -149,6 +267,10 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             var reportsTask = SafeCallAsync(() => _api.GetSuspiciousReportsAsync(targetPhone, loadToken), loadToken);
             var requestsTask = SafeCallAsync(() => _api.GetAdminResidentRequestsAsync(targetPhone, loadToken), loadToken);
             var residentsTask = SafeCallAsync(() => _api.GetResidentsAsync(targetPhone, loadToken), loadToken);
+            var gatesTask = SafeCallAsync(() => _api.ListGatesAsync(loadToken), loadToken);
+            var ssoTask = IsAdmin
+                ? SafeCallAsync(() => _api.GetGateSsoProvidersAsync(targetPhone, loadToken), loadToken)
+                : Task.FromResult<GateSsoListReply?>(null);
 
             await Task.WhenAll(
                 loginTask,
@@ -159,7 +281,9 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 webhooksTask,
                 reportsTask,
                 requestsTask,
-                residentsTask);
+                residentsTask,
+                gatesTask,
+                ssoTask);
 
             if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
             {
@@ -174,12 +298,27 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 DirDigits = resReply.DirDigits;
             }
 
+            var matchedGate = gatesTask.Result?.Gates.FirstOrDefault(
+                g => string.Equals(g.PhoneNumber, targetPhone, StringComparison.Ordinal));
+            if (matchedGate is not null)
+            {
+                ApplyGateBranding(matchedGate);
+            }
+
             ViewModelSyncHelper.SafeReplace(_syncLock, GateUsers, usersTask.Result?.Users);
             ViewModelSyncHelper.SafeReplace(_syncLock, ApiKeys, apiKeysTask.Result?.ApiKeys);
             ViewModelSyncHelper.SafeReplace(_syncLock, Webhooks, webhooksTask.Result?.Webhooks);
             ViewModelSyncHelper.SafeReplace(_syncLock, AvailableWebhookEvents, webhooksTask.Result?.AvailableEvents);
             ViewModelSyncHelper.SafeReplace(_syncLock, SuspiciousReports, reportsTask.Result?.Reports);
             ViewModelSyncHelper.SafeReplace(_syncLock, ResidentRequests, requestsTask.Result?.Requests);
+            if (IsAdmin)
+            {
+                ApplyGateSsoList(ssoTask.Result);
+            }
+            else
+            {
+                ApplyGateSsoList(null);
+            }
 
             _loadedGatePhone = targetPhone;
             _loadedSession = session;
@@ -332,6 +471,39 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
 
         var trimmed = username.Trim();
+        var existingUser = Snapshot(GateUsers).FirstOrDefault(u =>
+            string.Equals(u.Username, trimmed, StringComparison.OrdinalIgnoreCase));
+        var effectiveRole = !string.IsNullOrWhiteSpace(request.Role)
+            ? request.Role.Trim()
+            : existingUser?.Role;
+        var isResidentTarget = string.Equals(effectiveRole, "resident", StringComparison.OrdinalIgnoreCase);
+
+        var payload = request;
+        if (isResidentTarget)
+        {
+            var hadNonOffSso = existingUser is not null
+                && (!string.Equals(existingUser.SsoMode, "off", StringComparison.OrdinalIgnoreCase)
+                    || !string.IsNullOrWhiteSpace(existingUser.SsoProviderId));
+            if (payload.SsoMode is not null || payload.SsoProviderId is not null || hadNonOffSso)
+            {
+                payload = payload with { SsoMode = "off", SsoProviderId = null };
+            }
+        }
+        else if (payload.SsoMode is not null || payload.SsoProviderId is not null)
+        {
+            var normalizedMode = string.IsNullOrWhiteSpace(payload.SsoMode)
+                ? null
+                : payload.SsoMode.Trim().ToLowerInvariant();
+            var normalizedProviderId = string.Equals(normalizedMode, "off", StringComparison.Ordinal)
+                ? null
+                : (string.IsNullOrWhiteSpace(payload.SsoProviderId) ? null : payload.SsoProviderId.Trim());
+            payload = payload with
+            {
+                SsoMode = normalizedMode,
+                SsoProviderId = normalizedProviderId,
+            };
+        }
+
         IsBusy = true;
         ErrorMessage = null;
         BannerMessage = null;
@@ -339,7 +511,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            var reply = await _api.UpdateGateUserAsync(GatePhone, trimmed, request, ct);
+            var reply = await _api.UpdateGateUserAsync(GatePhone, trimmed, payload, ct);
             ReplaceUsers(reply.Users);
             BannerMessage = $"Updated user {trimmed}.";
             if (!string.IsNullOrWhiteSpace(reply.Warning))
@@ -1326,6 +1498,462 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         {
             IsBusy = false;
         }
+    }
+
+    public async Task<bool> UploadLogoAsync(
+        byte[] bytes,
+        string contentType,
+        CancellationToken ct = default)
+    {
+        if (LogoBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return false;
+        }
+
+        if (bytes is null || bytes.Length == 0)
+        {
+            LogoErrorMessage = "Select a logo image file to upload.";
+            LogoStatusMessage = null;
+            return false;
+        }
+
+        if (bytes.Length > MaxLogoBytes)
+        {
+            LogoErrorMessage = "Logo image must be 512 KB or smaller.";
+            LogoStatusMessage = null;
+            return false;
+        }
+
+        var normalizedType = (contentType ?? string.Empty).Trim().ToLowerInvariant();
+        if (!AllowedLogoContentTypes.Contains(normalizedType))
+        {
+            LogoErrorMessage = "Logo image must be a PNG, JPEG, or WebP file.";
+            LogoStatusMessage = null;
+            return false;
+        }
+
+        var normalizedSlug = (LogoSlug ?? string.Empty).Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(normalizedSlug) && !LogoSlugRegex().IsMatch(normalizedSlug))
+        {
+            LogoErrorMessage = "Direct sign-in URL slug must be 1-64 lowercase letters, digits, or hyphens and start with a letter or digit.";
+            LogoStatusMessage = null;
+            return false;
+        }
+
+        LogoBusy = true;
+        LogoErrorMessage = null;
+        LogoStatusMessage = null;
+
+        try
+        {
+            var request = new LogoUploadRequest(
+                Convert.ToBase64String(bytes),
+                normalizedType,
+                LogoMode,
+                string.IsNullOrEmpty(normalizedSlug) ? null : normalizedSlug);
+
+            var reply = await _api.UploadGateLogoAsync(GatePhone, request, ct);
+            LogoUrl = reply.LogoUrl;
+            LogoMode = string.IsNullOrWhiteSpace(reply.LogoMode) ? "with_name" : reply.LogoMode;
+            LogoSlug = reply.LogoSlug ?? string.Empty;
+            LogoStatusMessage = "Gate logo uploaded.";
+
+            BrandingChanged?.Invoke(
+                this,
+                new GateBrandingChangedEventArgs(GatePhone, LogoUrl, LogoMode, reply.LogoSlug));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LogoErrorMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            LogoBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task<bool> SaveLogoSettingsAsync(CancellationToken ct = default)
+    {
+        if (LogoBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return false;
+        }
+
+        var normalizedSlug = (LogoSlug ?? string.Empty).Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(normalizedSlug) && !LogoSlugRegex().IsMatch(normalizedSlug))
+        {
+            LogoErrorMessage = "Direct sign-in URL slug must be 1-64 lowercase letters, digits, or hyphens and start with a letter or digit.";
+            LogoStatusMessage = null;
+            return false;
+        }
+
+        LogoBusy = true;
+        LogoErrorMessage = null;
+        LogoStatusMessage = null;
+
+        try
+        {
+            var request = new LogoSettingsRequest(LogoMode, normalizedSlug);
+            var reply = await _api.UpdateGateLogoSettingsAsync(GatePhone, request, ct);
+            LogoUrl = reply.LogoUrl ?? LogoUrl;
+            LogoMode = string.IsNullOrWhiteSpace(reply.LogoMode) ? LogoMode : reply.LogoMode;
+            LogoSlug = reply.LogoSlug ?? string.Empty;
+            LogoStatusMessage = "Branding settings saved.";
+
+            BrandingChanged?.Invoke(
+                this,
+                new GateBrandingChangedEventArgs(GatePhone, LogoUrl, LogoMode, reply.LogoSlug));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LogoErrorMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            LogoBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task<bool> DeleteLogoAsync(CancellationToken ct = default)
+    {
+        if (LogoBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return false;
+        }
+
+        LogoBusy = true;
+        LogoErrorMessage = null;
+        LogoStatusMessage = null;
+
+        try
+        {
+            await _api.DeleteGateLogoAsync(GatePhone, ct);
+            LogoUrl = null;
+            LogoMode = "with_name";
+            LogoSlug = string.Empty;
+            LogoStatusMessage = "Gate logo removed.";
+
+            BrandingChanged?.Invoke(
+                this,
+                new GateBrandingChangedEventArgs(GatePhone, null, LogoMode, null));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LogoErrorMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            LogoBusy = false;
+        }
+    }
+
+    // --- Per-Gate OAuth / OIDC SSO (Staff/Admin Only) ---
+
+    [RelayCommand]
+    public async Task LoadGateSsoAsync(CancellationToken ct = default)
+    {
+        if (!IsAdmin || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            ApplyGateSsoList(null);
+            return;
+        }
+
+        SsoBusy = true;
+        SsoErrorMessage = null;
+
+        try
+        {
+            var reply = await _api.GetGateSsoProvidersAsync(GatePhone, ct);
+            ApplyGateSsoList(reply);
+        }
+        catch (Exception ex)
+        {
+            SsoErrorMessage = ex.Message;
+        }
+        finally
+        {
+            SsoBusy = false;
+        }
+    }
+
+    public async Task<GateSsoProviderDto?> SaveGateSsoProviderAsync(
+        string? editId,
+        GateSsoWriteRequest req,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(req);
+        if (!IsAdmin || SsoBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return null;
+        }
+
+        var trimmedName = (req.Name ?? string.Empty).Trim();
+        var trimmedIssuer = (req.Issuer ?? string.Empty).Trim();
+        var trimmedClientId = (req.ClientId ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(trimmedName))
+        {
+            SsoErrorMessage = "Provider name is required.";
+            return null;
+        }
+
+        if (!IsValidSsoIssuerUri(trimmedIssuer))
+        {
+            SsoErrorMessage = "Enter a valid https:// OIDC issuer URL.";
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(trimmedClientId))
+        {
+            SsoErrorMessage = "Client ID is required.";
+            return null;
+        }
+
+        var domains = (req.AllowedDomains ?? [])
+            .Select(static d => (d ?? string.Empty).Trim().ToLowerInvariant().TrimStart('@'))
+            .Where(static d => !string.IsNullOrWhiteSpace(d))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var strongAcrs = req.StrongAcrs?
+            .Select(static a => (a ?? string.Empty).Trim())
+            .Where(static a => !string.IsNullOrWhiteSpace(a))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        GateSsoRoleMapDto? normalizedRoleMap = null;
+        if (req.RoleMap is not null)
+        {
+            var cleanMap = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (groupKey, roleValue) in req.RoleMap.Map)
+            {
+                var k = (groupKey ?? string.Empty).Trim();
+                var v = (roleValue ?? string.Empty).Trim().ToLowerInvariant();
+                if (!string.IsNullOrWhiteSpace(k) && !string.IsNullOrWhiteSpace(v))
+                {
+                    cleanMap[k] = v;
+                }
+            }
+
+            var claim = string.IsNullOrWhiteSpace(req.RoleMap.Claim) ? null : req.RoleMap.Claim.Trim();
+            if (claim is not null || cleanMap.Count > 0)
+            {
+                normalizedRoleMap = new GateSsoRoleMapDto(claim, cleanMap);
+            }
+        }
+
+        var normalizedReq = new GateSsoWriteRequest(
+            name: trimmedName,
+            issuer: trimmedIssuer,
+            clientId: trimmedClientId,
+            clientSecret: string.IsNullOrEmpty(req.ClientSecret) ? null : req.ClientSecret,
+            allowedDomains: domains,
+            autoCreate: req.AutoCreate,
+            roleMap: normalizedRoleMap,
+            strongAcrs: strongAcrs is { Count: > 0 } ? strongAcrs : null,
+            maxAgeHours: Math.Clamp(req.MaxAgeHours, 0, 720),
+            passwords: req.Passwords,
+            defaultForNew: req.DefaultForNew,
+            showOnLogin: req.ShowOnLogin,
+            nativeGoogle: req.NativeGoogle,
+            enabled: req.Enabled);
+
+        SsoBusy = true;
+        SsoErrorMessage = null;
+        SsoStatusMessage = null;
+
+        try
+        {
+            var isUpdate = !string.IsNullOrWhiteSpace(editId);
+            var reply = isUpdate
+                ? await _api.UpdateGateSsoProviderAsync(GatePhone, editId!.Trim(), normalizedReq, ct)
+                : await _api.CreateGateSsoProviderAsync(GatePhone, normalizedReq, ct);
+
+            var refreshed = await SafeCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+            if (refreshed is not null)
+            {
+                ApplyGateSsoList(refreshed);
+            }
+
+            SsoStatusMessage = isUpdate
+                ? $"SSO provider \"{reply.Provider.Name}\" updated."
+                : $"SSO provider \"{reply.Provider.Name}\" created.";
+            return reply.Provider;
+        }
+        catch (Exception ex)
+        {
+            SsoErrorMessage = ex.Message;
+            return null;
+        }
+        finally
+        {
+            SsoBusy = false;
+        }
+    }
+
+    public async Task<bool> DeleteGateSsoProviderAsync(string id, CancellationToken ct = default)
+    {
+        if (!IsAdmin || SsoBusy || string.IsNullOrWhiteSpace(GatePhone) || string.IsNullOrWhiteSpace(id))
+        {
+            return false;
+        }
+
+        var trimmedId = id.Trim();
+        SsoBusy = true;
+        SsoErrorMessage = null;
+        SsoStatusMessage = null;
+
+        try
+        {
+            await _api.DeleteGateSsoProviderAsync(GatePhone, trimmedId, ct);
+            LastSsoTestResult = null;
+
+            var ssoTask = SafeCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+            var usersTask = SafeCallAsync(() => _api.GetGateUsersAsync(GatePhone, ct), ct);
+            await Task.WhenAll(ssoTask, usersTask);
+
+            if (ssoTask.Result is not null)
+            {
+                ApplyGateSsoList(ssoTask.Result);
+            }
+
+            if (usersTask.Result is not null)
+            {
+                ReplaceUsers(usersTask.Result.Users);
+            }
+
+            SsoStatusMessage = "SSO provider deleted.";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            SsoErrorMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            SsoBusy = false;
+        }
+    }
+
+    public async Task<GateSsoTestReply?> TestGateSsoProviderAsync(string id, CancellationToken ct = default)
+    {
+        if (!IsAdmin || SsoBusy || string.IsNullOrWhiteSpace(GatePhone) || string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        var trimmedId = id.Trim();
+        SsoBusy = true;
+        SsoErrorMessage = null;
+        SsoStatusMessage = null;
+
+        try
+        {
+            var reply = await _api.TestGateSsoProviderAsync(GatePhone, trimmedId, ct);
+            LastSsoTestResult = reply;
+
+            var refreshed = await SafeCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+            if (refreshed is not null)
+            {
+                ApplyGateSsoList(refreshed);
+            }
+
+            if (reply.Ok)
+            {
+                SsoStatusMessage = reply.IssuerMatch
+                    ? $"OIDC discovery passed ({reply.JwksCount} signing key(s))."
+                    : $"OIDC discovery reachable ({reply.JwksCount} signing key(s)), but issuer mismatch detected.";
+            }
+            else
+            {
+                SsoErrorMessage = string.IsNullOrWhiteSpace(reply.Error)
+                    ? "OIDC discovery test failed."
+                    : reply.Error;
+            }
+
+            return reply;
+        }
+        catch (Exception ex)
+        {
+            SsoErrorMessage = ex.Message;
+            return null;
+        }
+        finally
+        {
+            SsoBusy = false;
+        }
+    }
+
+    public async Task<GateSsoApplyAllReply?> ApplyAllGateSsoAsync(
+        string id,
+        string ssoMode,
+        CancellationToken ct = default)
+    {
+        if (!IsAdmin || SsoBusy || string.IsNullOrWhiteSpace(GatePhone) || string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        var normalizedMode = (ssoMode ?? string.Empty).Trim().ToLowerInvariant();
+        if (!string.Equals(normalizedMode, "optional", StringComparison.Ordinal)
+            && !string.Equals(normalizedMode, "required", StringComparison.Ordinal))
+        {
+            SsoErrorMessage = "SSO mode must be optional or required.";
+            return null;
+        }
+
+        SsoBusy = true;
+        SsoErrorMessage = null;
+        SsoStatusMessage = null;
+
+        try
+        {
+            var reply = await _api.ApplyAllGateSsoAsync(GatePhone, id.Trim(), normalizedMode, ct);
+            ReplaceUsers(reply.Users);
+            SsoStatusMessage = $"Applied SSO ({normalizedMode}) to {reply.UpdatedCount} staff user(s).";
+            return reply;
+        }
+        catch (Exception ex)
+        {
+            SsoErrorMessage = ex.Message;
+            return null;
+        }
+        finally
+        {
+            SsoBusy = false;
+        }
+    }
+
+    private void ApplyGateSsoList(GateSsoListReply? reply)
+    {
+        SsoCallbackBaseUrl = reply?.CallbackBaseUrl ?? string.Empty;
+        ViewModelSyncHelper.SafeReplace(_syncLock, GateSsoProviders, reply?.Providers);
+        ViewModelSyncHelper.SafeReplace(_syncLock, GlobalSsoProviders, reply?.GlobalProviders);
+    }
+
+    private static bool IsValidSsoIssuerUri(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)
+            || !Uri.TryCreate(value, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            && (uri.IsLoopback || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase));
     }
 
     [RelayCommand]

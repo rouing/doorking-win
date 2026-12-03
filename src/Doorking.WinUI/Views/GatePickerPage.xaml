@@ -5,6 +5,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:models="using:Doorking.Core.Models"
+    xmlns:vm="using:Doorking.Core.ViewModels"
     xmlns:views="using:Doorking.WinUI.Views"
     xmlns:helpers="using:Doorking.WinUI.Helpers">
 
@@ -137,7 +138,7 @@
                         </Style>
                     </ListView.ItemContainerStyle>
                     <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="models:GateInfoDto">
+                        <DataTemplate x:DataType="vm:GatePickerItem">
                             <Border Style="{StaticResource DoorkingCardBorderStyle}">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
@@ -147,14 +148,29 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
-                                    <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
-                                        <TextBlock
-                                            Text="{x:Bind helpers:XamlHelpers.FormatGateDisplayName(SiteName, PhoneNumber)}"
-                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock
-                                            Text="{x:Bind PhoneNumber}"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Foreground="{ThemeResource SubtleTextBrush}" />
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                        <Border
+                                            Style="{StaticResource BrandingLogoPillBorderStyle}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowLogo), Mode=OneWay}">
+                                            <Image
+                                                Source="{x:Bind helpers:XamlHelpers.UriToImageSource(LogoUri), Mode=OneTime}"
+                                                MaxHeight="28"
+                                                MaxWidth="110"
+                                                Stretch="Uniform"
+                                                Tag="{x:Bind}"
+                                                AutomationProperties.Name="{x:Bind helpers:XamlHelpers.FormatGateDisplayName(SiteName, PhoneNumber)}"
+                                                ImageFailed="OnGateCardLogoFailed" />
+                                        </Border>
+                                        <StackPanel Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock
+                                                Text="{x:Bind helpers:XamlHelpers.FormatGateDisplayName(SiteName, PhoneNumber)}"
+                                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowSiteName), Mode=OneWay}" />
+                                            <TextBlock
+                                                Text="{x:Bind PhoneNumber}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}" />
+                                        </StackPanel>
                                     </StackPanel>
 
                                     <Border
@@ -171,7 +187,7 @@
                                         AutomationProperties.AutomationId="GateLeaveButton"
                                         Content="Leave"
                                         VerticalAlignment="Center"
-                                        Tag="{x:Bind}"
+                                        Tag="{x:Bind Gate}"
                                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanLeave)}"
                                         Click="OnLeaveGateClick" />
 
@@ -181,7 +197,7 @@
                                         Content="Open"
                                         Style="{StaticResource AccentButtonStyle}"
                                         VerticalAlignment="Center"
-                                        Tag="{x:Bind}"
+                                        Tag="{x:Bind Gate}"
                                         Click="OnOpenGateClick" />
                                 </Grid>
                             </Border>

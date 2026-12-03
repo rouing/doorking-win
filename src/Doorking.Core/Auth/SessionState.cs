@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Doorking.Core.Auth;
 
 public enum AppThemePreference
@@ -117,8 +119,11 @@ public sealed class InMemorySessionStore : ISessionStore
     }
 }
 
-public static class ServerUrlHelper
+public static partial class ServerUrlHelper
 {
+    [GeneratedRegex(@"\A/api/branding/[0-9a-f]{32}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex BrandingLogoPathRegex();
+
     public static string NormalizeServerUrl(string? raw)
     {
         var trimmed = (raw ?? string.Empty).Trim().TrimEnd('/');
@@ -162,5 +167,61 @@ public static class ServerUrlHelper
         return string.Equals(requestUri.Scheme, serverUri.Scheme, StringComparison.OrdinalIgnoreCase)
             && string.Equals(requestUri.Host, serverUri.Host, StringComparison.OrdinalIgnoreCase)
             && requestUri.Port == serverUri.Port;
+    }
+
+    public static bool OriginsMatch(string? leftServerUrl, string? rightServerUrl) =>
+        TryParseServerUri(leftServerUrl, out var leftUri)
+        && OriginsMatch(leftUri, rightServerUrl);
+
+    public static string GetDisplayHost(string? serverUrl)
+    {
+        if (!TryParseServerUri(serverUrl, out var uri) || uri is null)
+        {
+            return (serverUrl ?? string.Empty).Trim();
+        }
+
+        return uri.IsDefaultPort ? uri.Host : $"{uri.Host}:{uri.Port}";
+    }
+
+    public static Uri GetPrivacyPolicyUri(string? serverUrl)
+    {
+        var normalized = NormalizeServerUrl(serverUrl);
+        if (TryParseServerUri(normalized, out var baseUri)
+            && baseUri is not null
+            && string.Equals(baseUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            && string.IsNullOrEmpty(baseUri.UserInfo)
+            && string.IsNullOrEmpty(baseUri.Query)
+            && string.IsNullOrEmpty(baseUri.Fragment))
+        {
+            return new Uri(new Uri(baseUri.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/"), "privacy");
+        }
+
+        return new Uri(DoorkingDefaults.DefaultPrivacyPolicyUrl);
+    }
+
+    public static Uri? ResolveBrandingImageUri(string? serverUrl, string? logoUrl)
+    {
+        if (string.IsNullOrEmpty(logoUrl) || !BrandingLogoPathRegex().IsMatch(logoUrl))
+        {
+            return null;
+        }
+
+        if (!TryParseServerUri(serverUrl, out var baseUri)
+            || baseUri is null
+            || !string.IsNullOrEmpty(baseUri.UserInfo)
+            || !string.IsNullOrEmpty(baseUri.Query)
+            || !string.IsNullOrEmpty(baseUri.Fragment))
+        {
+            return null;
+        }
+
+        var baseWithSlash = new Uri(baseUri.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/");
+        if (!Uri.TryCreate(baseWithSlash, logoUrl.TrimStart('/'), out var resolved)
+            || !OriginsMatch(resolved, serverUrl))
+        {
+            return null;
+        }
+
+        return resolved;
     }
 }
