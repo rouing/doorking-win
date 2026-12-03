@@ -9,7 +9,7 @@
     <a href="https://github.com/rouing/doorking-win/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/rouing/doorking-win/build.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI%20%2F%20MSIX" alt="CI / MSIX Build" /></a>
     <a href="https://github.com/rouing/doorking-win/releases"><img src="https://img.shields.io/github/v/tag/rouing/doorking-win?style=flat-square&label=version&color=0078D4" alt="Version" /></a>
     <a href="https://github.com/rouing/doorking-win"><img src="https://img.shields.io/github/languages/top/rouing/doorking-win?style=flat-square&logo=dotnet&logoColor=white&color=512BD4" alt="Top Language" /></a>
-    <a href="https://github.com/rouing/doorking-win/commits/main"><img src="https://img.shields.io/github/last-commit/rouing/doorking-win?style=flat-square&color=555555" alt="Last Commit" /></a>
+    <a href="https://github.com/rouing/doorking-win/commits/main"><img src="https://img.shields.io/github/last-commit/rouing/doorking-win?style=flat-square&color=2EA44F" alt="Last Commit" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/rouing/doorking-win?style=flat-square&color=blue" alt="License: MIT" /></a>
   </p>
 
