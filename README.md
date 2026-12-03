@@ -1,16 +1,118 @@
-# DoorKing Gate Manager for Windows 11
+<div align="center">
+  <img src="docs/icon.png" alt="DoorKing Gate Manager" width="96" />
 
-Native Windows 11 desktop client for DoorKing Gate Manager, built with **WinUI 3**, **Windows App SDK 2.7**, and **.NET 10** for **ARM64** (Snapdragon / Windows on ARM) and **x64**.
+  <h1>DoorKing Gate Manager for Windows 11</h1>
+
+  <p><em>Native Windows 11 desktop client built with WinUI 3, Windows App SDK, and .NET 10 for ARM64 and x64.</em></p>
+
+  <p>
+    <a href="https://github.com/rouing/doorking-win/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/rouing/doorking-win/build.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI%20%2F%20MSIX" alt="CI / MSIX Build" /></a>
+    <a href="https://github.com/rouing/doorking-win/releases"><img src="https://img.shields.io/github/v/release/rouing/doorking-win?style=flat-square&color=0078D4" alt="Latest Release" /></a>
+    <a href="https://github.com/rouing/doorking-win"><img src="https://img.shields.io/github/languages/top/rouing/doorking-win?style=flat-square" alt="Top Language" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/rouing/doorking-win?style=flat-square&color=blue" alt="License" /></a>
+  </p>
+
+  <p>
+    <a href="https://dotnet.microsoft.com/download/dotnet/10.0"><img src="https://img.shields.io/badge/.NET-10-512BD4?style=flat-square&logo=dotnet&logoColor=white" alt=".NET 10" /></a>
+    <a href="https://learn.microsoft.com/windows/apps/winui/winui3/"><img src="https://img.shields.io/badge/WinUI-3%20%C2%B7%20Windows%20App%20SDK-0078D4?style=flat-square&logo=windows11&logoColor=white" alt="WinUI 3 · Windows App SDK" /></a>
+    <a href="https://github.com/rouing/doorking-win/releases"><img src="https://img.shields.io/badge/Arch-ARM64%20%C2%B7%20x64-0078D4?style=flat-square" alt="Arch ARM64 · x64" /></a>
+  </p>
+</div>
+
+---
+
+## Overview
+
+**DoorKing Gate Manager for Windows 11** is a native desktop client for self-hosted [`doorking-api`](https://github.com/rouing/doorking-api) servers. It gives residents a one-tap gate buzz and entry-code portal with Windows 11 system tray access, and gives property managers a full desktop console for directory editing, live relay control, camera playback, board configuration, and DKS Cloud synchronization.
+
+---
 
 ## Features
 
-- **Native Fluent Design:** Mica backdrop, extended custom title bar, Light/Dark/High Contrast theme support, `Ctrl+K` Quick Jump command palette, and Windows 11 system tray quick-buzz menu.
-- **Single-Instance Protocol Handling:** Registers `doorking://` (`doorking://signin?server=...`, `doorking://invite?server=...&token=...`, `doorking://configure?server=...`, and `doorking://sso/callback`) and routes deep links directly to the running window, auto-filling the server URL with no hardcoded default server required.
-- **Custom Per-Gate Domains, Branding & Email-First OIDC SSO:** Configure per-gate custom domains (`community.example.org`) with CNAME/A/AAAA and `_doorking-verify` TXT DNS verification in System Settings; displays custom per-gate community display names, logos, and accent colors across sign-in, app headers, and the Resident Portal; dynamically reveals per-gate branding and staff/admin OIDC Single Sign-On buttons as you type your email or username on the login page (`POST /api/auth/lookup`).
+### Native Windows 11 Experience & Security
+- **Fluent Design:** Mica backdrop, extended custom title bar, Light/Dark/High Contrast theme support, `Ctrl+K` Quick Jump command palette, and Windows 11 system tray quick-buzz menu.
+- **Single-Instance Protocol Handling:** Registers `doorking://` (`doorking://signin?server=...`, `doorking://invite?server=...&token=<invite-token>`, `doorking://configure?server=...`, and `doorking://sso/callback`) and routes deep links directly to the running window, auto-filling the server URL with no hardcoded default server required.
+- **Custom Per-Gate Domains, Branding & Email-First OIDC SSO:** Supports per-gate custom domains (`community.example.org`), custom community display names, logos, and accent colors across sign-in, app headers, and the Resident Portal; dynamically reveals per-gate branding and staff/admin OIDC Single Sign-On buttons as you type your email or username on the login page (`POST /api/auth/lookup`).
 - **Security & Native Passkeys:** DPAPI (`CurrentUser`) encrypted session storage, native Windows WebAuthn (`webauthn.dll`) passkey sign-in, passkey registration, and step-up verification, optional Windows Hello app unlock, and password step-up confirmation.
-- **Resident Portal:** One-tap gate buzz with live status/cooldown, auto-remasking entry code with copy/reroll/PDF export, activity feed with native H.265 video & snapshot viewer, and support requests.
-- **Staff Administration:** Split **Residents** and **Vendors** directory tabs with search, safe code generation, add/edit/delete dialogs, and CSV export; transaction log with media viewer; **Insights** with hourly volume chart, 180-day window, dormant codes, and unknown-card camera snapshots; live relay pulse/hold/cancel controls; **History** with Gate users, Past pulls archive, collapsible **Email Delivery Log**, and revertible Events; broken-out **Board Settings** tabs (Facility Codes, Holidays, Security Levels, Hold Open, Display, Anti-Pass Back, Elevators, Relays, and Gate Settings); **System Settings** with unified **Gate Users** (Create User and Admin Edit User dialogs for role, email, phone, per-user SSO mode (`off` / `optional` / `required`), force password reset, delete MFA, resend invite, and resident portal removal), **Community Branding** (per-gate display name, URL slug, accent color, and logo upload/removal), **Custom Domain** (FQDN binding, CNAME/A/AAAA and `_doorking-verify` TXT DNS verification, one-click copy, and removal warnings), **Single Sign-On (OIDC)** (Google Workspace, Microsoft Entra ID, Okta, and Custom OIDC presets, multi-URI `redirectUris`, inline **Test Discovery**, and **Apply to all staff/admins** bulk enforcement), **Email & Gate Alerts** (extra email recipients, repeated denied entry code alerts, admin audit alerts, and Send test alert), Dahua P2P **Cameras** configuration with true MJPEG live camera streaming, **Gate Configuration**, **Working Copy Files**, Scoped API Keys, and Webhooks; plus controller diff preview/send/pull/reset and real-time job logs.
-- **Account & Security Settings:** Theme switcher, per-category Email & Push alert toggles, Windows Hello lock toggle, native WebAuthn passkey registration and revocation, biometric key inventory, SSO identities, device approval code, connected AI client revocation, and password updates.
+
+### Resident Self-Service Portal
+- **One-Tap Gate Buzz:** Trigger authorized gate relays with live status and cooldown tracking from the main window or the system tray menu.
+- **Entry Code & Welcome PDF:** Auto-remasking 4-digit keypad entry code with one-click copy, daily-capped code reroll, and printable resident instructions PDF export.
+- **Unit Activity & Requests:** Personal gate activity feed with native H.265 video clip and snapshot viewer, unfamiliar-activity reporting, and self-service directory change requests.
+
+### Staff & HOA Administration
+- **Directory (`Residents` & `Vendors`):** Split directory tabs with instant search, safe non-colliding entry code generation, add/edit/delete dialogs, conflict resolution, and DoorKing CSV export.
+- **Transactions, Cameras & Insights:** Full transaction log with authenticated snapshot and H.265 clip viewer, **Insights** dashboard with hourly volume chart, 180-day activity window, dormant codes, and unknown-card camera snapshots.
+- **Live Relays & Controller Sync:** Live relay pulse/hold/cancel controls, field-by-field diff preview before sending working-copy changes to the physical gate controller, pull/reset actions, and real-time Server-Sent Events job progress logs.
+- **History & Rollback:** Audit trail organized by **Gate users**, **Past pulls** archive, collapsible **Email Delivery Log**, and revertible **Events**.
+- **Board Settings:** Dedicated tabs for Facility Codes, Holidays, Security Levels, Hold Open schedules, Display messages, Anti-Pass Back, Elevators, Relays, and Gate Settings.
+- **System Settings:**
+  - **Gate Users:** Create User and Admin Edit User dialogs covering role, email, phone, per-user SSO mode (`off` / `optional` / `required`), force password reset, delete MFA, resend invite, and resident portal removal.
+  - **Community Branding & Custom Domain:** Per-gate display name, URL slug, accent color, logo upload/removal, FQDN custom domain binding (`community.example.org`), CNAME/A/AAAA and `_doorking-verify` TXT DNS verification, one-click copy buttons, and safe removal warnings.
+  - **Single Sign-On (OIDC):** Google Workspace, Microsoft Entra ID, Okta, and Custom OIDC presets, multi-URI `redirectUris` copy buttons, inline **Test Discovery**, and **Apply to all staff/admins** bulk enforcement.
+  - **Per-Gate Outbound Email:** Choose between **Platform** default delivery and **Custom SMTP** (BYO SMTP host, port, TLS mode, and AES-256-GCM encrypted credentials), configure a custom sender display name (`From Name`) and `Reply-To` address, reset to platform defaults, and verify delivery with **Send test email**.
+  - **Email & Gate Alerts:** Extra alert recipients, repeated denied entry code alert thresholds, admin audit alerts, and **Send test alert**.
+  - **Cameras, API Keys & Webhooks:** Dahua/Amcrest P2P camera configuration with live MJPEG camera streaming, **Gate Configuration**, **Working Copy Files**, Scoped API Keys, and signed outbound Webhooks.
+
+### Account & Security Settings
+- **Personal Preferences:** Theme switcher (System / Light / Dark), per-category Email & Push alert toggles, and Windows Hello lock toggle.
+- **Credentials & Sessions:** Native WebAuthn passkey registration and revocation, biometric key inventory, linked SSO identities, device approval code entry, **Connected AI Clients** OAuth grant revocation, and password updates.
+
+---
+
+## Installation
+
+### Download Prebuilt Release (Recommended)
+
+Download the latest installer or portable archive for your architecture (**ARM64** for Snapdragon / Windows on ARM, or **x64** for Intel / AMD) from [**GitHub Releases**](https://github.com/rouing/doorking-win/releases):
+
+- **MSIX Bundle / Installer (`DoorkingGate-win.msixbundle`, `DoorkingGate-win-arm64.msix`, `DoorkingGate-win-x64.msix`):** Native packaged Windows 11 installation with automatic `doorking://` protocol registration.
+- **Portable Archive (`DoorkingGate-win-arm64-portable.zip`, `DoorkingGate-win-x64-portable.zip`):** Self-contained unpackaged executable (`WindowsPackageType=None`) that runs without MSIX installation.
+
+---
+
+## Local Build & Run
+
+### Prerequisites (Windows 11)
+
+- Windows 11 (or Windows 10 2004 / build 19041+) with **Developer Mode** enabled
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [WinApp CLI](https://github.com/microsoft/WinAppCli) 0.8+ (`winget install Microsoft.WinAppCli`)
+- Running [`doorking-api`](https://github.com/rouing/doorking-api) backend over HTTPS
+
+### Run Unit Tests (`Doorking.Core.Tests`)
+
+`Doorking.Core` and its test suite target cross-platform .NET 10 and run on both Windows and Linux:
+
+```powershell
+dotnet test .\tests\Doorking.Core.Tests\Doorking.Core.Tests.csproj -c Release
+```
+
+### Build and Launch (`winapp run`)
+
+```powershell
+# ARM64 (Snapdragon / Windows on ARM)
+winapp run .\src\Doorking.WinUI\Doorking.WinUI.csproj --arch arm64
+
+# x64
+winapp run .\src\Doorking.WinUI\Doorking.WinUI.csproj --arch x64
+```
+
+### Generate Icon Assets from SVG (Optional)
+
+```powershell
+winapp manifest update-assets .\src\Doorking.WinUI\Assets\icon.svg --manifest .\src\Doorking.WinUI\Package.appxmanifest
+```
+
+### Create a Locally Signed MSIX Package (`winapp package`)
+
+```powershell
+winapp cert generate --manifest .\src\Doorking.WinUI\Package.appxmanifest
+winapp cert install .\devcert.pfx
+winapp package .\src\Doorking.WinUI\Doorking.WinUI.csproj --arch arm64 --cert .\devcert.pfx
+```
+
+---
 
 ## Architecture
 
@@ -25,49 +127,49 @@ doorking-win/
     └── build.yml             # CI: Linux core tests + Windows ARM64 & x64 MSIX/portable builds
 ```
 
-## Prerequisites (Windows 11)
+---
 
-- Windows 11 (or Windows 10 2004 / 19041+) with **Developer Mode** enabled
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
-- [WinApp CLI](https://github.com/microsoft/WinAppCli) 0.7+ (`winget install Microsoft.WinAppCli`)
+## CI & Release Packaging
 
-## Local Build & Run
+GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs on every push, pull request, and `v*` release tag:
 
-### Run tests (`Doorking.Core.Tests`)
+1. **Cross-Platform Core Tests:** Runs `Doorking.Core.Tests` on `ubuntu-latest`.
+2. **ARM64 & x64 WinUI Compilation:** Builds `Doorking.WinUI` on `windows-latest` for both `ARM64` and `x64`, including XAML compilation, ReadyToRun (`PublishReadyToRun=true`), and `WinUIAnalyzer` checks.
+3. **Dual Packaging Tracks & Portable Archives:**
+   - **Direct / GitHub Release track:** Packages `DoorkingGate-win-{arm64,x64}.msix`, bundles `DoorkingGate-win.msixbundle` (supporting optional Certum cloud code-signing publisher metadata via repository variables), and builds self-contained `DoorkingGate-win-{arm64,x64}-portable.zip` archives.
+   - **Microsoft Store track:** Packages `DoorkingGate-store-{arm64,x64}.msix` with portable `.appxsym` debug symbols, bundles `DoorkingGate-store.msixupload`, and optionally submits to the Microsoft Store via `msstore publish` when Partner Center credentials are configured.
+4. **GitHub Release Publishing:** Attaches the `.msix`, `.msixbundle`, `.msixupload`, and `-portable.zip` artifacts to a GitHub Release whenever a `v*` tag is pushed.
+
+---
+
+## Related Repositories
+
+| Repository | Description |
+| --- | --- |
+| [`rouing/doorking-api`](https://github.com/rouing/doorking-api) | Headless Fastify REST API, DKS Cloud sync engine, Dahua P2P camera capture, and PostgreSQL backend |
+| [`rouing/doorking-webui`](https://github.com/rouing/doorking-webui) | React 19 + Material UI 9 Progressive Web App for staff administration and the Resident Self-Service Portal |
+| [`rouing/doorking-mcp`](https://github.com/rouing/doorking-mcp) | Model Context Protocol (MCP) server for AI assistants (`stdio` and Streamable HTTP with OAuth 2.1) |
+| [`rouing/doorking-android`](https://github.com/rouing/doorking-android) | Native Android app (Jetpack Compose, Glance home-screen widgets, Wear OS companion, Android Auto) |
+| [`rouing/doorking-win`](https://github.com/rouing/doorking-win) | Native Windows 11 desktop client (WinUI 3, Windows App SDK, .NET 10 for ARM64 and x64) |
+| [`rouing/doorking-docker`](https://github.com/rouing/doorking-docker) | Prebuilt multi-arch Docker Compose stack with PostgreSQL 18 and Caddy On-Demand TLS |
+| [`rouing/doorking-docker-dev`](https://github.com/rouing/doorking-docker-dev) | Source-build Docker Compose stack with Git submodules and customizable frontend build arguments |
+
+---
+
+## Contributing
+
+Issues and pull requests are welcome. Before opening a pull request, verify that cross-platform core tests pass:
 
 ```powershell
 dotnet test .\tests\Doorking.Core.Tests\Doorking.Core.Tests.csproj -c Release
 ```
 
-### Generate icon assets from SVG (optional)
+---
 
-```powershell
-winapp manifest update-assets .\src\Doorking.WinUI\Assets\icon.svg --manifest .\src\Doorking.WinUI\Package.appxmanifest
-```
+## Disclaimer
 
-### Build and launch on Windows ARM64 (or x64)
+DoorKing Gate Manager is an independent open-source project and is not affiliated with, endorsed by, or supported by DoorKing, Inc.
 
-```powershell
-# ARM64 (Windows on ARM)
-winapp run .\src\Doorking.WinUI\Doorking.WinUI.csproj --arch arm64
+## License
 
-# x64
-winapp run .\src\Doorking.WinUI\Doorking.WinUI.csproj --arch x64
-```
-
-### Create a signed local MSIX package
-
-```powershell
-winapp cert generate --manifest .\src\Doorking.WinUI\Package.appxmanifest
-winapp cert install .\devcert.pfx
-winapp package .\src\Doorking.WinUI\Doorking.WinUI.csproj --arch arm64 --cert .\devcert.pfx
-```
-
-## CI & Release Packaging
-
-GitHub Actions (`.github/workflows/build.yml`) automatically:
-
-1. Runs `Doorking.Core.Tests` on `ubuntu-latest`.
-2. Builds `Doorking.WinUI` on `windows-latest` for both `ARM64` and `x64` (including XAML compilation and `WinUIAnalyzer` checks).
-3. Packages unsigned `.msix` installers via `winapp package --no-sign` and self-contained portable `.zip` archives (`WindowsPackageType=None`).
-4. Publishes all four artifacts to a GitHub Release when a `v*` tag is pushed.
+Licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
