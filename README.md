@@ -8,13 +8,13 @@
   <p>
     <a href="https://github.com/rouing/doorking-win/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/rouing/doorking-win/build.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI%20%2F%20MSIX" alt="CI / MSIX Build" /></a>
     <a href="https://github.com/rouing/doorking-win/releases"><img src="https://img.shields.io/github/v/release/rouing/doorking-win?style=flat-square&color=0078D4" alt="Latest Release" /></a>
-    <a href="https://github.com/rouing/doorking-win"><img src="https://img.shields.io/github/languages/top/rouing/doorking-win?style=flat-square" alt="Top Language" /></a>
+    <a href="https://github.com/rouing/doorking-win"><img src="https://img.shields.io/github/languages/top/rouing/doorking-win?style=flat-square&logo=dotnet&logoColor=white&color=512BD4" alt="Top Language" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/rouing/doorking-win?style=flat-square&color=blue" alt="License" /></a>
   </p>
 
   <p>
     <a href="https://dotnet.microsoft.com/download/dotnet/10.0"><img src="https://img.shields.io/badge/.NET-10-512BD4?style=flat-square&logo=dotnet&logoColor=white" alt=".NET 10" /></a>
-    <a href="https://learn.microsoft.com/windows/apps/winui/winui3/"><img src="https://img.shields.io/badge/WinUI-3%20%C2%B7%20Windows%20App%20SDK-0078D4?style=flat-square&logo=windows11&logoColor=white" alt="WinUI 3 · Windows App SDK" /></a>
+    <a href="https://learn.microsoft.com/windows/apps/winui/winui3/"><img src="https://img.shields.io/badge/WinUI-3%20%C2%B7%20Windows%20App%20SDK-0078D4?style=flat-square" alt="WinUI 3 · Windows App SDK" /></a>
     <a href="https://github.com/rouing/doorking-win/releases"><img src="https://img.shields.io/badge/Arch-ARM64%20%C2%B7%20x64-0078D4?style=flat-square" alt="Arch ARM64 · x64" /></a>
   </p>
 </div>
