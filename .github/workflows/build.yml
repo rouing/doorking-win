@@ -80,25 +80,84 @@ jobs:
         run: |
           winapp manifest update-assets src/Doorking.WinUI/Assets/icon.svg --manifest src/Doorking.WinUI/Package.appxmanifest
 
-      - name: Package unsigned MSIX (${{ matrix.arch }})
+      - name: Package Microsoft Store MSIX & debug symbols (${{ matrix.arch }})
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          New-Item -ItemType Directory -Force -Path artifacts, symbols-staging | Out-Null
           winapp package src/Doorking.WinUI/Doorking.WinUI.csproj `
             -c Release `
             --arch ${{ matrix.arch }} `
             -p:Platform=${{ matrix.platform }} `
             -p:PublishReadyToRun=true `
-            -p:DebugType=none `
-            -p:DebugSymbols=false `
+            -p:DebugType=portable `
+            -p:DebugSymbols=true `
+            -p:CopyOutputSymbolsToPublishDirectory=false `
             -p:SatelliteResourceLanguages=en-US `
             --no-sign `
             --quiet `
-            --output "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix"
-          if (-not (Test-Path "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix")) {
+            --output "artifacts/DoorkingGate-store-${{ matrix.arch }}.msix"
+          if (-not (Test-Path "artifacts/DoorkingGate-store-${{ matrix.arch }}.msix")) {
             $msix = Get-ChildItem -Path . -Recurse -Filter *.msix | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-            if ($null -eq $msix) { throw "No .msix artifact produced." }
-            Copy-Item $msix.FullName "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix"
+            if ($null -eq $msix) { throw "No Store .msix artifact produced." }
+            Copy-Item $msix.FullName "artifacts/DoorkingGate-store-${{ matrix.arch }}.msix"
+          }
+
+          $pdbs = Get-ChildItem -Path "src/Doorking.WinUI/bin" -Recurse -Filter "*.pdb" -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -in @("DoorkingGate.pdb", "Doorking.Core.pdb") } |
+            Sort-Object LastWriteTime -Descending |
+            Group-Object Name |
+            ForEach-Object { $_.Group[0] }
+          if (-not $pdbs -or $pdbs.Count -eq 0) {
+            throw "No app PDB symbols found under src/Doorking.WinUI/bin"
+          }
+          foreach ($pdb in $pdbs) {
+            Copy-Item $pdb.FullName -Destination "symbols-staging/$($pdb.Name)" -Force
+          }
+          Compress-Archive -Path "symbols-staging\*.pdb" -DestinationPath "artifacts/DoorkingGate-store-${{ matrix.arch }}.appxsym.zip" -Force
+          Move-Item -Path "artifacts/DoorkingGate-store-${{ matrix.arch }}.appxsym.zip" -Destination "artifacts/DoorkingGate-store-${{ matrix.arch }}.appxsym" -Force
+          Write-Host "Created Store symbols archive with: $(($pdbs | ForEach-Object Name) -join ', ')"
+
+      - name: Package Direct/GitHub Release MSIX (${{ matrix.arch }})
+        shell: pwsh
+        env:
+          CERTUM_PUBLISHER: ${{ vars.CERTUM_PUBLISHER }}
+          CERTUM_PUBLISHER_DISPLAY_NAME: ${{ vars.CERTUM_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $manifestPath = (Resolve-Path "src/Doorking.WinUI/Package.appxmanifest").Path
+          $storeManifestBackup = [System.IO.File]::ReadAllText($manifestPath)
+          try {
+            [xml]$xml = $storeManifestBackup
+            $xml.Package.Identity.Name = "DoorkingGate"
+            if (-not [string]::IsNullOrWhiteSpace($env:CERTUM_PUBLISHER)) {
+              $xml.Package.Identity.Publisher = $env:CERTUM_PUBLISHER
+            } else {
+              $xml.Package.Identity.Publisher = "CN=Rouing"
+            }
+            if (-not [string]::IsNullOrWhiteSpace($env:CERTUM_PUBLISHER_DISPLAY_NAME)) {
+              $xml.Package.Properties.PublisherDisplayName = $env:CERTUM_PUBLISHER_DISPLAY_NAME
+            }
+            $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+            [System.IO.File]::WriteAllText($manifestPath, $xml.OuterXml, $utf8NoBom)
+
+            winapp package src/Doorking.WinUI/Doorking.WinUI.csproj `
+              -c Release `
+              --arch ${{ matrix.arch }} `
+              -p:Platform=${{ matrix.platform }} `
+              -p:PublishReadyToRun=true `
+              -p:DebugType=none `
+              -p:DebugSymbols=false `
+              -p:SatelliteResourceLanguages=en-US `
+              --no-sign `
+              --quiet `
+              --output "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix"
+            if (-not (Test-Path "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix")) {
+              $msix = Get-ChildItem -Path . -Recurse -Filter *.msix | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+              if ($null -eq $msix) { throw "No Direct .msix artifact produced." }
+              Copy-Item $msix.FullName "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix"
+            }
+          } finally {
+            $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+            [System.IO.File]::WriteAllText($manifestPath, $storeManifestBackup, $utf8NoBom)
           }
 
       - name: Publish self-contained portable build (${{ matrix.arch }})
@@ -123,30 +182,34 @@ jobs:
         with:
           name: doorking-gate-win-${{ matrix.arch }}
           path: |
+            artifacts/DoorkingGate-store-${{ matrix.arch }}.msix
+            artifacts/DoorkingGate-store-${{ matrix.arch }}.appxsym
             artifacts/DoorkingGate-win-${{ matrix.arch }}.msix
             artifacts/DoorkingGate-win-${{ matrix.arch }}-portable.zip
           if-no-files-found: error
 
   bundle-store:
-    name: Bundle Microsoft Store MSIXBundle
+    name: Bundle MSIXBundles & Store MSIXUpload
     needs: build-winui
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Download MSIX artifacts
+      - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
           path: downloaded-artifacts
           merge-multiple: true
 
-      - name: Create combined ARM64 + x64 MSIXBundle
+      - name: Create Store & Direct MSIXBundles and Store MSIXUpload
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path bundle-input, bundle-out | Out-Null
-          Copy-Item "downloaded-artifacts/DoorkingGate-win-arm64.msix" "bundle-input/"
-          Copy-Item "downloaded-artifacts/DoorkingGate-win-x64.msix" "bundle-input/"
+          New-Item -ItemType Directory -Force -Path store-bundle-in, win-bundle-in, store-upload-in, bundle-out | Out-Null
+          Copy-Item "downloaded-artifacts/DoorkingGate-store-arm64.msix" "store-bundle-in/"
+          Copy-Item "downloaded-artifacts/DoorkingGate-store-x64.msix" "store-bundle-in/"
+          Copy-Item "downloaded-artifacts/DoorkingGate-win-arm64.msix" "win-bundle-in/"
+          Copy-Item "downloaded-artifacts/DoorkingGate-win-x64.msix" "win-bundle-in/"
 
           [xml]$xml = Get-Content -Path "src/Doorking.WinUI/Package.appxmanifest" -Raw
           $bundleVersion = $xml.Package.Identity.Version
@@ -160,14 +223,26 @@ jobs:
             Select-Object -First 1
           if ($null -eq $makeappx) { throw "makeappx.exe not found in Windows Kits" }
 
-          & $makeappx.FullName bundle /d bundle-input /p "bundle-out/DoorkingGate-store.msixbundle" /bv $bundleVersion /o
-          if ($LASTEXITCODE -ne 0) { throw "makeappx bundle failed with exit code $LASTEXITCODE" }
+          & $makeappx.FullName bundle /d store-bundle-in /p "bundle-out/DoorkingGate-store.msixbundle" /bv $bundleVersion /o
+          if ($LASTEXITCODE -ne 0) { throw "Store makeappx bundle failed with exit code $LASTEXITCODE" }
 
-      - name: Upload Store MSIXBundle artifact
+          & $makeappx.FullName bundle /d win-bundle-in /p "bundle-out/DoorkingGate-win.msixbundle" /bv $bundleVersion /o
+          if ($LASTEXITCODE -ne 0) { throw "Direct makeappx bundle failed with exit code $LASTEXITCODE" }
+
+          Copy-Item "bundle-out/DoorkingGate-store.msixbundle" "store-upload-in/"
+          Copy-Item "downloaded-artifacts/DoorkingGate-store-arm64.appxsym" "store-upload-in/"
+          Copy-Item "downloaded-artifacts/DoorkingGate-store-x64.appxsym" "store-upload-in/"
+          Compress-Archive -Path "store-upload-in\*" -DestinationPath "bundle-out/DoorkingGate-store.msixupload.zip" -Force
+          Move-Item -Path "bundle-out/DoorkingGate-store.msixupload.zip" -Destination "bundle-out/DoorkingGate-store.msixupload" -Force
+
+      - name: Upload bundled artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: doorking-gate-store-bundle
-          path: bundle-out/DoorkingGate-store.msixbundle
+          name: doorking-gate-bundles
+          path: |
+            bundle-out/DoorkingGate-store.msixbundle
+            bundle-out/DoorkingGate-store.msixupload
+            bundle-out/DoorkingGate-win.msixbundle
           if-no-files-found: error
 
       - name: Check Microsoft Store publishing credentials
@@ -192,7 +267,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') && steps.store_creds.outputs.enabled == 'true'
         uses: microsoft/microsoft-store-apppublisher@v1.4
 
-      - name: Publish MSIXBundle to Microsoft Store
+      - name: Publish MSIXUpload to Microsoft Store
         if: startsWith(github.ref, 'refs/tags/v') && steps.store_creds.outputs.enabled == 'true'
         shell: pwsh
         env:
@@ -207,7 +282,7 @@ jobs:
             --sellerId $env:SELLER_ID `
             --clientId $env:CLIENT_ID `
             --clientSecret $env:CLIENT_SECRET
-          msstore publish "bundle-out/DoorkingGate-store.msixbundle" -id $env:PRODUCT_ID
+          msstore publish "bundle-out/DoorkingGate-store.msixupload" -id $env:PRODUCT_ID
 
   release:
     name: Publish GitHub Release
@@ -230,4 +305,5 @@ jobs:
           files: |
             release-artifacts/*.msix
             release-artifacts/*.msixbundle
+            release-artifacts/*.msixupload
             release-artifacts/*.zip
