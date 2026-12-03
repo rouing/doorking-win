@@ -1331,6 +1331,80 @@ public sealed class DoorkingApiClient
             DoorkingJsonContext.Default.OkResponse,
             ct);
 
+    // --- Gate Custom Domain ---
+
+    public Task<GateDomainReply> GetGateDomainAsync(string phone, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            $"api/gates/{EscapeSegment(phone)}/domain",
+            DoorkingJsonContext.Default.GateDomainReply,
+            ct);
+
+    public Task<GateDomainReply> SetGateDomainAsync(
+        string phone,
+        string domain,
+        CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Put,
+            $"api/gates/{EscapeSegment(phone)}/domain",
+            new GateDomainWriteRequest(domain),
+            DoorkingJsonContext.Default.GateDomainWriteRequest,
+            DoorkingJsonContext.Default.GateDomainReply,
+            ct);
+
+    public Task<GateDomainVerifyReply> VerifyGateDomainAsync(
+        string phone,
+        CancellationToken ct = default) =>
+        SendEmptyJsonObjectAsync(
+            HttpMethod.Post,
+            $"api/gates/{EscapeSegment(phone)}/domain/verify",
+            DoorkingJsonContext.Default.GateDomainVerifyReply,
+            ct);
+
+    public Task<OkResponse> DeleteGateDomainAsync(string phone, CancellationToken ct = default) =>
+        SendAndExpectOkAsync(
+            HttpMethod.Delete,
+            $"api/gates/{EscapeSegment(phone)}/domain",
+            ct);
+
+    // --- Gate Outbound Email ---
+
+    public Task<GateEmailSettingsReply> GetGateEmailAsync(string phone, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            $"api/gates/{EscapeSegment(phone)}/email",
+            DoorkingJsonContext.Default.GateEmailSettingsReply,
+            ct);
+
+    public Task<GateEmailSettingsReply> UpdateGateEmailAsync(
+        string phone,
+        UpdateGateEmailRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return SendJsonAsync(
+            HttpMethod.Put,
+            $"api/gates/{EscapeSegment(phone)}/email",
+            request,
+            DoorkingJsonContext.Default.UpdateGateEmailRequest,
+            DoorkingJsonContext.Default.GateEmailSettingsReply,
+            ct);
+    }
+
+    public Task<DeleteGateEmailReply> DeleteGateEmailAsync(string phone, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Delete,
+            $"api/gates/{EscapeSegment(phone)}/email",
+            DoorkingJsonContext.Default.DeleteGateEmailReply,
+            ct);
+
+    public Task<GateEmailTestReply> TestGateEmailAsync(string phone, CancellationToken ct = default) =>
+        SendEmptyJsonObjectAsync(
+            HttpMethod.Post,
+            $"api/gates/{EscapeSegment(phone)}/email/test",
+            DoorkingJsonContext.Default.GateEmailTestReply,
+            ct);
+
     // --- Resident Self-Service Portal ---
 
     public Task<PortalMeReply> GetPortalMeAsync(

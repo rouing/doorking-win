@@ -53,6 +53,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     private readonly LoadCancellationScope _loadScope = new();
     private string? _loadedGatePhone;
     private (string? ServerUrl, string? Token) _loadedSession;
+    private bool _suppressEmailPortAutoAdjust;
 
     public SystemSettingsViewModel(DoorkingApiClient api)
     {
@@ -74,9 +75,12 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     public ObservableCollection<ResidentRequestDto> ResidentRequests { get; } = [];
     public ObservableCollection<AlertExtraRecipient> ExtraRecipients { get; } = [];
     public ObservableCollection<GateSsoProviderDto> GateSsoProviders { get; } = [];
-    public ObservableCollection<GlobalSsoSummaryDto> GlobalSsoProviders { get; } = [];
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSaveDomain))]
+    [NotifyPropertyChangedFor(nameof(CanSaveGateEmail))]
+    [NotifyPropertyChangedFor(nameof(CanTestGateEmail))]
+    [NotifyPropertyChangedFor(nameof(CanResetGateEmail))]
     public partial bool IsAdmin { get; set; } = true;
 
     [ObservableProperty]
@@ -93,6 +97,274 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     [ObservableProperty]
     public partial GateSsoTestReply? LastSsoTestResult { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSaveDomain))]
+    public partial GateDomainReply? GateDomain { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSaveDomain))]
+    public partial string DomainInput { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSaveDomain))]
+    public partial bool DomainBusy { get; set; }
+
+    [ObservableProperty]
+    public partial string? DomainError { get; set; }
+
+    [ObservableProperty]
+    public partial string? DomainStatusMessage { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUnsavedEmailChanges))]
+    [NotifyPropertyChangedFor(nameof(HasCustomEmailSettings))]
+    [NotifyPropertyChangedFor(nameof(EmailSmtpCredentialsChanged))]
+    [NotifyPropertyChangedFor(nameof(CanSaveGateEmail))]
+    [NotifyPropertyChangedFor(nameof(CanTestGateEmail))]
+    [NotifyPropertyChangedFor(nameof(CanResetGateEmail))]
+    public partial GateEmailSettingsReply? GateEmailSettings { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSmtpEmailMode))]
+    [NotifyPropertyChangedFor(nameof(HasUnsavedEmailChanges))]
+    [NotifyPropertyChangedFor(nameof(CanSaveGateEmail))]
+    [NotifyPropertyChangedFor(nameof(CanTestGateEmail))]
+    public partial string EmailMode { get; set; } = "default";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUnsavedEmailChanges))]
+    [NotifyPropertyChangedFor(nameof(CanTestGateEmail))]
+    public partial string EmailFromName { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUnsavedEmailChanges))]
+    [NotifyPropertyChangedFor(nameof(CanTestGateEmail))]
+    public partial string EmailReplyTo { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUnsavedEmailChanges))]
+    [NotifyPropertyChangedFor(nameof(EmailSmtpCredentialsChanged))]
+    [NotifyPropertyChangedFor(nameof(CanSaveGateEmail))]
+    [NotifyPropertyChangedFor(nameof(CanTestGateEmail))]
+    public partial string EmailSmtpHost { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUnsavedEmailChanges))]
+    [NotifyPropertyChangedFor(nameof(EmailSmtpCredentialsChanged))]
+    [NotifyPropertyChangedFor(nameof(CanSaveGateEmail))]
+    [NotifyPropertyChangedFor(nameof(CanTestGateEmail))]
+    public partial int EmailSmtpPort { get; set; } = 587;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUnsavedEmailChanges))]
+    [NotifyPropertyChangedFor(nameof(EmailSmtpCredentialsChanged))]
+    [NotifyPropertyChangedFor(nameof(CanSaveGateEmail))]
+    [NotifyPropertyChangedFor(nameof(CanTestGateEmail))]
+    public partial string EmailSmtpSecurity { get; set; } = "starttls";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUnsavedEmailChanges))]
+    [NotifyPropertyChangedFor(nameof(EmailSmtpCredentialsChanged))]
+    [NotifyPropertyChangedFor(nameof(CanSaveGateEmail))]
+    [NotifyPropertyChangedFor(nameof(CanTestGateEmail))]
+    public partial string EmailSmtpUsername { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUnsavedEmailChanges))]
+    [NotifyPropertyChangedFor(nameof(CanSaveGateEmail))]
+    [NotifyPropertyChangedFor(nameof(CanTestGateEmail))]
+    public partial string EmailSmtpPassword { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUnsavedEmailChanges))]
+    [NotifyPropertyChangedFor(nameof(CanTestGateEmail))]
+    public partial string EmailFromAddress { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmailSmtpCredentialsChanged))]
+    [NotifyPropertyChangedFor(nameof(CanSaveGateEmail))]
+    public partial bool EmailHasSavedPassword { get; set; }
+
+    [ObservableProperty]
+    public partial string? EmailTestedAt { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanTestGateEmail))]
+    public partial bool EmailPlatformEnabled { get; set; }
+
+    [ObservableProperty]
+    public partial string? EmailPlatformFromAddress { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSaveGateEmail))]
+    [NotifyPropertyChangedFor(nameof(CanTestGateEmail))]
+    [NotifyPropertyChangedFor(nameof(CanResetGateEmail))]
+    public partial bool EmailBusy { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSaveGateEmail))]
+    [NotifyPropertyChangedFor(nameof(CanTestGateEmail))]
+    [NotifyPropertyChangedFor(nameof(CanResetGateEmail))]
+    public partial bool EmailTestBusy { get; set; }
+
+    [ObservableProperty]
+    public partial string? EmailStatusMessage { get; set; }
+
+    [ObservableProperty]
+    public partial bool EmailStatusIsError { get; set; }
+
+    public bool IsSmtpEmailMode =>
+        string.Equals(EmailMode, "smtp", StringComparison.OrdinalIgnoreCase);
+
+    public bool HasCustomEmailSettings =>
+        GateEmailSettings is { } saved
+        && (string.Equals(saved.Mode, "smtp", StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrWhiteSpace(saved.FromName)
+            || !string.IsNullOrWhiteSpace(saved.ReplyTo)
+            || saved.Smtp is not null);
+
+    public bool EmailSmtpCredentialsChanged
+    {
+        get
+        {
+            if (!EmailHasSavedPassword || GateEmailSettings?.Smtp is not { } saved)
+            {
+                return false;
+            }
+
+            return !string.Equals(
+                    (EmailSmtpHost ?? string.Empty).Trim(),
+                    (saved.Host ?? string.Empty).Trim(),
+                    StringComparison.OrdinalIgnoreCase)
+                || EmailSmtpPort != saved.Port
+                || !string.Equals(
+                    NormalizeSmtpSecurity(EmailSmtpSecurity),
+                    NormalizeSmtpSecurity(saved.Security),
+                    StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(
+                    (EmailSmtpUsername ?? string.Empty).Trim(),
+                    (saved.Username ?? string.Empty).Trim(),
+                    StringComparison.Ordinal);
+        }
+    }
+
+    public bool HasUnsavedEmailChanges
+    {
+        get
+        {
+            var saved = GateEmailSettings;
+            var savedMode = NormalizeEmailMode(saved?.Mode);
+            var currentMode = NormalizeEmailMode(EmailMode);
+            if (!string.Equals(currentMode, savedMode, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (!string.Equals((EmailFromName ?? string.Empty).Trim(), (saved?.FromName ?? string.Empty).Trim(), StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (!string.Equals((EmailReplyTo ?? string.Empty).Trim(), (saved?.ReplyTo ?? string.Empty).Trim(), StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (!string.Equals(currentMode, "smtp", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            var savedSmtp = saved?.Smtp;
+            var savedPort = savedSmtp is { Port: >= 1 and <= 65535 } ? savedSmtp.Port : 587;
+            var savedSecurity = NormalizeSmtpSecurity(savedSmtp?.Security);
+            var currentSecurity = NormalizeSmtpSecurity(EmailSmtpSecurity);
+
+            return !string.Equals((EmailSmtpHost ?? string.Empty).Trim(), (savedSmtp?.Host ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase)
+                || EmailSmtpPort != savedPort
+                || !string.Equals(currentSecurity, savedSecurity, StringComparison.Ordinal)
+                || !string.Equals((EmailSmtpUsername ?? string.Empty).Trim(), (savedSmtp?.Username ?? string.Empty).Trim(), StringComparison.Ordinal)
+                || !string.Equals((EmailFromAddress ?? string.Empty).Trim(), (savedSmtp?.FromAddress ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase)
+                || !string.IsNullOrEmpty(EmailSmtpPassword);
+        }
+    }
+
+    public bool CanSaveGateEmail => IsAdmin && !EmailBusy && !EmailTestBusy;
+
+    public bool CanTestGateEmail =>
+        IsAdmin
+        && !EmailBusy
+        && !EmailTestBusy
+        && !HasUnsavedEmailChanges
+        && (IsSmtpEmailMode || EmailPlatformEnabled);
+
+    public bool CanResetGateEmail =>
+        IsAdmin && !EmailBusy && !EmailTestBusy && HasCustomEmailSettings;
+
+    public static string? SuggestSmtpSecurityForPort(int port) => port switch
+    {
+        465 => "smtps",
+        587 or 2525 => "starttls",
+        _ => null,
+    };
+
+    partial void OnEmailSmtpPortChanged(int value)
+    {
+        if (_suppressEmailPortAutoAdjust)
+        {
+            return;
+        }
+
+        if (SuggestSmtpSecurityForPort(value) is { } suggested)
+        {
+            EmailSmtpSecurity = suggested;
+        }
+    }
+
+    public static string NormalizeDomainInput(string? raw) =>
+        (raw ?? string.Empty).Trim().TrimEnd('.').ToLowerInvariant();
+
+    public bool CanSaveDomain
+    {
+        get
+        {
+            if (!IsAdmin || DomainBusy || GateDomain?.Enabled != true)
+            {
+                return false;
+            }
+
+            var normalizedInput = NormalizeDomainInput(DomainInput);
+            if (string.IsNullOrWhiteSpace(normalizedInput))
+            {
+                return false;
+            }
+
+            var savedDomain = NormalizeDomainInput(GateDomain.Domain?.Domain);
+            return !string.Equals(normalizedInput, savedDomain, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    public string CurrentServerHost =>
+        ServerUrlHelper.GetDisplayHost(_api.CurrentSessionIdentity.ServerUrl);
+
+    public bool IsCurrentServerHost(string? domain)
+    {
+        if (string.IsNullOrWhiteSpace(domain))
+        {
+            return false;
+        }
+
+        if (!ServerUrlHelper.TryParseServerUri(_api.CurrentSessionIdentity.ServerUrl, out var serverUri)
+            || serverUri is null)
+        {
+            return false;
+        }
+
+        var normalizedDomain = domain.Trim().TrimEnd('.');
+        var normalizedHost = serverUri.Host.Trim().TrimEnd('.');
+        return string.Equals(normalizedHost, normalizedDomain, StringComparison.OrdinalIgnoreCase);
+    }
 
     [ObservableProperty]
     public partial string GatePhone { get; set; }
@@ -247,7 +519,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             LastSsoTestResult = null;
             SsoCallbackBaseUrl = string.Empty;
             ViewModelSyncHelper.SafeReplace(_syncLock, GateSsoProviders, null);
-            ViewModelSyncHelper.SafeReplace(_syncLock, GlobalSsoProviders, null);
+            GateDomain = null;
+            DomainInput = string.Empty;
+            DomainError = null;
+            DomainStatusMessage = null;
+            ResetGateEmailLocalState();
         }
 
         var (loadCts, version) = _loadScope.Begin(ct);
@@ -271,6 +547,12 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             var ssoTask = IsAdmin
                 ? SafeCallAsync(() => _api.GetGateSsoProvidersAsync(targetPhone, loadToken), loadToken)
                 : Task.FromResult<GateSsoListReply?>(null);
+            var domainTask = IsAdmin
+                ? SafeCallAsync(() => _api.GetGateDomainAsync(targetPhone, loadToken), loadToken)
+                : Task.FromResult<GateDomainReply?>(null);
+            var emailTask = IsAdmin
+                ? SafeCallAsync(() => _api.GetGateEmailAsync(targetPhone, loadToken), loadToken)
+                : Task.FromResult<GateEmailSettingsReply?>(null);
 
             await Task.WhenAll(
                 loginTask,
@@ -283,7 +565,9 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 requestsTask,
                 residentsTask,
                 gatesTask,
-                ssoTask);
+                ssoTask,
+                domainTask,
+                emailTask);
 
             if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
             {
@@ -314,10 +598,16 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             if (IsAdmin)
             {
                 ApplyGateSsoList(ssoTask.Result);
+                GateDomain = domainTask.Result;
+                DomainInput = GateDomain?.Domain?.Domain ?? string.Empty;
+                ApplyGateEmailSettings(emailTask.Result);
             }
             else
             {
                 ApplyGateSsoList(null);
+                GateDomain = null;
+                DomainInput = string.Empty;
+                ApplyGateEmailSettings(null);
             }
 
             _loadedGatePhone = targetPhone;
@@ -1936,7 +2226,475 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     {
         SsoCallbackBaseUrl = reply?.CallbackBaseUrl ?? string.Empty;
         ViewModelSyncHelper.SafeReplace(_syncLock, GateSsoProviders, reply?.Providers);
-        ViewModelSyncHelper.SafeReplace(_syncLock, GlobalSsoProviders, reply?.GlobalProviders);
+    }
+
+    // --- Per-Gate Custom Domain ---
+
+    [RelayCommand]
+    public async Task LoadGateDomainAsync(CancellationToken ct = default)
+    {
+        if (!IsAdmin || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            GateDomain = null;
+            DomainInput = string.Empty;
+            return;
+        }
+
+        DomainBusy = true;
+        DomainError = null;
+
+        try
+        {
+            GateDomain = await _api.GetGateDomainAsync(GatePhone, ct);
+            DomainInput = GateDomain?.Domain?.Domain ?? string.Empty;
+        }
+        catch (Exception ex)
+        {
+            DomainError = ex.Message;
+        }
+        finally
+        {
+            DomainBusy = false;
+        }
+    }
+
+    public async Task<GateDomainReply?> SaveGateDomainAsync(string domain, CancellationToken ct = default)
+    {
+        if (!IsAdmin || DomainBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return null;
+        }
+
+        var normalized = NormalizeDomainInput(domain);
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            DomainError = "Enter a custom domain name (e.g. gate.example.com).";
+            return null;
+        }
+
+        var wasVerified = string.Equals(GateDomain?.Domain?.Status, "verified", StringComparison.OrdinalIgnoreCase);
+
+        DomainBusy = true;
+        DomainError = null;
+        DomainStatusMessage = null;
+
+        try
+        {
+            var reply = await _api.SetGateDomainAsync(GatePhone, normalized, ct);
+            GateDomain = reply;
+            DomainInput = reply.Domain?.Domain ?? normalized;
+
+            if (wasVerified)
+            {
+                var refreshedSso = await SafeCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+                if (refreshedSso is not null)
+                {
+                    ApplyGateSsoList(refreshedSso);
+                }
+            }
+
+            var savedName = reply.Domain?.Domain ?? normalized;
+            DomainStatusMessage = $"Saved {savedName}. Configure the DNS records below, then click Verify DNS.";
+            return reply;
+        }
+        catch (Exception ex)
+        {
+            DomainError = ex.Message;
+            return null;
+        }
+        finally
+        {
+            DomainBusy = false;
+        }
+    }
+
+    public async Task<GateDomainVerifyReply?> VerifyGateDomainAsync(CancellationToken ct = default)
+    {
+        if (!IsAdmin || DomainBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return null;
+        }
+
+        DomainBusy = true;
+        DomainError = null;
+        DomainStatusMessage = null;
+
+        try
+        {
+            var reply = await _api.VerifyGateDomainAsync(GatePhone, ct);
+            GateDomain = new GateDomainReply
+            {
+                Enabled = reply.Enabled,
+                Domain = reply.Domain,
+                Expected = reply.Expected ?? GateDomain?.Expected,
+            };
+
+            if (reply.Ok)
+            {
+                var refreshedSso = await SafeCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+                if (refreshedSso is not null)
+                {
+                    ApplyGateSsoList(refreshedSso);
+                }
+
+                var verifiedName = reply.Domain?.Domain;
+                DomainStatusMessage = string.IsNullOrWhiteSpace(verifiedName)
+                    ? "Custom domain verified. HTTPS is now active."
+                    : $"{verifiedName} verified. HTTPS is now active.";
+            }
+            else
+            {
+                DomainError = !string.IsNullOrWhiteSpace(reply.Error)
+                    ? reply.Error
+                    : !string.IsNullOrWhiteSpace(reply.Domain?.LastError)
+                        ? reply.Domain.LastError
+                        : "DNS verification failed. Check your DNS records and try again.";
+            }
+
+            return reply;
+        }
+        catch (Exception ex)
+        {
+            DomainError = ex.Message;
+            return null;
+        }
+        finally
+        {
+            DomainBusy = false;
+        }
+    }
+
+    public async Task<bool> DeleteGateDomainAsync(CancellationToken ct = default)
+    {
+        if (!IsAdmin || DomainBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return false;
+        }
+
+        DomainBusy = true;
+        DomainError = null;
+        DomainStatusMessage = null;
+
+        try
+        {
+            await _api.DeleteGateDomainAsync(GatePhone, ct);
+
+            var domainTask = SafeCallAsync(() => _api.GetGateDomainAsync(GatePhone, ct), ct);
+            var ssoTask = SafeCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+            await Task.WhenAll(domainTask, ssoTask);
+
+            if (domainTask.Result is not null)
+            {
+                GateDomain = domainTask.Result;
+            }
+            else if (GateDomain is not null)
+            {
+                GateDomain = GateDomain with
+                {
+                    Domain = null,
+                    Expected = GateDomain.Expected is not null
+                        ? GateDomain.Expected with { TxtName = null, TxtValue = null }
+                        : null,
+                };
+            }
+
+            if (ssoTask.Result is not null)
+            {
+                ApplyGateSsoList(ssoTask.Result);
+            }
+
+            DomainInput = GateDomain?.Domain?.Domain ?? string.Empty;
+            DomainStatusMessage = "Custom domain removed.";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            DomainError = ex.Message;
+            return false;
+        }
+        finally
+        {
+            DomainBusy = false;
+        }
+    }
+
+    // --- Per-Gate Outbound Email ---
+
+    public static string NormalizeEmailMode(string? raw) =>
+        string.Equals(raw?.Trim(), "smtp", StringComparison.OrdinalIgnoreCase)
+            ? "smtp"
+            : "default";
+
+    public static string NormalizeSmtpSecurity(string? raw) =>
+        (raw ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "smtps" => "smtps",
+            "auto" => "auto",
+            _ => "starttls",
+        };
+
+    private static bool IsBasicEmailAddress(string? value)
+    {
+        var trimmed = (value ?? string.Empty).Trim();
+        var atIndex = trimmed.IndexOf('@');
+        if (atIndex <= 0 || atIndex != trimmed.LastIndexOf('@') || atIndex >= trimmed.Length - 1)
+        {
+            return false;
+        }
+
+        var domain = trimmed[(atIndex + 1)..];
+        var dotIndex = domain.IndexOf('.');
+        return dotIndex > 0 && dotIndex < domain.Length - 1 && !trimmed.Any(char.IsWhiteSpace);
+    }
+
+    private void ResetGateEmailLocalState()
+    {
+        EmailStatusMessage = null;
+        EmailStatusIsError = false;
+        ApplyGateEmailSettings(null);
+    }
+
+    private void ApplyGateEmailSettings(GateEmailSettingsReply? reply)
+    {
+        _suppressEmailPortAutoAdjust = true;
+        try
+        {
+            GateEmailSettings = reply;
+            EmailMode = NormalizeEmailMode(reply?.Mode);
+            EmailFromName = reply?.FromName ?? string.Empty;
+            EmailReplyTo = reply?.ReplyTo ?? string.Empty;
+            EmailSmtpHost = reply?.Smtp?.Host ?? string.Empty;
+            EmailSmtpPort = reply?.Smtp is { Port: >= 1 and <= 65535 } smtp ? smtp.Port : 587;
+            EmailSmtpSecurity = NormalizeSmtpSecurity(reply?.Smtp?.Security);
+            EmailSmtpUsername = reply?.Smtp?.Username ?? string.Empty;
+            EmailSmtpPassword = string.Empty;
+            EmailFromAddress = reply?.Smtp?.FromAddress ?? string.Empty;
+            EmailHasSavedPassword = reply?.Smtp?.HasPassword == true;
+            EmailTestedAt = reply?.TestedAt;
+            EmailPlatformEnabled = reply?.PlatformEmailEnabled == true;
+            EmailPlatformFromAddress = reply?.PlatformFromAddress;
+        }
+        finally
+        {
+            _suppressEmailPortAutoAdjust = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task<GateEmailSettingsReply?> SaveGateEmailAsync(CancellationToken ct = default)
+    {
+        if (!IsAdmin || EmailBusy || EmailTestBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return null;
+        }
+
+        var mode = NormalizeEmailMode(EmailMode);
+        var fromName = (EmailFromName ?? string.Empty).Trim();
+        var replyTo = (EmailReplyTo ?? string.Empty).Trim();
+
+        if (!string.IsNullOrEmpty(replyTo) && !IsBasicEmailAddress(replyTo))
+        {
+            EmailStatusIsError = true;
+            EmailStatusMessage = "Reply-To must be a valid email address.";
+            return null;
+        }
+
+        GateSmtpWriteRequest? smtpRequest = null;
+        if (string.Equals(mode, "smtp", StringComparison.Ordinal))
+        {
+            var host = (EmailSmtpHost ?? string.Empty).Trim();
+            var username = (EmailSmtpUsername ?? string.Empty).Trim();
+            var fromAddress = (EmailFromAddress ?? string.Empty).Trim();
+            var security = NormalizeSmtpSecurity(EmailSmtpSecurity);
+            var password = string.IsNullOrEmpty(EmailSmtpPassword) ? null : EmailSmtpPassword;
+
+            if (string.IsNullOrWhiteSpace(host))
+            {
+                EmailStatusIsError = true;
+                EmailStatusMessage = "SMTP host is required.";
+                return null;
+            }
+
+            if (EmailSmtpPort is < 1 or > 65535)
+            {
+                EmailStatusIsError = true;
+                EmailStatusMessage = "SMTP port must be between 1 and 65535.";
+                return null;
+            }
+
+            if (!IsBasicEmailAddress(fromAddress))
+            {
+                EmailStatusIsError = true;
+                EmailStatusMessage = "From email address must be a valid email address.";
+                return null;
+            }
+
+            if (!string.IsNullOrEmpty(username) && password is null)
+            {
+                if (!EmailHasSavedPassword)
+                {
+                    EmailStatusIsError = true;
+                    EmailStatusMessage = "SMTP password is required.";
+                    return null;
+                }
+
+                if (EmailSmtpCredentialsChanged)
+                {
+                    EmailStatusIsError = true;
+                    EmailStatusMessage = "Re-enter the SMTP password after changing the SMTP host, port, security mode, or username.";
+                    return null;
+                }
+            }
+
+            smtpRequest = new GateSmtpWriteRequest(
+                host,
+                EmailSmtpPort,
+                security,
+                username,
+                password,
+                fromAddress);
+        }
+
+        var request = new UpdateGateEmailRequest(mode, fromName, replyTo, smtpRequest);
+
+        EmailBusy = true;
+        EmailStatusMessage = null;
+        EmailStatusIsError = false;
+
+        try
+        {
+            var reply = await _api.UpdateGateEmailAsync(GatePhone, request, ct);
+            ApplyGateEmailSettings(reply);
+            EmailStatusIsError = false;
+            EmailStatusMessage = string.Equals(reply.Mode, "smtp", StringComparison.OrdinalIgnoreCase)
+                ? "Custom SMTP settings saved."
+                : "Outbound email settings saved.";
+            return reply;
+        }
+        catch (Exception ex)
+        {
+            EmailStatusIsError = true;
+            EmailStatusMessage = ex.Message;
+            return null;
+        }
+        finally
+        {
+            EmailBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task<GateEmailTestReply?> TestGateEmailAsync(CancellationToken ct = default)
+    {
+        if (!IsAdmin || EmailBusy || EmailTestBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return null;
+        }
+
+        if (HasUnsavedEmailChanges)
+        {
+            EmailStatusIsError = true;
+            EmailStatusMessage = "Save your email settings before sending a test email.";
+            return null;
+        }
+
+        if (!IsSmtpEmailMode && !EmailPlatformEnabled)
+        {
+            EmailStatusIsError = true;
+            EmailStatusMessage = "Platform email is disabled on this server. Configure custom SMTP to send emails.";
+            return null;
+        }
+
+        EmailTestBusy = true;
+        EmailStatusMessage = null;
+        EmailStatusIsError = false;
+
+        try
+        {
+            var reply = await _api.TestGateEmailAsync(GatePhone, ct);
+            if (reply.Ok)
+            {
+                if (!string.IsNullOrWhiteSpace(reply.TestedAt))
+                {
+                    EmailTestedAt = reply.TestedAt;
+                    if (GateEmailSettings is not null)
+                    {
+                        GateEmailSettings = GateEmailSettings with { TestedAt = reply.TestedAt };
+                    }
+                }
+
+                EmailStatusIsError = false;
+                EmailStatusMessage = !string.IsNullOrWhiteSpace(reply.SentTo)
+                    ? $"Test email sent to {reply.SentTo}."
+                    : "Test email sent successfully.";
+            }
+            else
+            {
+                EmailStatusIsError = true;
+                EmailStatusMessage = !string.IsNullOrWhiteSpace(reply.Error)
+                    ? reply.Error
+                    : "Failed to send test email.";
+            }
+
+            return reply;
+        }
+        catch (Exception ex)
+        {
+            EmailStatusIsError = true;
+            EmailStatusMessage = ex.Message;
+            return null;
+        }
+        finally
+        {
+            EmailTestBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task<bool> ResetGateEmailAsync(CancellationToken ct = default)
+    {
+        if (!IsAdmin || EmailBusy || EmailTestBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return false;
+        }
+
+        EmailBusy = true;
+        EmailStatusMessage = null;
+        EmailStatusIsError = false;
+
+        try
+        {
+            var reply = await _api.DeleteGateEmailAsync(GatePhone, ct);
+            if (reply.Email is not null)
+            {
+                ApplyGateEmailSettings(reply.Email);
+            }
+            else
+            {
+                var refreshed = await SafeCallAsync(() => _api.GetGateEmailAsync(GatePhone, ct), ct);
+                ApplyGateEmailSettings(
+                    refreshed ?? new GateEmailSettingsReply
+                    {
+                        Mode = "default",
+                        PlatformEmailEnabled = EmailPlatformEnabled,
+                        PlatformFromAddress = EmailPlatformFromAddress,
+                    });
+            }
+
+            EmailStatusIsError = false;
+            EmailStatusMessage = "Outbound email reset to platform default.";
+            return reply.Ok;
+        }
+        catch (Exception ex)
+        {
+            EmailStatusIsError = true;
+            EmailStatusMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            EmailBusy = false;
+        }
     }
 
     private static bool IsValidSsoIssuerUri(string? value)

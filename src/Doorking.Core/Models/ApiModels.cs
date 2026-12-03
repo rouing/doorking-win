@@ -2395,6 +2395,7 @@ public sealed record GateSsoProviderDto
     public string ClientId { get; set; } = string.Empty;
     public bool HasClientSecret { get; set; }
     public string RedirectUri { get; set; } = string.Empty;
+    public IReadOnlyList<string> RedirectUris { get; set; } = [];
     public IReadOnlyList<string> AllowedDomains { get; set; } = [];
     public bool AutoCreate { get; set; }
     public GateSsoRoleMapDto? RoleMap { get; set; }
@@ -2410,18 +2411,9 @@ public sealed record GateSsoProviderDto
     public string UpdatedAt { get; set; } = string.Empty;
 }
 
-public sealed record GlobalSsoSummaryDto
-{
-    public string Id { get; set; } = string.Empty;
-    public string Name { get; set; } = string.Empty;
-    public string Issuer { get; set; } = string.Empty;
-    public IReadOnlyList<string> AllowedDomains { get; set; } = [];
-}
-
 public sealed record GateSsoListReply
 {
     public IReadOnlyList<GateSsoProviderDto> Providers { get; set; } = [];
-    public IReadOnlyList<GlobalSsoSummaryDto> GlobalProviders { get; set; } = [];
     public string CallbackBaseUrl { get; set; } = string.Empty;
 }
 
@@ -2517,4 +2509,210 @@ public sealed record GateSsoApplyAllReply
     public bool Ok { get; set; } = true;
     public int UpdatedCount { get; set; }
     public IReadOnlyList<GateUserDto> Users { get; set; } = [];
+}
+
+// --- Per-Gate Custom Domain ---
+
+public sealed record GateDomainRecordDto
+{
+    public string Domain { get; set; } = string.Empty;
+    public string Status { get; set; } = "pending";
+    public string? RecordType { get; set; }
+    public string? VerifiedAt { get; set; }
+    public string? LastCheckedAt { get; set; }
+    public string? LastError { get; set; }
+}
+
+public sealed record GateDomainExpectedDto
+{
+    public string CnameTarget { get; set; } = string.Empty;
+    public IReadOnlyList<string> ATargets { get; set; } = [];
+    public string? TxtName { get; set; }
+    public string? TxtValue { get; set; }
+    public bool RequireTxt { get; set; } = true;
+}
+
+public sealed record GateDomainReply
+{
+    public bool Enabled { get; set; }
+    public GateDomainRecordDto? Domain { get; set; }
+    public GateDomainExpectedDto? Expected { get; set; }
+}
+
+public sealed record GateDomainWriteRequest
+{
+    public GateDomainWriteRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public GateDomainWriteRequest(string domain)
+    {
+        Domain = domain ?? string.Empty;
+    }
+
+    public string Domain { get; set; } = string.Empty;
+}
+
+public sealed record GateDomainVerifyReply
+{
+    public bool Ok { get; set; }
+    public string? Error { get; set; }
+    public bool Enabled { get; set; }
+    public GateDomainRecordDto? Domain { get; set; }
+    public GateDomainExpectedDto? Expected { get; set; }
+}
+
+// --- Per-Gate Outbound Email ---
+
+public sealed record GateSmtpPublicInfo
+{
+    [JsonPropertyName("host")]
+    public string Host { get; set; } = string.Empty;
+
+    [JsonPropertyName("port")]
+    public int Port { get; set; } = 587;
+
+    [JsonPropertyName("security")]
+    public string Security { get; set; } = "starttls";
+
+    [JsonPropertyName("username")]
+    public string Username { get; set; } = string.Empty;
+
+    [JsonPropertyName("hasPassword")]
+    public bool HasPassword { get; set; }
+
+    [JsonPropertyName("fromAddress")]
+    public string FromAddress { get; set; } = string.Empty;
+}
+
+public sealed record GateEmailSettingsReply
+{
+    [JsonPropertyName("mode")]
+    public string Mode { get; set; } = "default";
+
+    [JsonPropertyName("fromName")]
+    public string? FromName { get; set; }
+
+    [JsonPropertyName("replyTo")]
+    public string? ReplyTo { get; set; }
+
+    [JsonPropertyName("smtp")]
+    public GateSmtpPublicInfo? Smtp { get; set; }
+
+    [JsonPropertyName("testedAt")]
+    public string? TestedAt { get; set; }
+
+    [JsonPropertyName("updatedBy")]
+    public string? UpdatedBy { get; set; }
+
+    [JsonPropertyName("updatedAt")]
+    public string? UpdatedAt { get; set; }
+
+    [JsonPropertyName("platformEmailEnabled")]
+    public bool PlatformEmailEnabled { get; set; }
+
+    [JsonPropertyName("platformFromAddress")]
+    public string? PlatformFromAddress { get; set; }
+}
+
+public sealed record GateSmtpWriteRequest
+{
+    public GateSmtpWriteRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public GateSmtpWriteRequest(
+        string host,
+        int port,
+        string security,
+        string username,
+        string? password,
+        string fromAddress)
+    {
+        Host = host ?? string.Empty;
+        Port = port;
+        Security = string.IsNullOrWhiteSpace(security) ? "starttls" : security;
+        Username = username ?? string.Empty;
+        Password = password;
+        FromAddress = fromAddress ?? string.Empty;
+    }
+
+    [JsonPropertyName("host")]
+    public string Host { get; set; } = string.Empty;
+
+    [JsonPropertyName("port")]
+    public int Port { get; set; } = 587;
+
+    [JsonPropertyName("security")]
+    public string Security { get; set; } = "starttls";
+
+    [JsonPropertyName("username")]
+    public string Username { get; set; } = string.Empty;
+
+    [JsonPropertyName("password")]
+    public string? Password { get; set; }
+
+    [JsonPropertyName("fromAddress")]
+    public string FromAddress { get; set; } = string.Empty;
+}
+
+public sealed record UpdateGateEmailRequest
+{
+    public UpdateGateEmailRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public UpdateGateEmailRequest(
+        string mode,
+        string? fromName = null,
+        string? replyTo = null,
+        GateSmtpWriteRequest? smtp = null)
+    {
+        Mode = string.IsNullOrWhiteSpace(mode) ? "default" : mode;
+        FromName = fromName;
+        ReplyTo = replyTo;
+        Smtp = smtp;
+    }
+
+    [JsonPropertyName("mode")]
+    public string Mode { get; set; } = "default";
+
+    [JsonPropertyName("fromName")]
+    public string? FromName { get; set; }
+
+    [JsonPropertyName("replyTo")]
+    public string? ReplyTo { get; set; }
+
+    [JsonPropertyName("smtp")]
+    public GateSmtpWriteRequest? Smtp { get; set; }
+}
+
+public sealed record DeleteGateEmailReply
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("email")]
+    public GateEmailSettingsReply? Email { get; set; }
+}
+
+public sealed record GateEmailTestReply
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("mode")]
+    public string Mode { get; set; } = "default";
+
+    [JsonPropertyName("sentTo")]
+    public string? SentTo { get; set; }
+
+    [JsonPropertyName("testedAt")]
+    public string? TestedAt { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
 }
