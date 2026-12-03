@@ -163,7 +163,7 @@ public sealed class GateSsoProviderDisplayItem : IEquatable<GateSsoProviderDispl
             foreach (var rawUri in provider.RedirectUris)
             {
                 var trimmed = (rawUri ?? string.Empty).Trim();
-                if (trimmed.Length > 0 && !uris.Contains(trimmed, StringComparison.Ordinal))
+                if (trimmed.Length > 0 && !uris.Any(u => string.Equals(u, trimmed, StringComparison.Ordinal)))
                 {
                     uris.Add(trimmed);
                 }
@@ -173,7 +173,7 @@ public sealed class GateSsoProviderDisplayItem : IEquatable<GateSsoProviderDispl
         if (!string.IsNullOrWhiteSpace(provider.RedirectUri))
         {
             var primary = provider.RedirectUri.Trim();
-            if (!uris.Contains(primary, StringComparison.Ordinal))
+            if (!uris.Any(u => string.Equals(u, primary, StringComparison.Ordinal)))
             {
                 uris.Insert(0, primary);
             }
@@ -5280,7 +5280,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 foreach (var rawUri in existing.RedirectUris)
                 {
                     var trimmedUri = (rawUri ?? string.Empty).Trim();
-                    if (trimmedUri.Length > 0 && !existingUris.Contains(trimmedUri, StringComparison.Ordinal))
+                    if (trimmedUri.Length > 0 && !existingUris.Any(u => string.Equals(u, trimmedUri, StringComparison.Ordinal)))
                     {
                         existingUris.Add(trimmedUri);
                     }
@@ -5290,7 +5290,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             if (!string.IsNullOrWhiteSpace(existing.RedirectUri))
             {
                 var primaryUri = existing.RedirectUri.Trim();
-                if (!existingUris.Contains(primaryUri, StringComparison.Ordinal))
+                if (!existingUris.Any(u => string.Equals(u, primaryUri, StringComparison.Ordinal)))
                 {
                     existingUris.Insert(0, primaryUri);
                 }
