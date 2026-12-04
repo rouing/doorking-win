@@ -219,7 +219,7 @@
                                                             x:Name="BrandingLightCompactPreviewImage"
                                                             Source="{x:Bind PreviewLightCompactSource, Mode=OneWay}"
                                                             MaxHeight="28"
-                                                            MaxWidth="110"
+                                                            MaxWidth="{x:Bind PreviewLightCompactMaxWidth, Mode=OneWay}"
                                                             Stretch="Uniform"
                                                             Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowPreviewLightCompactImage), Mode=OneWay}"
                                                             AutomationProperties.Name="{x:Bind GateDisplayName, Mode=OneWay}"
@@ -297,7 +297,7 @@
                                                             x:Name="BrandingDarkCompactPreviewImage"
                                                             Source="{x:Bind PreviewDarkCompactSource, Mode=OneWay}"
                                                             MaxHeight="28"
-                                                            MaxWidth="110"
+                                                            MaxWidth="{x:Bind PreviewDarkCompactMaxWidth, Mode=OneWay}"
                                                             Stretch="Uniform"
                                                             Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowPreviewDarkCompactImage), Mode=OneWay}"
                                                             AutomationProperties.Name="{x:Bind GateDisplayName, Mode=OneWay}"
@@ -479,7 +479,7 @@
                                             <StackPanel Spacing="2">
                                                 <TextBlock Text="Banner" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                                 <TextBlock
-                                                    Text="Wide wordmark for sign-in hero (scales cleanly into headers if no icon is set). Up to 1024×256 (1 MB)."
+                                                    Text="Wide wordmark for sign-in hero, and headers when replacing the gate name or when no icon is set. Up to 1024×256 (1 MB)."
                                                     Style="{StaticResource CaptionTextBlockStyle}"
                                                     Foreground="{ThemeResource SubtleTextBrush}"
                                                     TextWrapping="Wrap" />
@@ -583,8 +583,8 @@
                                     x:Name="LogoReplaceNameToggleSwitch"
                                     AutomationProperties.AutomationId="SysLogoReplaceNameSwitch"
                                     Header="Replace gate name in header"
-                                    OnContent="Logo replaces gate name"
-                                    OffContent="Show logo alongside gate name"
+                                    OnContent="Uses scaled banner (or icon) without gate name"
+                                    OffContent="Show icon alongside gate name (banners replace text)"
                                     IsOn="{x:Bind ReplaceGateName, Mode=TwoWay}"
                                     IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}" />
 

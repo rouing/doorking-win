@@ -40,8 +40,7 @@ public sealed class GatePickerItem : INotifyPropertyChanged, IEquatable<GatePick
     public string LogoMode { get; }
     public bool ShowLogo => LogoUri is not null && !_logoLoadFailed;
     public bool ShowSiteName =>
-        !ShowLogo
-        || !string.Equals(LogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
+        BrandHelper.ShouldShowGateName(ShowLogo, IsBanner, LogoMode);
 
     public void UpdateTheme(bool isDark)
     {
@@ -65,7 +64,8 @@ public sealed class GatePickerItem : INotifyPropertyChanged, IEquatable<GatePick
             Gate.LogoUrl,
             Gate.LogoDarkUrl,
             Gate.BannerUrl,
-            Gate.BannerDarkUrl);
+            Gate.BannerDarkUrl,
+            LogoMode);
 
         LogoUri = resolved.Uri;
         IsBanner = resolved.IsBanner;

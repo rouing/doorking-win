@@ -124,8 +124,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     public bool ShowDefaultAppLogo => !ShowBrandingLogo;
 
     public bool ShowBrandText =>
-        !ShowBrandingLogo
-        || !string.Equals(_vm.ActiveBranding?.LogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
+        BrandHelper.ShouldShowGateName(ShowBrandingLogo, _brandingIsBanner, _vm.ActiveBranding?.LogoMode);
 
     private bool IsDarkTheme => ActualTheme == ElementTheme.Dark;
 

@@ -607,67 +607,161 @@ public sealed class DomainHelpersTests
         const string banner = "/api/branding/33333333333333333333333333333333";
         const string bannerDark = "/api/branding/44444444444444444444444444444444";
 
-        // Hero: all 4 present -> banner in light, bannerDark in dark
-        Assert.Equal(
-            new ResolvedBrandAsset(banner, IsBanner: true),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: false, icon, iconDark, banner, bannerDark));
-        Assert.Equal(
-            new ResolvedBrandAsset(bannerDark, IsBanner: true),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: true, icon, iconDark, banner, bannerDark));
+        // Hero (null, with_name, and replace_name): always banner-first
+        foreach (var mode in new string?[] { null, "with_name", "replace_name", "REPLACE_NAME" })
+        {
+            // All 4 present -> banner in light, bannerDark in dark
+            Assert.Equal(
+                new ResolvedBrandAsset(banner, IsBanner: true),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: false, icon, iconDark, banner, bannerDark, mode));
+            Assert.Equal(
+                new ResolvedBrandAsset(bannerDark, IsBanner: true),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: true, icon, iconDark, banner, bannerDark, mode));
 
-        // Hero: dark falls back to light banner -> dark icon -> light icon
-        Assert.Equal(
-            new ResolvedBrandAsset(banner, IsBanner: true),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: true, icon, iconDark, banner, null));
-        Assert.Equal(
-            new ResolvedBrandAsset(iconDark, IsBanner: false),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: true, icon, iconDark, null, null));
-        Assert.Equal(
-            new ResolvedBrandAsset(icon, IsBanner: false),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: true, icon, null, null, null));
+            // Dark falls back to light banner -> dark icon -> light icon
+            Assert.Equal(
+                new ResolvedBrandAsset(banner, IsBanner: true),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: true, icon, iconDark, banner, null, mode));
+            Assert.Equal(
+                new ResolvedBrandAsset(iconDark, IsBanner: false),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: true, icon, iconDark, null, null, mode));
+            Assert.Equal(
+                new ResolvedBrandAsset(icon, IsBanner: false),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: true, icon, null, null, null, mode));
 
-        // Hero: light falls back to icon -> bannerDark -> iconDark
-        Assert.Equal(
-            new ResolvedBrandAsset(icon, IsBanner: false),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: false, icon, iconDark, null, bannerDark));
-        Assert.Equal(
-            new ResolvedBrandAsset(bannerDark, IsBanner: true),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: false, null, iconDark, null, bannerDark));
-        Assert.Equal(
-            new ResolvedBrandAsset(iconDark, IsBanner: false),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: false, null, iconDark, null, null));
+            // Light falls back to icon -> bannerDark -> iconDark
+            Assert.Equal(
+                new ResolvedBrandAsset(icon, IsBanner: false),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: false, icon, iconDark, null, bannerDark, mode));
+            Assert.Equal(
+                new ResolvedBrandAsset(bannerDark, IsBanner: true),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: false, null, iconDark, null, bannerDark, mode));
+            Assert.Equal(
+                new ResolvedBrandAsset(iconDark, IsBanner: false),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: false, null, iconDark, null, null, mode));
+        }
 
-        // Compact: all 4 present -> icon in light, iconDark in dark
-        Assert.Equal(
-            new ResolvedBrandAsset(icon, IsBanner: false),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, icon, iconDark, banner, bannerDark));
-        Assert.Equal(
-            new ResolvedBrandAsset(iconDark, IsBanner: false),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, icon, iconDark, banner, bannerDark));
+        // Compact + with_name (and default null): icon-first
+        foreach (var mode in new string?[] { null, "with_name" })
+        {
+            // All 4 present -> icon in light, iconDark in dark
+            Assert.Equal(
+                new ResolvedBrandAsset(icon, IsBanner: false),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, icon, iconDark, banner, bannerDark, mode));
+            Assert.Equal(
+                new ResolvedBrandAsset(iconDark, IsBanner: false),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, icon, iconDark, banner, bannerDark, mode));
 
-        // Compact: dark falls back to light icon -> dark banner -> light banner
-        Assert.Equal(
-            new ResolvedBrandAsset(icon, IsBanner: false),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, icon, null, banner, bannerDark));
-        Assert.Equal(
-            new ResolvedBrandAsset(bannerDark, IsBanner: true),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, null, null, banner, bannerDark));
-        Assert.Equal(
-            new ResolvedBrandAsset(banner, IsBanner: true),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, null, null, banner, null));
+            // Dark falls back to light icon -> dark banner -> light banner
+            Assert.Equal(
+                new ResolvedBrandAsset(icon, IsBanner: false),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, icon, null, banner, bannerDark, mode));
+            Assert.Equal(
+                new ResolvedBrandAsset(bannerDark, IsBanner: true),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, null, null, banner, bannerDark, mode));
+            Assert.Equal(
+                new ResolvedBrandAsset(banner, IsBanner: true),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, null, null, banner, null, mode));
 
-        // Compact: Banner-only scaled fallback in Light and Dark
-        Assert.Equal(
-            new ResolvedBrandAsset(banner, IsBanner: true),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, null, null, banner, null));
-        Assert.Equal(
-            new ResolvedBrandAsset(bannerDark, IsBanner: true),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, null, null, null, bannerDark));
+            // Light falls back to banner -> iconDark -> bannerDark
+            Assert.Equal(
+                new ResolvedBrandAsset(banner, IsBanner: true),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, null, iconDark, banner, bannerDark, mode));
+            Assert.Equal(
+                new ResolvedBrandAsset(iconDark, IsBanner: false),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, null, iconDark, null, bannerDark, mode));
+            Assert.Equal(
+                new ResolvedBrandAsset(bannerDark, IsBanner: true),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, null, null, null, bannerDark, mode));
+        }
+
+        // Compact + replace_name (Option A): banner-first
+        foreach (var mode in new[] { "replace_name", "REPLACE_NAME" })
+        {
+            // All 4 present -> banner in light, bannerDark in dark
+            Assert.Equal(
+                new ResolvedBrandAsset(banner, IsBanner: true),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, icon, iconDark, banner, bannerDark, mode));
+            Assert.Equal(
+                new ResolvedBrandAsset(bannerDark, IsBanner: true),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, icon, iconDark, banner, bannerDark, mode));
+
+            // Dark falls back to light banner -> dark icon -> light icon
+            Assert.Equal(
+                new ResolvedBrandAsset(banner, IsBanner: true),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, icon, iconDark, banner, null, mode));
+            Assert.Equal(
+                new ResolvedBrandAsset(iconDark, IsBanner: false),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, icon, iconDark, null, null, mode));
+            Assert.Equal(
+                new ResolvedBrandAsset(icon, IsBanner: false),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, icon, null, null, null, mode));
+
+            // Light falls back to icon -> bannerDark -> iconDark
+            Assert.Equal(
+                new ResolvedBrandAsset(icon, IsBanner: false),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, icon, iconDark, null, bannerDark, mode));
+            Assert.Equal(
+                new ResolvedBrandAsset(bannerDark, IsBanner: true),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, null, iconDark, null, bannerDark, mode));
+            Assert.Equal(
+                new ResolvedBrandAsset(iconDark, IsBanner: false),
+                BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, null, iconDark, null, null, mode));
+        }
 
         // Empty / whitespace -> null
         Assert.Equal(
             new ResolvedBrandAsset(null, IsBanner: false),
-            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, "", "   ", null, "\t"));
+            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, "", "   ", null, "\t", "with_name"));
+        Assert.Equal(
+            new ResolvedBrandAsset(null, IsBanner: false),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, "", "   ", null, "\t", "replace_name"));
+    }
+
+    [Fact]
+    public void BrandHelper_ShouldShowGateName_HidesForBannersAndReplaceNameAndShowsFallback()
+    {
+        // No logo shown -> always show gate name regardless of isBanner or logoMode
+        Assert.True(BrandHelper.ShouldShowGateName(showLogo: false, isBanner: false, logoMode: null));
+        Assert.True(BrandHelper.ShouldShowGateName(showLogo: false, isBanner: false, logoMode: "with_name"));
+        Assert.True(BrandHelper.ShouldShowGateName(showLogo: false, isBanner: false, logoMode: "replace_name"));
+        Assert.True(BrandHelper.ShouldShowGateName(showLogo: false, isBanner: true, logoMode: "with_name"));
+        Assert.True(BrandHelper.ShouldShowGateName(showLogo: false, isBanner: true, logoMode: "replace_name"));
+
+        // Banner rendered -> always hide gate name even in with_name mode
+        Assert.False(BrandHelper.ShouldShowGateName(showLogo: true, isBanner: true, logoMode: null));
+        Assert.False(BrandHelper.ShouldShowGateName(showLogo: true, isBanner: true, logoMode: "with_name"));
+        Assert.False(BrandHelper.ShouldShowGateName(showLogo: true, isBanner: true, logoMode: "replace_name"));
+
+        // Icon rendered -> show gate name unless logoMode is replace_name (case-insensitive)
+        Assert.True(BrandHelper.ShouldShowGateName(showLogo: true, isBanner: false, logoMode: null));
+        Assert.True(BrandHelper.ShouldShowGateName(showLogo: true, isBanner: false, logoMode: "with_name"));
+        Assert.False(BrandHelper.ShouldShowGateName(showLogo: true, isBanner: false, logoMode: "replace_name"));
+        Assert.False(BrandHelper.ShouldShowGateName(showLogo: true, isBanner: false, logoMode: "REPLACE_NAME"));
+
+        // Combined with ResolveBrandAsset (Option A behavior across Hero & Compact)
+        const string icon = "/api/branding/11111111111111111111111111111111";
+        const string banner = "/api/branding/33333333333333333333333333333333";
+
+        var compactWithNameBoth = BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, icon, null, banner, null, "with_name");
+        Assert.False(compactWithNameBoth.IsBanner);
+        Assert.True(BrandHelper.ShouldShowGateName(compactWithNameBoth.Url is not null, compactWithNameBoth.IsBanner, "with_name"));
+
+        var compactWithNameBannerOnly = BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, null, null, banner, null, "with_name");
+        Assert.True(compactWithNameBannerOnly.IsBanner);
+        Assert.False(BrandHelper.ShouldShowGateName(compactWithNameBannerOnly.Url is not null, compactWithNameBannerOnly.IsBanner, "with_name"));
+
+        var compactReplaceNameBoth = BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, icon, null, banner, null, "replace_name");
+        Assert.True(compactReplaceNameBoth.IsBanner);
+        Assert.False(BrandHelper.ShouldShowGateName(compactReplaceNameBoth.Url is not null, compactReplaceNameBoth.IsBanner, "replace_name"));
+
+        var heroWithNameBoth = BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: false, icon, null, banner, null, "with_name");
+        Assert.True(heroWithNameBoth.IsBanner);
+        Assert.False(BrandHelper.ShouldShowGateName(heroWithNameBoth.Url is not null, heroWithNameBoth.IsBanner, "with_name"));
+
+        var heroWithNameIconOnly = BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: false, icon, null, null, null, "with_name");
+        Assert.False(heroWithNameIconOnly.IsBanner);
+        Assert.True(BrandHelper.ShouldShowGateName(heroWithNameIconOnly.Url is not null, heroWithNameIconOnly.IsBanner, "with_name"));
     }
 
     [Fact]
@@ -676,7 +770,7 @@ public sealed class DomainHelpersTests
         const string validBanner = "/api/branding/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         const string validIcon = "/api/branding/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-        var resolved = BrandHelper.ResolveBrandUri(
+        var resolvedHero = BrandHelper.ResolveBrandUri(
             "https://hub.example.com",
             BrandSurface.Hero,
             isDark: true,
@@ -685,8 +779,46 @@ public sealed class DomainHelpersTests
             bannerUrl: validBanner,
             bannerDarkUrl: "https://evil.example.com/bad.png");
 
-        Assert.Equal(new Uri("https://hub.example.com" + validBanner), resolved.Uri);
-        Assert.True(resolved.IsBanner);
+        Assert.Equal(new Uri("https://hub.example.com" + validBanner), resolvedHero.Uri);
+        Assert.True(resolvedHero.IsBanner);
+
+        // Compact + with_name prefers icon; Compact + replace_name prefers banner
+        var compactWithName = BrandHelper.ResolveBrandUri(
+            "https://hub.example.com",
+            BrandSurface.Compact,
+            isDark: false,
+            logoUrl: validIcon,
+            logoDarkUrl: null,
+            bannerUrl: validBanner,
+            bannerDarkUrl: null,
+            logoMode: "with_name");
+        Assert.Equal(new Uri("https://hub.example.com" + validIcon), compactWithName.Uri);
+        Assert.False(compactWithName.IsBanner);
+
+        var compactReplaceName = BrandHelper.ResolveBrandUri(
+            "https://hub.example.com",
+            BrandSurface.Compact,
+            isDark: false,
+            logoUrl: validIcon,
+            logoDarkUrl: null,
+            bannerUrl: validBanner,
+            bannerDarkUrl: null,
+            logoMode: "replace_name");
+        Assert.Equal(new Uri("https://hub.example.com" + validBanner), compactReplaceName.Uri);
+        Assert.True(compactReplaceName.IsBanner);
+
+        // Compact + replace_name skips untrusted banner and falls back to valid icon
+        var compactReplaceFallback = BrandHelper.ResolveBrandUri(
+            "https://hub.example.com",
+            BrandSurface.Compact,
+            isDark: false,
+            logoUrl: validIcon,
+            logoDarkUrl: null,
+            bannerUrl: "https://evil.example.com/bad-banner.png",
+            bannerDarkUrl: null,
+            logoMode: "replace_name");
+        Assert.Equal(new Uri("https://hub.example.com" + validIcon), compactReplaceFallback.Uri);
+        Assert.False(compactReplaceFallback.IsBanner);
     }
 
     [Fact]

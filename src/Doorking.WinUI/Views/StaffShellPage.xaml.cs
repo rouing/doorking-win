@@ -737,13 +737,8 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     {
         get
         {
-            if (!ShowGateLogo)
-            {
-                return true;
-            }
-
             var mode = _shellVm.ActiveGate is not null ? _shellVm.ActiveGateLogoMode : _vm.LogoMode;
-            return !string.Equals(mode, "replace_name", StringComparison.OrdinalIgnoreCase);
+            return BrandHelper.ShouldShowGateName(ShowGateLogo, _gateLogoIsBanner, mode);
         }
     }
 

@@ -3815,10 +3815,25 @@ public sealed class ViewModelsAndDiTests
         Assert.Equal(1, shell.VerifiedGateCount);
         Assert.Equal(new Uri("https://gate.example.com" + icon), shell.ResolveActiveGateBrand(BrandSurface.Compact, isDark: false).Uri);
         Assert.Equal(new Uri("https://gate.example.com" + iconDark), shell.ResolveActiveGateBrand(BrandSurface.Compact, isDark: true).Uri);
+        Assert.True(shell.ShowActiveGateSiteName);
         Assert.True(shell.ResolveActiveGateBrand(BrandSurface.Hero, isDark: true).IsBanner);
         Assert.Equal(new Uri("https://gate.example.com" + bannerDark), shell.ResolveActiveGateBrand(BrandSurface.Hero, isDark: true).Uri);
 
-        // 2. SignInViewModel resolves Hero assets dynamically for Light vs Dark
+        // Option A: AppShellViewModel switches Compact resolution to banner when LogoMode = replace_name
+        shell.UpdateActiveGateBranding(icon, iconDark, banner, bannerDark, "replace_name", "oakwood");
+        Assert.True(shell.ResolveActiveGateBrand(BrandSurface.Compact, isDark: false).IsBanner);
+        Assert.Equal(new Uri("https://gate.example.com" + banner), shell.ResolveActiveGateBrand(BrandSurface.Compact, isDark: false).Uri);
+        Assert.True(shell.ResolveActiveGateBrand(BrandSurface.Compact, isDark: true).IsBanner);
+        Assert.Equal(new Uri("https://gate.example.com" + bannerDark), shell.ResolveActiveGateBrand(BrandSurface.Compact, isDark: true).Uri);
+        Assert.False(shell.ShowActiveGateSiteName);
+
+        // Banner-only in with_name still hides gate name
+        shell.UpdateActiveGateBranding(null, null, banner, bannerDark, "with_name", "oakwood");
+        Assert.True(shell.ResolveActiveGateBrand(BrandSurface.Compact, isDark: false).IsBanner);
+        Assert.False(shell.ShowActiveGateSiteName);
+        shell.UpdateActiveGateBranding(icon, iconDark, banner, bannerDark, "with_name", "oakwood");
+
+        // 2. SignInViewModel resolves Hero assets dynamically for Light vs Dark and hides text for banners
         var signIn = new SignInViewModel(api, store)
         {
             ServerUrl = "https://hub.example.com",
@@ -3830,17 +3845,48 @@ public sealed class ViewModelsAndDiTests
         Assert.Equal(new Uri("https://hub.example.com" + banner), signInLight.Uri);
         Assert.True(signInDark.IsBanner);
         Assert.Equal(new Uri("https://hub.example.com" + bannerDark), signInDark.Uri);
+        Assert.False(signIn.ShowBrandText);
 
-        // 3. GatePickerItem switches dynamically on UpdateTheme and supports banner-only compact fallback
+        // Icon-only Hero shows brand text in with_name, hides in replace_name
+        signIn.ActiveBranding = new GateBranding("Oakwood", icon, "with_name", "oakwood");
+        Assert.False(signIn.BrandingIsBanner);
+        Assert.True(signIn.ShowBrandText);
+        signIn.ActiveBranding = new GateBranding("Oakwood", icon, "replace_name", "oakwood");
+        Assert.False(signIn.ShowBrandText);
+
+        // 3. GatePickerItem switches dynamically on UpdateTheme, prefers banner in replace_name,
+        //    and hides site name whenever a banner is rendered
         var bannerOnlyGate = new GateInfoDto("5550200", "Banner Gate", "", "admin", bannerUrl: banner, bannerDarkUrl: bannerDark);
         var pickerCard = new GatePickerItem(bannerOnlyGate, "https://hub.example.com", isDark: false);
         Assert.True(pickerCard.IsBanner);
+        Assert.False(pickerCard.ShowSiteName);
         Assert.Equal(new Uri("https://hub.example.com" + banner), pickerCard.LogoUri);
         pickerCard.UpdateTheme(isDark: true);
         Assert.True(pickerCard.IsBanner);
+        Assert.False(pickerCard.ShowSiteName);
         Assert.Equal(new Uri("https://hub.example.com" + bannerDark), pickerCard.LogoUri);
+        pickerCard.MarkLogoLoadFailed();
+        Assert.True(pickerCard.ShowSiteName);
 
-        // 4. ResidentPortalViewModel resolves Compact Light vs Dark from PortalMeReply
+        var replaceBothGate = new GateInfoDto(
+            "5550201",
+            "Wordmark Gate",
+            "",
+            "admin",
+            logoUrl: icon,
+            logoMode: "replace_name",
+            logoDarkUrl: iconDark,
+            bannerUrl: banner,
+            bannerDarkUrl: bannerDark);
+        var replacePickerCard = new GatePickerItem(replaceBothGate, "https://hub.example.com", isDark: false);
+        Assert.True(replacePickerCard.IsBanner);
+        Assert.Equal(new Uri("https://hub.example.com" + banner), replacePickerCard.LogoUri);
+        Assert.False(replacePickerCard.ShowSiteName);
+        replacePickerCard.UpdateTheme(isDark: true);
+        Assert.True(replacePickerCard.IsBanner);
+        Assert.Equal(new Uri("https://hub.example.com" + bannerDark), replacePickerCard.LogoUri);
+
+        // 4. ResidentPortalViewModel resolves Compact Light vs Dark and obeys Option A logoMode
         var sseClient = new GateSseClient(httpClient, store);
         using var portalVm = new ResidentPortalViewModel(api, sseClient)
         {
@@ -3857,12 +3903,55 @@ public sealed class ViewModelsAndDiTests
         Assert.Equal(new Uri("https://gate.example.com" + icon), portalVm.ResolveBrand(isDark: false).Uri);
         Assert.Equal(new Uri("https://gate.example.com" + iconDark), portalVm.ResolveBrand(isDark: true).Uri);
         Assert.False(portalVm.ResolveBrand(isDark: true).IsBanner);
+        Assert.True(portalVm.ShowSiteName);
 
-        // 5. SystemSettingsViewModel: DirectSignIn hides hub slug on single-gate custom domain,
-        //    shows HubOrigin-anchored slug on multi-gate, and deletes dark variants when toggled OFF + saved.
+        portalVm.Me = new PortalMeReply
+        {
+            Gate = new PortalGateDto { PhoneNumber = "5550100", SiteName = "Oakwood" },
+            LogoUrl = icon,
+            LogoDarkUrl = iconDark,
+            BannerUrl = banner,
+            BannerDarkUrl = bannerDark,
+            LogoMode = "replace_name",
+        };
+        Assert.Equal(new Uri("https://gate.example.com" + banner), portalVm.ResolveBrand(isDark: false).Uri);
+        Assert.Equal(new Uri("https://gate.example.com" + bannerDark), portalVm.ResolveBrand(isDark: true).Uri);
+        Assert.True(portalVm.ResolveBrand(isDark: true).IsBanner);
+        Assert.False(portalVm.ShowSiteName);
+
+        // 4b. StaffGateViewModel obeys Option A and raises LogoUri change when LogoMode toggles
+        using var staffVm = new StaffGateViewModel(api, sseClient);
+        staffVm.ApplyGateBranding(icon, iconDark, banner, bannerDark, "with_name");
+        Assert.Equal(new Uri("https://gate.example.com" + icon), staffVm.LogoUri);
+        Assert.True(staffVm.ShowSiteName);
+
+        var staffChangedProps = new List<string?>();
+        staffVm.PropertyChanged += (_, args) => staffChangedProps.Add(args.PropertyName);
+        staffVm.LogoMode = "replace_name";
+        Assert.Contains(nameof(StaffGateViewModel.LogoUri), staffChangedProps);
+        Assert.Contains(nameof(StaffGateViewModel.ShowSiteName), staffChangedProps);
+        Assert.Equal(new Uri("https://gate.example.com" + banner), staffVm.LogoUri);
+        Assert.True(staffVm.ResolveBrand(isDark: true).IsBanner);
+        Assert.Equal(new Uri("https://gate.example.com" + bannerDark), staffVm.ResolveBrand(isDark: true).Uri);
+        Assert.False(staffVm.ShowSiteName);
+
+        // 5. SystemSettingsViewModel: Live Preview obeys Option A, DirectSignIn hides hub slug on single-gate
+        //    custom domain, shows HubOrigin-anchored slug on multi-gate, and deletes dark variants when toggled OFF + saved.
         var settingsVm = new SystemSettingsViewModel(api) { IsAdmin = true, GatePhone = "5550100" };
         settingsVm.ApplySessionContext(shell.Session);
         settingsVm.ApplyGateBranding(gate);
+
+        Assert.False(settingsVm.ResolvePreviewAsset(BrandSurface.Compact, isDark: false).IsBanner);
+        Assert.Equal(new Uri("https://gate.example.com" + icon), settingsVm.ResolvePreviewAsset(BrandSurface.Compact, isDark: false).Uri);
+        Assert.Equal(new Uri("https://gate.example.com" + iconDark), settingsVm.ResolvePreviewAsset(BrandSurface.Compact, isDark: true).Uri);
+        Assert.True(settingsVm.ResolvePreviewAsset(BrandSurface.Hero, isDark: false).IsBanner);
+
+        settingsVm.ReplaceGateName = true;
+        Assert.True(settingsVm.ResolvePreviewAsset(BrandSurface.Compact, isDark: false).IsBanner);
+        Assert.Equal(new Uri("https://gate.example.com" + banner), settingsVm.ResolvePreviewAsset(BrandSurface.Compact, isDark: false).Uri);
+        Assert.True(settingsVm.ResolvePreviewAsset(BrandSurface.Compact, isDark: true).IsBanner);
+        Assert.Equal(new Uri("https://gate.example.com" + bannerDark), settingsVm.ResolvePreviewAsset(BrandSurface.Compact, isDark: true).Uri);
+        settingsVm.ReplaceGateName = false;
 
         Assert.True(settingsVm.SeparateIconDarkVariant);
         Assert.True(settingsVm.SeparateBannerDarkVariant);
