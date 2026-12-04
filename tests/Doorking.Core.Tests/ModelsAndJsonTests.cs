@@ -860,4 +860,117 @@ public sealed class ModelsAndJsonTests
         Assert.Equal("banner_dark", uploadDoc.RootElement.GetProperty("slot").GetString());
         Assert.Equal("AQID", uploadDoc.RootElement.GetProperty("data").GetString());
     }
+
+    [Fact]
+    public void SocialLoginDtos_RoundTripAndDeserializeSessionInviteAndPrefs()
+    {
+        const string sessionJson = """
+            {
+              "user": "alex",
+              "role": "resident",
+              "authClass": "social_resident",
+              "accountSecurityLocked": true,
+              "hasHiddenStaffGates": true,
+              "social": [
+                { "id": "google", "kind": "google", "name": "Google", "googleClientId": "123.apps.googleusercontent.com" },
+                { "id": "ms", "kind": "microsoft", "name": "Microsoft" }
+              ]
+            }
+            """;
+
+        var session = JsonSerializer.Deserialize(sessionJson, DoorkingJsonContext.Default.SessionResponse);
+        Assert.NotNull(session);
+        Assert.Equal("social_resident", session.AuthClass);
+        Assert.True(session.AccountSecurityLocked);
+        Assert.True(session.HasHiddenStaffGates);
+        Assert.Equal(2, session.Social.Count);
+        Assert.Equal("google", session.Social[0].Kind);
+        Assert.Equal("123.apps.googleusercontent.com", session.Social[0].GoogleClientId);
+        Assert.Equal("Microsoft", session.Social[1].Name);
+
+        var invite = JsonSerializer.Deserialize(
+            """{"username":"alex","email":"alex@example.com","isResident":true,"allowSocialLogin":true}""",
+            DoorkingJsonContext.Default.InviteCheckResponse);
+        Assert.NotNull(invite);
+        Assert.True(invite.AllowSocialLogin);
+
+        var defaultPrefs = JsonSerializer.Deserialize(
+            """{"showSnapshots":true}""",
+            DoorkingJsonContext.Default.ResidentPortalPrefsDto);
+        Assert.NotNull(defaultPrefs);
+        Assert.True(defaultPrefs.AllowSocialLogin);
+
+        var disabledPrefs = JsonSerializer.Deserialize(
+            """{"allowSocialLogin":false}""",
+            DoorkingJsonContext.Default.ResidentPortalPrefsDto);
+        Assert.NotNull(disabledPrefs);
+        Assert.False(disabledPrefs.AllowSocialLogin);
+
+        var startReqJson = JsonSerializer.Serialize(
+            new SocialStartRequest("google", invite: "inv_1234567890", native: true, gateSlug: "oakwood"),
+            DoorkingJsonContext.Default.SocialStartRequest);
+        using (var doc = JsonDocument.Parse(startReqJson))
+        {
+            Assert.Equal("google", doc.RootElement.GetProperty("provider").GetString());
+            Assert.Equal("inv_1234567890", doc.RootElement.GetProperty("invite").GetString());
+            Assert.True(doc.RootElement.GetProperty("native").GetBoolean());
+            Assert.Equal("oakwood", doc.RootElement.GetProperty("gateSlug").GetString());
+        }
+
+        var linkStartReqJson = JsonSerializer.Serialize(
+            new SocialLinkStartRequest("google", "CorrectHorseBattery1!"),
+            DoorkingJsonContext.Default.SocialLinkStartRequest);
+        using (var doc = JsonDocument.Parse(linkStartReqJson))
+        {
+            Assert.Equal("google", doc.RootElement.GetProperty("provider").GetString());
+            Assert.Equal("CorrectHorseBattery1!", doc.RootElement.GetProperty("password").GetString());
+            Assert.True(doc.RootElement.GetProperty("native").GetBoolean());
+        }
+
+        var defaultLinkReq = new SocialLinkStartRequest { Provider = "microsoft" };
+        Assert.True(defaultLinkReq.Native);
+        var defaultLinkReqJson = JsonSerializer.Serialize(
+            defaultLinkReq,
+            DoorkingJsonContext.Default.SocialLinkStartRequest);
+        using (var doc = JsonDocument.Parse(defaultLinkReqJson))
+        {
+            Assert.Equal("microsoft", doc.RootElement.GetProperty("provider").GetString());
+            Assert.True(doc.RootElement.GetProperty("native").GetBoolean());
+        }
+
+        var exchangeReply = JsonSerializer.Deserialize(
+            """{"ok":true,"sessionToken":"dks_social_tok","authClass":"social_resident"}""",
+            DoorkingJsonContext.Default.SocialNativeExchangeResponse);
+        Assert.NotNull(exchangeReply);
+        Assert.True(exchangeReply.Ok);
+        Assert.Equal("dks_social_tok", exchangeReply.SessionToken);
+        Assert.Equal("social_resident", exchangeReply.AuthClass);
+
+        var accounts = JsonSerializer.Deserialize(
+            """
+            {
+              "enabled": true,
+              "providers": [{ "id": "google", "kind": "google", "name": "Google" }],
+              "identities": [{
+                "provider": "google",
+                "providerKind": "google",
+                "providerName": "Google",
+                "subject": "sub-123",
+                "email": "alex@gmail.com",
+                "linkedAt": "2026-12-01T10:00:00Z",
+                "lastUsedAt": "2026-12-04T09:00:00Z"
+              }],
+              "canLink": true,
+              "lockReason": null
+            }
+            """,
+            DoorkingJsonContext.Default.SocialAccountsResponse);
+        Assert.NotNull(accounts);
+        Assert.True(accounts.Enabled);
+        Assert.True(accounts.CanLink);
+        Assert.Single(accounts.Providers);
+        Assert.Single(accounts.Identities);
+        Assert.Equal("alex@gmail.com", accounts.Identities[0].Email);
+        Assert.Equal("google", accounts.Identities[0].ProviderKind);
+    }
 }

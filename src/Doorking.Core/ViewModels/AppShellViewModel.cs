@@ -43,6 +43,8 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(CanSwitchPortalMode))]
     [NotifyPropertyChangedFor(nameof(HubOrigin))]
     [NotifyPropertyChangedFor(nameof(VerifiedGateCount))]
+    [NotifyPropertyChangedFor(nameof(HasHiddenStaffGates))]
+    [NotifyPropertyChangedFor(nameof(AccountSecurityLocked))]
     public partial SessionResponse? Session { get; set; }
 
     [ObservableProperty]
@@ -68,6 +70,10 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     public string? HubOrigin => Session?.HubOrigin;
 
     public int? VerifiedGateCount => Session?.VerifiedGateCount;
+
+    public bool HasHiddenStaffGates => Session?.HasHiddenStaffGates == true;
+
+    public bool AccountSecurityLocked => Session?.AccountSecurityLocked == true;
 
     public string? ActiveGateCustomDomain => ActiveGate?.CustomDomain;
 
@@ -196,6 +202,12 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial string? PendingInviteToken { get; set; }
 
+    [ObservableProperty]
+    public partial string? PendingSocialVerifier { get; set; }
+
+    [ObservableProperty]
+    public partial string? PendingSocialUrl { get; set; }
+
     /// <summary>
     /// Confirmation callback invoked when a deep link targets a different server origin while signed in.
     /// Arguments are <c>(currentHost, newHost)</c>. Returning <c>true</c> signs out and switches servers;
@@ -204,6 +216,8 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     public Func<string, string, Task<bool>>? ConfirmServerSwitchAsync { get; set; }
 
     public event EventHandler<string>? SsoCallbackReceived;
+    public event EventHandler<string>? SocialCallbackReceived;
+    public event Action<string?, string?>? SocialLinkCompleted;
     public event EventHandler<string>? DeepLinkFailed;
     public event EventHandler<string>? ServerConfigured;
     public event EventHandler<string>? StatusNoticeReceived;
@@ -537,6 +551,8 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             await ClearCachedSummaryAsync(ct);
             PendingServerUrl = null;
             PendingGateSlug = null;
+            PendingSocialVerifier = null;
+            PendingSocialUrl = null;
 
             if (!IsCurrentVersion(version))
             {
@@ -796,11 +812,118 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                 SsoCallbackReceived?.Invoke(this, callback.Code);
                 break;
 
+            case DeepLinkResult.SocialCallback callback:
+                if (!string.IsNullOrWhiteSpace(callback.Linked))
+                {
+                    ErrorMessage = null;
+                    if (SocialLinkCompleted is not null)
+                    {
+                        SocialLinkCompleted.Invoke(callback.Linked, null);
+                    }
+                    else
+                    {
+                        var notice = DeepLinkParser.FormatSocialLinkedNotice(callback.Linked);
+                        StatusNotice = notice;
+                        StatusNoticeReceived?.Invoke(this, notice);
+                    }
+                    break;
+                }
+
+                if (!string.IsNullOrWhiteSpace(callback.Error))
+                {
+                    var mappedError = DeepLinkParser.MapSocialError(callback.Error);
+                    if (IsSignedIn && string.IsNullOrWhiteSpace(PendingSocialVerifier))
+                    {
+                        StatusNotice = null;
+                        if (SocialLinkCompleted is not null)
+                        {
+                            SocialLinkCompleted.Invoke(null, mappedError);
+                        }
+                        else
+                        {
+                            ErrorMessage = mappedError;
+                            DeepLinkFailed?.Invoke(this, mappedError);
+                        }
+                    }
+                    else
+                    {
+                        PendingSocialVerifier = null;
+                        PendingSocialUrl = null;
+                        StatusNotice = null;
+                        ErrorMessage = mappedError;
+                        DeepLinkFailed?.Invoke(this, mappedError);
+                    }
+                    break;
+                }
+
+                ErrorMessage = null;
+                if (!string.IsNullOrWhiteSpace(callback.Code))
+                {
+                    if (!string.IsNullOrWhiteSpace(PendingSocialVerifier))
+                    {
+                        await CompleteSocialCallbackAsync(callback.Code, ct);
+                    }
+                    else
+                    {
+                        SocialCallbackReceived?.Invoke(this, callback.Code);
+                    }
+                }
+                break;
+
             case DeepLinkResult.Invalid invalid:
                 StatusNotice = null;
                 ErrorMessage = invalid.Reason;
                 DeepLinkFailed?.Invoke(this, invalid.Reason);
                 break;
+        }
+    }
+
+    public async Task<bool> CompleteSocialCallbackAsync(string code, CancellationToken ct = default)
+    {
+        var verifier = PendingSocialVerifier;
+        if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(verifier))
+        {
+            ErrorMessage = "No active social sign-in flow to complete.";
+            return false;
+        }
+
+        PendingSocialVerifier = null;
+        PendingSocialUrl = null;
+        IsBusy = true;
+        ErrorMessage = null;
+        StatusNotice = null;
+
+        try
+        {
+            var exchange = await _api.ExchangeSocialNativeAsync(code, verifier, ct);
+            if (!exchange.Ok || string.IsNullOrWhiteSpace(exchange.SessionToken))
+            {
+                ErrorMessage = string.IsNullOrWhiteSpace(exchange.Error)
+                    ? "Social sign-in did not return a session token."
+                    : exchange.Error;
+                return false;
+            }
+
+            await _sessionStore.SaveAsync(
+                _sessionStore.Current with { Token = exchange.SessionToken },
+                ct);
+
+            PendingInviteToken = null;
+            PendingInviteServerUrl = null;
+            ServerProbe = null;
+
+            var session = await _api.GetSessionAsync(ct);
+            await ApplySessionAsync(session, ct);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            IsBusy = false;
         }
     }
 

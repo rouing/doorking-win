@@ -107,6 +107,23 @@
             Spacing="8"
             Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(IsShowingUserSettings), Mode=OneWay}">
             <InfoBar
+                x:Name="HiddenStaffGatesInfoBar"
+                AutomationProperties.AutomationId="GatePickerHiddenStaffGatesInfoBar"
+                Severity="Informational"
+                IsClosable="False"
+                IsOpen="{x:Bind HasHiddenStaffGates, Mode=OneWay}"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasHiddenStaffGates), Mode=OneWay}"
+                Title="Staff &amp; admin gates are hidden"
+                Message="You signed in with a resident social account. Sign out and sign in with your password, passkey, or enterprise SSO to access staff and admin gates.">
+                <InfoBar.ActionButton>
+                    <Button
+                        AutomationProperties.AutomationId="GatePickerHiddenStaffSignOutButton"
+                        Content="Sign Out"
+                        Click="OnSignOutClick" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <InfoBar
                 Severity="Error"
                 IsClosable="True"
                 IsOpen="{x:Bind HasError, Mode=OneWay}"

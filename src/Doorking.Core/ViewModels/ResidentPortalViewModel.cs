@@ -14,6 +14,7 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
 {
     private readonly DoorkingApiClient _api;
     private readonly GateSseClient _sseClient;
+    private readonly AppShellViewModel? _shell;
     private readonly object _syncLock = new();
     private readonly SynchronizationContext? _syncContext;
     private readonly LoadCancellationScope _loadScope = new();
@@ -22,14 +23,32 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
     private string? _loadedUnitCode;
     private (string? ServerUrl, string? Token) _loadedSession;
 
-    public ResidentPortalViewModel(DoorkingApiClient api, GateSseClient sseClient)
+    public ResidentPortalViewModel(
+        DoorkingApiClient api,
+        GateSseClient sseClient,
+        AppShellViewModel? shell = null)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _sseClient = sseClient ?? throw new ArgumentNullException(nameof(sseClient));
+        _shell = shell;
         _syncContext = SynchronizationContext.Current;
 
         GatePhone = string.Empty;
         Status = new PortalStatusReply();
+        ApplySession(_shell?.Session);
+    }
+
+    [ObservableProperty]
+    public partial bool HasHiddenStaffGates { get; set; }
+
+    public void ApplySession(SessionResponse? session)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        HasHiddenStaffGates = session.HasHiddenStaffGates;
     }
 
     public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
@@ -170,6 +189,8 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
     [RelayCommand]
     public Task LoadAsync(string? phone = null, CancellationToken ct = default)
     {
+        ApplySession(_shell?.Session);
+
         if (!string.IsNullOrWhiteSpace(phone))
         {
             if (!string.Equals(GatePhone, phone, StringComparison.Ordinal))

@@ -286,6 +286,48 @@
                                 </ItemsRepeater.ItemTemplate>
                             </ItemsRepeater>
                         </StackPanel>
+
+                        <!-- Resident Portal Social Sign-In -->
+                        <Border
+                            Margin="0,8,0,0"
+                            Padding="0,12,0,0"
+                            BorderThickness="0,1,0,0"
+                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasSocialProviders), Mode=OneWay}">
+                            <StackPanel Spacing="8">
+                                <TextBlock
+                                    Text="Resident Portal Sign-In"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    HorizontalAlignment="Center" />
+
+                                <TextBlock
+                                    Text="Residents can sign in with a linked social account. Staff and admin access requires password, passkey, or enterprise SSO."
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    TextWrapping="Wrap"
+                                    TextAlignment="Center" />
+
+                                <ItemsRepeater ItemsSource="{x:Bind SocialProviderItems}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="8" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="models:PublicSocialProviderInfo">
+                                            <Button
+                                                AutomationProperties.AutomationId="SocialSignInProviderButton"
+                                                HorizontalAlignment="Stretch"
+                                                Tag="{x:Bind Id}"
+                                                Click="OnSocialSignInClick">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <FontIcon Glyph="&#xE77B;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                                    <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatSocialSignInLabel(Name)}" />
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- Invite Acceptance Panel -->
@@ -324,6 +366,44 @@
                             HorizontalAlignment="Stretch"
                             IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
                             Click="OnAcceptInviteClick" />
+
+                        <!-- Resident Social Invite Acceptance -->
+                        <Border
+                            Margin="0,4,0,0"
+                            Padding="0,12,0,0"
+                            BorderThickness="0,1,0,0"
+                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowInviteSocialButtons), Mode=OneWay}">
+                            <StackPanel Spacing="8">
+                                <TextBlock
+                                    Text="Or accept with Resident Portal Social Sign-In"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    HorizontalAlignment="Center"
+                                    TextWrapping="Wrap"
+                                    TextAlignment="Center" />
+
+                                <ItemsRepeater ItemsSource="{x:Bind SocialProviderItems}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="8" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="models:PublicSocialProviderInfo">
+                                            <Button
+                                                AutomationProperties.AutomationId="SocialInviteProviderButton"
+                                                HorizontalAlignment="Stretch"
+                                                Tag="{x:Bind Id}"
+                                                Click="OnSocialInviteClick">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <FontIcon Glyph="&#xE77B;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                                    <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatSocialSignInLabel(Name)}" />
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
+                        </Border>
 
                         <Button
                             x:Name="CancelInviteButton"

@@ -14,15 +14,17 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 {
     private readonly DoorkingApiClient _api;
     private readonly ISessionStore _sessionStore;
+    private readonly AppShellViewModel? _shell;
     private readonly object _syncLock = new();
     private readonly LoadCancellationScope _loadScope = new();
     private bool _loaded;
     private (string? ServerUrl, string? Token) _loadedSession;
 
-    public AccountSettingsViewModel(DoorkingApiClient api, ISessionStore sessionStore)
+    public AccountSettingsViewModel(DoorkingApiClient api, ISessionStore sessionStore, AppShellViewModel? shell = null)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
+        _shell = shell;
 
         SelectedTheme = _sessionStore.Current.Theme;
         WindowsHelloLockEnabled = _sessionStore.Current.WindowsHelloLockEnabled;
@@ -35,6 +37,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         NewPassword = string.Empty;
         ConfirmNewPassword = string.Empty;
         ReplaceAlertPrefRows(null, NotifyAlerts);
+        ApplySession(_shell?.Session);
     }
 
     public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
@@ -45,6 +48,8 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
     public ObservableCollection<AiClientSessionDto> AiClients { get; } = [];
     public ObservableCollection<PortalGateRelaysDto> PortalRelays { get; } = [];
     public ObservableCollection<SsoIdentityInfoDto> SsoIdentities { get; } = [];
+    public ObservableCollection<PublicSocialProviderInfo> SocialProviders { get; } = [];
+    public ObservableCollection<SocialIdentityInfo> SocialIdentities { get; } = [];
     public ObservableCollection<PushSubscriptionInfoDto> PushSubscriptions { get; } = [];
     public ObservableCollection<FcmTokenInfoDto> FcmTokens { get; } = [];
     public ObservableCollection<AlertPrefRow> AlertPrefRows { get; } = [];
@@ -105,6 +110,48 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
     [ObservableProperty]
     public partial int PasskeyApprovalExpiresInSeconds { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEditAccountSecurity))]
+    public partial bool AccountSecurityLocked { get; set; }
+
+    public bool CanEditAccountSecurity => !AccountSecurityLocked;
+
+    [ObservableProperty]
+    public partial bool HasHiddenStaffGates { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSocialCard))]
+    public partial bool SocialEnabled { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAvailableSocialProvidersToLink))]
+    public partial bool CanLinkSocial { get; set; }
+
+    [ObservableProperty]
+    public partial string? SocialLockReason { get; set; }
+
+    [ObservableProperty]
+    public partial bool SocialBusy { get; set; }
+
+    public bool ShowSocialCard => SocialEnabled || SocialIdentities.Count > 0;
+
+    public bool HasSocialIdentities => SocialIdentities.Count > 0;
+
+    public bool HasAvailableSocialProvidersToLink => CanLinkSocial && SocialProviders.Count > 0;
+
+    public event EventHandler<string>? SocialLinkLaunchRequested;
+
+    public void ApplySession(SessionResponse? session)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        AccountSecurityLocked = session.AccountSecurityLocked;
+        HasHiddenStaffGates = session.HasHiddenStaffGates;
+    }
 
     public Uri GetPrivacyPolicyUri() =>
         ServerUrlHelper.GetPrivacyPolicyUri(_sessionStore.Current.ServerUrl);
@@ -206,16 +253,18 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         {
             SelectedTheme = state.Theme;
             WindowsHelloLockEnabled = state.WindowsHelloLockEnabled;
+            ApplySession(_shell?.Session);
 
             var meTask = _api.GetMeAsync(loadToken);
             var passkeysTask = SafeCallAsync(() => _api.ListPasskeysAsync(loadToken), loadToken);
             var bioTask = SafeCallAsync(() => _api.ListBiometricKeysAsync(loadToken), loadToken);
             var aiTask = SafeCallAsync(() => _api.ListAiClientsAsync(loadToken), loadToken);
             var ssoTask = SafeCallAsync(() => _api.GetSsoIdentitiesAsync(loadToken), loadToken);
+            var socialTask = SafeCallAsync(() => _api.GetSocialAccountsAsync(loadToken), loadToken);
             var pushTask = SafeCallAsync(() => _api.GetPushSubscriptionsAsync(loadToken), loadToken);
             var fcmTask = SafeCallAsync(() => _api.GetFcmTokensAsync(loadToken), loadToken);
 
-            await Task.WhenAll(meTask, passkeysTask, bioTask, aiTask, ssoTask, pushTask, fcmTask);
+            await Task.WhenAll(meTask, passkeysTask, bioTask, aiTask, ssoTask, socialTask, pushTask, fcmTask);
 
             if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
             {
@@ -228,6 +277,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
             ViewModelSyncHelper.SafeReplace(_syncLock, BiometricKeys, bioTask.Result?.Keys);
             ViewModelSyncHelper.SafeReplace(_syncLock, AiClients, aiTask.Result?.Clients);
             ViewModelSyncHelper.SafeReplace(_syncLock, SsoIdentities, ssoTask.Result?.Identities);
+            ApplySocialAccounts(socialTask.Result);
             ViewModelSyncHelper.SafeReplace(_syncLock, PushSubscriptions, pushTask.Result?.Subscriptions);
             FcmEnabled = fcmTask.Result?.Enabled == true;
             ViewModelSyncHelper.SafeReplace(_syncLock, FcmTokens, fcmTask.Result?.Tokens);
@@ -922,6 +972,152 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         }
 
         ViewModelSyncHelper.SafeReplace(_syncLock, AlertPrefRows, rows);
+    }
+
+    [RelayCommand]
+    public async Task LoadSocialAccountsAsync(CancellationToken ct = default)
+    {
+        if (SocialBusy)
+        {
+            return;
+        }
+
+        SocialBusy = true;
+        ErrorMessage = null;
+
+        try
+        {
+            var reply = await _api.GetSocialAccountsAsync(ct);
+            ApplySocialAccounts(reply);
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            SocialBusy = false;
+        }
+    }
+
+    public async Task<string?> StartLinkSocialAsync(
+        string? providerId,
+        string? password = null,
+        CancellationToken ct = default)
+    {
+        if (SocialBusy || IsBusy || string.IsNullOrWhiteSpace(providerId))
+        {
+            return null;
+        }
+
+        SocialBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var reply = await _api.StartSocialLinkAsync(providerId.Trim(), password, native: true, ct: ct);
+            if (!string.IsNullOrWhiteSpace(reply.Url))
+            {
+                SocialLinkLaunchRequested?.Invoke(this, reply.Url);
+                BannerMessage = "Complete social account linking in your browser to return to DoorKing.";
+                return reply.Url;
+            }
+
+            return null;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            return null;
+        }
+        finally
+        {
+            SocialBusy = false;
+        }
+    }
+
+    public async Task HandleSocialLinkCompletedAsync(
+        string? linkedProvider,
+        string? error,
+        CancellationToken ct = default)
+    {
+        if (!string.IsNullOrWhiteSpace(error))
+        {
+            BannerMessage = null;
+            ErrorMessage = DeepLinkParser.MapSocialError(error);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(linkedProvider))
+        {
+            ErrorMessage = null;
+            _loaded = false;
+            await LoadSocialAccountsAsync(ct);
+            if (string.IsNullOrWhiteSpace(ErrorMessage))
+            {
+                BannerMessage = DeepLinkParser.FormatSocialLinkedNotice(linkedProvider);
+            }
+        }
+    }
+
+    public async Task UnlinkSocialAsync(string provider, string subject, CancellationToken ct = default)
+    {
+        if (SocialBusy || IsBusy || string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(subject))
+        {
+            return;
+        }
+
+        SocialBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var reply = await _api.UnlinkSocialIdentityAsync(provider, subject, ct);
+            ViewModelSyncHelper.SafeReplace(_syncLock, SocialIdentities, reply.Identities);
+            NotifySocialCollectionState();
+            _loaded = false;
+            BannerMessage = "Social login unlinked.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            SocialBusy = false;
+        }
+    }
+
+    private void ApplySocialAccounts(SocialAccountsResponse? response)
+    {
+        if (response is null)
+        {
+            SocialEnabled = false;
+            CanLinkSocial = false;
+            SocialLockReason = null;
+            ViewModelSyncHelper.SafeReplace(_syncLock, SocialProviders, null);
+            ViewModelSyncHelper.SafeReplace(_syncLock, SocialIdentities, null);
+            NotifySocialCollectionState();
+            return;
+        }
+
+        SocialEnabled = response.Enabled;
+        CanLinkSocial = response.CanLink;
+        SocialLockReason = response.LockReason;
+        ViewModelSyncHelper.SafeReplace(_syncLock, SocialProviders, response.Providers);
+        ViewModelSyncHelper.SafeReplace(_syncLock, SocialIdentities, response.Identities);
+        NotifySocialCollectionState();
+    }
+
+    private void NotifySocialCollectionState()
+    {
+        OnPropertyChanged(nameof(SocialProviders));
+        OnPropertyChanged(nameof(SocialIdentities));
+        OnPropertyChanged(nameof(ShowSocialCard));
+        OnPropertyChanged(nameof(HasSocialIdentities));
+        OnPropertyChanged(nameof(HasAvailableSocialProvidersToLink));
     }
 
     private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action, CancellationToken ct)

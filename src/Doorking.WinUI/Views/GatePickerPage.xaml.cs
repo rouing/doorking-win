@@ -73,6 +73,8 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
     public bool IsResidentOnlyUser => _shellVm.Session?.IsResidentOnly == true;
 
+    public bool HasHiddenStaffGates => _vm.HasHiddenStaffGates || _shellVm.Session?.HasHiddenStaffGates == true;
+
     public string HeaderTitle => IsShowingUserSettings ? "User Settings" : "Your Gates";
 
     public string HeaderSubtitle => IsShowingUserSettings
@@ -117,6 +119,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         {
             _vm.PropertyChanged += OnVmPropertyChanged;
             _vm.GateOpened += OnGateOpened;
+            _shellVm.PropertyChanged += OnShellVmPropertyChanged;
             ActualThemeChanged += OnActualThemeChanged;
             _vm.SetTheme(ActualTheme == ElementTheme.Dark);
 
@@ -129,8 +132,25 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
     {
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _vm.GateOpened -= OnGateOpened;
+        _shellVm.PropertyChanged -= OnShellVmPropertyChanged;
         ActualThemeChanged -= OnActualThemeChanged;
         base.OnNavigatedFrom(e);
+    }
+
+    private void OnShellVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AppShellViewModel.Session))
+        {
+            UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
+            {
+                if (IsLoaded)
+                {
+                    _vm.ApplySession(_shellVm.Session);
+                    OnPropertyChanged(nameof(IsResidentOnlyUser));
+                    OnPropertyChanged(nameof(HasHiddenStaffGates));
+                }
+            }, "GatePickerPage.OnShellVmPropertyChanged");
+        }
     }
 
     private void OnPageLoaded(object sender, RoutedEventArgs e)
@@ -181,6 +201,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         UiDispatcherHelper.SyncCollection(GateItems, _vm.Snapshot(_vm.GateCards));
         OnPropertyChanged(nameof(IsEmptyState));
         OnPropertyChanged(nameof(IsResidentOnlyUser));
+        OnPropertyChanged(nameof(HasHiddenStaffGates));
     }
 
     private void OnGateCardLogoFailed(object sender, ExceptionRoutedEventArgs e)

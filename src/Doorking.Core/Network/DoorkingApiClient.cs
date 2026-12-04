@@ -134,6 +134,45 @@ public sealed class DoorkingApiClient
             DoorkingJsonContext.Default.LoginResponse,
             ct);
 
+    public Task<SocialStartResponse> StartSocialAsync(
+        string provider,
+        string? invite = null,
+        bool native = true,
+        string? gateSlug = null,
+        CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            "api/social/start",
+            new SocialStartRequest(
+                provider,
+                invite: string.IsNullOrWhiteSpace(invite) ? null : invite.Trim(),
+                native: native,
+                gateSlug: string.IsNullOrWhiteSpace(gateSlug) ? null : gateSlug.Trim()),
+            DoorkingJsonContext.Default.SocialStartRequest,
+            DoorkingJsonContext.Default.SocialStartResponse,
+            ct);
+
+    public async Task<SocialNativeExchangeResponse> ExchangeSocialNativeAsync(
+        string code,
+        string verifier,
+        CancellationToken ct = default)
+    {
+        using var request = CreateJsonRequest(
+            HttpMethod.Post,
+            ResolveUrl("api/social/native-exchange"),
+            new SocialNativeExchangeRequest(code, verifier),
+            DoorkingJsonContext.Default.SocialNativeExchangeRequest);
+        if (!request.Headers.Contains("X-Client-Auth"))
+        {
+            request.Headers.TryAddWithoutValidation("X-Client-Auth", "bearer");
+        }
+
+        return await SendAndDeserializeAsync(
+            request,
+            DoorkingJsonContext.Default.SocialNativeExchangeResponse,
+            ct).ConfigureAwait(false);
+    }
+
     public Task<InviteCheckResponse> CheckInviteAsync(string token, CancellationToken ct = default) =>
         SendJsonAsync(
             HttpMethod.Post,
@@ -331,6 +370,32 @@ public sealed class DoorkingApiClient
             HttpMethod.Delete,
             $"api/me/sso/{EscapeSegment(provider)}/{EscapeSegment(subject)}",
             DoorkingJsonContext.Default.SsoIdentitiesReply,
+            ct);
+
+    public Task<SocialAccountsResponse> GetSocialAccountsAsync(CancellationToken ct = default) =>
+        SendJsonAsync(HttpMethod.Get, "api/me/social", DoorkingJsonContext.Default.SocialAccountsResponse, ct);
+
+    public Task<SocialStartResponse> StartSocialLinkAsync(
+        string provider,
+        string? password = null,
+        bool native = true,
+        CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            "api/me/social/start",
+            new SocialLinkStartRequest(provider, string.IsNullOrWhiteSpace(password) ? null : password, native),
+            DoorkingJsonContext.Default.SocialLinkStartRequest,
+            DoorkingJsonContext.Default.SocialStartResponse,
+            ct);
+
+    public Task<SocialUnlinkResponse> UnlinkSocialIdentityAsync(
+        string provider,
+        string subject,
+        CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Delete,
+            $"api/me/social/{EscapeSegment(provider)}/{EscapeSegment(subject)}",
+            DoorkingJsonContext.Default.SocialUnlinkResponse,
             ct);
 
     public Task<PushSubscriptionsReply> GetPushSubscriptionsAsync(CancellationToken ct = default) =>

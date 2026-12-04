@@ -4072,5 +4072,432 @@ public sealed class ViewModelsAndDiTests
         Assert.Equal("(214) 555-0100", GatePickerItem.FormatPhoneNumber("214-555-0100"));
     }
 
+    [Fact]
+    public async Task SocialLogin_SignInStartAndNativeCallbackExchange_AppliesSocialResidentSessionAndHiddenStaffBanner()
+    {
+        var store = new InMemorySessionStore();
+        await store.SaveAsync(new SessionState("https://gate.example.com", null));
+
+        var authenticated = false;
+        string? exchangedCode = null;
+        string? exchangedVerifier = null;
+
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (req.Method == HttpMethod.Get && path == "/api/session")
+            {
+                if (!authenticated)
+                {
+                    return StubHttpMessageHandler.JsonResponse("""
+                        {
+                          "user": null,
+                          "setupRequired": false,
+                          "social": [
+                            { "id": "google", "kind": "google", "name": "Google", "googleClientId": "cid-1" },
+                            { "id": "apple", "kind": "apple", "name": "Apple" }
+                          ]
+                        }
+                        """);
+                }
+
+                return StubHttpMessageHandler.JsonResponse("""
+                    {
+                      "loggedIn": true,
+                      "user": "hybriduser",
+                      "isResidentOnly": true,
+                      "authClass": "social_resident",
+                      "accountSecurityLocked": true,
+                      "hasHiddenStaffGates": true,
+                      "gate": { "phoneNumber": "5550100", "siteName": "Oakwood", "role": "resident" },
+                      "social": [
+                        { "id": "google", "kind": "google", "name": "Google" }
+                      ]
+                    }
+                    """);
+            }
+
+            if (req.Method == HttpMethod.Post && path == "/api/social/start")
+            {
+                return StubHttpMessageHandler.JsonResponse("""
+                    {
+                      "url": "https://hub.example.com/api/social/begin?t=social-ticket-1",
+                      "nativeVerifier": "social-verifier-xyz"
+                    }
+                    """);
+            }
+
+            if (req.Method == HttpMethod.Post && path == "/api/social/native-exchange")
+            {
+                using var doc = JsonDocument.Parse(req.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+                exchangedCode = doc.RootElement.GetProperty("code").GetString();
+                exchangedVerifier = doc.RootElement.GetProperty("verifier").GetString();
+                authenticated = true;
+                return StubHttpMessageHandler.JsonResponse("""
+                    {
+                      "ok": true,
+                      "sessionToken": "dks_social_resident_tok",
+                      "authClass": "social_resident"
+                    }
+                    """);
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound);
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        using var shell = new AppShellViewModel(api, store, authHandler);
+        var signIn = new SignInViewModel(api, store, shell) { ServerUrl = "https://gate.example.com" };
+
+        await signIn.LoadServerInfoAsync();
+        Assert.True(signIn.HasSocialProviders);
+        Assert.Equal(2, signIn.SocialProviders.Count);
+
+        string? launchedUrl = null;
+        signIn.SocialLaunchRequested += (_, url) => launchedUrl = url;
+
+        var returnedUrl = await signIn.StartSocialSignInAsync("google");
+        Assert.Equal("https://hub.example.com/api/social/begin?t=social-ticket-1", returnedUrl);
+        Assert.Equal(returnedUrl, launchedUrl);
+        Assert.Equal("social-verifier-xyz", shell.PendingSocialVerifier);
+
+        await shell.HandleDeepLinkAsync(new Uri("doorking://social/callback?code=SocialCode_987654"));
+
+        Assert.Equal("SocialCode_987654", exchangedCode);
+        Assert.Equal("social-verifier-xyz", exchangedVerifier);
+        Assert.Null(shell.PendingSocialVerifier);
+        Assert.Equal("dks_social_resident_tok", store.Current.Token);
+        Assert.NotNull(shell.Session);
+        Assert.Equal("social_resident", shell.Session!.AuthClass);
+        Assert.True(shell.HasHiddenStaffGates);
+        Assert.True(shell.AccountSecurityLocked);
+        Assert.Equal(AppScreen.ResidentPortal, shell.CurrentScreen);
+
+        var gatePicker = new GatePickerViewModel(api, store, shell);
+        Assert.True(gatePicker.HasHiddenStaffGates);
+
+        using var portal = new ResidentPortalViewModel(api, new GateSseClient(httpClient, store), shell);
+        Assert.True(portal.HasHiddenStaffGates);
+    }
+
+    [Fact]
+    public async Task SocialLogin_InviteCheckAndStartSocialInvite_ExposesAllowSocialLoginAndStoresVerifier()
+    {
+        var store = new InMemorySessionStore();
+        string? capturedBody = null;
+
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (req.Method == HttpMethod.Post && path == "/api/invite/check")
+            {
+                return StubHttpMessageHandler.JsonResponse("""
+                    {
+                      "username": "newresident",
+                      "email": "new@example.com",
+                      "isResident": true,
+                      "allowSocialLogin": true
+                    }
+                    """);
+            }
+
+            if (req.Method == HttpMethod.Get && path == "/api/session")
+            {
+                return StubHttpMessageHandler.JsonResponse("""
+                    {
+                      "user": null,
+                      "social": [{ "id": "microsoft", "kind": "microsoft", "name": "Microsoft" }]
+                    }
+                    """);
+            }
+
+            if (req.Method == HttpMethod.Post && path == "/api/social/start")
+            {
+                capturedBody = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                return StubHttpMessageHandler.JsonResponse("""
+                    {
+                      "url": "https://hub.example.com/api/social/begin?t=inv-ticket",
+                      "nativeVerifier": "inv-verifier-123"
+                    }
+                    """);
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound);
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        using var shell = new AppShellViewModel(api, store, authHandler);
+        var signIn = new SignInViewModel(api, store, shell);
+
+        await signIn.LoadInviteAsync("https://gate.example.com", "InviteToken_0123456789");
+
+        Assert.True(signIn.IsInviteMode);
+        Assert.True(signIn.AllowSocialLogin);
+        Assert.True(signIn.HasSocialProviders);
+        Assert.Single(signIn.SocialProviders);
+
+        var url = await signIn.StartSocialInviteAsync("microsoft", "InviteToken_0123456789");
+        Assert.Equal("https://hub.example.com/api/social/begin?t=inv-ticket", url);
+        Assert.Equal("inv-verifier-123", shell.PendingSocialVerifier);
+        Assert.NotNull(capturedBody);
+        Assert.Contains("\"provider\":\"microsoft\"", capturedBody);
+        Assert.Contains("\"invite\":\"InviteToken_0123456789\"", capturedBody);
+        Assert.Contains("\"native\":true", capturedBody);
+    }
+
+    [Fact]
+    public async Task SocialLogin_AccountSettings_LoadsLinksUnlinksAndLocksSecurityWhenSocialResident()
+    {
+        var store = new InMemorySessionStore();
+        await store.SaveAsync(new SessionState("https://gate.example.com", "dks_social_tok"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/me/social") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "enabled": true,
+                  "providers": [
+                    { "id": "google", "kind": "google", "name": "Google" },
+                    { "id": "microsoft", "kind": "microsoft", "name": "Microsoft" }
+                  ],
+                  "identities": [
+                    {
+                      "provider": "google",
+                      "providerKind": "google",
+                      "providerName": "Google",
+                      "subject": "sub-1",
+                      "email": "res@gmail.com",
+                      "linkedAt": "2026-12-01T12:00:00Z"
+                    }
+                  ],
+                  "canLink": true,
+                  "lockReason": null
+                }
+                """),
+            ("POST", "/api/me/social/start") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "url": "https://hub.example.com/api/social/begin?t=link-ms"
+                }
+                """),
+            ("DELETE", "/api/me/social/google/sub-1") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "identities": []
+                }
+                """),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        using var shell = new AppShellViewModel(api, store, authHandler);
+        shell.Session = new SessionResponse
+        {
+            User = "hybriduser",
+            IsResidentOnly = true,
+            AuthClass = "social_resident",
+            AccountSecurityLocked = true,
+            HasHiddenStaffGates = true,
+        };
+
+        var vm = new AccountSettingsViewModel(api, store, shell);
+        Assert.True(vm.AccountSecurityLocked);
+        Assert.True(vm.HasHiddenStaffGates);
+
+        await vm.LoadSocialAccountsAsync();
+        Assert.True(vm.SocialEnabled);
+        Assert.True(vm.CanLinkSocial);
+        Assert.Equal(2, vm.SocialProviders.Count);
+        Assert.Single(vm.SocialIdentities);
+        Assert.Equal("res@gmail.com", vm.SocialIdentities[0].Email);
+
+        var linkUrl = await vm.StartLinkSocialAsync("microsoft");
+        Assert.Equal("https://hub.example.com/api/social/begin?t=link-ms", linkUrl);
+        Assert.Contains("\"native\":true", stub.Requests[1].Body);
+
+        await vm.UnlinkSocialAsync("google", "sub-1");
+        Assert.Empty(vm.SocialIdentities);
+        Assert.Equal("Social login unlinked.", vm.BannerMessage);
+    }
+
+    [Fact]
+    public async Task SocialLogin_SignedInDeepLinkCallback_FiresSocialLinkCompletedAndRefreshesAccountSettings()
+    {
+        var store = new InMemorySessionStore();
+        await store.SaveAsync(new SessionState("https://gate.example.com", "dks_user_tok"));
+
+        var getSocialCalls = 0;
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/me/social") => Execute(() =>
+            {
+                getSocialCalls++;
+                return StubHttpMessageHandler.JsonResponse("""
+                    {
+                      "enabled": true,
+                      "providers": [
+                        { "id": "google", "kind": "google", "name": "Google" }
+                      ],
+                      "identities": [
+                        {
+                          "provider": "google",
+                          "providerKind": "google",
+                          "providerName": "Google",
+                          "subject": "sub-google-1",
+                          "email": "resident@gmail.com",
+                          "linkedAt": "2026-12-04T12:00:00Z"
+                        }
+                      ],
+                      "canLink": true,
+                      "lockReason": null
+                    }
+                    """);
+            }),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        using var shell = new AppShellViewModel(api, store, authHandler)
+        {
+            Session = new SessionResponse { LoggedIn = true, User = "resident1" },
+        };
+
+        string? receivedLinked = null;
+        string? receivedError = null;
+        var signInCallbackFired = false;
+        var deepLinkFailedFired = false;
+        shell.SocialLinkCompleted += (linked, err) =>
+        {
+            receivedLinked = linked;
+            receivedError = err;
+        };
+        shell.SocialCallbackReceived += (_, _) => signInCallbackFired = true;
+        shell.DeepLinkFailed += (_, _) => deepLinkFailedFired = true;
+
+        await shell.HandleDeepLinkAsync(new Uri("doorking://social/callback?linked=google"));
+
+        Assert.Equal("google", receivedLinked);
+        Assert.Null(receivedError);
+        Assert.False(signInCallbackFired);
+        Assert.False(deepLinkFailedFired);
+
+        var vm = new AccountSettingsViewModel(api, store, shell);
+        await vm.HandleSocialLinkCompletedAsync(receivedLinked, receivedError);
+
+        Assert.Equal(1, getSocialCalls);
+        Assert.Single(vm.SocialIdentities);
+        Assert.Equal("resident@gmail.com", vm.SocialIdentities[0].Email);
+        Assert.Equal("Google was linked to your account.", vm.BannerMessage);
+        Assert.Null(vm.ErrorMessage);
+
+        // Signed-in error callback while PendingSocialVerifier is null routes to SocialLinkCompleted
+        receivedLinked = "sentinel";
+        receivedError = null;
+        await shell.HandleDeepLinkAsync(new Uri(
+            "doorking://social/callback?error=This+social+account+is+already+linked+to+another+user."));
+
+        Assert.Null(receivedLinked);
+        Assert.Equal("This social account is already linked to another DoorKing user.", receivedError);
+        Assert.False(deepLinkFailedFired);
+
+        await vm.HandleSocialLinkCompletedAsync(receivedLinked, receivedError);
+        Assert.Equal(1, getSocialCalls); // did not re-fetch on error
+        Assert.Null(vm.BannerMessage);
+        Assert.Equal("This social account is already linked to another DoorKing user.", vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task SocialLogin_SignedOutOrSignInErrorCallback_MapsActionableErrorAndFiresDeepLinkFailed()
+    {
+        var store = new InMemorySessionStore();
+        var stub = new StubHttpMessageHandler(_ =>
+            StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound));
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        using var shell = new AppShellViewModel(api, store, authHandler)
+        {
+            PendingSocialVerifier = "active-signin-verifier",
+        };
+
+        var linkCompletedFired = false;
+        string? failedReason = null;
+        shell.SocialLinkCompleted += (_, _) => linkCompletedFired = true;
+        shell.DeepLinkFailed += (_, reason) => failedReason = reason;
+
+        await shell.HandleDeepLinkAsync(new Uri(
+            "doorking://social/callback?error=This+email+also+manages+gates+as+staff."));
+
+        Assert.False(linkCompletedFired);
+        Assert.Null(shell.PendingSocialVerifier);
+        Assert.NotNull(failedReason);
+        Assert.Contains("manages gates as staff", failedReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(failedReason, shell.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task SocialLogin_SystemSettings_LoadsAndSavesPortalAllowSocialLogin()
+    {
+        var store = new InMemorySessionStore();
+        await store.SaveAsync(new SessionState("https://gate.example.com", "dks_admin_tok"));
+
+        string? savedPrefsBody = null;
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (req.Method == HttpMethod.Get && path == "/api/gates/5550100/prefs")
+            {
+                return StubHttpMessageHandler.JsonResponse("""
+                    {
+                      "residentPortal": {
+                        "showSnapshots": true,
+                        "allowRequests": true,
+                        "requirePasskeyForBuzz": false,
+                        "allowSocialLogin": false
+                      }
+                    }
+                    """);
+            }
+
+            if (req.Method == HttpMethod.Put && path == "/api/gates/5550100/prefs")
+            {
+                savedPrefsBody = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound);
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SystemSettingsViewModel(api) { IsAdmin = true, GatePhone = "5550100" };
+
+        Assert.True(vm.PortalAllowSocialLogin);
+
+        var loaded = await api.GetPrefsAsync("5550100");
+        vm.Prefs = loaded;
+        Assert.False(vm.PortalAllowSocialLogin);
+
+        await vm.SavePortalPrefsAsync(new ResidentPortalPrefsDto
+        {
+            ShowSnapshots = true,
+            AllowRequests = true,
+            RequirePasskeyForBuzz = false,
+            AllowSocialLogin = true,
+        });
+
+        Assert.True(vm.PortalAllowSocialLogin);
+        Assert.NotNull(savedPrefsBody);
+        Assert.Contains("\"allowSocialLogin\":true", savedPrefsBody);
+    }
+
     private static HttpResponseMessage Execute(Func<HttpResponseMessage> action) => action();
 }

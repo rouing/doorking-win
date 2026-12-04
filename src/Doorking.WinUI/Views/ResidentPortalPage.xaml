@@ -160,6 +160,23 @@
         <!-- Feedback Banners -->
         <StackPanel Grid.Row="2" Spacing="8">
             <InfoBar
+                x:Name="PortalHiddenStaffGatesInfoBar"
+                AutomationProperties.AutomationId="PortalHiddenStaffGatesInfoBar"
+                Severity="Informational"
+                IsClosable="False"
+                IsOpen="{x:Bind HasHiddenStaffGates, Mode=OneWay}"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasHiddenStaffGates), Mode=OneWay}"
+                Title="Staff &amp; admin gates are hidden"
+                Message="You signed in with a resident social account. Sign out and sign in with your password, passkey, or enterprise SSO to access staff and admin gates.">
+                <InfoBar.ActionButton>
+                    <Button
+                        AutomationProperties.AutomationId="PortalHiddenStaffSignOutButton"
+                        Content="Sign Out"
+                        Click="OnSignOutClick" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <InfoBar
                 Severity="Error"
                 IsClosable="True"
                 IsOpen="{x:Bind HasError, Mode=OneWay}"

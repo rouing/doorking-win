@@ -399,6 +399,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private bool _portalRequirePasskeyForBuzz;
     private bool _portalShowSnapshots = true;
     private bool _portalAllowRequests = true;
+    private bool _portalAllowSocialLogin = true;
     private bool _portalAutoSendReroll;
     private bool _portalAutoSendVisibility;
     private double _portalMaxRerollsPerDay = 1;
@@ -1381,6 +1382,18 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         set => SetField(ref _portalAllowRequests, value);
     }
 
+    public bool PortalAllowSocialLogin
+    {
+        get => _portalAllowSocialLogin;
+        set
+        {
+            if (SetField(ref _portalAllowSocialLogin, value))
+            {
+                _vm.PortalAllowSocialLogin = value;
+            }
+        }
+    }
+
     public bool PortalAutoSendReroll
     {
         get => _portalAutoSendReroll;
@@ -2059,6 +2072,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 PortalRequirePasskeyForBuzz = portal.RequirePasskeyForBuzz;
                 PortalShowSnapshots = portal.ShowSnapshots;
                 PortalAllowRequests = portal.AllowRequests;
+                PortalAllowSocialLogin = portal.AllowSocialLogin;
                 PortalAutoSendReroll = portal.AutoSendReroll;
                 PortalAutoSendVisibility = portal.AutoSendVisibility;
                 PortalMaxRerollsPerDay = portal.MaxRerollsPerDay;
@@ -4100,6 +4114,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 RequirePasskeyForBuzz = PortalRequirePasskeyForBuzz,
                 ShowSnapshots = PortalShowSnapshots,
                 AllowRequests = PortalAllowRequests,
+                AllowSocialLogin = PortalAllowSocialLogin,
                 AutoSendReroll = PortalAutoSendReroll,
                 AutoSendVisibility = PortalAutoSendVisibility,
                 MaxRerollsPerDay = Math.Clamp((int)Math.Round(PortalMaxRerollsPerDay), 0, 20),

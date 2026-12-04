@@ -87,9 +87,10 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         Passkeys = 1 << 10,
         BiometricKeys = 1 << 11,
         AiClients = 1 << 12,
+        SocialAccounts = 1 << 13,
         All = Status | Profile | NotifyAccess | Preferences | PasskeyApproval
             | AlertPrefs | PortalRelays | PushSubscriptions | FcmTokens
-            | SsoIdentities | Passkeys | BiometricKeys | AiClients,
+            | SsoIdentities | Passkeys | BiometricKeys | AiClients | SocialAccounts,
     }
 
     public static readonly DependencyProperty IsResidentModeProperty = DependencyProperty.Register(
@@ -145,7 +146,30 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         set => SetValue(IsResidentModeProperty, value);
     }
 
-    public bool ShowStaffOnlySections => !IsResidentMode && _shellVm.Session?.IsResidentOnly != true;
+    public bool ShowStaffOnlySections =>
+        !IsResidentMode && !AccountSecurityLocked && _shellVm.Session?.IsResidentOnly != true;
+
+    public bool HasHiddenStaffGates =>
+        _vm.HasHiddenStaffGates || _shellVm.Session?.HasHiddenStaffGates == true;
+
+    public bool AccountSecurityLocked =>
+        _vm.AccountSecurityLocked || _shellVm.Session?.AccountSecurityLocked == true;
+
+    public bool CanEditAccountSecurity => !AccountSecurityLocked;
+
+    public bool CanEditEmail => !IsBusy && !AccountSecurityLocked;
+
+    public bool ShowSocialSection =>
+        _vm.SocialEnabled
+        || SocialIdentityItems.Count > 0
+        || !string.IsNullOrWhiteSpace(_vm.SocialLockReason);
+
+    public bool ShowLinkSocialProviders =>
+        _vm.CanLinkSocial && SocialProviderItems.Count > 0;
+
+    public string SocialLockReasonText => _vm.SocialLockReason ?? string.Empty;
+
+    public bool HasSocialLockReason => !string.IsNullOrWhiteSpace(_vm.SocialLockReason);
 
     public string PasskeyApprovalCodeText
     {
@@ -182,6 +206,8 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     public ObservableCollection<AiClientSessionDto> AiClientItems { get; } = [];
     public ObservableCollection<PortalGateRelaysGroupItem> PortalRelayGroups { get; } = [];
     public ObservableCollection<SsoIdentityInfoDto> SsoIdentityItems { get; } = [];
+    public ObservableCollection<SocialIdentityInfo> SocialIdentityItems { get; } = [];
+    public ObservableCollection<PublicSocialProviderInfo> SocialProviderItems { get; } = [];
     public ObservableCollection<PushSubscriptionInfoDto> PushSubscriptionItems { get; } = [];
     public ObservableCollection<FcmTokenInfoDto> FcmTokenItems { get; } = [];
     public ObservableCollection<AlertPrefRow> AlertPrefItems { get; } = [];
@@ -206,7 +232,13 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     public bool IsBusy
     {
         get => _isBusy;
-        private set => SetField(ref _isBusy, value);
+        private set
+        {
+            if (SetField(ref _isBusy, value))
+            {
+                OnPropertyChanged(nameof(CanEditEmail));
+            }
+        }
     }
 
     public string ProfileUsername
@@ -280,11 +312,14 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             _vm.PropertyChanged += OnVmPropertyChanged;
             _vm.PasswordChanged += OnPasswordChanged;
             _shellVm.PropertyChanged += OnShellVmPropertyChanged;
+            _shellVm.SocialLinkCompleted += OnShellSocialLinkCompleted;
             _vm.AlertPrefRows.CollectionChanged += OnAlertPrefRowsCollectionChanged;
             _vm.PortalRelays.CollectionChanged += OnPortalRelaysCollectionChanged;
             _vm.PushSubscriptions.CollectionChanged += OnPushSubscriptionsCollectionChanged;
             _vm.FcmTokens.CollectionChanged += OnFcmTokensCollectionChanged;
             _vm.SsoIdentities.CollectionChanged += OnSsoIdentitiesCollectionChanged;
+            _vm.SocialIdentities.CollectionChanged += OnSocialIdentitiesCollectionChanged;
+            _vm.SocialProviders.CollectionChanged += OnSocialProvidersCollectionChanged;
             _vm.Passkeys.CollectionChanged += OnPasskeysCollectionChanged;
             _vm.BiometricKeys.CollectionChanged += OnBiometricKeysCollectionChanged;
             _vm.AiClients.CollectionChanged += OnAiClientsCollectionChanged;
@@ -300,11 +335,14 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _vm.PasswordChanged -= OnPasswordChanged;
         _shellVm.PropertyChanged -= OnShellVmPropertyChanged;
+        _shellVm.SocialLinkCompleted -= OnShellSocialLinkCompleted;
         _vm.AlertPrefRows.CollectionChanged -= OnAlertPrefRowsCollectionChanged;
         _vm.PortalRelays.CollectionChanged -= OnPortalRelaysCollectionChanged;
         _vm.PushSubscriptions.CollectionChanged -= OnPushSubscriptionsCollectionChanged;
         _vm.FcmTokens.CollectionChanged -= OnFcmTokensCollectionChanged;
         _vm.SsoIdentities.CollectionChanged -= OnSsoIdentitiesCollectionChanged;
+        _vm.SocialIdentities.CollectionChanged -= OnSocialIdentitiesCollectionChanged;
+        _vm.SocialProviders.CollectionChanged -= OnSocialProvidersCollectionChanged;
         _vm.Passkeys.CollectionChanged -= OnPasskeysCollectionChanged;
         _vm.BiometricKeys.CollectionChanged -= OnBiometricKeysCollectionChanged;
         _vm.AiClients.CollectionChanged -= OnAiClientsCollectionChanged;
@@ -327,6 +365,12 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     private void OnSsoIdentitiesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
         ScheduleSync(SyncFlags.SsoIdentities);
 
+    private void OnSocialIdentitiesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.SocialAccounts);
+
+    private void OnSocialProvidersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.SocialAccounts);
+
     private void OnPasskeysCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
         ScheduleSync(SyncFlags.Passkeys);
 
@@ -344,10 +388,28 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             {
                 if (IsLoaded)
                 {
-                    OnPropertyChanged(nameof(ShowStaffOnlySections));
+                    _vm.ApplySession(_shellVm.Session);
+                    NotifySocialAndSecurityProperties();
                 }
             }, "AccountSettingsControl.OnShellVmPropertyChanged");
         }
+    }
+
+    private void OnShellSocialLinkCompleted(string? linkedProvider, string? errorMessage)
+    {
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
+        {
+            if (!IsLoaded)
+            {
+                return;
+            }
+
+            _ = UiErrorGuard.RunAsync(async () =>
+            {
+                await _vm.HandleSocialLinkCompletedAsync(linkedProvider, errorMessage);
+                ApplySync(SyncFlags.Status | SyncFlags.SocialAccounts);
+            }, msg => ErrorText = msg, "AccountSettingsControl.OnShellSocialLinkCompleted");
+        }, "AccountSettingsControl.OnShellSocialLinkCompleted");
     }
 
     private async Task CheckWindowsHelloCapabilitiesAsync()
@@ -381,6 +443,11 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             nameof(AccountSettingsViewModel.PasskeyApprovalCode)
                 or nameof(AccountSettingsViewModel.PasskeyApprovalExpiresAt)
                 or nameof(AccountSettingsViewModel.PasskeyApprovalExpiresInSeconds) => SyncFlags.PasskeyApproval,
+            nameof(AccountSettingsViewModel.AccountSecurityLocked)
+                or nameof(AccountSettingsViewModel.HasHiddenStaffGates)
+                or nameof(AccountSettingsViewModel.SocialEnabled)
+                or nameof(AccountSettingsViewModel.CanLinkSocial)
+                or nameof(AccountSettingsViewModel.SocialLockReason) => SyncFlags.SocialAccounts,
             _ => SyncFlags.None,
         };
 
@@ -544,6 +611,13 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             if ((flags & SyncFlags.SsoIdentities) != 0)
             {
                 UiDispatcherHelper.SyncCollection(SsoIdentityItems, _vm.Snapshot(_vm.SsoIdentities));
+            }
+
+            if ((flags & SyncFlags.SocialAccounts) != 0)
+            {
+                UiDispatcherHelper.SyncCollection(SocialIdentityItems, _vm.Snapshot(_vm.SocialIdentities));
+                UiDispatcherHelper.SyncCollection(SocialProviderItems, _vm.Snapshot(_vm.SocialProviders));
+                NotifySocialAndSecurityProperties();
             }
 
             if ((flags & SyncFlags.PushSubscriptions) != 0)
@@ -789,6 +863,124 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             await _vm.DeleteFcmTokenAsync(token.Id);
             ApplySync(SyncFlags.Status | SyncFlags.FcmTokens);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnDeleteFcmTokenClick");
+    }
+
+    private void NotifySocialAndSecurityProperties()
+    {
+        OnPropertyChanged(nameof(ShowStaffOnlySections));
+        OnPropertyChanged(nameof(HasHiddenStaffGates));
+        OnPropertyChanged(nameof(AccountSecurityLocked));
+        OnPropertyChanged(nameof(CanEditAccountSecurity));
+        OnPropertyChanged(nameof(CanEditEmail));
+        OnPropertyChanged(nameof(ShowSocialSection));
+        OnPropertyChanged(nameof(ShowLinkSocialProviders));
+        OnPropertyChanged(nameof(SocialLockReasonText));
+        OnPropertyChanged(nameof(HasSocialLockReason));
+    }
+
+    private async void OnSignOutClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(
+            () => _shellVm.SignOutAsync(),
+            msg => ErrorText = msg,
+            "AccountSettingsControl.OnSignOutClick");
+    }
+
+    private async void OnRefreshSocialAccountsClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.LoadSocialAccountsAsync();
+            ApplySync(SyncFlags.Status | SyncFlags.SocialAccounts);
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnRefreshSocialAccountsClick");
+    }
+
+    private async void OnLinkSocialProviderClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: PublicSocialProviderInfo provider })
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            var url = await _vm.StartLinkSocialAsync(provider.Id);
+            if (string.IsNullOrWhiteSpace(url)
+                && !string.IsNullOrWhiteSpace(_vm.ErrorMessage)
+                && _vm.ErrorMessage.Contains("password", StringComparison.OrdinalIgnoreCase))
+            {
+                var password = await PromptSocialLinkPasswordAsync(provider.Name);
+                if (!string.IsNullOrWhiteSpace(password))
+                {
+                    url = await _vm.StartLinkSocialAsync(provider.Id, password);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(url) && Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            {
+                await Launcher.LaunchUriAsync(uri);
+                _vm.BannerMessage = $"Finish linking {XamlHelpers.FormatFallback(provider.Name, provider.Id)} in your browser to return to DoorKing.";
+            }
+
+            ApplySync(SyncFlags.Status | SyncFlags.SocialAccounts);
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnLinkSocialProviderClick");
+    }
+
+    private async Task<string?> PromptSocialLinkPasswordAsync(string? providerName)
+    {
+        var passwordBox = new PasswordBox
+        {
+            Header = "Current Password",
+            PlaceholderText = "Enter your current password to confirm",
+        };
+        AutomationProperties.SetAutomationId(passwordBox, "LinkSocialPasswordBox");
+
+        var panel = new StackPanel { Spacing = 12, MinWidth = 340 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"Confirm your password to link {XamlHelpers.FormatFallback(providerName, "this social account")}.",
+            TextWrapping = TextWrapping.Wrap,
+        });
+        panel.Children.Add(passwordBox);
+
+        var result = await _dialogService.ShowAsync(
+            () => XamlRoot,
+            root =>
+            {
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = root,
+                    Title = "Confirm Password",
+                    Content = panel,
+                    PrimaryButtonText = "Continue",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Primary,
+                };
+                AutomationProperties.SetAutomationId(dialog, "LinkSocialPasswordDialog");
+                return dialog;
+            });
+
+        return result == ContentDialogResult.Primary ? passwordBox.Password : null;
+    }
+
+    private async void OnUnlinkSocialIdentityClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: SocialIdentityInfo identity })
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            var label = XamlHelpers.FormatFallback(identity.ProviderName, identity.Provider);
+            if (!await ConfirmActionAsync("Unlink Social Account", $"Unlink \"{label}\" ({identity.Email}) from your account?", "Unlink"))
+            {
+                return;
+            }
+
+            await _vm.UnlinkSocialAsync(identity.Provider, identity.Subject);
+            ApplySync(SyncFlags.Status | SyncFlags.SocialAccounts);
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnUnlinkSocialIdentityClick");
     }
 
     private async void OnUnlinkSsoIdentityClick(object sender, RoutedEventArgs e)

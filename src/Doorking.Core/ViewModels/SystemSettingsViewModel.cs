@@ -387,6 +387,9 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     public partial GatePrefsDto? Prefs { get; set; }
 
     [ObservableProperty]
+    public partial bool PortalAllowSocialLogin { get; set; } = true;
+
+    [ObservableProperty]
     public partial bool RepeatedDeniedEnabled { get; set; } = true;
 
     [ObservableProperty]
@@ -1591,7 +1594,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
     }
 
-    partial void OnPrefsChanged(GatePrefsDto? value) => ApplyAlertSettingsFromPrefs(value);
+    partial void OnPrefsChanged(GatePrefsDto? value)
+    {
+        PortalAllowSocialLogin = value?.ResidentPortal?.AllowSocialLogin ?? true;
+        ApplyAlertSettingsFromPrefs(value);
+    }
 
     public void AddOrUpdateExtraRecipient(AlertExtraRecipient recipient, int? editIndex = null)
     {

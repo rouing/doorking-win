@@ -157,12 +157,28 @@ public sealed partial class GatePickerViewModel : ObservableObject
 {
     private readonly DoorkingApiClient _api;
     private readonly ISessionStore _sessionStore;
+    private readonly AppShellViewModel? _shell;
     private readonly object _syncLock = new();
 
-    public GatePickerViewModel(DoorkingApiClient api, ISessionStore sessionStore)
+    public GatePickerViewModel(DoorkingApiClient api, ISessionStore sessionStore, AppShellViewModel? shell = null)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
+        _shell = shell;
+        ApplySession(_shell?.Session);
+    }
+
+    [ObservableProperty]
+    public partial bool HasHiddenStaffGates { get; set; }
+
+    public void ApplySession(SessionResponse? session)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        HasHiddenStaffGates = session.HasHiddenStaffGates;
     }
 
     public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
@@ -393,6 +409,7 @@ public sealed partial class GatePickerViewModel : ObservableObject
         IsLoading = initial;
         IsRefreshing = !initial;
         ErrorMessage = null;
+        ApplySession(_shell?.Session);
 
         try
         {

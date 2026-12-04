@@ -42,6 +42,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     private bool _emailEnabled;
     private bool _serverRequiresSetup;
     private bool _isInviteMode;
+    private bool _inviteAllowSocialLogin;
     private bool _isForcedPasswordChangeMode;
     private bool _isLocalBusy;
     private bool _isBusy;
@@ -81,6 +82,8 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public RangeObservableCollection<SsoProviderInfo> EffectiveSsoProviderItems { get; } = [];
+
+    public RangeObservableCollection<PublicSocialProviderInfo> SocialProviderItems { get; } = [];
 
     public string ServerUrl
     {
@@ -180,6 +183,22 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     public bool ShowRequiredSsoButtons => IsSsoRequired && EffectiveSsoProviderItems.Count > 0;
 
     public bool ShowOptionalSsoButtons => !IsSsoRequired && EffectiveSsoProviderItems.Count > 0;
+
+    public bool HasSocialProviders => SocialProviderItems.Count > 0;
+
+    public bool InviteAllowSocialLogin
+    {
+        get => _inviteAllowSocialLogin;
+        private set
+        {
+            if (SetField(ref _inviteAllowSocialLogin, value))
+            {
+                OnPropertyChanged(nameof(ShowInviteSocialButtons));
+            }
+        }
+    }
+
+    public bool ShowInviteSocialButtons => InviteAllowSocialLogin && SocialProviderItems.Count > 0;
 
     public bool EmailEnabled
     {
@@ -282,8 +301,10 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         {
             _vm.PropertyChanged += OnSignInVmPropertyChanged;
             _vm.EffectiveSsoProviders.CollectionChanged += OnEffectiveSsoProvidersChanged;
+            _vm.SocialProviders.CollectionChanged += OnSocialProvidersChanged;
             _vm.SignedIn += OnSignedIn;
             _vm.SsoLaunchRequested += OnSsoLaunchRequested;
+            _vm.SocialLaunchRequested += OnSsoLaunchRequested;
             _accountVm.PropertyChanged += OnAccountVmPropertyChanged;
             _accountVm.PasswordChanged += OnForcedPasswordChanged;
             _shellVm.SsoCallbackReceived += OnShellSsoCallbackReceived;
@@ -312,8 +333,10 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         CancelBrandingLookupDebounce();
         _vm.PropertyChanged -= OnSignInVmPropertyChanged;
         _vm.EffectiveSsoProviders.CollectionChanged -= OnEffectiveSsoProvidersChanged;
+        _vm.SocialProviders.CollectionChanged -= OnSocialProvidersChanged;
         _vm.SignedIn -= OnSignedIn;
         _vm.SsoLaunchRequested -= OnSsoLaunchRequested;
+        _vm.SocialLaunchRequested -= OnSsoLaunchRequested;
         _accountVm.PropertyChanged -= OnAccountVmPropertyChanged;
         _accountVm.PasswordChanged -= OnForcedPasswordChanged;
         _shellVm.SsoCallbackReceived -= OnShellSsoCallbackReceived;
@@ -363,6 +386,9 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         _vmCoalescer.Request(DispatcherQueue, SyncFromVm, "SignInPage.SyncFromVm");
 
     private void OnEffectiveSsoProvidersChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        _vmCoalescer.Request(DispatcherQueue, SyncFromVm, "SignInPage.SyncFromVm");
+
+    private void OnSocialProvidersChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
         _vmCoalescer.Request(DispatcherQueue, SyncFromVm, "SignInPage.SyncFromVm");
 
     private void OnAccountVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
@@ -494,6 +520,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         IsSsoRequired = _vm.IsSsoRequired;
         ShowPasswordForm = _vm.ShowPasswordForm;
         IsInviteMode = _vm.IsInviteMode;
+        InviteAllowSocialLogin = _vm.AllowSocialLogin;
         IsBusy = _isLocalBusy || (IsForcedPasswordChangeMode ? _accountVm.IsBusy : _vm.IsBusy);
         var vmError = IsForcedPasswordChangeMode ? _accountVm.ErrorMessage : _vm.ErrorMessage;
         if (!string.IsNullOrWhiteSpace(vmError))
@@ -511,8 +538,11 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
 
         SyncBrandingFromVm();
         UiDispatcherHelper.SyncCollection(EffectiveSsoProviderItems, _vm.Snapshot(_vm.EffectiveSsoProviders));
+        UiDispatcherHelper.SyncCollection(SocialProviderItems, _vm.Snapshot(_vm.SocialProviders));
         OnPropertyChanged(nameof(ShowRequiredSsoButtons));
         OnPropertyChanged(nameof(ShowOptionalSsoButtons));
+        OnPropertyChanged(nameof(HasSocialProviders));
+        OnPropertyChanged(nameof(ShowInviteSocialButtons));
     }
 
     private void OnActualThemeChanged(FrameworkElement sender, object args) =>
@@ -883,6 +913,30 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
                 BannerText = string.Empty;
                 await _vm.StartSsoAsync(providerId);
             }, msg => ErrorText = msg, "SignInPage.OnSsoProviderClick");
+        }
+    }
+
+    private async void OnSocialSignInClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string providerId })
+        {
+            await UiErrorGuard.RunAsync(async () =>
+            {
+                BannerText = string.Empty;
+                _ = await _vm.StartSocialSignInAsync(providerId);
+            }, msg => ErrorText = msg, "SignInPage.OnSocialSignInClick");
+        }
+    }
+
+    private async void OnSocialInviteClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string providerId })
+        {
+            await UiErrorGuard.RunAsync(async () =>
+            {
+                BannerText = string.Empty;
+                _ = await _vm.StartSocialInviteAsync(providerId, _vm.InviteToken);
+            }, msg => ErrorText = msg, "SignInPage.OnSocialInviteClick");
         }
     }
 
