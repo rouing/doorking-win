@@ -1,6 +1,7 @@
 using System.Globalization;
 using Doorking.Core.Auth;
 using Doorking.Core.Domain;
+using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 using Xunit;
 
@@ -596,5 +597,179 @@ public sealed class DomainHelpersTests
         Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("https://gate.example.com#frag", validPath));
         Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("javascript:alert(1)", validPath));
         Assert.Null(ServerUrlHelper.ResolveBrandingImageUri("", validPath));
+    }
+
+    [Fact]
+    public void BrandHelper_ResolveBrandAsset_FollowsHeroAndCompactLightDarkPriorities()
+    {
+        const string icon = "/api/branding/11111111111111111111111111111111";
+        const string iconDark = "/api/branding/22222222222222222222222222222222";
+        const string banner = "/api/branding/33333333333333333333333333333333";
+        const string bannerDark = "/api/branding/44444444444444444444444444444444";
+
+        // Hero: all 4 present -> banner in light, bannerDark in dark
+        Assert.Equal(
+            new ResolvedBrandAsset(banner, IsBanner: true),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: false, icon, iconDark, banner, bannerDark));
+        Assert.Equal(
+            new ResolvedBrandAsset(bannerDark, IsBanner: true),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: true, icon, iconDark, banner, bannerDark));
+
+        // Hero: dark falls back to light banner -> dark icon -> light icon
+        Assert.Equal(
+            new ResolvedBrandAsset(banner, IsBanner: true),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: true, icon, iconDark, banner, null));
+        Assert.Equal(
+            new ResolvedBrandAsset(iconDark, IsBanner: false),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: true, icon, iconDark, null, null));
+        Assert.Equal(
+            new ResolvedBrandAsset(icon, IsBanner: false),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: true, icon, null, null, null));
+
+        // Hero: light falls back to icon -> bannerDark -> iconDark
+        Assert.Equal(
+            new ResolvedBrandAsset(icon, IsBanner: false),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: false, icon, iconDark, null, bannerDark));
+        Assert.Equal(
+            new ResolvedBrandAsset(bannerDark, IsBanner: true),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: false, null, iconDark, null, bannerDark));
+        Assert.Equal(
+            new ResolvedBrandAsset(iconDark, IsBanner: false),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Hero, isDark: false, null, iconDark, null, null));
+
+        // Compact: all 4 present -> icon in light, iconDark in dark
+        Assert.Equal(
+            new ResolvedBrandAsset(icon, IsBanner: false),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, icon, iconDark, banner, bannerDark));
+        Assert.Equal(
+            new ResolvedBrandAsset(iconDark, IsBanner: false),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, icon, iconDark, banner, bannerDark));
+
+        // Compact: dark falls back to light icon -> dark banner -> light banner
+        Assert.Equal(
+            new ResolvedBrandAsset(icon, IsBanner: false),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, icon, null, banner, bannerDark));
+        Assert.Equal(
+            new ResolvedBrandAsset(bannerDark, IsBanner: true),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, null, null, banner, bannerDark));
+        Assert.Equal(
+            new ResolvedBrandAsset(banner, IsBanner: true),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: true, null, null, banner, null));
+
+        // Compact: Banner-only scaled fallback in Light and Dark
+        Assert.Equal(
+            new ResolvedBrandAsset(banner, IsBanner: true),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, null, null, banner, null));
+        Assert.Equal(
+            new ResolvedBrandAsset(bannerDark, IsBanner: true),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, null, null, null, bannerDark));
+
+        // Empty / whitespace -> null
+        Assert.Equal(
+            new ResolvedBrandAsset(null, IsBanner: false),
+            BrandHelper.ResolveBrandAsset(BrandSurface.Compact, isDark: false, "", "   ", null, "\t"));
+    }
+
+    [Fact]
+    public void BrandHelper_ResolveBrandUri_SkipsInvalidPathsAndFallsBackToValidAsset()
+    {
+        const string validBanner = "/api/branding/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const string validIcon = "/api/branding/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+        var resolved = BrandHelper.ResolveBrandUri(
+            "https://hub.example.com",
+            BrandSurface.Hero,
+            isDark: true,
+            logoUrl: validIcon,
+            logoDarkUrl: null,
+            bannerUrl: validBanner,
+            bannerDarkUrl: "https://evil.example.com/bad.png");
+
+        Assert.Equal(new Uri("https://hub.example.com" + validBanner), resolved.Uri);
+        Assert.True(resolved.IsBanner);
+    }
+
+    [Fact]
+    public void BrandHelper_ResolveDirectSignInContext_HandlesCustomDomainSingleGateMultiGateAndHubOrigin()
+    {
+        // Verified custom domain + 1 gate -> hides hub slug completely
+        var singleGateCustom = BrandHelper.ResolveDirectSignInContext(
+            customDomain: "gate.example.com",
+            hubOrigin: "https://hub.example.com",
+            fallbackServerUrl: "https://gate.example.com",
+            verifiedGateCount: 1,
+            slug: "oakwood");
+
+        Assert.True(singleGateCustom.HideHubSlug);
+        Assert.Equal("gate.example.com", singleGateCustom.CustomDomain);
+        Assert.Equal("https://gate.example.com", singleGateCustom.CustomDomainWebUrl);
+        Assert.Equal("https://gate.example.com/open-app", singleGateCustom.CustomDomainOpenAppUrl);
+        Assert.Equal("https://hub.example.com", singleGateCustom.HubBaseOrigin);
+        Assert.Null(singleGateCustom.HubSlugWebUrl);
+        Assert.Null(singleGateCustom.HubSlugOpenAppUrl);
+
+        // Verified custom domain + multi-gate -> keeps slug anchored to HubOrigin (NEVER custom domain)
+        var multiGateCustom = BrandHelper.ResolveDirectSignInContext(
+            customDomain: "gate.example.com",
+            hubOrigin: "https://hub.example.com/",
+            fallbackServerUrl: "https://gate.example.com",
+            verifiedGateCount: 3,
+            slug: "Oakwood-Estates");
+
+        Assert.False(multiGateCustom.HideHubSlug);
+        Assert.Equal("https://gate.example.com", multiGateCustom.CustomDomainWebUrl);
+        Assert.Equal("https://gate.example.com/open-app", multiGateCustom.CustomDomainOpenAppUrl);
+        Assert.Equal("https://hub.example.com", multiGateCustom.HubBaseOrigin);
+        Assert.Equal("https://hub.example.com/?gate=oakwood-estates", multiGateCustom.HubSlugWebUrl);
+        Assert.Equal("https://hub.example.com/open-app?gate=oakwood-estates", multiGateCustom.HubSlugOpenAppUrl);
+
+        // Verified custom domain + multi-gate WITHOUT hubOrigin -> HubBaseOrigin must NOT fall back to custom domain
+        var multiGateNoHubOrigin = BrandHelper.ResolveDirectSignInContext(
+            customDomain: "gate.example.com",
+            hubOrigin: null,
+            fallbackServerUrl: "https://gate.example.com",
+            verifiedGateCount: 2,
+            slug: "oakwood");
+
+        Assert.False(multiGateNoHubOrigin.HideHubSlug);
+        Assert.Null(multiGateNoHubOrigin.HubBaseOrigin);
+        Assert.Null(multiGateNoHubOrigin.HubSlugWebUrl);
+        Assert.Null(multiGateNoHubOrigin.HubSlugOpenAppUrl);
+
+        // No custom domain -> uses HubOrigin when present, else fallbackServerUrl
+        var hubOnly = BrandHelper.ResolveDirectSignInContext(
+            customDomain: null,
+            hubOrigin: "https://hub.example.com",
+            fallbackServerUrl: "https://alt.example.com",
+            verifiedGateCount: 1,
+            slug: "north-gate");
+
+        Assert.False(hubOnly.HideHubSlug);
+        Assert.Null(hubOnly.CustomDomainWebUrl);
+        Assert.Null(hubOnly.CustomDomainOpenAppUrl);
+        Assert.Equal("https://hub.example.com", hubOnly.HubBaseOrigin);
+        Assert.Equal("https://hub.example.com/?gate=north-gate", hubOnly.HubSlugWebUrl);
+        Assert.Equal("https://hub.example.com/open-app?gate=north-gate", hubOnly.HubSlugOpenAppUrl);
+
+        var fallbackOnly = BrandHelper.ResolveDirectSignInContext(
+            customDomain: "",
+            hubOrigin: null,
+            fallbackServerUrl: "https://fallback.example.com/",
+            verifiedGateCount: 1,
+            slug: "north-gate");
+
+        Assert.Equal("https://fallback.example.com", fallbackOnly.HubBaseOrigin);
+        Assert.Equal("https://fallback.example.com/?gate=north-gate", fallbackOnly.HubSlugWebUrl);
+
+        // Invalid slug -> no slug links
+        var invalidSlug = BrandHelper.ResolveDirectSignInContext(
+            customDomain: null,
+            hubOrigin: "https://hub.example.com",
+            fallbackServerUrl: null,
+            verifiedGateCount: 2,
+            slug: "-bad slug!");
+
+        Assert.Null(invalidSlug.HubSlugWebUrl);
+        Assert.Null(invalidSlug.HubSlugOpenAppUrl);
     }
 }

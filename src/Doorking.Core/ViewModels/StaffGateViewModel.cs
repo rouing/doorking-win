@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using CsvHelper;
 using Doorking.Core.Auth;
 using Doorking.Core.Domain;
+using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 
@@ -100,11 +101,38 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     public partial string? LogoUrl { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LogoUri))]
+    [NotifyPropertyChangedFor(nameof(ShowLogo))]
+    [NotifyPropertyChangedFor(nameof(ShowSiteName))]
+    public partial string? LogoDarkUrl { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LogoUri))]
+    [NotifyPropertyChangedFor(nameof(ShowLogo))]
+    [NotifyPropertyChangedFor(nameof(ShowSiteName))]
+    public partial string? BannerUrl { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LogoUri))]
+    [NotifyPropertyChangedFor(nameof(ShowLogo))]
+    [NotifyPropertyChangedFor(nameof(ShowSiteName))]
+    public partial string? BannerDarkUrl { get; set; }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowSiteName))]
     public partial string LogoMode { get; set; } = "with_name";
 
-    public Uri? LogoUri =>
-        ServerUrlHelper.ResolveBrandingImageUri(_api.CurrentSessionIdentity.ServerUrl, LogoUrl);
+    public ResolvedBrandUri ResolveBrand(bool isDark) =>
+        BrandHelper.ResolveBrandUri(
+            _api.CurrentSessionIdentity.ServerUrl,
+            BrandSurface.Compact,
+            isDark,
+            LogoUrl,
+            LogoDarkUrl,
+            BannerUrl,
+            BannerDarkUrl);
+
+    public Uri? LogoUri => ResolveBrand(isDark: false).Uri;
 
     public bool ShowLogo => LogoUri is not null;
 
@@ -113,11 +141,27 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         || !string.Equals(LogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
 
     public void ApplyGateBranding(GateInfoDto? gate) =>
-        ApplyGateBranding(gate?.LogoUrl, gate?.LogoMode);
+        ApplyGateBranding(
+            gate?.LogoUrl,
+            gate?.LogoDarkUrl,
+            gate?.BannerUrl,
+            gate?.BannerDarkUrl,
+            gate?.LogoMode);
 
-    public void ApplyGateBranding(string? logoUrl, string? logoMode)
+    public void ApplyGateBranding(string? logoUrl, string? logoMode) =>
+        ApplyGateBranding(logoUrl, LogoDarkUrl, BannerUrl, BannerDarkUrl, logoMode);
+
+    public void ApplyGateBranding(
+        string? logoUrl,
+        string? logoDarkUrl,
+        string? bannerUrl,
+        string? bannerDarkUrl,
+        string? logoMode)
     {
         LogoUrl = logoUrl;
+        LogoDarkUrl = logoDarkUrl;
+        BannerUrl = bannerUrl;
+        BannerDarkUrl = bannerDarkUrl;
         LogoMode = string.IsNullOrWhiteSpace(logoMode) ? "with_name" : logoMode;
     }
 

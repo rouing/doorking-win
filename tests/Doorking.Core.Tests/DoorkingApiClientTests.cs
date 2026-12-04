@@ -711,4 +711,82 @@ public sealed class DoorkingApiClientTests
         Assert.True(deleted.Ok);
         Assert.Equal("default", deleted.Email?.Mode);
     }
+
+    [Fact]
+    public async Task BrandingV2Endpoints_SendSlotOnUploadAndQueryStringOnSlotDelete()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://hub.example.com",
+            Token: "[redacted]"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.PathAndQuery) switch
+        {
+            ("PUT", "/api/gates/5550100/logo") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "ok": true,
+                  "logoUrl": "/api/branding/11111111111111111111111111111111",
+                  "logoDarkUrl": "/api/branding/22222222222222222222222222222222",
+                  "bannerUrl": "/api/branding/33333333333333333333333333333333",
+                  "bannerDarkUrl": "/api/branding/44444444444444444444444444444444",
+                  "logoMode": "with_name",
+                  "logoSlug": "oakwood"
+                }
+                """),
+            ("DELETE", "/api/gates/5550100/logo?slot=banner_dark") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "ok": true,
+                  "logoUrl": "/api/branding/11111111111111111111111111111111",
+                  "logoDarkUrl": "/api/branding/22222222222222222222222222222222",
+                  "bannerUrl": "/api/branding/33333333333333333333333333333333",
+                  "bannerDarkUrl": null,
+                  "logoMode": "with_name",
+                  "logoSlug": "oakwood"
+                }
+                """),
+            ("DELETE", "/api/gates/5550100/logo") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "ok": true,
+                  "logoUrl": null,
+                  "logoDarkUrl": null,
+                  "bannerUrl": null,
+                  "bannerDarkUrl": null,
+                  "logoMode": "with_name",
+                  "logoSlug": null
+                }
+                """),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+
+        // Default slot = "icon"
+        var defaultUpload = await api.UploadGateLogoAsync("5550100", new LogoUploadRequest("AQID", "image/png"));
+        Assert.True(defaultUpload.Ok);
+        Assert.Contains("\"slot\":\"icon\"", stub.Requests[0].Body);
+
+        // Explicit slot overload = "banner_dark"
+        var bannerDarkUpload = await api.UploadGateLogoAsync(
+            "5550100",
+            new LogoUploadRequest("AQID", "image/png", "with_name", "oakwood"),
+            slot: "banner_dark");
+        Assert.True(bannerDarkUpload.Ok);
+        Assert.Contains("\"slot\":\"banner_dark\"", stub.Requests[1].Body);
+        Assert.Equal("/api/branding/44444444444444444444444444444444", bannerDarkUpload.BannerDarkUrl);
+
+        // Single-slot delete appends ?slot=banner_dark and returns remaining slots
+        var slotDelete = await api.DeleteGateLogoAsync("5550100", slot: "banner_dark");
+        Assert.True(slotDelete.Ok);
+        Assert.Equal("?slot=banner_dark", stub.Requests[2].RequestUri!.Query);
+        Assert.Null(slotDelete.BannerDarkUrl);
+        Assert.Equal("/api/branding/33333333333333333333333333333333", slotDelete.BannerUrl);
+
+        // Full delete omits query string and clears all slots
+        var fullDelete = await api.DeleteGateLogoAsync("5550100");
+        Assert.True(fullDelete.Ok);
+        Assert.Equal(string.Empty, stub.Requests[3].RequestUri!.Query);
+        Assert.Null(fullDelete.LogoUrl);
+        Assert.Null(fullDelete.BannerUrl);
+    }
 }

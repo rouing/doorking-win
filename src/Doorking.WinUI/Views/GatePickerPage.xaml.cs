@@ -117,6 +117,8 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         {
             _vm.PropertyChanged += OnVmPropertyChanged;
             _vm.GateOpened += OnGateOpened;
+            ActualThemeChanged += OnActualThemeChanged;
+            _vm.SetTheme(ActualTheme == ElementTheme.Dark);
 
             await _vm.LoadGatesAsync();
             SyncFromVm();
@@ -127,12 +129,27 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
     {
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _vm.GateOpened -= OnGateOpened;
+        ActualThemeChanged -= OnActualThemeChanged;
         base.OnNavigatedFrom(e);
     }
 
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
+        ApplyCurrentThemeToCards();
         SyncFromVm();
+    }
+
+    private void OnActualThemeChanged(FrameworkElement sender, object args) =>
+        ApplyCurrentThemeToCards();
+
+    private void ApplyCurrentThemeToCards()
+    {
+        var isDark = ActualTheme == ElementTheme.Dark;
+        _vm.SetTheme(isDark);
+        foreach (var item in GateItems)
+        {
+            item.UpdateTheme(isDark);
+        }
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>

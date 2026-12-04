@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Doorking.Core.Auth;
+using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 
@@ -45,6 +46,7 @@ public sealed partial class SignInViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(BrandingLogoUri))]
+    [NotifyPropertyChangedFor(nameof(BrandingIsBanner))]
     [NotifyPropertyChangedFor(nameof(ShowBrandingLogo))]
     [NotifyPropertyChangedFor(nameof(ShowBrandText))]
     public partial string ServerUrl { get; set; }
@@ -91,13 +93,31 @@ public sealed partial class SignInViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(BrandingLogoUri))]
+    [NotifyPropertyChangedFor(nameof(BrandingIsBanner))]
     [NotifyPropertyChangedFor(nameof(ShowBrandingLogo))]
     [NotifyPropertyChangedFor(nameof(ShowBrandText))]
     [NotifyPropertyChangedFor(nameof(BrandingTitle))]
     public partial GateBranding? ActiveBranding { get; set; }
 
-    public Uri? BrandingLogoUri =>
-        ServerUrlHelper.ResolveBrandingImageUri(ServerUrl, ActiveBranding?.LogoUrl);
+    [ObservableProperty]
+    public partial string? HubOrigin { get; set; }
+
+    [ObservableProperty]
+    public partial int? VerifiedGateCount { get; set; }
+
+    public ResolvedBrandUri ResolveBrandingAsset(bool isDark) =>
+        BrandHelper.ResolveBrandUri(
+            ServerUrl,
+            BrandSurface.Hero,
+            isDark,
+            ActiveBranding?.LogoUrl,
+            ActiveBranding?.LogoDarkUrl,
+            ActiveBranding?.BannerUrl,
+            ActiveBranding?.BannerDarkUrl);
+
+    public Uri? BrandingLogoUri => ResolveBrandingAsset(isDark: false).Uri;
+
+    public bool BrandingIsBanner => ResolveBrandingAsset(isDark: false).IsBanner;
 
     public bool ShowBrandingLogo => BrandingLogoUri is not null;
 
@@ -130,6 +150,8 @@ public sealed partial class SignInViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(session);
         _lookupScope.CancelActive();
         PasswordAllowed = session.PasswordAllowed;
+        HubOrigin = session.HubOrigin;
+        VerifiedGateCount = session.VerifiedGateCount;
         _sessionSsoProviders = session.Sso ?? [];
         _lookupSsoProviders = [];
         _lookupSsoRequired = false;

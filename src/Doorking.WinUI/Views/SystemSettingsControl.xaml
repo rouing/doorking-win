@@ -163,9 +163,9 @@
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsAdmin), Mode=OneWay}">
                         <TextBlock Text="Gate Branding" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
-                            <StackPanel Spacing="12">
+                            <StackPanel Spacing="16">
                                 <TextBlock
-                                    Text="Customize the logo shown in the header, gate picker, resident portal, and sign-in screen."
+                                    Text="Customize the icon and banner shown in compact headers, the gate picker, resident portal, and sign-in screen."
                                     Style="{StaticResource CaptionTextBlockStyle}"
                                     Foreground="{ThemeResource SubtleTextBrush}"
                                     TextWrapping="Wrap" />
@@ -184,60 +184,400 @@
                                     Message="{x:Bind LogoStatusText, Mode=OneWay}"
                                     Closed="OnLogoStatusClosed" />
 
-                                <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                                <!-- Dual Light & Dark Live Preview (zero white pills) -->
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Live Preview" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- Light Preview -->
+                                        <Border
+                                            x:Name="BrandingLightPreviewCard"
+                                            Grid.Column="0"
+                                            Background="#FFF8FAFC"
+                                            BorderBrush="#FFD0D7DE"
+                                            BorderThickness="1"
+                                            CornerRadius="8"
+                                            Padding="14,12">
+                                            <StackPanel Spacing="10">
+                                                <TextBlock
+                                                    Text="Light Mode"
+                                                    FontSize="11"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="#FF57606A" />
+
+                                                <StackPanel Spacing="4">
+                                                    <TextBlock
+                                                        Text="Header / Compact"
+                                                        FontSize="10"
+                                                        Foreground="#FF6E7781" />
+                                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" MinHeight="28">
+                                                        <Image
+                                                            x:Name="BrandingLightCompactPreviewImage"
+                                                            Source="{x:Bind PreviewLightCompactSource, Mode=OneWay}"
+                                                            MaxHeight="28"
+                                                            MaxWidth="110"
+                                                            Stretch="Uniform"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowPreviewLightCompactImage), Mode=OneWay}"
+                                                            AutomationProperties.Name="{x:Bind GateDisplayName, Mode=OneWay}"
+                                                            ImageFailed="OnPreviewLightCompactFailed" />
+                                                        <TextBlock
+                                                            Text="{x:Bind GateDisplayName, Mode=OneWay}"
+                                                            Foreground="#FF1F2328"
+                                                            FontSize="13"
+                                                            FontWeight="SemiBold"
+                                                            VerticalAlignment="Center"
+                                                            TextTrimming="CharacterEllipsis"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowPreviewLightCompactTitle), Mode=OneWay}" />
+                                                    </StackPanel>
+                                                </StackPanel>
+
+                                                <Border Height="1" Background="#FFE2E8F0" />
+
+                                                <StackPanel Spacing="6" HorizontalAlignment="Center" MinHeight="52" VerticalAlignment="Center">
+                                                    <TextBlock
+                                                        Text="Sign-In / Hero"
+                                                        FontSize="10"
+                                                        Foreground="#FF6E7781"
+                                                        HorizontalAlignment="Center" />
+                                                    <Image
+                                                        x:Name="BrandingLightHeroPreviewImage"
+                                                        Source="{x:Bind PreviewLightHeroSource, Mode=OneWay}"
+                                                        MaxHeight="{x:Bind PreviewLightHeroMaxHeight, Mode=OneWay}"
+                                                        MaxWidth="{x:Bind PreviewLightHeroMaxWidth, Mode=OneWay}"
+                                                        Stretch="Uniform"
+                                                        HorizontalAlignment="Center"
+                                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowPreviewLightHeroImage), Mode=OneWay}"
+                                                        AutomationProperties.Name="{x:Bind GateDisplayName, Mode=OneWay}"
+                                                        ImageFailed="OnPreviewLightHeroFailed" />
+                                                    <TextBlock
+                                                        Text="{x:Bind GateDisplayName, Mode=OneWay}"
+                                                        Foreground="#FF1F2328"
+                                                        FontSize="14"
+                                                        FontWeight="SemiBold"
+                                                        HorizontalAlignment="Center"
+                                                        TextAlignment="Center"
+                                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowPreviewLightHeroTitle), Mode=OneWay}" />
+                                                    <TextBlock
+                                                        Text="No custom logo uploaded."
+                                                        FontSize="11"
+                                                        Foreground="#FF57606A"
+                                                        HorizontalAlignment="Center"
+                                                        Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(HasAnyBrandingAsset), Mode=OneWay}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Dark Preview -->
+                                        <Border
+                                            x:Name="BrandingDarkPreviewCard"
+                                            Grid.Column="1"
+                                            Background="#FF121418"
+                                            BorderBrush="#FF2B303A"
+                                            BorderThickness="1"
+                                            CornerRadius="8"
+                                            Padding="14,12">
+                                            <StackPanel Spacing="10">
+                                                <TextBlock
+                                                    Text="Dark Mode"
+                                                    FontSize="11"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="#FF9DA5B4" />
+
+                                                <StackPanel Spacing="4">
+                                                    <TextBlock
+                                                        Text="Header / Compact"
+                                                        FontSize="10"
+                                                        Foreground="#FF8B949E" />
+                                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" MinHeight="28">
+                                                        <Image
+                                                            x:Name="BrandingDarkCompactPreviewImage"
+                                                            Source="{x:Bind PreviewDarkCompactSource, Mode=OneWay}"
+                                                            MaxHeight="28"
+                                                            MaxWidth="110"
+                                                            Stretch="Uniform"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowPreviewDarkCompactImage), Mode=OneWay}"
+                                                            AutomationProperties.Name="{x:Bind GateDisplayName, Mode=OneWay}"
+                                                            ImageFailed="OnPreviewDarkCompactFailed" />
+                                                        <TextBlock
+                                                            Text="{x:Bind GateDisplayName, Mode=OneWay}"
+                                                            Foreground="#FFF0F4F8"
+                                                            FontSize="13"
+                                                            FontWeight="SemiBold"
+                                                            VerticalAlignment="Center"
+                                                            TextTrimming="CharacterEllipsis"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowPreviewDarkCompactTitle), Mode=OneWay}" />
+                                                    </StackPanel>
+                                                </StackPanel>
+
+                                                <Border Height="1" Background="#FF242933" />
+
+                                                <StackPanel Spacing="6" HorizontalAlignment="Center" MinHeight="52" VerticalAlignment="Center">
+                                                    <TextBlock
+                                                        Text="Sign-In / Hero"
+                                                        FontSize="10"
+                                                        Foreground="#FF8B949E"
+                                                        HorizontalAlignment="Center" />
+                                                    <Image
+                                                        x:Name="BrandingDarkHeroPreviewImage"
+                                                        Source="{x:Bind PreviewDarkHeroSource, Mode=OneWay}"
+                                                        MaxHeight="{x:Bind PreviewDarkHeroMaxHeight, Mode=OneWay}"
+                                                        MaxWidth="{x:Bind PreviewDarkHeroMaxWidth, Mode=OneWay}"
+                                                        Stretch="Uniform"
+                                                        HorizontalAlignment="Center"
+                                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowPreviewDarkHeroImage), Mode=OneWay}"
+                                                        AutomationProperties.Name="{x:Bind GateDisplayName, Mode=OneWay}"
+                                                        ImageFailed="OnPreviewDarkHeroFailed" />
+                                                    <TextBlock
+                                                        Text="{x:Bind GateDisplayName, Mode=OneWay}"
+                                                        Foreground="#FFF0F4F8"
+                                                        FontSize="14"
+                                                        FontWeight="SemiBold"
+                                                        HorizontalAlignment="Center"
+                                                        TextAlignment="Center"
+                                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowPreviewDarkHeroTitle), Mode=OneWay}" />
+                                                    <TextBlock
+                                                        Text="No custom logo uploaded."
+                                                        FontSize="11"
+                                                        Foreground="#FF9DA5B4"
+                                                        HorizontalAlignment="Center"
+                                                        Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(HasAnyBrandingAsset), Mode=OneWay}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+                                </StackPanel>
+
+                                <!-- Independent Icon & Banner Slots -->
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- Icon Slot (<= 256x256, <= 512 KB) -->
                                     <Border
-                                        x:Name="BrandingLogoPreviewPill"
-                                        Style="{StaticResource BrandingLogoPillBorderStyle}"
-                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowLogoPreview), Mode=OneWay}">
-                                        <Image
-                                            x:Name="BrandingLogoPreviewImage"
-                                            Source="{x:Bind LogoPreviewSource, Mode=OneWay}"
-                                            MaxHeight="44"
-                                            MaxWidth="200"
-                                            Stretch="Uniform"
-                                            AutomationProperties.Name="{x:Bind GateDisplayName, Mode=OneWay}"
-                                            ImageFailed="OnBrandingLogoPreviewImageFailed" />
+                                        Grid.Column="0"
+                                        BorderBrush="{ThemeResource CardBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="12">
+                                        <StackPanel Spacing="10">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="Icon" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                <TextBlock
+                                                    Text="Compact headers, gate picker &amp; portal. PNG, JPEG, or WebP up to 256×256 (512 KB)."
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
+
+                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <Border
+                                                    Background="#FFF8FAFC"
+                                                    BorderBrush="#FFD0D7DE"
+                                                    BorderThickness="1"
+                                                    CornerRadius="6"
+                                                    Padding="6"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowIconThumb), Mode=OneWay}">
+                                                    <Image
+                                                        Source="{x:Bind IconThumbSource, Mode=OneWay}"
+                                                        MaxHeight="32"
+                                                        MaxWidth="32"
+                                                        Stretch="Uniform"
+                                                        AutomationProperties.Name="Default icon preview"
+                                                        ImageFailed="OnIconThumbFailed" />
+                                                </Border>
+
+                                                <Button
+                                                    x:Name="ChooseUploadIconButton"
+                                                    AutomationProperties.AutomationId="SysUploadIconButton"
+                                                    Content="{x:Bind IconUploadButtonText, Mode=OneWay}"
+                                                    Tag="icon"
+                                                    Style="{StaticResource AccentButtonStyle}"
+                                                    IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}"
+                                                    Click="OnUploadBrandingSlotClick" />
+
+                                                <Button
+                                                    x:Name="RemoveIconButton"
+                                                    AutomationProperties.AutomationId="SysRemoveIconButton"
+                                                    Content="Remove"
+                                                    Tag="icon"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasIcon), Mode=OneWay}"
+                                                    IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}"
+                                                    Click="OnRemoveBrandingSlotClick" />
+                                            </StackPanel>
+
+                                            <ToggleSwitch
+                                                x:Name="SeparateIconDarkToggleSwitch"
+                                                AutomationProperties.AutomationId="SysIconDarkVariantSwitch"
+                                                Header="Separate dark-mode variant"
+                                                OnContent="Dedicated dark-mode icon"
+                                                OffContent="Reuse default icon in dark mode"
+                                                IsOn="{x:Bind SeparateIconDarkVariant, Mode=TwoWay}"
+                                                IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}" />
+
+                                            <TextBlock
+                                                Text="Dark-mode icon will be removed when you save branding settings."
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource WarningAccentBrush}"
+                                                TextWrapping="Wrap"
+                                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowIconDarkPendingRemovalHint), Mode=OneWay}" />
+
+                                            <StackPanel
+                                                Orientation="Horizontal"
+                                                Spacing="8"
+                                                VerticalAlignment="Center"
+                                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SeparateIconDarkVariant), Mode=OneWay}">
+                                                <Border
+                                                    Background="#FF121418"
+                                                    BorderBrush="#FF2B303A"
+                                                    BorderThickness="1"
+                                                    CornerRadius="6"
+                                                    Padding="6"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowIconDarkThumb), Mode=OneWay}">
+                                                    <Image
+                                                        Source="{x:Bind IconDarkThumbSource, Mode=OneWay}"
+                                                        MaxHeight="32"
+                                                        MaxWidth="32"
+                                                        Stretch="Uniform"
+                                                        AutomationProperties.Name="Dark-mode icon preview"
+                                                        ImageFailed="OnIconDarkThumbFailed" />
+                                                </Border>
+
+                                                <Button
+                                                    x:Name="ChooseUploadIconDarkButton"
+                                                    AutomationProperties.AutomationId="SysUploadIconDarkButton"
+                                                    Content="{x:Bind IconDarkUploadButtonText, Mode=OneWay}"
+                                                    Tag="icon_dark"
+                                                    IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}"
+                                                    Click="OnUploadBrandingSlotClick" />
+
+                                                <Button
+                                                    x:Name="RemoveIconDarkButton"
+                                                    AutomationProperties.AutomationId="SysRemoveIconDarkButton"
+                                                    Content="Remove"
+                                                    Tag="icon_dark"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasIconDark), Mode=OneWay}"
+                                                    IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}"
+                                                    Click="OnRemoveBrandingSlotClick" />
+                                            </StackPanel>
+                                        </StackPanel>
                                     </Border>
 
-                                    <StackPanel
-                                        Spacing="2"
-                                        VerticalAlignment="Center"
-                                        Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(ShowLogoPreview), Mode=OneWay}">
-                                        <TextBlock
-                                            Text="{x:Bind GateDisplayName, Mode=OneWay}"
-                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock
-                                            Text="No custom logo uploaded."
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Foreground="{ThemeResource SubtleTextBrush}"
-                                            Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(HasLogo), Mode=OneWay}" />
-                                    </StackPanel>
+                                    <!-- Banner Slot (<= 1024x256, <= 1 MB) -->
+                                    <Border
+                                        Grid.Column="1"
+                                        BorderBrush="{ThemeResource CardBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="12">
+                                        <StackPanel Spacing="10">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="Banner" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                <TextBlock
+                                                    Text="Wide wordmark for sign-in hero (scales cleanly into headers if no icon is set). Up to 1024×256 (1 MB)."
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
 
-                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                        <Button
-                                            x:Name="ChooseUploadLogoButton"
-                                            AutomationProperties.AutomationId="SysUploadLogoButton"
-                                            Content="Choose &amp; Upload Logo"
-                                            Style="{StaticResource AccentButtonStyle}"
-                                            IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}"
-                                            Click="OnChooseAndUploadLogoClick" />
+                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <Border
+                                                    Background="#FFF8FAFC"
+                                                    BorderBrush="#FFD0D7DE"
+                                                    BorderThickness="1"
+                                                    CornerRadius="6"
+                                                    Padding="8,6"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowBannerThumb), Mode=OneWay}">
+                                                    <Image
+                                                        Source="{x:Bind BannerThumbSource, Mode=OneWay}"
+                                                        MaxHeight="32"
+                                                        MaxWidth="128"
+                                                        Stretch="Uniform"
+                                                        AutomationProperties.Name="Default banner preview"
+                                                        ImageFailed="OnBannerThumbFailed" />
+                                                </Border>
 
-                                        <Button
-                                            x:Name="RemoveLogoButton"
-                                            AutomationProperties.AutomationId="SysRemoveLogoButton"
-                                            Content="Remove Logo"
-                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasLogo), Mode=OneWay}"
-                                            IsEnabled="{x:Bind CanRemoveLogo, Mode=OneWay}"
-                                            Click="OnRemoveLogoClick" />
+                                                <Button
+                                                    x:Name="ChooseUploadBannerButton"
+                                                    AutomationProperties.AutomationId="SysUploadBannerButton"
+                                                    Content="{x:Bind BannerUploadButtonText, Mode=OneWay}"
+                                                    Tag="banner"
+                                                    Style="{StaticResource AccentButtonStyle}"
+                                                    IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}"
+                                                    Click="OnUploadBrandingSlotClick" />
 
-                                        <ProgressRing
-                                            IsActive="{x:Bind LogoBusy, Mode=OneWay}"
-                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(LogoBusy), Mode=OneWay}"
-                                            Width="20"
-                                            Height="20"
-                                            VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </StackPanel>
+                                                <Button
+                                                    x:Name="RemoveBannerButton"
+                                                    AutomationProperties.AutomationId="SysRemoveBannerButton"
+                                                    Content="Remove"
+                                                    Tag="banner"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasBanner), Mode=OneWay}"
+                                                    IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}"
+                                                    Click="OnRemoveBrandingSlotClick" />
+                                            </StackPanel>
+
+                                            <ToggleSwitch
+                                                x:Name="SeparateBannerDarkToggleSwitch"
+                                                AutomationProperties.AutomationId="SysBannerDarkVariantSwitch"
+                                                Header="Separate dark-mode variant"
+                                                OnContent="Dedicated dark-mode banner"
+                                                OffContent="Reuse default banner in dark mode"
+                                                IsOn="{x:Bind SeparateBannerDarkVariant, Mode=TwoWay}"
+                                                IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}" />
+
+                                            <TextBlock
+                                                Text="Dark-mode banner will be removed when you save branding settings."
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource WarningAccentBrush}"
+                                                TextWrapping="Wrap"
+                                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowBannerDarkPendingRemovalHint), Mode=OneWay}" />
+
+                                            <StackPanel
+                                                Orientation="Horizontal"
+                                                Spacing="8"
+                                                VerticalAlignment="Center"
+                                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SeparateBannerDarkVariant), Mode=OneWay}">
+                                                <Border
+                                                    Background="#FF121418"
+                                                    BorderBrush="#FF2B303A"
+                                                    BorderThickness="1"
+                                                    CornerRadius="6"
+                                                    Padding="8,6"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowBannerDarkThumb), Mode=OneWay}">
+                                                    <Image
+                                                        Source="{x:Bind BannerDarkThumbSource, Mode=OneWay}"
+                                                        MaxHeight="32"
+                                                        MaxWidth="128"
+                                                        Stretch="Uniform"
+                                                        AutomationProperties.Name="Dark-mode banner preview"
+                                                        ImageFailed="OnBannerDarkThumbFailed" />
+                                                </Border>
+
+                                                <Button
+                                                    x:Name="ChooseUploadBannerDarkButton"
+                                                    AutomationProperties.AutomationId="SysUploadBannerDarkButton"
+                                                    Content="{x:Bind BannerDarkUploadButtonText, Mode=OneWay}"
+                                                    Tag="banner_dark"
+                                                    IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}"
+                                                    Click="OnUploadBrandingSlotClick" />
+
+                                                <Button
+                                                    x:Name="RemoveBannerDarkButton"
+                                                    AutomationProperties.AutomationId="SysRemoveBannerDarkButton"
+                                                    Content="Remove"
+                                                    Tag="banner_dark"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasBannerDark), Mode=OneWay}"
+                                                    IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}"
+                                                    Click="OnRemoveBrandingSlotClick" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
 
                                 <ToggleSwitch
                                     x:Name="LogoReplaceNameToggleSwitch"
@@ -248,31 +588,99 @@
                                     IsOn="{x:Bind ReplaceGateName, Mode=TwoWay}"
                                     IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}" />
 
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
+                                <!-- Direct Sign-In Links (Verified Custom Domain) -->
+                                <StackPanel
+                                    x:Name="CustomDomainDirectLinksSection"
+                                    Spacing="8"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasCustomDomainSignInLinks), Mode=OneWay}">
+                                    <TextBlock Text="Direct Sign-In Links (Custom Domain)" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="Web:" VerticalAlignment="Center" Foreground="{ThemeResource SubtleTextBrush}" />
+                                        <TextBlock Grid.Column="1" Text="{x:Bind CustomDomainWebUrl, Mode=OneWay}" IsTextSelectionEnabled="True" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        <Button Grid.Column="2" Content="Copy" Tag="{x:Bind CustomDomainWebUrl, Mode=OneWay}" Click="OnCopyBrandingLinkClick" />
+                                    </Grid>
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="App:" VerticalAlignment="Center" Foreground="{ThemeResource SubtleTextBrush}" />
+                                        <TextBlock Grid.Column="1" Text="{x:Bind CustomDomainOpenAppUrl, Mode=OneWay}" IsTextSelectionEnabled="True" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        <Button Grid.Column="2" Content="Copy" Tag="{x:Bind CustomDomainOpenAppUrl, Mode=OneWay}" Click="OnCopyBrandingLinkClick" />
+                                    </Grid>
+                                </StackPanel>
 
+                                <!-- Hub Direct Sign-In Slug (hidden when verified custom domain + single gate) -->
+                                <StackPanel
+                                    x:Name="HubSlugSection"
+                                    Spacing="8"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowHubSlugSection), Mode=OneWay}">
                                     <TextBox
                                         x:Name="LogoSlugTextBox"
-                                        Grid.Column="0"
                                         AutomationProperties.AutomationId="SysLogoSlugTextBox"
-                                        Header="Direct sign-in URL slug"
+                                        Header="Direct sign-in URL slug (hub)"
                                         PlaceholderText="e.g. oakwood-estates (optional)"
                                         MaxLength="64"
                                         Text="{x:Bind LogoSlug, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                         IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}" />
 
+                                    <StackPanel
+                                        Spacing="6"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasHubSlugSignInLinks), Mode=OneWay}">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="Hub Web:" VerticalAlignment="Center" Foreground="{ThemeResource SubtleTextBrush}" />
+                                            <TextBlock Grid.Column="1" Text="{x:Bind HubSlugWebUrl, Mode=OneWay}" IsTextSelectionEnabled="True" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <Button Grid.Column="2" Content="Copy" Tag="{x:Bind HubSlugWebUrl, Mode=OneWay}" Click="OnCopyBrandingLinkClick" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="Hub App:" VerticalAlignment="Center" Foreground="{ThemeResource SubtleTextBrush}" />
+                                            <TextBlock Grid.Column="1" Text="{x:Bind HubSlugOpenAppUrl, Mode=OneWay}" IsTextSelectionEnabled="True" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <Button Grid.Column="2" Content="Copy" Tag="{x:Bind HubSlugOpenAppUrl, Mode=OneWay}" Click="OnCopyBrandingLinkClick" />
+                                        </Grid>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <!-- Footer Actions -->
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <Button
                                         x:Name="SaveLogoSettingsButton"
-                                        Grid.Column="1"
                                         AutomationProperties.AutomationId="SysSaveLogoSettingsButton"
                                         Content="Save Branding Settings"
-                                        VerticalAlignment="Bottom"
+                                        Style="{StaticResource AccentButtonStyle}"
                                         IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}"
                                         Click="OnSaveLogoSettingsClick" />
-                                </Grid>
+
+                                    <Button
+                                        x:Name="RemoveLogoButton"
+                                        AutomationProperties.AutomationId="SysRemoveLogoButton"
+                                        Content="Remove All Branding"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasAnyBrandingAsset), Mode=OneWay}"
+                                        IsEnabled="{x:Bind CanRemoveLogo, Mode=OneWay}"
+                                        Click="OnRemoveLogoClick" />
+
+                                    <ProgressRing
+                                        IsActive="{x:Bind LogoBusy, Mode=OneWay}"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(LogoBusy), Mode=OneWay}"
+                                        Width="20"
+                                        Height="20"
+                                        VerticalAlignment="Center" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>

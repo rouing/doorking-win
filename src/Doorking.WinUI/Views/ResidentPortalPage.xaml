@@ -36,7 +36,7 @@
                         x:Name="PortalGateLogoImage"
                         Source="{x:Bind GateLogoSource, Mode=OneWay}"
                         MaxHeight="32"
-                        MaxWidth="160"
+                        MaxWidth="{x:Bind GateLogoMaxWidth, Mode=OneWay}"
                         Stretch="Uniform"
                         AutomationProperties.Name="{x:Bind GateTitle, Mode=OneWay}"
                         ImageFailed="OnGateLogoImageFailed" />

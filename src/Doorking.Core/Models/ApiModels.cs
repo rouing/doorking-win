@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Doorking.Core.Helpers;
 
 namespace Doorking.Core.Models;
 
@@ -239,19 +240,41 @@ public sealed record GateBranding
     [JsonConstructor]
     public GateBranding(
         string siteName = "",
-        string logoUrl = "",
+        string? logoUrl = null,
         string logoMode = "with_name",
-        string? slug = null)
+        string? slug = null,
+        string? logoDarkUrl = null,
+        string? bannerUrl = null,
+        string? bannerDarkUrl = null)
     {
         SiteName = siteName ?? string.Empty;
-        LogoUrl = logoUrl ?? string.Empty;
+        LogoUrl = string.IsNullOrWhiteSpace(logoUrl) ? null : logoUrl;
+        LogoDarkUrl = string.IsNullOrWhiteSpace(logoDarkUrl) ? null : logoDarkUrl;
+        BannerUrl = string.IsNullOrWhiteSpace(bannerUrl) ? null : bannerUrl;
+        BannerDarkUrl = string.IsNullOrWhiteSpace(bannerDarkUrl) ? null : bannerDarkUrl;
         LogoMode = string.IsNullOrWhiteSpace(logoMode) ? "with_name" : logoMode;
         Slug = slug;
     }
 
+    [JsonPropertyName("siteName")]
     public string SiteName { get; set; } = string.Empty;
-    public string LogoUrl { get; set; } = string.Empty;
+
+    [JsonPropertyName("logoUrl")]
+    public string? LogoUrl { get; set; }
+
+    [JsonPropertyName("logoDarkUrl")]
+    public string? LogoDarkUrl { get; set; }
+
+    [JsonPropertyName("bannerUrl")]
+    public string? BannerUrl { get; set; }
+
+    [JsonPropertyName("bannerDarkUrl")]
+    public string? BannerDarkUrl { get; set; }
+
+    [JsonPropertyName("logoMode")]
     public string LogoMode { get; set; } = "with_name";
+
+    [JsonPropertyName("slug")]
     public string? Slug { get; set; }
 }
 
@@ -294,17 +317,29 @@ public sealed record LogoUploadRequest
         string data,
         string contentType,
         string? logoMode = null,
-        string? slug = null)
+        string? slug = null,
+        string slot = BrandSlots.Icon)
     {
         Data = data ?? string.Empty;
         ContentType = contentType ?? string.Empty;
+        Slot = BrandSlots.Normalize(slot);
         LogoMode = logoMode;
         Slug = slug;
     }
 
+    [JsonPropertyName("data")]
     public string Data { get; set; } = string.Empty;
+
+    [JsonPropertyName("contentType")]
     public string ContentType { get; set; } = string.Empty;
+
+    [JsonPropertyName("slot")]
+    public string Slot { get; set; } = BrandSlots.Icon;
+
+    [JsonPropertyName("logoMode")]
     public string? LogoMode { get; set; }
+
+    [JsonPropertyName("slug")]
     public string? Slug { get; set; }
 }
 
@@ -321,15 +356,34 @@ public sealed record LogoSettingsRequest
         Slug = slug;
     }
 
+    [JsonPropertyName("logoMode")]
     public string? LogoMode { get; set; }
+
+    [JsonPropertyName("slug")]
     public string? Slug { get; set; }
 }
 
 public sealed record LogoActionResponse
 {
+    [JsonPropertyName("ok")]
     public bool Ok { get; set; } = true;
+
+    [JsonPropertyName("logoUrl")]
     public string? LogoUrl { get; set; }
+
+    [JsonPropertyName("logoDarkUrl")]
+    public string? LogoDarkUrl { get; set; }
+
+    [JsonPropertyName("bannerUrl")]
+    public string? BannerUrl { get; set; }
+
+    [JsonPropertyName("bannerDarkUrl")]
+    public string? BannerDarkUrl { get; set; }
+
+    [JsonPropertyName("logoMode")]
     public string LogoMode { get; set; } = "with_name";
+
+    [JsonPropertyName("logoSlug")]
     public string? LogoSlug { get; set; }
 }
 
@@ -347,24 +401,50 @@ public sealed record GateInfoDto
         string role = "readonly",
         string? logoUrl = null,
         string logoMode = "with_name",
-        string? logoSlug = null)
+        string? logoSlug = null,
+        string? logoDarkUrl = null,
+        string? bannerUrl = null,
+        string? bannerDarkUrl = null,
+        string? customDomain = null)
     {
         PhoneNumber = phoneNumber;
         SiteName = siteName;
         AddedAt = addedAt;
         Role = role;
         LogoUrl = logoUrl;
+        LogoDarkUrl = logoDarkUrl;
+        BannerUrl = bannerUrl;
+        BannerDarkUrl = bannerDarkUrl;
         LogoMode = string.IsNullOrWhiteSpace(logoMode) ? "with_name" : logoMode;
         LogoSlug = logoSlug;
+        CustomDomain = customDomain;
     }
 
     public string PhoneNumber { get; set; } = string.Empty;
     public string SiteName { get; set; } = string.Empty;
     public string AddedAt { get; set; } = string.Empty;
     public string Role { get; set; } = "readonly";
+
+    [JsonPropertyName("logoUrl")]
     public string? LogoUrl { get; set; }
+
+    [JsonPropertyName("logoDarkUrl")]
+    public string? LogoDarkUrl { get; set; }
+
+    [JsonPropertyName("bannerUrl")]
+    public string? BannerUrl { get; set; }
+
+    [JsonPropertyName("bannerDarkUrl")]
+    public string? BannerDarkUrl { get; set; }
+
+    [JsonPropertyName("logoMode")]
     public string LogoMode { get; set; } = "with_name";
+
+    [JsonPropertyName("logoSlug")]
     public string? LogoSlug { get; set; }
+
+    [JsonPropertyName("customDomain")]
+    public string? CustomDomain { get; set; }
 
     [JsonIgnore]
     public bool CanLeave => !string.Equals(Role, "resident", StringComparison.OrdinalIgnoreCase);
@@ -403,6 +483,12 @@ public sealed record SessionResponse
     public GateBranding? Branding { get; set; }
     public GateConfigDto? Defaults { get; set; }
     public IReadOnlyList<HolidayItemDto> HolidayList { get; set; } = [];
+
+    [JsonPropertyName("hubOrigin")]
+    public string? HubOrigin { get; set; }
+
+    [JsonPropertyName("verifiedGateCount")]
+    public int? VerifiedGateCount { get; set; }
 }
 
 public sealed record GatesReply
@@ -801,7 +887,20 @@ public sealed record PortalGateDto
     public string SiteName { get; set; } = string.Empty;
     public string AdminPhone { get; set; } = string.Empty;
     public string GrantAccessDigit { get; set; } = "9";
+
+    [JsonPropertyName("logoUrl")]
     public string? LogoUrl { get; set; }
+
+    [JsonPropertyName("logoDarkUrl")]
+    public string? LogoDarkUrl { get; set; }
+
+    [JsonPropertyName("bannerUrl")]
+    public string? BannerUrl { get; set; }
+
+    [JsonPropertyName("bannerDarkUrl")]
+    public string? BannerDarkUrl { get; set; }
+
+    [JsonPropertyName("logoMode")]
     public string? LogoMode { get; set; }
 }
 
@@ -877,7 +976,20 @@ public sealed record PortalMeReply
     public PortalUnitDto Unit { get; set; } = new();
     public PortalCapabilitiesDto Portal { get; set; } = new();
     public PortalRerollStatusDto Reroll { get; set; } = new();
+
+    [JsonPropertyName("logoUrl")]
     public string? LogoUrl { get; set; }
+
+    [JsonPropertyName("logoDarkUrl")]
+    public string? LogoDarkUrl { get; set; }
+
+    [JsonPropertyName("bannerUrl")]
+    public string? BannerUrl { get; set; }
+
+    [JsonPropertyName("bannerDarkUrl")]
+    public string? BannerDarkUrl { get; set; }
+
+    [JsonPropertyName("logoMode")]
     public string LogoMode { get; set; } = "with_name";
 }
 
@@ -2537,6 +2649,12 @@ public sealed record GateDomainReply
     public bool Enabled { get; set; }
     public GateDomainRecordDto? Domain { get; set; }
     public GateDomainExpectedDto? Expected { get; set; }
+
+    [JsonPropertyName("hubOrigin")]
+    public string? HubOrigin { get; set; }
+
+    [JsonPropertyName("verifiedGateCount")]
+    public int? VerifiedGateCount { get; set; }
 }
 
 public sealed record GateDomainWriteRequest
@@ -2561,6 +2679,12 @@ public sealed record GateDomainVerifyReply
     public bool Enabled { get; set; }
     public GateDomainRecordDto? Domain { get; set; }
     public GateDomainExpectedDto? Expected { get; set; }
+
+    [JsonPropertyName("hubOrigin")]
+    public string? HubOrigin { get; set; }
+
+    [JsonPropertyName("verifiedGateCount")]
+    public int? VerifiedGateCount { get; set; }
 }
 
 // --- Per-Gate Outbound Email ---

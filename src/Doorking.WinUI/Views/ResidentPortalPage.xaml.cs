@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
@@ -51,6 +52,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
     private Uri? _gateLogoUri;
     private ImageSource? _gateLogoSource;
     private bool _gateLogoFailed;
+    private bool _gateLogoIsBanner;
     private int _selectedUnitIndex = -1;
     private bool _isBusy;
     private bool _isPdfBusy;
@@ -123,6 +125,8 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
         private set => SetField(ref _gateLogoSource, value);
     }
 
+    public double GateLogoMaxWidth => _gateLogoIsBanner ? 160.0 : 120.0;
+
     public bool ShowGateLogo => _gateLogoUri is not null && !_gateLogoFailed;
 
     public bool ShowGateTitle
@@ -134,9 +138,12 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
                 return true;
             }
 
-            return _vm.Me is not null ? _vm.ShowSiteName : _shellVm.ShowActiveGateSiteName;
+            var mode = _vm.Me is not null ? _vm.LogoMode : _shellVm.ActiveGateLogoMode;
+            return !string.Equals(mode, "replace_name", StringComparison.OrdinalIgnoreCase);
         }
     }
+
+    private bool IsDarkTheme => ActualTheme == ElementTheme.Dark;
 
     public string UnitSubtitle
     {
@@ -316,6 +323,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
         {
             _vm.PropertyChanged += OnVmPropertyChanged;
             _shellVm.PropertyChanged += OnShellVmPropertyChanged;
+            ActualThemeChanged += OnActualThemeChanged;
 
             var phone = _shellVm.ActiveGate?.PhoneNumber ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(phone))
@@ -335,14 +343,19 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
         _vm.StopLiveUpdates();
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _shellVm.PropertyChanged -= OnShellVmPropertyChanged;
+        ActualThemeChanged -= OnActualThemeChanged;
         _vm.Dispose();
         base.OnNavigatedFrom(e);
     }
 
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
+        SyncGateBranding();
         SyncFromVm();
     }
+
+    private void OnActualThemeChanged(FrameworkElement sender, object args) =>
+        SyncGateBranding();
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -426,12 +439,26 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
 
     private void SyncGateBranding()
     {
-        var nextUri = _vm.LogoUri ?? _shellVm.ActiveGateLogoUri;
+        var isDark = IsDarkTheme;
+        var resolved = _vm.ResolveBrand(isDark);
+        if (resolved.Uri is null)
+        {
+            resolved = _shellVm.ResolveActiveGateBrand(BrandSurface.Compact, isDark);
+        }
+
+        var nextUri = resolved.Uri;
+        var nextIsBanner = resolved.IsBanner;
         if (!Equals(_gateLogoUri, nextUri))
         {
             _gateLogoUri = nextUri;
             _gateLogoFailed = false;
             GateLogoSource = nextUri is null ? null : new BitmapImage(nextUri);
+        }
+
+        if (_gateLogoIsBanner != nextIsBanner)
+        {
+            _gateLogoIsBanner = nextIsBanner;
+            OnPropertyChanged(nameof(GateLogoMaxWidth));
         }
 
         OnPropertyChanged(nameof(ShowGateLogo));

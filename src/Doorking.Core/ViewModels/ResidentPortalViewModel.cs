@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Doorking.Core.Auth;
 using Doorking.Core.Domain;
+using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 
@@ -48,14 +49,46 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LogoUri))]
+    [NotifyPropertyChangedFor(nameof(LogoDarkUri))]
+    [NotifyPropertyChangedFor(nameof(BannerUri))]
+    [NotifyPropertyChangedFor(nameof(BannerDarkUri))]
     [NotifyPropertyChangedFor(nameof(LogoMode))]
     [NotifyPropertyChangedFor(nameof(ShowLogo))]
     [NotifyPropertyChangedFor(nameof(ShowSiteName))]
     public partial PortalMeReply? Me { get; set; }
 
-    public Uri? LogoUri => ServerUrlHelper.ResolveBrandingImageUri(
-        _api.CurrentSessionIdentity.ServerUrl,
-        !string.IsNullOrWhiteSpace(Me?.LogoUrl) ? Me!.LogoUrl : Me?.Gate?.LogoUrl);
+    private string? EffectiveLogoUrl =>
+        !string.IsNullOrWhiteSpace(Me?.LogoUrl) ? Me!.LogoUrl : Me?.Gate?.LogoUrl;
+
+    private string? EffectiveLogoDarkUrl =>
+        !string.IsNullOrWhiteSpace(Me?.LogoDarkUrl) ? Me!.LogoDarkUrl : Me?.Gate?.LogoDarkUrl;
+
+    private string? EffectiveBannerUrl =>
+        !string.IsNullOrWhiteSpace(Me?.BannerUrl) ? Me!.BannerUrl : Me?.Gate?.BannerUrl;
+
+    private string? EffectiveBannerDarkUrl =>
+        !string.IsNullOrWhiteSpace(Me?.BannerDarkUrl) ? Me!.BannerDarkUrl : Me?.Gate?.BannerDarkUrl;
+
+    public ResolvedBrandUri ResolveBrand(bool isDark) =>
+        BrandHelper.ResolveBrandUri(
+            _api.CurrentSessionIdentity.ServerUrl,
+            BrandSurface.Compact,
+            isDark,
+            EffectiveLogoUrl,
+            EffectiveLogoDarkUrl,
+            EffectiveBannerUrl,
+            EffectiveBannerDarkUrl);
+
+    public Uri? LogoUri => ResolveBrand(isDark: false).Uri;
+
+    public Uri? LogoDarkUri =>
+        ServerUrlHelper.ResolveBrandingImageUri(_api.CurrentSessionIdentity.ServerUrl, EffectiveLogoDarkUrl);
+
+    public Uri? BannerUri =>
+        ServerUrlHelper.ResolveBrandingImageUri(_api.CurrentSessionIdentity.ServerUrl, EffectiveBannerUrl);
+
+    public Uri? BannerDarkUri =>
+        ServerUrlHelper.ResolveBrandingImageUri(_api.CurrentSessionIdentity.ServerUrl, EffectiveBannerDarkUrl);
 
     public string LogoMode
     {
