@@ -731,4 +731,133 @@ public sealed class ModelsAndJsonTests
         Assert.False(testFail.Ok);
         Assert.Equal("535 Authentication failed", testFail.Error);
     }
+
+    [Fact]
+    public void GateBrandingV2Models_DeserializeAndSerializeAllSlotsAndDirectSignInMetadata()
+    {
+        const string sessionJson = """
+            {
+              "loggedIn": true,
+              "user": "admin",
+              "hubOrigin": "https://hub.example.com",
+              "verifiedGateCount": 2,
+              "branding": {
+                "siteName": "Oakwood Estates",
+                "logoUrl": null,
+                "logoDarkUrl": "/api/branding/11111111111111111111111111111111",
+                "bannerUrl": "/api/branding/22222222222222222222222222222222",
+                "bannerDarkUrl": "/api/branding/33333333333333333333333333333333",
+                "logoMode": "replace_name",
+                "slug": "oakwood"
+              },
+              "gate": {
+                "phoneNumber": "5550100",
+                "siteName": "Oakwood Estates",
+                "role": "admin",
+                "logoUrl": "/api/branding/00000000000000000000000000000000",
+                "logoDarkUrl": "/api/branding/11111111111111111111111111111111",
+                "bannerUrl": "/api/branding/22222222222222222222222222222222",
+                "bannerDarkUrl": "/api/branding/33333333333333333333333333333333",
+                "logoMode": "with_name",
+                "logoSlug": "oakwood",
+                "customDomain": "gate.oakwood.example"
+              }
+            }
+            """;
+
+        var session = JsonSerializer.Deserialize(sessionJson, DoorkingJsonContext.Default.SessionResponse);
+        Assert.NotNull(session);
+        Assert.Equal("https://hub.example.com", session.HubOrigin);
+        Assert.Equal(2, session.VerifiedGateCount);
+
+        Assert.NotNull(session.Branding);
+        Assert.Null(session.Branding.LogoUrl);
+        Assert.Equal("/api/branding/11111111111111111111111111111111", session.Branding.LogoDarkUrl);
+        Assert.Equal("/api/branding/22222222222222222222222222222222", session.Branding.BannerUrl);
+        Assert.Equal("/api/branding/33333333333333333333333333333333", session.Branding.BannerDarkUrl);
+        Assert.Equal("replace_name", session.Branding.LogoMode);
+        Assert.Equal("oakwood", session.Branding.Slug);
+
+        Assert.NotNull(session.Gate);
+        Assert.Equal("/api/branding/00000000000000000000000000000000", session.Gate.LogoUrl);
+        Assert.Equal("/api/branding/11111111111111111111111111111111", session.Gate.LogoDarkUrl);
+        Assert.Equal("/api/branding/22222222222222222222222222222222", session.Gate.BannerUrl);
+        Assert.Equal("/api/branding/33333333333333333333333333333333", session.Gate.BannerDarkUrl);
+        Assert.Equal("gate.oakwood.example", session.Gate.CustomDomain);
+
+        const string logoReplyJson = """
+            {
+              "ok": true,
+              "logoUrl": "/api/branding/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "logoDarkUrl": null,
+              "bannerUrl": "/api/branding/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "bannerDarkUrl": "/api/branding/cccccccccccccccccccccccccccccccc",
+              "logoMode": "replace_name",
+              "logoSlug": "oakwood"
+            }
+            """;
+
+        var logoReply = JsonSerializer.Deserialize(logoReplyJson, DoorkingJsonContext.Default.LogoActionResponse);
+        Assert.NotNull(logoReply);
+        Assert.True(logoReply.Ok);
+        Assert.Equal("/api/branding/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", logoReply.LogoUrl);
+        Assert.Null(logoReply.LogoDarkUrl);
+        Assert.Equal("/api/branding/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", logoReply.BannerUrl);
+        Assert.Equal("/api/branding/cccccccccccccccccccccccccccccccc", logoReply.BannerDarkUrl);
+        Assert.Equal("replace_name", logoReply.LogoMode);
+        Assert.Equal("oakwood", logoReply.LogoSlug);
+
+        const string domainReplyJson = """
+            {
+              "enabled": true,
+              "hubOrigin": "https://hub.example.com",
+              "verifiedGateCount": 1,
+              "domain": {
+                "domain": "gate.oakwood.example",
+                "status": "verified"
+              }
+            }
+            """;
+
+        var domainReply = JsonSerializer.Deserialize(domainReplyJson, DoorkingJsonContext.Default.GateDomainReply);
+        Assert.NotNull(domainReply);
+        Assert.True(domainReply.Enabled);
+        Assert.Equal("https://hub.example.com", domainReply.HubOrigin);
+        Assert.Equal(1, domainReply.VerifiedGateCount);
+        Assert.Equal("gate.oakwood.example", domainReply.Domain?.Domain);
+
+        const string portalJson = """
+            {
+              "gate": {
+                "phoneNumber": "5550100",
+                "siteName": "Oakwood",
+                "logoUrl": "/api/branding/00000000000000000000000000000000",
+                "logoDarkUrl": "/api/branding/11111111111111111111111111111111",
+                "bannerUrl": "/api/branding/22222222222222222222222222222222",
+                "bannerDarkUrl": "/api/branding/33333333333333333333333333333333",
+                "logoMode": "with_name"
+              },
+              "logoDarkUrl": "/api/branding/44444444444444444444444444444444",
+              "bannerUrl": "/api/branding/55555555555555555555555555555555",
+              "bannerDarkUrl": "/api/branding/66666666666666666666666666666666",
+              "logoMode": "replace_name"
+            }
+            """;
+
+        var portal = JsonSerializer.Deserialize(portalJson, DoorkingJsonContext.Default.PortalMeReply);
+        Assert.NotNull(portal);
+        Assert.Equal("/api/branding/44444444444444444444444444444444", portal.LogoDarkUrl);
+        Assert.Equal("/api/branding/55555555555555555555555555555555", portal.BannerUrl);
+        Assert.Equal("/api/branding/66666666666666666666666666666666", portal.BannerDarkUrl);
+        Assert.Equal("/api/branding/11111111111111111111111111111111", portal.Gate.LogoDarkUrl);
+        Assert.Equal("/api/branding/22222222222222222222222222222222", portal.Gate.BannerUrl);
+        Assert.Equal("/api/branding/33333333333333333333333333333333", portal.Gate.BannerDarkUrl);
+
+        var uploadJson = JsonSerializer.Serialize(
+            new LogoUploadRequest("AQID", "image/png", "with_name", "oakwood", slot: "banner_dark"),
+            DoorkingJsonContext.Default.LogoUploadRequest);
+        using var uploadDoc = JsonDocument.Parse(uploadJson);
+        Assert.Equal("banner_dark", uploadDoc.RootElement.GetProperty("slot").GetString());
+        Assert.Equal("AQID", uploadDoc.RootElement.GetProperty("data").GetString());
+    }
 }

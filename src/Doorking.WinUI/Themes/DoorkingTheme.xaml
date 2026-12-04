@@ -28,8 +28,8 @@
             <SolidColorBrush x:Key="SuccessSurfaceBrush" Color="#FF1E3A1E" />
             <SolidColorBrush x:Key="WarningAccentBrush" Color="#FFFCE100" />
             <SolidColorBrush x:Key="WarningSurfaceBrush" Color="#FF433519" />
-            <SolidColorBrush x:Key="BrandingLogoPillBackgroundBrush" Color="#EBFFFFFF" />
-            <Thickness x:Key="BrandingLogoPillPadding">6,2</Thickness>
+            <SolidColorBrush x:Key="BrandingLogoPillBackgroundBrush" Color="#00FFFFFF" />
+            <Thickness x:Key="BrandingLogoPillPadding">0</Thickness>
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="HighContrast">
@@ -42,8 +42,8 @@
             <StaticResource x:Key="SuccessSurfaceBrush" ResourceKey="SystemColorWindowColorBrush" />
             <StaticResource x:Key="WarningAccentBrush" ResourceKey="SystemColorHotlightColorBrush" />
             <StaticResource x:Key="WarningSurfaceBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <SolidColorBrush x:Key="BrandingLogoPillBackgroundBrush" Color="#EBFFFFFF" />
-            <Thickness x:Key="BrandingLogoPillPadding">6,2</Thickness>
+            <SolidColorBrush x:Key="BrandingLogoPillBackgroundBrush" Color="#00FFFFFF" />
+            <Thickness x:Key="BrandingLogoPillPadding">0</Thickness>
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 

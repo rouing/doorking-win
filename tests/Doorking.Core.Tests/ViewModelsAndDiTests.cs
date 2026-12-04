@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Doorking.Core;
 using Doorking.Core.Auth;
+using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 using Doorking.Core.ViewModels;
@@ -3715,6 +3716,181 @@ public sealed class ViewModelsAndDiTests
         Assert.Null(testReply);
         Assert.True(vm.EmailStatusIsError);
         Assert.DoesNotContain(stub.Requests, r => r.RequestUri!.AbsolutePath.EndsWith("/email/test", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task BrandingV2_ViewModelsPropagateSlotsThemeSwitchingAndDirectSignInVisibility()
+    {
+        const string icon = "/api/branding/11111111111111111111111111111111";
+        const string iconDark = "/api/branding/22222222222222222222222222222222";
+        const string banner = "/api/branding/33333333333333333333333333333333";
+        const string bannerDark = "/api/branding/44444444444444444444444444444444";
+
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "tok-brand-v2"));
+        var deletedSlots = new List<string?>();
+        var uploadedSlots = new List<string>();
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("PUT", "/api/gates/5550100/logo") => Execute(() =>
+            {
+                var bodyText = req.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? "{}";
+                using var doc = JsonDocument.Parse(bodyText);
+                var slot = doc.RootElement.GetProperty("slot").GetString() ?? "icon";
+                uploadedSlots.Add(slot);
+                return StubHttpMessageHandler.JsonResponse($$"""
+                    {
+                      "ok": true,
+                      "logoUrl": "{{icon}}",
+                      "logoDarkUrl": "{{iconDark}}",
+                      "bannerUrl": "{{banner}}",
+                      "bannerDarkUrl": "{{bannerDark}}",
+                      "logoMode": "with_name",
+                      "logoSlug": "oakwood"
+                    }
+                    """);
+            }),
+            ("PUT", "/api/gates/5550100/logo/settings") => StubHttpMessageHandler.JsonResponse($$"""
+                {
+                  "ok": true,
+                  "logoUrl": "{{icon}}",
+                  "logoDarkUrl": "{{iconDark}}",
+                  "bannerUrl": "{{banner}}",
+                  "bannerDarkUrl": "{{bannerDark}}",
+                  "logoMode": "replace_name",
+                  "logoSlug": "oakwood"
+                }
+                """),
+            ("DELETE", "/api/gates/5550100/logo") => Execute(() =>
+            {
+                var query = req.RequestUri!.Query;
+                string? slot = query.StartsWith("?slot=", StringComparison.Ordinal)
+                    ? Uri.UnescapeDataString(query["?slot=".Length..])
+                    : null;
+                deletedSlots.Add(slot);
+                return StubHttpMessageHandler.JsonResponse($$"""
+                    {
+                      "ok": true,
+                      "logoUrl": "{{(slot is null ? "" : icon)}}",
+                      "logoDarkUrl": {{(slot is null or "icon_dark" ? "null" : $"\"{iconDark}\"")}},
+                      "bannerUrl": "{{(slot is null ? "" : banner)}}",
+                      "bannerDarkUrl": {{(slot is null or "banner_dark" ? "null" : $"\"{bannerDark}\"")}},
+                      "logoMode": "replace_name",
+                      "logoSlug": "oakwood"
+                    }
+                    """);
+            }),
+            _ => StubHttpMessageHandler.JsonResponse("{}"),
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+
+        // 1. AppShellViewModel propagates HubOrigin, VerifiedGateCount, CustomDomain, and 4 brand slots
+        var shell = new AppShellViewModel(api, store, authHandler);
+        var gate = new GateInfoDto(
+            "5550100",
+            "Oakwood Estates",
+            "",
+            "admin",
+            logoUrl: icon,
+            logoMode: "with_name",
+            logoSlug: "oakwood",
+            logoDarkUrl: iconDark,
+            bannerUrl: banner,
+            bannerDarkUrl: bannerDark,
+            customDomain: "gate.example.com");
+
+        await shell.ApplySessionAsync(new SessionResponse
+        {
+            LoggedIn = true,
+            User = "admin",
+            HubOrigin = "https://hub.example.com",
+            VerifiedGateCount = 1,
+            Gate = gate,
+        });
+
+        Assert.Equal("https://hub.example.com", shell.HubOrigin);
+        Assert.Equal(1, shell.VerifiedGateCount);
+        Assert.Equal(new Uri("https://gate.example.com" + icon), shell.ResolveActiveGateBrand(BrandSurface.Compact, isDark: false).Uri);
+        Assert.Equal(new Uri("https://gate.example.com" + iconDark), shell.ResolveActiveGateBrand(BrandSurface.Compact, isDark: true).Uri);
+        Assert.True(shell.ResolveActiveGateBrand(BrandSurface.Hero, isDark: true).IsBanner);
+        Assert.Equal(new Uri("https://gate.example.com" + bannerDark), shell.ResolveActiveGateBrand(BrandSurface.Hero, isDark: true).Uri);
+
+        // 2. SignInViewModel resolves Hero assets dynamically for Light vs Dark
+        var signIn = new SignInViewModel(api, store)
+        {
+            ServerUrl = "https://hub.example.com",
+            ActiveBranding = new GateBranding("Oakwood", icon, "with_name", "oakwood", iconDark, banner, bannerDark),
+        };
+        var signInLight = signIn.ResolveBrandingAsset(isDark: false);
+        var signInDark = signIn.ResolveBrandingAsset(isDark: true);
+        Assert.True(signInLight.IsBanner);
+        Assert.Equal(new Uri("https://hub.example.com" + banner), signInLight.Uri);
+        Assert.True(signInDark.IsBanner);
+        Assert.Equal(new Uri("https://hub.example.com" + bannerDark), signInDark.Uri);
+
+        // 3. GatePickerItem switches dynamically on UpdateTheme and supports banner-only compact fallback
+        var bannerOnlyGate = new GateInfoDto("5550200", "Banner Gate", "", "admin", bannerUrl: banner, bannerDarkUrl: bannerDark);
+        var pickerCard = new GatePickerItem(bannerOnlyGate, "https://hub.example.com", isDark: false);
+        Assert.True(pickerCard.IsBanner);
+        Assert.Equal(new Uri("https://hub.example.com" + banner), pickerCard.LogoUri);
+        pickerCard.UpdateTheme(isDark: true);
+        Assert.True(pickerCard.IsBanner);
+        Assert.Equal(new Uri("https://hub.example.com" + bannerDark), pickerCard.LogoUri);
+
+        // 4. ResidentPortalViewModel resolves Compact Light vs Dark from PortalMeReply
+        var sseClient = new GateSseClient(httpClient, store);
+        using var portalVm = new ResidentPortalViewModel(api, sseClient)
+        {
+            Me = new PortalMeReply
+            {
+                Gate = new PortalGateDto { PhoneNumber = "5550100", SiteName = "Oakwood" },
+                LogoUrl = icon,
+                LogoDarkUrl = iconDark,
+                BannerUrl = banner,
+                BannerDarkUrl = bannerDark,
+                LogoMode = "with_name",
+            },
+        };
+        Assert.Equal(new Uri("https://gate.example.com" + icon), portalVm.ResolveBrand(isDark: false).Uri);
+        Assert.Equal(new Uri("https://gate.example.com" + iconDark), portalVm.ResolveBrand(isDark: true).Uri);
+        Assert.False(portalVm.ResolveBrand(isDark: true).IsBanner);
+
+        // 5. SystemSettingsViewModel: DirectSignIn hides hub slug on single-gate custom domain,
+        //    shows HubOrigin-anchored slug on multi-gate, and deletes dark variants when toggled OFF + saved.
+        var settingsVm = new SystemSettingsViewModel(api) { IsAdmin = true, GatePhone = "5550100" };
+        settingsVm.ApplySessionContext(shell.Session);
+        settingsVm.ApplyGateBranding(gate);
+
+        Assert.True(settingsVm.SeparateIconDarkVariant);
+        Assert.True(settingsVm.SeparateBannerDarkVariant);
+        Assert.True(settingsVm.DirectSignIn.HideHubSlug);
+        Assert.Equal("https://gate.example.com", settingsVm.DirectSignIn.CustomDomainWebUrl);
+        Assert.Null(settingsVm.DirectSignIn.HubSlugWebUrl);
+
+        // Switch to multi-gate -> slug links appear anchored to HubOrigin (NOT gate.example.com!)
+        settingsVm.SessionVerifiedGateCount = 3;
+        Assert.False(settingsVm.DirectSignIn.HideHubSlug);
+        Assert.Equal("https://hub.example.com/?gate=oakwood", settingsVm.DirectSignIn.HubSlugWebUrl);
+        Assert.Equal("https://hub.example.com/open-app?gate=oakwood", settingsVm.DirectSignIn.HubSlugOpenAppUrl);
+
+        // Banner allows >512 KB up to 1 MB, while Icon rejects >512 KB
+        var bytes700Kb = new byte[700 * 1024];
+        Assert.False(await settingsVm.UploadLogoAsync(bytes700Kb, "image/png", BrandSlots.Icon));
+        Assert.Contains("512 KB", settingsVm.LogoErrorMessage);
+        Assert.True(await settingsVm.UploadLogoAsync(bytes700Kb, "image/png", BrandSlots.Banner));
+        Assert.Contains(BrandSlots.Banner, uploadedSlots);
+
+        // Toggle OFF SeparateIconDarkVariant and save -> deletes icon_dark via DELETE ?slot=icon_dark
+        settingsVm.ReplaceGateName = true;
+        settingsVm.SeparateIconDarkVariant = false;
+        Assert.True(await settingsVm.SaveLogoSettingsAsync());
+        Assert.Contains(BrandSlots.IconDark, deletedSlots);
+        Assert.Null(settingsVm.LogoDarkUrl);
+        Assert.False(settingsVm.SeparateIconDarkVariant);
+        Assert.True(settingsVm.SeparateBannerDarkVariant);
     }
 
     private static HttpResponseMessage Execute(Func<HttpResponseMessage> action) => action();

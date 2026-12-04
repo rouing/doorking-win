@@ -32,8 +32,8 @@
                             <Image
                                 x:Name="SignInBrandingLogoImage"
                                 Source="{x:Bind BrandingLogoSource, Mode=OneWay}"
-                                MaxHeight="44"
-                                MaxWidth="200"
+                                MaxHeight="{x:Bind BrandingLogoMaxHeight, Mode=OneWay}"
+                                MaxWidth="{x:Bind BrandingLogoMaxWidth, Mode=OneWay}"
                                 Stretch="Uniform"
                                 AutomationProperties.Name="{x:Bind BrandingTitle, Mode=OneWay}"
                                 ImageFailed="OnBrandingLogoImageFailed" />

@@ -41,6 +41,8 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSwitchPortalMode))]
+    [NotifyPropertyChangedFor(nameof(HubOrigin))]
+    [NotifyPropertyChangedFor(nameof(VerifiedGateCount))]
     public partial SessionResponse? Session { get; set; }
 
     [ObservableProperty]
@@ -49,7 +51,11 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSwitchPortalMode))]
     [NotifyPropertyChangedFor(nameof(ActiveGateLogoUri))]
+    [NotifyPropertyChangedFor(nameof(ActiveGateLogoDarkUri))]
+    [NotifyPropertyChangedFor(nameof(ActiveGateBannerUri))]
+    [NotifyPropertyChangedFor(nameof(ActiveGateBannerDarkUri))]
     [NotifyPropertyChangedFor(nameof(ActiveGateLogoMode))]
+    [NotifyPropertyChangedFor(nameof(ActiveGateCustomDomain))]
     [NotifyPropertyChangedFor(nameof(ShowActiveGateLogo))]
     [NotifyPropertyChangedFor(nameof(ShowActiveGateSiteName))]
     public partial GateInfoDto? ActiveGate { get; set; }
@@ -59,8 +65,33 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         && Session?.IsResidentOnly != true
         && ActiveGate is not null;
 
+    public string? HubOrigin => Session?.HubOrigin;
+
+    public int? VerifiedGateCount => Session?.VerifiedGateCount;
+
+    public string? ActiveGateCustomDomain => ActiveGate?.CustomDomain;
+
     public Uri? ActiveGateLogoUri =>
-        ServerUrlHelper.ResolveBrandingImageUri(_sessionStore.Current.ServerUrl, ActiveGate?.LogoUrl);
+        ResolveActiveGateBrand(BrandSurface.Compact, isDark: false).Uri;
+
+    public Uri? ActiveGateLogoDarkUri =>
+        ServerUrlHelper.ResolveBrandingImageUri(_sessionStore.Current.ServerUrl, ActiveGate?.LogoDarkUrl);
+
+    public Uri? ActiveGateBannerUri =>
+        ServerUrlHelper.ResolveBrandingImageUri(_sessionStore.Current.ServerUrl, ActiveGate?.BannerUrl);
+
+    public Uri? ActiveGateBannerDarkUri =>
+        ServerUrlHelper.ResolveBrandingImageUri(_sessionStore.Current.ServerUrl, ActiveGate?.BannerDarkUrl);
+
+    public ResolvedBrandUri ResolveActiveGateBrand(BrandSurface surface, bool isDark) =>
+        BrandHelper.ResolveBrandUri(
+            _sessionStore.Current.ServerUrl,
+            surface,
+            isDark,
+            ActiveGate?.LogoUrl,
+            ActiveGate?.LogoDarkUrl,
+            ActiveGate?.BannerUrl,
+            ActiveGate?.BannerDarkUrl);
 
     public string ActiveGateLogoMode =>
         !string.IsNullOrWhiteSpace(ActiveGate?.LogoMode) ? ActiveGate!.LogoMode : "with_name";
@@ -71,7 +102,22 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         !ShowActiveGateLogo
         || !string.Equals(ActiveGateLogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
 
-    public void UpdateActiveGateBranding(string? logoUrl, string? logoMode, string? logoSlug)
+    public void UpdateActiveGateBranding(string? logoUrl, string? logoMode, string? logoSlug) =>
+        UpdateActiveGateBranding(
+            logoUrl,
+            ActiveGate?.LogoDarkUrl,
+            ActiveGate?.BannerUrl,
+            ActiveGate?.BannerDarkUrl,
+            logoMode,
+            logoSlug);
+
+    public void UpdateActiveGateBranding(
+        string? logoUrl,
+        string? logoDarkUrl,
+        string? bannerUrl,
+        string? bannerDarkUrl,
+        string? logoMode,
+        string? logoSlug)
     {
         if (ActiveGate is null)
         {
@@ -82,9 +128,35 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         var updatedGate = ActiveGate with
         {
             LogoUrl = logoUrl,
+            LogoDarkUrl = logoDarkUrl,
+            BannerUrl = bannerUrl,
+            BannerDarkUrl = bannerDarkUrl,
             LogoMode = normalizedMode,
             LogoSlug = logoSlug,
         };
+        ActiveGate = updatedGate;
+
+        if (Session?.Gate is not null
+            && string.Equals(Session.Gate.PhoneNumber, updatedGate.PhoneNumber, StringComparison.Ordinal))
+        {
+            Session = Session with { Gate = updatedGate };
+        }
+    }
+
+    public void UpdateActiveGateCustomDomain(string? customDomain)
+    {
+        if (ActiveGate is null)
+        {
+            return;
+        }
+
+        var normalized = string.IsNullOrWhiteSpace(customDomain) ? null : customDomain.Trim().ToLowerInvariant();
+        if (string.Equals(ActiveGate.CustomDomain, normalized, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var updatedGate = ActiveGate with { CustomDomain = normalized };
         ActiveGate = updatedGate;
 
         if (Session?.Gate is not null

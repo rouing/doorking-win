@@ -51,6 +51,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
     private Uri? _brandingLogoUri;
     private ImageSource? _brandingLogoSource;
     private bool _brandingLogoFailed;
+    private bool _brandingIsBanner;
     private string _brandingTitle = "DoorKing Gate Manager";
 
     public SignInPage()
@@ -114,11 +115,19 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         private set => SetField(ref _brandingLogoSource, value);
     }
 
+    public double BrandingLogoMaxWidth => _brandingIsBanner ? 280.0 : 200.0;
+
+    public double BrandingLogoMaxHeight => _brandingIsBanner ? 52.0 : 44.0;
+
     public bool ShowBrandingLogo => _brandingLogoUri is not null && !_brandingLogoFailed;
 
     public bool ShowDefaultAppLogo => !ShowBrandingLogo;
 
-    public bool ShowBrandText => !ShowBrandingLogo || _vm.ShowBrandText;
+    public bool ShowBrandText =>
+        !ShowBrandingLogo
+        || !string.Equals(_vm.ActiveBranding?.LogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
+
+    private bool IsDarkTheme => ActualTheme == ElementTheme.Dark;
 
     public string BrandingTitle
     {
@@ -282,6 +291,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
             _shellVm.DeepLinkFailed += OnShellDeepLinkFailed;
             _shellVm.ServerConfigured += OnShellServerConfigured;
             _shellVm.PropertyChanged += OnShellPropertyChanged;
+            ActualThemeChanged += OnActualThemeChanged;
 
             IsForcedPasswordChangeMode = e.Parameter is AppScreen screen && screen == AppScreen.ForcedPasswordChange;
             SyncFromVm();
@@ -311,6 +321,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         _shellVm.DeepLinkFailed -= OnShellDeepLinkFailed;
         _shellVm.ServerConfigured -= OnShellServerConfigured;
         _shellVm.PropertyChanged -= OnShellPropertyChanged;
+        ActualThemeChanged -= OnActualThemeChanged;
         base.OnNavigatedFrom(e);
     }
 
@@ -505,16 +516,28 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         OnPropertyChanged(nameof(ShowOptionalSsoButtons));
     }
 
+    private void OnActualThemeChanged(FrameworkElement sender, object args) =>
+        SyncBrandingFromVm();
+
     private void SyncBrandingFromVm()
     {
         BrandingTitle = _vm.BrandingTitle;
 
-        var nextUri = _vm.BrandingLogoUri;
+        var resolved = _vm.ResolveBrandingAsset(IsDarkTheme);
+        var nextUri = resolved.Uri;
+        var nextIsBanner = resolved.IsBanner;
         if (!Equals(_brandingLogoUri, nextUri))
         {
             _brandingLogoUri = nextUri;
             _brandingLogoFailed = false;
             BrandingLogoSource = nextUri is null ? null : new BitmapImage(nextUri);
+        }
+
+        if (_brandingIsBanner != nextIsBanner)
+        {
+            _brandingIsBanner = nextIsBanner;
+            OnPropertyChanged(nameof(BrandingLogoMaxWidth));
+            OnPropertyChanged(nameof(BrandingLogoMaxHeight));
         }
 
         OnPropertyChanged(nameof(ShowBrandingLogo));

@@ -1,8 +1,8 @@
 using System.Collections.ObjectModel;
-using System.Text.RegularExpressions;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Doorking.Core.Auth;
+using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 
@@ -14,16 +14,25 @@ public sealed class GateBrandingChangedEventArgs : EventArgs
         string gatePhone,
         string? logoUrl,
         string logoMode,
-        string? logoSlug)
+        string? logoSlug,
+        string? logoDarkUrl = null,
+        string? bannerUrl = null,
+        string? bannerDarkUrl = null)
     {
         GatePhone = gatePhone ?? string.Empty;
         LogoUrl = logoUrl;
+        LogoDarkUrl = logoDarkUrl;
+        BannerUrl = bannerUrl;
+        BannerDarkUrl = bannerDarkUrl;
         LogoMode = string.IsNullOrWhiteSpace(logoMode) ? "with_name" : logoMode;
         LogoSlug = logoSlug;
     }
 
     public string GatePhone { get; }
     public string? LogoUrl { get; }
+    public string? LogoDarkUrl { get; }
+    public string? BannerUrl { get; }
+    public string? BannerDarkUrl { get; }
     public string LogoMode { get; }
     public string? LogoSlug { get; }
 }
@@ -36,7 +45,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     public const int MaxRepeatedDeniedThreshold = 20;
     public const int MinRepeatedDeniedWindowMinutes = 1;
     public const int MaxRepeatedDeniedWindowMinutes = 120;
-    public const int MaxLogoBytes = 512 * 1024;
+    public const int MaxLogoBytes = BrandSlots.MaxIconBytes;
+    public const int MaxBannerBytes = BrandSlots.MaxBannerBytes;
 
     private static readonly HashSet<string> AllowedLogoContentTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -44,9 +54,6 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         "image/jpeg",
         "image/webp",
     };
-
-    [GeneratedRegex(@"\A[a-z0-9][a-z0-9-]{0,63}\z", RegexOptions.CultureInvariant)]
-    private static partial Regex LogoSlugRegex();
 
     private readonly DoorkingApiClient _api;
     private readonly object _syncLock = new();
@@ -100,6 +107,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSaveDomain))]
+    [NotifyPropertyChangedFor(nameof(DirectSignIn))]
     public partial GateDomainReply? GateDomain { get; set; }
 
     [ObservableProperty]
@@ -419,13 +427,113 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LogoUri))]
+    [NotifyPropertyChangedFor(nameof(HasIcon))]
     [NotifyPropertyChangedFor(nameof(HasLogo))]
+    [NotifyPropertyChangedFor(nameof(HasAnyBrandingAsset))]
     public partial string? LogoUrl { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LogoDarkUri))]
+    [NotifyPropertyChangedFor(nameof(HasIconDark))]
+    [NotifyPropertyChangedFor(nameof(HasLogo))]
+    [NotifyPropertyChangedFor(nameof(HasAnyBrandingAsset))]
+    public partial string? LogoDarkUrl { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BannerUri))]
+    [NotifyPropertyChangedFor(nameof(HasBanner))]
+    [NotifyPropertyChangedFor(nameof(HasLogo))]
+    [NotifyPropertyChangedFor(nameof(HasAnyBrandingAsset))]
+    public partial string? BannerUrl { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BannerDarkUri))]
+    [NotifyPropertyChangedFor(nameof(HasBannerDark))]
+    [NotifyPropertyChangedFor(nameof(HasLogo))]
+    [NotifyPropertyChangedFor(nameof(HasAnyBrandingAsset))]
+    public partial string? BannerDarkUrl { get; set; }
+
+    [ObservableProperty]
+    public partial bool SeparateIconDarkVariant { get; set; }
+
+    [ObservableProperty]
+    public partial bool SeparateBannerDarkVariant { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DirectSignIn))]
+    public partial string? GateCustomDomain { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DirectSignIn))]
+    public partial string? SessionHubOrigin { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DirectSignIn))]
+    public partial int? SessionVerifiedGateCount { get; set; }
 
     public Uri? LogoUri =>
         ServerUrlHelper.ResolveBrandingImageUri(_api.CurrentSessionIdentity.ServerUrl, LogoUrl);
 
-    public bool HasLogo => LogoUri is not null;
+    public Uri? LogoDarkUri =>
+        ServerUrlHelper.ResolveBrandingImageUri(_api.CurrentSessionIdentity.ServerUrl, LogoDarkUrl);
+
+    public Uri? BannerUri =>
+        ServerUrlHelper.ResolveBrandingImageUri(_api.CurrentSessionIdentity.ServerUrl, BannerUrl);
+
+    public Uri? BannerDarkUri =>
+        ServerUrlHelper.ResolveBrandingImageUri(_api.CurrentSessionIdentity.ServerUrl, BannerDarkUrl);
+
+    public bool HasIcon => LogoUri is not null;
+
+    public bool HasIconDark => LogoDarkUri is not null;
+
+    public bool HasBanner => BannerUri is not null;
+
+    public bool HasBannerDark => BannerDarkUri is not null;
+
+    public bool HasAnyBrandingAsset => HasIcon || HasIconDark || HasBanner || HasBannerDark;
+
+    public bool HasLogo => HasAnyBrandingAsset;
+
+    public string? EffectiveVerifiedCustomDomain
+    {
+        get
+        {
+            if (GateDomain is not null)
+            {
+                return GateDomain.Domain is { } rec
+                    && string.Equals(rec.Status, "verified", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(rec.Domain)
+                    ? rec.Domain
+                    : null;
+            }
+
+            return string.IsNullOrWhiteSpace(GateCustomDomain) ? null : GateCustomDomain;
+        }
+    }
+
+    public string? EffectiveHubOrigin =>
+        !string.IsNullOrWhiteSpace(GateDomain?.HubOrigin) ? GateDomain!.HubOrigin : SessionHubOrigin;
+
+    public int? EffectiveVerifiedGateCount =>
+        GateDomain?.VerifiedGateCount ?? SessionVerifiedGateCount;
+
+    public DirectSignInContext DirectSignIn => BrandHelper.ResolveDirectSignInContext(
+        EffectiveVerifiedCustomDomain,
+        EffectiveHubOrigin,
+        _api.CurrentSessionIdentity.ServerUrl,
+        EffectiveVerifiedGateCount,
+        LogoSlug);
+
+    public ResolvedBrandUri ResolvePreviewAsset(BrandSurface surface, bool isDark) =>
+        BrandHelper.ResolveBrandUri(
+            _api.CurrentSessionIdentity.ServerUrl,
+            surface,
+            isDark,
+            LogoUrl,
+            SeparateIconDarkVariant ? LogoDarkUrl : null,
+            BannerUrl,
+            SeparateBannerDarkVariant ? BannerDarkUrl : null);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ReplaceGateName))]
@@ -445,6 +553,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DirectSignIn))]
     public partial string LogoSlug { get; set; } = string.Empty;
 
     [ObservableProperty]
@@ -456,12 +565,24 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial string? LogoErrorMessage { get; set; }
 
+    public void ApplySessionContext(SessionResponse? session)
+    {
+        SessionHubOrigin = session?.HubOrigin;
+        SessionVerifiedGateCount = session?.VerifiedGateCount;
+    }
+
     public void ApplyGateBranding(GateInfoDto? gate)
     {
         if (gate is null)
         {
             IsAdmin = true;
             LogoUrl = null;
+            LogoDarkUrl = null;
+            BannerUrl = null;
+            BannerDarkUrl = null;
+            SeparateIconDarkVariant = false;
+            SeparateBannerDarkVariant = false;
+            GateCustomDomain = null;
             LogoMode = "with_name";
             LogoSlug = string.Empty;
             return;
@@ -469,6 +590,12 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         IsAdmin = string.Equals(gate.Role, "admin", StringComparison.OrdinalIgnoreCase);
         LogoUrl = gate.LogoUrl;
+        LogoDarkUrl = gate.LogoDarkUrl;
+        BannerUrl = gate.BannerUrl;
+        BannerDarkUrl = gate.BannerDarkUrl;
+        SeparateIconDarkVariant = !string.IsNullOrWhiteSpace(gate.LogoDarkUrl);
+        SeparateBannerDarkVariant = !string.IsNullOrWhiteSpace(gate.BannerDarkUrl);
+        GateCustomDomain = gate.CustomDomain;
         LogoMode = string.IsNullOrWhiteSpace(gate.LogoMode) ? "with_name" : gate.LogoMode;
         LogoSlug = gate.LogoSlug ?? string.Empty;
     }
@@ -1790,9 +1917,16 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
     }
 
+    public Task<bool> UploadLogoAsync(
+        byte[] bytes,
+        string contentType,
+        CancellationToken ct = default) =>
+        UploadLogoAsync(bytes, contentType, BrandSlots.Icon, ct);
+
     public async Task<bool> UploadLogoAsync(
         byte[] bytes,
         string contentType,
+        string slot,
         CancellationToken ct = default)
     {
         if (LogoBusy || string.IsNullOrWhiteSpace(GatePhone))
@@ -1800,16 +1934,36 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return false;
         }
 
-        if (bytes is null || bytes.Length == 0)
+        var normalizedSlot = (slot ?? string.Empty).Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(normalizedSlot))
         {
-            LogoErrorMessage = "Select a logo image file to upload.";
+            normalizedSlot = BrandSlots.Icon;
+        }
+
+        if (!BrandSlots.IsValid(normalizedSlot))
+        {
+            LogoErrorMessage = "Invalid branding slot.";
             LogoStatusMessage = null;
             return false;
         }
 
-        if (bytes.Length > MaxLogoBytes)
+        var isBanner = BrandSlots.IsBannerSlot(normalizedSlot);
+        var maxBytes = BrandSlots.MaxBytesFor(normalizedSlot);
+
+        if (bytes is null || bytes.Length == 0)
         {
-            LogoErrorMessage = "Logo image must be 512 KB or smaller.";
+            LogoErrorMessage = isBanner
+                ? "Select a banner image file to upload."
+                : "Select a logo image file to upload.";
+            LogoStatusMessage = null;
+            return false;
+        }
+
+        if (bytes.Length > maxBytes)
+        {
+            LogoErrorMessage = isBanner
+                ? "Banner image must be 1 MB or smaller."
+                : "Logo image must be 512 KB or smaller.";
             LogoStatusMessage = null;
             return false;
         }
@@ -1817,13 +1971,14 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         var normalizedType = (contentType ?? string.Empty).Trim().ToLowerInvariant();
         if (!AllowedLogoContentTypes.Contains(normalizedType))
         {
-            LogoErrorMessage = "Logo image must be a PNG, JPEG, or WebP file.";
+            LogoErrorMessage = "Image must be a PNG, JPEG, or WebP file.";
             LogoStatusMessage = null;
             return false;
         }
 
+        var hideSlug = DirectSignIn.HideHubSlug;
         var normalizedSlug = (LogoSlug ?? string.Empty).Trim().ToLowerInvariant();
-        if (!string.IsNullOrEmpty(normalizedSlug) && !LogoSlugRegex().IsMatch(normalizedSlug))
+        if (!hideSlug && !string.IsNullOrEmpty(normalizedSlug) && !BrandHelper.IsValidSlug(normalizedSlug))
         {
             LogoErrorMessage = "Direct sign-in URL slug must be 1-64 lowercase letters, digits, or hyphens and start with a letter or digit.";
             LogoStatusMessage = null;
@@ -1840,17 +1995,20 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 Convert.ToBase64String(bytes),
                 normalizedType,
                 LogoMode,
-                string.IsNullOrEmpty(normalizedSlug) ? null : normalizedSlug);
+                hideSlug || string.IsNullOrEmpty(normalizedSlug) ? null : normalizedSlug,
+                normalizedSlot);
 
             var reply = await _api.UploadGateLogoAsync(GatePhone, request, ct);
-            LogoUrl = reply.LogoUrl;
-            LogoMode = string.IsNullOrWhiteSpace(reply.LogoMode) ? "with_name" : reply.LogoMode;
-            LogoSlug = reply.LogoSlug ?? string.Empty;
-            LogoStatusMessage = "Gate logo uploaded.";
+            ApplyLogoReply(reply);
+            LogoStatusMessage = normalizedSlot switch
+            {
+                BrandSlots.IconDark => "Dark-mode icon uploaded.",
+                BrandSlots.Banner => "Gate banner uploaded.",
+                BrandSlots.BannerDark => "Dark-mode banner uploaded.",
+                _ => "Gate icon uploaded.",
+            };
 
-            BrandingChanged?.Invoke(
-                this,
-                new GateBrandingChangedEventArgs(GatePhone, LogoUrl, LogoMode, reply.LogoSlug));
+            RaiseBrandingChanged();
             return true;
         }
         catch (Exception ex)
@@ -1872,8 +2030,9 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return false;
         }
 
+        var hideSlug = DirectSignIn.HideHubSlug;
         var normalizedSlug = (LogoSlug ?? string.Empty).Trim().ToLowerInvariant();
-        if (!string.IsNullOrEmpty(normalizedSlug) && !LogoSlugRegex().IsMatch(normalizedSlug))
+        if (!hideSlug && !string.IsNullOrEmpty(normalizedSlug) && !BrandHelper.IsValidSlug(normalizedSlug))
         {
             LogoErrorMessage = "Direct sign-in URL slug must be 1-64 lowercase letters, digits, or hyphens and start with a letter or digit.";
             LogoStatusMessage = null;
@@ -1886,16 +2045,31 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            var request = new LogoSettingsRequest(LogoMode, normalizedSlug);
-            var reply = await _api.UpdateGateLogoSettingsAsync(GatePhone, request, ct);
-            LogoUrl = reply.LogoUrl ?? LogoUrl;
-            LogoMode = string.IsNullOrWhiteSpace(reply.LogoMode) ? LogoMode : reply.LogoMode;
-            LogoSlug = reply.LogoSlug ?? string.Empty;
-            LogoStatusMessage = "Branding settings saved.";
+            var shouldDeleteIconDark = !SeparateIconDarkVariant && !string.IsNullOrWhiteSpace(LogoDarkUrl);
+            var shouldDeleteBannerDark = !SeparateBannerDarkVariant && !string.IsNullOrWhiteSpace(BannerDarkUrl);
 
-            BrandingChanged?.Invoke(
-                this,
-                new GateBrandingChangedEventArgs(GatePhone, LogoUrl, LogoMode, reply.LogoSlug));
+            var request = new LogoSettingsRequest(
+                LogoMode,
+                hideSlug ? (string.IsNullOrEmpty(normalizedSlug) ? null : normalizedSlug) : normalizedSlug);
+            var reply = await _api.UpdateGateLogoSettingsAsync(GatePhone, request, ct);
+            ApplyLogoReply(reply, preserveExistingOnMissing: true);
+
+            if (shouldDeleteIconDark)
+            {
+                var delReply = await _api.DeleteGateLogoAsync(GatePhone, BrandSlots.IconDark, ct);
+                ApplyLogoReply(delReply);
+                SeparateIconDarkVariant = false;
+            }
+
+            if (shouldDeleteBannerDark)
+            {
+                var delReply = await _api.DeleteGateLogoAsync(GatePhone, BrandSlots.BannerDark, ct);
+                ApplyLogoReply(delReply);
+                SeparateBannerDarkVariant = false;
+            }
+
+            LogoStatusMessage = "Branding settings saved.";
+            RaiseBrandingChanged();
             return true;
         }
         catch (Exception ex)
@@ -1910,10 +2084,21 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task<bool> DeleteLogoAsync(CancellationToken ct = default)
+    public Task<bool> DeleteLogoAsync(CancellationToken ct = default) =>
+        DeleteLogoSlotAsync(slot: null, ct);
+
+    public async Task<bool> DeleteLogoSlotAsync(string? slot, CancellationToken ct = default)
     {
         if (LogoBusy || string.IsNullOrWhiteSpace(GatePhone))
         {
+            return false;
+        }
+
+        var trimmedSlot = string.IsNullOrWhiteSpace(slot) ? null : slot.Trim().ToLowerInvariant();
+        if (trimmedSlot is not null && !BrandSlots.IsValid(trimmedSlot))
+        {
+            LogoErrorMessage = "Invalid branding slot.";
+            LogoStatusMessage = null;
             return false;
         }
 
@@ -1923,15 +2108,41 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            await _api.DeleteGateLogoAsync(GatePhone, ct);
-            LogoUrl = null;
-            LogoMode = "with_name";
-            LogoSlug = string.Empty;
-            LogoStatusMessage = "Gate logo removed.";
+            var reply = await _api.DeleteGateLogoAsync(GatePhone, trimmedSlot, ct);
+            if (trimmedSlot is null)
+            {
+                LogoUrl = null;
+                LogoDarkUrl = null;
+                BannerUrl = null;
+                BannerDarkUrl = null;
+                SeparateIconDarkVariant = false;
+                SeparateBannerDarkVariant = false;
+                LogoMode = "with_name";
+                LogoSlug = string.Empty;
+                LogoStatusMessage = "Gate branding removed.";
+            }
+            else
+            {
+                ApplyLogoReply(reply);
+                if (string.Equals(trimmedSlot, BrandSlots.IconDark, StringComparison.Ordinal))
+                {
+                    SeparateIconDarkVariant = false;
+                }
+                else if (string.Equals(trimmedSlot, BrandSlots.BannerDark, StringComparison.Ordinal))
+                {
+                    SeparateBannerDarkVariant = false;
+                }
 
-            BrandingChanged?.Invoke(
-                this,
-                new GateBrandingChangedEventArgs(GatePhone, null, LogoMode, null));
+                LogoStatusMessage = trimmedSlot switch
+                {
+                    BrandSlots.IconDark => "Dark-mode icon removed.",
+                    BrandSlots.Banner => "Gate banner removed.",
+                    BrandSlots.BannerDark => "Dark-mode banner removed.",
+                    _ => "Gate icon removed.",
+                };
+            }
+
+            RaiseBrandingChanged();
             return true;
         }
         catch (Exception ex)
@@ -1944,6 +2155,40 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             LogoBusy = false;
         }
     }
+
+    private void ApplyLogoReply(
+        LogoActionResponse reply,
+        bool preserveExistingOnMissing = false)
+    {
+        LogoUrl = preserveExistingOnMissing ? (reply.LogoUrl ?? LogoUrl) : reply.LogoUrl;
+        LogoDarkUrl = preserveExistingOnMissing ? (reply.LogoDarkUrl ?? LogoDarkUrl) : reply.LogoDarkUrl;
+        BannerUrl = preserveExistingOnMissing ? (reply.BannerUrl ?? BannerUrl) : reply.BannerUrl;
+        BannerDarkUrl = preserveExistingOnMissing ? (reply.BannerDarkUrl ?? BannerDarkUrl) : reply.BannerDarkUrl;
+        LogoMode = string.IsNullOrWhiteSpace(reply.LogoMode) ? (preserveExistingOnMissing ? LogoMode : "with_name") : reply.LogoMode;
+        LogoSlug = reply.LogoSlug ?? string.Empty;
+
+        if (!string.IsNullOrWhiteSpace(LogoDarkUrl))
+        {
+            SeparateIconDarkVariant = true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(BannerDarkUrl))
+        {
+            SeparateBannerDarkVariant = true;
+        }
+    }
+
+    private void RaiseBrandingChanged() =>
+        BrandingChanged?.Invoke(
+            this,
+            new GateBrandingChangedEventArgs(
+                GatePhone,
+                LogoUrl,
+                LogoMode,
+                string.IsNullOrWhiteSpace(LogoSlug) ? null : LogoSlug,
+                LogoDarkUrl,
+                BannerUrl,
+                BannerDarkUrl));
 
     // --- Per-Gate OAuth / OIDC SSO (Staff/Admin Only) ---
 
@@ -2327,6 +2572,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 Enabled = reply.Enabled,
                 Domain = reply.Domain,
                 Expected = reply.Expected ?? GateDomain?.Expected,
+                HubOrigin = reply.HubOrigin ?? GateDomain?.HubOrigin,
+                VerifiedGateCount = reply.VerifiedGateCount ?? GateDomain?.VerifiedGateCount,
             };
 
             if (reply.Ok)

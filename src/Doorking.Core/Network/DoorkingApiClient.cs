@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Doorking.Core.Auth;
+using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 
 namespace Doorking.Core.Network;
@@ -1300,13 +1301,29 @@ public sealed class DoorkingApiClient
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(body);
+        var effective = string.IsNullOrWhiteSpace(body.Slot)
+            ? body with { Slot = BrandSlots.Icon }
+            : body;
         return SendJsonAsync(
             HttpMethod.Put,
             $"api/gates/{EscapeSegment(phone)}/logo",
-            body,
+            effective,
             DoorkingJsonContext.Default.LogoUploadRequest,
             DoorkingJsonContext.Default.LogoActionResponse,
             ct);
+    }
+
+    public Task<LogoActionResponse> UploadGateLogoAsync(
+        string phone,
+        LogoUploadRequest body,
+        string? slot,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        var effective = string.IsNullOrWhiteSpace(slot)
+            ? (string.IsNullOrWhiteSpace(body.Slot) ? body with { Slot = BrandSlots.Icon } : body)
+            : body with { Slot = BrandSlots.Normalize(slot) };
+        return UploadGateLogoAsync(phone, effective, ct);
     }
 
     public Task<LogoActionResponse> UpdateGateLogoSettingsAsync(
@@ -1324,12 +1341,27 @@ public sealed class DoorkingApiClient
             ct);
     }
 
-    public Task<OkResponse> DeleteGateLogoAsync(string phone, CancellationToken ct = default) =>
-        SendJsonAsync(
+    public Task<LogoActionResponse> DeleteGateLogoAsync(string phone, CancellationToken ct) =>
+        DeleteGateLogoAsync(phone, slot: null, ct);
+
+    public Task<LogoActionResponse> DeleteGateLogoAsync(
+        string phone,
+        string? slot = null,
+        CancellationToken ct = default)
+    {
+        var path = $"api/gates/{EscapeSegment(phone)}/logo";
+        var trimmedSlot = slot?.Trim();
+        if (!string.IsNullOrEmpty(trimmedSlot))
+        {
+            path = $"{path}?slot={Uri.EscapeDataString(trimmedSlot)}";
+        }
+
+        return SendJsonAsync(
             HttpMethod.Delete,
-            $"api/gates/{EscapeSegment(phone)}/logo",
-            DoorkingJsonContext.Default.OkResponse,
+            path,
+            DoorkingJsonContext.Default.LogoActionResponse,
             ct);
+    }
 
     // --- Gate Custom Domain ---
 

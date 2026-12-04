@@ -352,6 +352,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private Uri? _gateLogoUri;
     private ImageSource? _gateLogoSource;
     private bool _gateLogoFailed;
+    private bool _gateLogoIsBanner;
     private string _relaysStatusText = "Click Refresh State to view live relay state.";
     private string _sendPreviewSummary = string.Empty;
     private string _jobStateBadge = "idle";
@@ -728,9 +729,25 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         private set => SetField(ref _gateLogoSource, value);
     }
 
+    public double GateLogoMaxWidth => _gateLogoIsBanner ? 160.0 : 120.0;
+
     public bool ShowGateLogo => _gateLogoUri is not null && !_gateLogoFailed;
 
-    public bool ShowGateSiteName => !ShowGateLogo || _shellVm.ShowActiveGateSiteName;
+    public bool ShowGateSiteName
+    {
+        get
+        {
+            if (!ShowGateLogo)
+            {
+                return true;
+            }
+
+            var mode = _shellVm.ActiveGate is not null ? _shellVm.ActiveGateLogoMode : _vm.LogoMode;
+            return !string.Equals(mode, "replace_name", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private bool IsDarkTheme => ActualTheme == ElementTheme.Dark;
 
     public string GateSubtitle
     {
@@ -798,6 +815,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         {
             _vm.PropertyChanged += OnVmPropertyChanged;
             _shellVm.PropertyChanged += OnShellVmPropertyChanged;
+            ActualThemeChanged += OnActualThemeChanged;
 
             var gate = _shellVm.ActiveGate;
             if (gate is not null)
@@ -819,14 +837,19 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         _vm.StopLiveUpdates();
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _shellVm.PropertyChanged -= OnShellVmPropertyChanged;
+        ActualThemeChanged -= OnActualThemeChanged;
         _vm.Dispose();
         base.OnNavigatedFrom(e);
     }
 
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
+        SyncGateBranding();
         SyncFromVm();
     }
+
+    private void OnActualThemeChanged(FrameworkElement sender, object args) =>
+        SyncGateBranding();
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -939,12 +962,26 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             ? XamlHelpers.FormatGateDisplayName(gate.SiteName, gate.PhoneNumber)
             : "DoorKing Gate Manager";
 
-        var nextUri = _shellVm.ActiveGateLogoUri ?? _vm.LogoUri;
+        var isDark = IsDarkTheme;
+        var resolved = _shellVm.ResolveActiveGateBrand(BrandSurface.Compact, isDark);
+        if (resolved.Uri is null)
+        {
+            resolved = _vm.ResolveBrand(isDark);
+        }
+
+        var nextUri = resolved.Uri;
+        var nextIsBanner = resolved.IsBanner;
         if (!Equals(_gateLogoUri, nextUri))
         {
             _gateLogoUri = nextUri;
             _gateLogoFailed = false;
             GateLogoSource = nextUri is null ? null : new BitmapImage(nextUri);
+        }
+
+        if (_gateLogoIsBanner != nextIsBanner)
+        {
+            _gateLogoIsBanner = nextIsBanner;
+            OnPropertyChanged(nameof(GateLogoMaxWidth));
         }
 
         OnPropertyChanged(nameof(ShowGateLogo));
@@ -2101,8 +2138,19 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private void OnGateBrandingChanged(object? sender, GateBrandingChangedEventArgs e) =>
         UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
         {
-            _shellVm.UpdateActiveGateBranding(e.LogoUrl, e.LogoMode, e.LogoSlug);
-            _vm.ApplyGateBranding(e.LogoUrl, e.LogoMode);
+            _shellVm.UpdateActiveGateBranding(
+                e.LogoUrl,
+                e.LogoDarkUrl,
+                e.BannerUrl,
+                e.BannerDarkUrl,
+                e.LogoMode,
+                e.LogoSlug);
+            _vm.ApplyGateBranding(
+                e.LogoUrl,
+                e.LogoDarkUrl,
+                e.BannerUrl,
+                e.BannerDarkUrl,
+                e.LogoMode);
             SyncGateBranding();
         }, "StaffShellPage.OnGateBrandingChanged");
 

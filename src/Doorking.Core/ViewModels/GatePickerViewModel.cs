@@ -3,6 +3,7 @@ using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Doorking.Core.Auth;
+using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 
@@ -13,13 +14,17 @@ namespace Doorking.Core.ViewModels;
 /// </summary>
 public sealed class GatePickerItem : INotifyPropertyChanged, IEquatable<GatePickerItem>
 {
+    private readonly string? _serverUrl;
+    private bool _isDark;
     private bool _logoLoadFailed;
 
-    public GatePickerItem(GateInfoDto gate, string? serverUrl)
+    public GatePickerItem(GateInfoDto gate, string? serverUrl, bool isDark = false)
     {
         Gate = gate ?? throw new ArgumentNullException(nameof(gate));
-        LogoUri = ServerUrlHelper.ResolveBrandingImageUri(serverUrl, gate.LogoUrl);
+        _serverUrl = serverUrl;
+        _isDark = isDark;
         LogoMode = string.IsNullOrWhiteSpace(gate.LogoMode) ? "with_name" : gate.LogoMode;
+        RefreshResolvedBrand(notify: false);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -29,12 +34,55 @@ public sealed class GatePickerItem : INotifyPropertyChanged, IEquatable<GatePick
     public string SiteName => Gate.SiteName;
     public string Role => Gate.Role;
     public bool CanLeave => Gate.CanLeave;
-    public Uri? LogoUri { get; }
+    public string? CustomDomain => Gate.CustomDomain;
+    public Uri? LogoUri { get; private set; }
+    public bool IsBanner { get; private set; }
     public string LogoMode { get; }
     public bool ShowLogo => LogoUri is not null && !_logoLoadFailed;
     public bool ShowSiteName =>
         !ShowLogo
         || !string.Equals(LogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
+
+    public void UpdateTheme(bool isDark)
+    {
+        if (_isDark == isDark)
+        {
+            return;
+        }
+
+        _isDark = isDark;
+        RefreshResolvedBrand(notify: true);
+    }
+
+    private void RefreshResolvedBrand(bool notify)
+    {
+        var previousUri = LogoUri;
+        var previousIsBanner = IsBanner;
+        var resolved = BrandHelper.ResolveBrandUri(
+            _serverUrl,
+            BrandSurface.Compact,
+            _isDark,
+            Gate.LogoUrl,
+            Gate.LogoDarkUrl,
+            Gate.BannerUrl,
+            Gate.BannerDarkUrl);
+
+        LogoUri = resolved.Uri;
+        IsBanner = resolved.IsBanner;
+
+        if (!Equals(previousUri, LogoUri))
+        {
+            _logoLoadFailed = false;
+        }
+
+        if (notify && (!Equals(previousUri, LogoUri) || previousIsBanner != IsBanner))
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LogoUri)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsBanner)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowLogo)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowSiteName)));
+        }
+    }
 
     public void MarkLogoLoadFailed()
     {
@@ -60,7 +108,9 @@ public sealed class GatePickerItem : INotifyPropertyChanged, IEquatable<GatePick
             return true;
         }
 
-        return _logoLoadFailed == other._logoLoadFailed
+        return _isDark == other._isDark
+            && _logoLoadFailed == other._logoLoadFailed
+            && IsBanner == other.IsBanner
             && Equals(Gate, other.Gate)
             && Equals(LogoUri, other.LogoUri)
             && string.Equals(LogoMode, other.LogoMode, StringComparison.Ordinal);
@@ -68,7 +118,7 @@ public sealed class GatePickerItem : INotifyPropertyChanged, IEquatable<GatePick
 
     public override bool Equals(object? obj) => obj is GatePickerItem other && Equals(other);
 
-    public override int GetHashCode() => HashCode.Combine(Gate, LogoUri, LogoMode, _logoLoadFailed);
+    public override int GetHashCode() => HashCode.Combine(Gate, LogoUri, IsBanner, LogoMode, _isDark, _logoLoadFailed);
 }
 
 public sealed partial class GatePickerViewModel : ObservableObject
@@ -90,8 +140,30 @@ public sealed partial class GatePickerViewModel : ObservableObject
     public ObservableCollection<GatePickerItem> GateCards { get; } = [];
     public ObservableCollection<string> AddGateLog { get; } = [];
 
+    private bool _isDarkTheme;
+
     public GatePickerItem CreateGateItem(GateInfoDto gate) =>
-        new(gate, _sessionStore.Current.ServerUrl);
+        new(gate, _sessionStore.Current.ServerUrl, _isDarkTheme);
+
+    public void SetTheme(bool isDark)
+    {
+        if (_isDarkTheme == isDark)
+        {
+            return;
+        }
+
+        _isDarkTheme = isDark;
+        IReadOnlyList<GatePickerItem> snapshot;
+        lock (_syncLock)
+        {
+            snapshot = GateCards.ToArray();
+        }
+
+        foreach (var item in snapshot)
+        {
+            item.UpdateTheme(isDark);
+        }
+    }
 
     [ObservableProperty]
     public partial bool IsLoading { get; set; }
@@ -298,7 +370,7 @@ public sealed partial class GatePickerViewModel : ObservableObject
             ViewModelSyncHelper.SafeReplace(
                 _syncLock,
                 GateCards,
-                reply.Gates.Select(g => new GatePickerItem(g, serverUrl)));
+                reply.Gates.Select(g => new GatePickerItem(g, serverUrl, _isDarkTheme)));
         }
         catch (Exception ex)
         {

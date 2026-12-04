@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Doorking.Core.Domain;
+using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
@@ -410,15 +411,48 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private string _errorText = string.Empty;
     private string _warningText = string.Empty;
     private string _bannerText = string.Empty;
-    private Uri? _logoUri;
-    private ImageSource? _logoPreviewSource;
-    private bool _logoPreviewFailed;
-    private bool _hasLogo;
+    private Uri? _iconUri;
+    private ImageSource? _iconThumbSource;
+    private bool _iconThumbFailed;
+    private Uri? _iconDarkUri;
+    private ImageSource? _iconDarkThumbSource;
+    private bool _iconDarkThumbFailed;
+    private Uri? _bannerUri;
+    private ImageSource? _bannerThumbSource;
+    private bool _bannerThumbFailed;
+    private Uri? _bannerDarkUri;
+    private ImageSource? _bannerDarkThumbSource;
+    private bool _bannerDarkThumbFailed;
+    private Uri? _previewLightCompactUri;
+    private ImageSource? _previewLightCompactSource;
+    private bool _previewLightCompactFailed;
+    private Uri? _previewLightHeroUri;
+    private ImageSource? _previewLightHeroSource;
+    private bool _previewLightHeroFailed;
+    private bool _previewLightHeroIsBanner;
+    private Uri? _previewDarkCompactUri;
+    private ImageSource? _previewDarkCompactSource;
+    private bool _previewDarkCompactFailed;
+    private Uri? _previewDarkHeroUri;
+    private ImageSource? _previewDarkHeroSource;
+    private bool _previewDarkHeroFailed;
+    private bool _previewDarkHeroIsBanner;
+    private bool _hasIcon;
+    private bool _hasIconDark;
+    private bool _hasBanner;
+    private bool _hasBannerDark;
+    private bool _separateIconDarkVariant;
+    private bool _separateBannerDarkVariant;
     private bool _logoBusy;
     private bool _replaceGateName;
     private string _logoSlug = string.Empty;
     private string _logoStatusText = string.Empty;
     private string _logoErrorText = string.Empty;
+    private bool _showHubSlugSection = true;
+    private string _customDomainWebUrl = string.Empty;
+    private string _customDomainOpenAppUrl = string.Empty;
+    private string _hubSlugWebUrl = string.Empty;
+    private string _hubSlugOpenAppUrl = string.Empty;
     private bool _ssoBusy;
     private string _ssoStatusText = string.Empty;
     private string _ssoErrorText = string.Empty;
@@ -889,26 +923,180 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         }
     }
 
-    public ImageSource? LogoPreviewSource
+    public ImageSource? IconThumbSource
     {
-        get => _logoPreviewSource;
-        private set => SetField(ref _logoPreviewSource, value);
+        get => _iconThumbSource;
+        private set => SetField(ref _iconThumbSource, value);
     }
 
-    public bool HasLogo
+    public ImageSource? IconDarkThumbSource
     {
-        get => _hasLogo;
+        get => _iconDarkThumbSource;
+        private set => SetField(ref _iconDarkThumbSource, value);
+    }
+
+    public ImageSource? BannerThumbSource
+    {
+        get => _bannerThumbSource;
+        private set => SetField(ref _bannerThumbSource, value);
+    }
+
+    public ImageSource? BannerDarkThumbSource
+    {
+        get => _bannerDarkThumbSource;
+        private set => SetField(ref _bannerDarkThumbSource, value);
+    }
+
+    public ImageSource? PreviewLightCompactSource
+    {
+        get => _previewLightCompactSource;
+        private set => SetField(ref _previewLightCompactSource, value);
+    }
+
+    public ImageSource? PreviewLightHeroSource
+    {
+        get => _previewLightHeroSource;
+        private set => SetField(ref _previewLightHeroSource, value);
+    }
+
+    public ImageSource? PreviewDarkCompactSource
+    {
+        get => _previewDarkCompactSource;
+        private set => SetField(ref _previewDarkCompactSource, value);
+    }
+
+    public ImageSource? PreviewDarkHeroSource
+    {
+        get => _previewDarkHeroSource;
+        private set => SetField(ref _previewDarkHeroSource, value);
+    }
+
+    public bool HasIcon
+    {
+        get => _hasIcon;
         private set
         {
-            if (SetField(ref _hasLogo, value))
+            if (SetField(ref _hasIcon, value))
             {
-                OnPropertyChanged(nameof(ShowLogoPreview));
+                OnPropertyChanged(nameof(ShowIconThumb));
+                OnPropertyChanged(nameof(IconUploadButtonText));
+                OnPropertyChanged(nameof(HasAnyBrandingAsset));
                 OnPropertyChanged(nameof(CanRemoveLogo));
             }
         }
     }
 
-    public bool ShowLogoPreview => HasLogo && !_logoPreviewFailed;
+    public bool HasIconDark
+    {
+        get => _hasIconDark;
+        private set
+        {
+            if (SetField(ref _hasIconDark, value))
+            {
+                OnPropertyChanged(nameof(ShowIconDarkThumb));
+                OnPropertyChanged(nameof(IconDarkUploadButtonText));
+                OnPropertyChanged(nameof(ShowIconDarkPendingRemovalHint));
+                OnPropertyChanged(nameof(HasAnyBrandingAsset));
+                OnPropertyChanged(nameof(CanRemoveLogo));
+            }
+        }
+    }
+
+    public bool HasBanner
+    {
+        get => _hasBanner;
+        private set
+        {
+            if (SetField(ref _hasBanner, value))
+            {
+                OnPropertyChanged(nameof(ShowBannerThumb));
+                OnPropertyChanged(nameof(BannerUploadButtonText));
+                OnPropertyChanged(nameof(HasAnyBrandingAsset));
+                OnPropertyChanged(nameof(CanRemoveLogo));
+            }
+        }
+    }
+
+    public bool HasBannerDark
+    {
+        get => _hasBannerDark;
+        private set
+        {
+            if (SetField(ref _hasBannerDark, value))
+            {
+                OnPropertyChanged(nameof(ShowBannerDarkThumb));
+                OnPropertyChanged(nameof(BannerDarkUploadButtonText));
+                OnPropertyChanged(nameof(ShowBannerDarkPendingRemovalHint));
+                OnPropertyChanged(nameof(HasAnyBrandingAsset));
+                OnPropertyChanged(nameof(CanRemoveLogo));
+            }
+        }
+    }
+
+    public bool HasAnyBrandingAsset => HasIcon || HasIconDark || HasBanner || HasBannerDark;
+
+    public bool ShowIconThumb => HasIcon && !_iconThumbFailed;
+    public bool ShowIconDarkThumb => HasIconDark && !_iconDarkThumbFailed;
+    public bool ShowBannerThumb => HasBanner && !_bannerThumbFailed;
+    public bool ShowBannerDarkThumb => HasBannerDark && !_bannerDarkThumbFailed;
+
+    public string IconUploadButtonText => HasIcon ? "Replace Icon" : "Upload Icon";
+    public string IconDarkUploadButtonText => HasIconDark ? "Replace Dark Icon" : "Upload Dark Icon";
+    public string BannerUploadButtonText => HasBanner ? "Replace Banner" : "Upload Banner";
+    public string BannerDarkUploadButtonText => HasBannerDark ? "Replace Dark Banner" : "Upload Dark Banner";
+
+    public bool SeparateIconDarkVariant
+    {
+        get => _separateIconDarkVariant;
+        set
+        {
+            if (SetField(ref _separateIconDarkVariant, value))
+            {
+                if (!_isSyncingForms)
+                {
+                    _vm.SeparateIconDarkVariant = value;
+                }
+
+                OnPropertyChanged(nameof(ShowIconDarkPendingRemovalHint));
+                RefreshBrandingPreviewImages();
+            }
+        }
+    }
+
+    public bool SeparateBannerDarkVariant
+    {
+        get => _separateBannerDarkVariant;
+        set
+        {
+            if (SetField(ref _separateBannerDarkVariant, value))
+            {
+                if (!_isSyncingForms)
+                {
+                    _vm.SeparateBannerDarkVariant = value;
+                }
+
+                OnPropertyChanged(nameof(ShowBannerDarkPendingRemovalHint));
+                RefreshBrandingPreviewImages();
+            }
+        }
+    }
+
+    public bool ShowIconDarkPendingRemovalHint => !SeparateIconDarkVariant && HasIconDark;
+    public bool ShowBannerDarkPendingRemovalHint => !SeparateBannerDarkVariant && HasBannerDark;
+
+    public bool ShowPreviewLightCompactImage => _previewLightCompactUri is not null && !_previewLightCompactFailed;
+    public bool ShowPreviewLightCompactTitle => !ShowPreviewLightCompactImage || !ReplaceGateName;
+    public bool ShowPreviewLightHeroImage => _previewLightHeroUri is not null && !_previewLightHeroFailed;
+    public bool ShowPreviewLightHeroTitle => !ShowPreviewLightHeroImage || !ReplaceGateName;
+    public double PreviewLightHeroMaxWidth => _previewLightHeroIsBanner ? 240.0 : 140.0;
+    public double PreviewLightHeroMaxHeight => _previewLightHeroIsBanner ? 44.0 : 40.0;
+
+    public bool ShowPreviewDarkCompactImage => _previewDarkCompactUri is not null && !_previewDarkCompactFailed;
+    public bool ShowPreviewDarkCompactTitle => !ShowPreviewDarkCompactImage || !ReplaceGateName;
+    public bool ShowPreviewDarkHeroImage => _previewDarkHeroUri is not null && !_previewDarkHeroFailed;
+    public bool ShowPreviewDarkHeroTitle => !ShowPreviewDarkHeroImage || !ReplaceGateName;
+    public double PreviewDarkHeroMaxWidth => _previewDarkHeroIsBanner ? 240.0 : 140.0;
+    public double PreviewDarkHeroMaxHeight => _previewDarkHeroIsBanner ? 44.0 : 40.0;
 
     public bool LogoBusy
     {
@@ -925,16 +1113,21 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     public bool CanEditBranding => IsAdmin && !LogoBusy;
 
-    public bool CanRemoveLogo => CanEditBranding && HasLogo;
+    public bool CanRemoveLogo => CanEditBranding && HasAnyBrandingAsset;
 
     public bool ReplaceGateName
     {
         get => _replaceGateName;
         set
         {
-            if (SetField(ref _replaceGateName, value) && !_isSyncingForms)
+            if (SetField(ref _replaceGateName, value))
             {
-                _vm.ReplaceGateName = value;
+                if (!_isSyncingForms)
+                {
+                    _vm.ReplaceGateName = value;
+                }
+
+                NotifyPreviewTitleVisibility();
             }
         }
     }
@@ -945,12 +1138,63 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         set
         {
             var safe = value ?? string.Empty;
-            if (SetField(ref _logoSlug, safe) && !_isSyncingForms)
+            if (SetField(ref _logoSlug, safe))
             {
-                _vm.LogoSlug = safe;
+                if (!_isSyncingForms)
+                {
+                    _vm.LogoSlug = safe;
+                }
+
+                SyncDirectSignInLinks();
             }
         }
     }
+
+    public bool ShowHubSlugSection
+    {
+        get => _showHubSlugSection;
+        private set => SetField(ref _showHubSlugSection, value);
+    }
+
+    public string CustomDomainWebUrl
+    {
+        get => _customDomainWebUrl;
+        private set
+        {
+            if (SetField(ref _customDomainWebUrl, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasCustomDomainSignInLinks));
+            }
+        }
+    }
+
+    public string CustomDomainOpenAppUrl
+    {
+        get => _customDomainOpenAppUrl;
+        private set => SetField(ref _customDomainOpenAppUrl, value ?? string.Empty);
+    }
+
+    public bool HasCustomDomainSignInLinks => !string.IsNullOrWhiteSpace(CustomDomainWebUrl);
+
+    public string HubSlugWebUrl
+    {
+        get => _hubSlugWebUrl;
+        private set
+        {
+            if (SetField(ref _hubSlugWebUrl, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasHubSlugSignInLinks));
+            }
+        }
+    }
+
+    public string HubSlugOpenAppUrl
+    {
+        get => _hubSlugOpenAppUrl;
+        private set => SetField(ref _hubSlugOpenAppUrl, value ?? string.Empty);
+    }
+
+    public bool HasHubSlugSignInLinks => !string.IsNullOrWhiteSpace(HubSlugWebUrl);
 
     public string LogoStatusText
     {
@@ -1197,6 +1441,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         }
 
         _loadedPhone = gatePhone;
+        _vm.ApplySessionContext(_shellVm.Session);
         _vm.ApplyGateBranding(_shellVm.ActiveGate);
         await _vm.LoadAsync(gatePhone);
         ApplySync(SyncFlags.All, forceRebuild: true);
@@ -1215,6 +1460,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         _vm.ResidentRequests.CollectionChanged += OnRequestsCollectionChanged;
         _vm.ExtraRecipients.CollectionChanged += OnExtraRecipientsCollectionChanged;
         _vm.GateSsoProviders.CollectionChanged += OnGateSsoProvidersCollectionChanged;
+        _vm.ApplySessionContext(_shellVm.Session);
         ApplySync(SyncFlags.All, forceRebuild: false);
     }
 
@@ -1267,7 +1513,13 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             DispatcherQueue,
             () =>
             {
-                _shellVm.UpdateActiveGateBranding(e.LogoUrl, e.LogoMode, e.LogoSlug);
+                _shellVm.UpdateActiveGateBranding(
+                    e.LogoUrl,
+                    e.LogoDarkUrl,
+                    e.BannerUrl,
+                    e.BannerDarkUrl,
+                    e.LogoMode,
+                    e.LogoSlug);
                 BrandingChanged?.Invoke(this, e);
             },
             "SystemSettingsControl.BrandingChanged");
@@ -1276,6 +1528,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     {
         if (e.PropertyName is nameof(AppShellViewModel.ActiveGate) or nameof(AppShellViewModel.Session))
         {
+            _vm.ApplySessionContext(_shellVm.Session);
             ScheduleSync(SyncFlags.GateUsers | SyncFlags.PrefsGateConfig | SyncFlags.Branding | SyncFlags.GateSso | SyncFlags.CustomDomain | SyncFlags.GateEmail);
         }
     }
@@ -1291,13 +1544,30 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 or nameof(SystemSettingsViewModel.BannerMessage) => SyncFlags.Status,
             nameof(SystemSettingsViewModel.LogoUrl)
                 or nameof(SystemSettingsViewModel.LogoUri)
+                or nameof(SystemSettingsViewModel.LogoDarkUrl)
+                or nameof(SystemSettingsViewModel.LogoDarkUri)
+                or nameof(SystemSettingsViewModel.BannerUrl)
+                or nameof(SystemSettingsViewModel.BannerUri)
+                or nameof(SystemSettingsViewModel.BannerDarkUrl)
+                or nameof(SystemSettingsViewModel.BannerDarkUri)
+                or nameof(SystemSettingsViewModel.SeparateIconDarkVariant)
+                or nameof(SystemSettingsViewModel.SeparateBannerDarkVariant)
+                or nameof(SystemSettingsViewModel.HasIcon)
+                or nameof(SystemSettingsViewModel.HasIconDark)
+                or nameof(SystemSettingsViewModel.HasBanner)
+                or nameof(SystemSettingsViewModel.HasBannerDark)
+                or nameof(SystemSettingsViewModel.HasAnyBrandingAsset)
                 or nameof(SystemSettingsViewModel.HasLogo)
                 or nameof(SystemSettingsViewModel.LogoMode)
                 or nameof(SystemSettingsViewModel.ReplaceGateName)
                 or nameof(SystemSettingsViewModel.LogoSlug)
                 or nameof(SystemSettingsViewModel.LogoBusy)
                 or nameof(SystemSettingsViewModel.LogoStatusMessage)
-                or nameof(SystemSettingsViewModel.LogoErrorMessage) => SyncFlags.Branding,
+                or nameof(SystemSettingsViewModel.LogoErrorMessage)
+                or nameof(SystemSettingsViewModel.GateCustomDomain)
+                or nameof(SystemSettingsViewModel.SessionHubOrigin)
+                or nameof(SystemSettingsViewModel.SessionVerifiedGateCount)
+                or nameof(SystemSettingsViewModel.DirectSignIn) => SyncFlags.Branding,
             nameof(SystemSettingsViewModel.IsAdmin) =>
                 SyncFlags.GateSso | SyncFlags.Branding | SyncFlags.CustomDomain | SyncFlags.GateEmail,
             nameof(SystemSettingsViewModel.SsoCallbackBaseUrl)
@@ -1305,8 +1575,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 or nameof(SystemSettingsViewModel.SsoStatusMessage)
                 or nameof(SystemSettingsViewModel.SsoErrorMessage)
                 or nameof(SystemSettingsViewModel.LastSsoTestResult) => SyncFlags.GateSso,
-            nameof(SystemSettingsViewModel.GateDomain)
-                or nameof(SystemSettingsViewModel.DomainInput)
+            nameof(SystemSettingsViewModel.GateDomain) => SyncFlags.CustomDomain | SyncFlags.Branding,
+            nameof(SystemSettingsViewModel.DomainInput)
                 or nameof(SystemSettingsViewModel.CanSaveDomain)
                 or nameof(SystemSettingsViewModel.DomainBusy)
                 or nameof(SystemSettingsViewModel.DomainError)
@@ -1418,20 +1688,21 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             LogoStatusText = _vm.LogoStatusMessage ?? string.Empty;
             LogoErrorText = _vm.LogoErrorMessage ?? string.Empty;
 
-            var nextUri = _vm.LogoUri;
-            if (!Equals(_logoUri, nextUri))
-            {
-                _logoUri = nextUri;
-                _logoPreviewFailed = false;
-                LogoPreviewSource = nextUri is null ? null : new BitmapImage(nextUri);
-            }
+            SyncThumbImage(_vm.LogoUri, ref _iconUri, ref _iconThumbFailed, source => IconThumbSource = source, nameof(ShowIconThumb));
+            SyncThumbImage(_vm.LogoDarkUri, ref _iconDarkUri, ref _iconDarkThumbFailed, source => IconDarkThumbSource = source, nameof(ShowIconDarkThumb));
+            SyncThumbImage(_vm.BannerUri, ref _bannerUri, ref _bannerThumbFailed, source => BannerThumbSource = source, nameof(ShowBannerThumb));
+            SyncThumbImage(_vm.BannerDarkUri, ref _bannerDarkUri, ref _bannerDarkThumbFailed, source => BannerDarkThumbSource = source, nameof(ShowBannerDarkThumb));
 
-            HasLogo = _vm.HasLogo;
-            OnPropertyChanged(nameof(ShowLogoPreview));
+            HasIcon = _vm.HasIcon;
+            HasIconDark = _vm.HasIconDark;
+            HasBanner = _vm.HasBanner;
+            HasBannerDark = _vm.HasBannerDark;
 
             _isSyncingForms = true;
             try
             {
+                SeparateIconDarkVariant = _vm.SeparateIconDarkVariant;
+                SeparateBannerDarkVariant = _vm.SeparateBannerDarkVariant;
                 ReplaceGateName = _vm.ReplaceGateName;
                 LogoSlug = _vm.LogoSlug;
             }
@@ -1439,6 +1710,10 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             {
                 _isSyncingForms = false;
             }
+
+            RefreshBrandingPreviewImages();
+            NotifyPreviewTitleVisibility();
+            SyncDirectSignInLinks();
         }
 
         if ((flags & SyncFlags.PrefsGeneral) != 0)
@@ -1563,6 +1838,12 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 : string.Empty;
 
             DomainMetaLine = FormatDomainMetaLine(record);
+            if (domainInfo is not null)
+            {
+                _shellVm.UpdateActiveGateCustomDomain(_vm.EffectiveVerifiedCustomDomain);
+            }
+
+            SyncDirectSignInLinks();
 
             OnPropertyChanged(nameof(IsAdmin));
             OnPropertyChanged(nameof(IsCustomDomainsEnabled));
@@ -4314,16 +4595,175 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         LogoStatusText = string.Empty;
     }
 
-    private void OnBrandingLogoPreviewImageFailed(object sender, ExceptionRoutedEventArgs e)
+    private void SyncThumbImage(
+        Uri? nextUri,
+        ref Uri? currentUri,
+        ref bool failedFlag,
+        Action<ImageSource?> setSource,
+        string showPropertyName)
     {
-        if (!_logoPreviewFailed)
+        if (!Equals(currentUri, nextUri))
         {
-            _logoPreviewFailed = true;
-            OnPropertyChanged(nameof(ShowLogoPreview));
+            currentUri = nextUri;
+            failedFlag = false;
+            setSource(nextUri is null ? null : new BitmapImage(nextUri));
+        }
+
+        OnPropertyChanged(showPropertyName);
+    }
+
+    private void RefreshBrandingPreviewImages()
+    {
+        var lightCompact = _vm.ResolvePreviewAsset(BrandSurface.Compact, isDark: false);
+        SyncThumbImage(
+            lightCompact.Uri,
+            ref _previewLightCompactUri,
+            ref _previewLightCompactFailed,
+            source => PreviewLightCompactSource = source,
+            nameof(ShowPreviewLightCompactImage));
+
+        var lightHero = _vm.ResolvePreviewAsset(BrandSurface.Hero, isDark: false);
+        SyncThumbImage(
+            lightHero.Uri,
+            ref _previewLightHeroUri,
+            ref _previewLightHeroFailed,
+            source => PreviewLightHeroSource = source,
+            nameof(ShowPreviewLightHeroImage));
+        if (_previewLightHeroIsBanner != lightHero.IsBanner)
+        {
+            _previewLightHeroIsBanner = lightHero.IsBanner;
+            OnPropertyChanged(nameof(PreviewLightHeroMaxWidth));
+            OnPropertyChanged(nameof(PreviewLightHeroMaxHeight));
+        }
+
+        var darkCompact = _vm.ResolvePreviewAsset(BrandSurface.Compact, isDark: true);
+        SyncThumbImage(
+            darkCompact.Uri,
+            ref _previewDarkCompactUri,
+            ref _previewDarkCompactFailed,
+            source => PreviewDarkCompactSource = source,
+            nameof(ShowPreviewDarkCompactImage));
+
+        var darkHero = _vm.ResolvePreviewAsset(BrandSurface.Hero, isDark: true);
+        SyncThumbImage(
+            darkHero.Uri,
+            ref _previewDarkHeroUri,
+            ref _previewDarkHeroFailed,
+            source => PreviewDarkHeroSource = source,
+            nameof(ShowPreviewDarkHeroImage));
+        if (_previewDarkHeroIsBanner != darkHero.IsBanner)
+        {
+            _previewDarkHeroIsBanner = darkHero.IsBanner;
+            OnPropertyChanged(nameof(PreviewDarkHeroMaxWidth));
+            OnPropertyChanged(nameof(PreviewDarkHeroMaxHeight));
+        }
+
+        NotifyPreviewTitleVisibility();
+    }
+
+    private void NotifyPreviewTitleVisibility()
+    {
+        OnPropertyChanged(nameof(ShowPreviewLightCompactTitle));
+        OnPropertyChanged(nameof(ShowPreviewLightHeroTitle));
+        OnPropertyChanged(nameof(ShowPreviewDarkCompactTitle));
+        OnPropertyChanged(nameof(ShowPreviewDarkHeroTitle));
+    }
+
+    private void SyncDirectSignInLinks()
+    {
+        var context = _vm.DirectSignIn;
+        ShowHubSlugSection = !context.HideHubSlug;
+        CustomDomainWebUrl = context.CustomDomainWebUrl ?? string.Empty;
+        CustomDomainOpenAppUrl = context.CustomDomainOpenAppUrl ?? string.Empty;
+        HubSlugWebUrl = context.HubSlugWebUrl ?? string.Empty;
+        HubSlugOpenAppUrl = context.HubSlugOpenAppUrl ?? string.Empty;
+    }
+
+    private void OnIconThumbFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (!_iconThumbFailed)
+        {
+            _iconThumbFailed = true;
+            OnPropertyChanged(nameof(ShowIconThumb));
         }
     }
 
-    private async void OnChooseAndUploadLogoClick(object sender, RoutedEventArgs e)
+    private void OnIconDarkThumbFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (!_iconDarkThumbFailed)
+        {
+            _iconDarkThumbFailed = true;
+            OnPropertyChanged(nameof(ShowIconDarkThumb));
+        }
+    }
+
+    private void OnBannerThumbFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (!_bannerThumbFailed)
+        {
+            _bannerThumbFailed = true;
+            OnPropertyChanged(nameof(ShowBannerThumb));
+        }
+    }
+
+    private void OnBannerDarkThumbFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (!_bannerDarkThumbFailed)
+        {
+            _bannerDarkThumbFailed = true;
+            OnPropertyChanged(nameof(ShowBannerDarkThumb));
+        }
+    }
+
+    private void OnPreviewLightCompactFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (!_previewLightCompactFailed)
+        {
+            _previewLightCompactFailed = true;
+            OnPropertyChanged(nameof(ShowPreviewLightCompactImage));
+            OnPropertyChanged(nameof(ShowPreviewLightCompactTitle));
+        }
+    }
+
+    private void OnPreviewLightHeroFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (!_previewLightHeroFailed)
+        {
+            _previewLightHeroFailed = true;
+            OnPropertyChanged(nameof(ShowPreviewLightHeroImage));
+            OnPropertyChanged(nameof(ShowPreviewLightHeroTitle));
+        }
+    }
+
+    private void OnPreviewDarkCompactFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (!_previewDarkCompactFailed)
+        {
+            _previewDarkCompactFailed = true;
+            OnPropertyChanged(nameof(ShowPreviewDarkCompactImage));
+            OnPropertyChanged(nameof(ShowPreviewDarkCompactTitle));
+        }
+    }
+
+    private void OnPreviewDarkHeroFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (!_previewDarkHeroFailed)
+        {
+            _previewDarkHeroFailed = true;
+            OnPropertyChanged(nameof(ShowPreviewDarkHeroImage));
+            OnPropertyChanged(nameof(ShowPreviewDarkHeroTitle));
+        }
+    }
+
+    private void OnCopyBrandingLinkClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string url } && TryCopyTextToClipboard(url))
+        {
+            LogoStatusText = "Sign-in link copied to clipboard.";
+        }
+    }
+
+    private async void OnUploadBrandingSlotClick(object sender, RoutedEventArgs e)
     {
         await UiErrorGuard.RunAsync(async () =>
         {
@@ -4331,6 +4771,10 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             {
                 return;
             }
+
+            var slot = sender is FrameworkElement { Tag: string rawSlot } && BrandSlots.IsValid(rawSlot)
+                ? rawSlot
+                : BrandSlots.Icon;
 
             var window = App.CurrentApp.MainWindow;
             if (window is null)
@@ -4354,10 +4798,12 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 return;
             }
 
-            var payload = await PrepareLogoPayloadAsync(file.Path);
+            var payload = await PrepareLogoPayloadAsync(file.Path, slot);
             if (payload is null)
             {
-                _vm.LogoErrorMessage = "Select a valid PNG, JPEG, or WebP image (512 KB or smaller).";
+                _vm.LogoErrorMessage = BrandSlots.IsBannerSlot(slot)
+                    ? "Select a valid PNG, JPEG, or WebP banner image (1 MB or smaller)."
+                    : "Select a valid PNG, JPEG, or WebP icon image (512 KB or smaller).";
                 _vm.LogoStatusMessage = null;
                 ApplySync(SyncFlags.Branding, forceRebuild: false);
                 return;
@@ -4365,9 +4811,49 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
             _vm.ReplaceGateName = ReplaceGateName;
             _vm.LogoSlug = LogoSlug;
-            await _vm.UploadLogoAsync(payload.Value.Bytes, payload.Value.ContentType);
+            await _vm.UploadLogoAsync(payload.Value.Bytes, payload.Value.ContentType, slot);
             ApplySync(SyncFlags.Branding, forceRebuild: false);
-        }, msg => LogoErrorText = msg, "SystemSettingsControl.OnChooseAndUploadLogoClick");
+        }, msg => LogoErrorText = msg, "SystemSettingsControl.OnUploadBrandingSlotClick");
+    }
+
+    private async void OnRemoveBrandingSlotClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!IsAdmin || LogoBusy)
+            {
+                return;
+            }
+
+            if (sender is not FrameworkElement { Tag: string slot } || !BrandSlots.IsValid(slot))
+            {
+                return;
+            }
+
+            var label = slot switch
+            {
+                BrandSlots.IconDark => "dark-mode icon",
+                BrandSlots.Banner => "banner",
+                BrandSlots.BannerDark => "dark-mode banner",
+                _ => "icon",
+            };
+
+            var confirmed = await _dialogService.ShowConfirmAsync(
+                () => XamlRoot,
+                $"Remove Gate {char.ToUpperInvariant(label[0])}{label[1..]}",
+                $"Remove the {label} for this gate?",
+                primaryButtonText: "Remove",
+                closeButtonText: "Cancel",
+                automationId: "RemoveGateBrandingSlotConfirmDialog");
+
+            if (!confirmed)
+            {
+                return;
+            }
+
+            await _vm.DeleteLogoSlotAsync(slot);
+            ApplySync(SyncFlags.Branding, forceRebuild: false);
+        }, msg => LogoErrorText = msg, "SystemSettingsControl.OnRemoveBrandingSlotClick");
     }
 
     private async void OnSaveLogoSettingsClick(object sender, RoutedEventArgs e)
@@ -4379,6 +4865,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 return;
             }
 
+            _vm.SeparateIconDarkVariant = SeparateIconDarkVariant;
+            _vm.SeparateBannerDarkVariant = SeparateBannerDarkVariant;
             _vm.ReplaceGateName = ReplaceGateName;
             _vm.LogoSlug = LogoSlug;
             await _vm.SaveLogoSettingsAsync();
@@ -4390,16 +4878,16 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     {
         await UiErrorGuard.RunAsync(async () =>
         {
-            if (!IsAdmin || LogoBusy || !HasLogo)
+            if (!IsAdmin || LogoBusy || !HasAnyBrandingAsset)
             {
                 return;
             }
 
             var confirmed = await _dialogService.ShowConfirmAsync(
                 () => XamlRoot,
-                "Remove Gate Logo",
-                "Remove the custom logo and direct sign-in slug for this gate?",
-                primaryButtonText: "Remove",
+                "Remove Gate Branding",
+                "Remove all custom icons, banners, and the direct sign-in slug for this gate?",
+                primaryButtonText: "Remove All",
                 closeButtonText: "Cancel",
                 automationId: "RemoveGateLogoConfirmDialog");
 
@@ -4413,9 +4901,12 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         }, msg => LogoErrorText = msg, "SystemSettingsControl.OnRemoveLogoClick");
     }
 
-    private static async Task<(byte[] Bytes, string ContentType)?> PrepareLogoPayloadAsync(string filePath)
+    private static async Task<(byte[] Bytes, string ContentType)?> PrepareLogoPayloadAsync(
+        string filePath,
+        string slot)
     {
-        const uint maxDimension = 256;
+        var (maxWidth, maxHeight) = BrandSlots.MaxDimensionsFor(slot);
+        var maxBytes = BrandSlots.MaxBytesFor(slot);
         var rawBytes = await File.ReadAllBytesAsync(filePath);
         if (rawBytes.Length == 0)
         {
@@ -4435,7 +4926,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             var orientedHeight = decoder.OrientedPixelHeight;
             if (pixelWidth == 0 || pixelHeight == 0 || orientedWidth == 0 || orientedHeight == 0)
             {
-                return FallbackRawLogo(filePath, rawBytes);
+                return FallbackRawLogo(filePath, rawBytes, maxBytes);
             }
 
             var swappedAxes = orientedWidth != pixelWidth
@@ -4443,7 +4934,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 && orientedHeight == pixelWidth;
             var scale = Math.Min(
                 1.0,
-                Math.Min((double)maxDimension / orientedWidth, (double)maxDimension / orientedHeight));
+                Math.Min((double)maxWidth / orientedWidth, (double)maxHeight / orientedHeight));
             var scaledPixelWidth = Math.Max(1u, (uint)Math.Round(pixelWidth * scale));
             var scaledPixelHeight = Math.Max(1u, (uint)Math.Round(pixelHeight * scale));
             var finalWidth = swappedAxes ? scaledPixelHeight : scaledPixelWidth;
@@ -4466,7 +4957,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             var pixels = pixelData.DetachPixelData();
             if (pixels.Length != finalWidth * finalHeight * 4)
             {
-                return FallbackRawLogo(filePath, rawBytes);
+                return FallbackRawLogo(filePath, rawBytes, maxBytes);
             }
 
             using var outputStream = new InMemoryRandomAccessStream();
@@ -4487,22 +4978,22 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             var pngBytes = new byte[loaded];
             reader.ReadBytes(pngBytes);
 
-            if (pngBytes.Length <= SystemSettingsViewModel.MaxLogoBytes)
+            if (pngBytes.Length <= maxBytes)
             {
                 return (pngBytes, "image/png");
             }
 
-            return FallbackRawLogo(filePath, rawBytes) ?? (pngBytes, "image/png");
+            return FallbackRawLogo(filePath, rawBytes, maxBytes) ?? (pngBytes, "image/png");
         }
         catch
         {
-            return FallbackRawLogo(filePath, rawBytes);
+            return FallbackRawLogo(filePath, rawBytes, maxBytes);
         }
     }
 
-    private static (byte[] Bytes, string ContentType)? FallbackRawLogo(string filePath, byte[] rawBytes)
+    private static (byte[] Bytes, string ContentType)? FallbackRawLogo(string filePath, byte[] rawBytes, int maxBytes)
     {
-        if (rawBytes.Length == 0 || rawBytes.Length > SystemSettingsViewModel.MaxLogoBytes)
+        if (rawBytes.Length == 0 || rawBytes.Length > maxBytes)
         {
             return null;
         }
