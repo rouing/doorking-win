@@ -31,16 +31,42 @@ public sealed class GatePickerItem : INotifyPropertyChanged, IEquatable<GatePick
 
     public GateInfoDto Gate { get; }
     public string PhoneNumber => Gate.PhoneNumber;
+    public string FormattedPhoneNumber => FormatPhoneNumber(Gate.PhoneNumber);
     public string SiteName => Gate.SiteName;
     public string Role => Gate.Role;
     public bool CanLeave => Gate.CanLeave;
     public string? CustomDomain => Gate.CustomDomain;
     public Uri? LogoUri { get; private set; }
     public bool IsBanner { get; private set; }
+    public double LogoMaxHeight => IsBanner ? 48.0 : 32.0;
+    public double LogoMaxWidth => IsBanner ? 300.0 : 120.0;
     public string LogoMode { get; }
     public bool ShowLogo => LogoUri is not null && !_logoLoadFailed;
     public bool ShowSiteName =>
         BrandHelper.ShouldShowGateName(ShowLogo, IsBanner, LogoMode);
+
+    public static string FormatPhoneNumber(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = raw.Trim();
+        if (trimmed.Any(char.IsLetter))
+        {
+            return trimmed;
+        }
+
+        var digits = new string(trimmed.Where(char.IsDigit).ToArray());
+        return digits.Length switch
+        {
+            10 => $"({digits[..3]}) {digits[3..6]}-{digits[6..]}",
+            11 when digits[0] == '1' => $"1 ({digits[1..4]}) {digits[4..7]}-{digits[7..]}",
+            7 => $"{digits[..3]}-{digits[3..]}",
+            _ => trimmed,
+        };
+    }
 
     public void UpdateTheme(bool isDark)
     {
@@ -79,6 +105,12 @@ public sealed class GatePickerItem : INotifyPropertyChanged, IEquatable<GatePick
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LogoUri)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsBanner)));
+            if (previousIsBanner != IsBanner)
+            {
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LogoMaxHeight)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LogoMaxWidth)));
+            }
+
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowLogo)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowSiteName)));
         }
