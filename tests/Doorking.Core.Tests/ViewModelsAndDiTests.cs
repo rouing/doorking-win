@@ -3982,5 +3982,95 @@ public sealed class ViewModelsAndDiTests
         Assert.True(settingsVm.SeparateBannerDarkVariant);
     }
 
+    [Fact]
+    public void GatePickerItem_ComputesLogoDimensionsThemeNotificationsAndFormattedPhone()
+    {
+        const string icon = "/api/branding/11111111111111111111111111111111";
+        const string iconDark = "/api/branding/22222222222222222222222222222222";
+        const string banner = "/api/branding/33333333333333333333333333333333";
+        const string bannerDark = "/api/branding/44444444444444444444444444444444";
+
+        // Banner item -> 48x300 max dimensions + formatted US 10-digit phone
+        var bannerGate = new GateInfoDto(
+            "2145550100",
+            "Banner Estates",
+            "",
+            "admin",
+            bannerUrl: banner,
+            bannerDarkUrl: bannerDark);
+        var bannerItem = new GatePickerItem(bannerGate, "https://hub.example.com", isDark: false);
+        Assert.True(bannerItem.IsBanner);
+        Assert.Equal(48.0, bannerItem.LogoMaxHeight);
+        Assert.Equal(300.0, bannerItem.LogoMaxWidth);
+        Assert.Equal("(214) 555-0100", bannerItem.FormattedPhoneNumber);
+
+        // Theme change keeping IsBanner == true notifies LogoUri without spurious dimension notifications
+        var bannerChanged = new List<string?>();
+        bannerItem.PropertyChanged += (_, args) => bannerChanged.Add(args.PropertyName);
+        bannerItem.UpdateTheme(isDark: true);
+        Assert.Contains(nameof(GatePickerItem.LogoUri), bannerChanged);
+        Assert.DoesNotContain(nameof(GatePickerItem.LogoMaxHeight), bannerChanged);
+        Assert.DoesNotContain(nameof(GatePickerItem.LogoMaxWidth), bannerChanged);
+        Assert.Equal(48.0, bannerItem.LogoMaxHeight);
+        Assert.Equal(300.0, bannerItem.LogoMaxWidth);
+
+        // Icon item -> 32x120 max dimensions
+        var iconGate = new GateInfoDto(
+            "12145550101",
+            "Icon Gate",
+            "",
+            "viewer",
+            logoUrl: icon,
+            logoMode: "with_name");
+        var iconItem = new GatePickerItem(iconGate, "https://hub.example.com", isDark: false);
+        Assert.False(iconItem.IsBanner);
+        Assert.Equal(32.0, iconItem.LogoMaxHeight);
+        Assert.Equal(120.0, iconItem.LogoMaxWidth);
+        Assert.Equal("1 (214) 555-0101", iconItem.FormattedPhoneNumber);
+
+        // Theme switch flipping IsBanner (light banner -> dark icon -> light banner) raises LogoMaxHeight & LogoMaxWidth
+        var mixedGate = new GateInfoDto(
+            "5550102",
+            "Mixed Gate",
+            "",
+            "operator",
+            logoUrl: null,
+            logoMode: "with_name",
+            logoDarkUrl: iconDark,
+            bannerUrl: banner,
+            bannerDarkUrl: null);
+        var mixedItem = new GatePickerItem(mixedGate, "https://hub.example.com", isDark: false);
+        Assert.True(mixedItem.IsBanner);
+        Assert.Equal(48.0, mixedItem.LogoMaxHeight);
+        Assert.Equal(300.0, mixedItem.LogoMaxWidth);
+        Assert.Equal("555-0102", mixedItem.FormattedPhoneNumber);
+
+        var mixedChanged = new List<string?>();
+        mixedItem.PropertyChanged += (_, args) => mixedChanged.Add(args.PropertyName);
+
+        mixedItem.UpdateTheme(isDark: true);
+        Assert.False(mixedItem.IsBanner);
+        Assert.Equal(32.0, mixedItem.LogoMaxHeight);
+        Assert.Equal(120.0, mixedItem.LogoMaxWidth);
+        Assert.Contains(nameof(GatePickerItem.IsBanner), mixedChanged);
+        Assert.Contains(nameof(GatePickerItem.LogoMaxHeight), mixedChanged);
+        Assert.Contains(nameof(GatePickerItem.LogoMaxWidth), mixedChanged);
+        Assert.Contains(nameof(GatePickerItem.ShowSiteName), mixedChanged);
+
+        mixedChanged.Clear();
+        mixedItem.UpdateTheme(isDark: false);
+        Assert.True(mixedItem.IsBanner);
+        Assert.Equal(48.0, mixedItem.LogoMaxHeight);
+        Assert.Equal(300.0, mixedItem.LogoMaxWidth);
+        Assert.Contains(nameof(GatePickerItem.IsBanner), mixedChanged);
+        Assert.Contains(nameof(GatePickerItem.LogoMaxHeight), mixedChanged);
+        Assert.Contains(nameof(GatePickerItem.LogoMaxWidth), mixedChanged);
+
+        // Fallback phone formatting cases
+        Assert.Equal("12345", GatePickerItem.FormatPhoneNumber("12345"));
+        Assert.Equal(string.Empty, GatePickerItem.FormatPhoneNumber("   "));
+        Assert.Equal("(214) 555-0100", GatePickerItem.FormatPhoneNumber("214-555-0100"));
+    }
+
     private static HttpResponseMessage Execute(Func<HttpResponseMessage> action) => action();
 }

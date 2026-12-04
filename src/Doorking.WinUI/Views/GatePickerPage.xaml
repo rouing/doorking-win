@@ -154,33 +154,41 @@
                                             Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowLogo), Mode=OneWay}">
                                             <Image
                                                 Source="{x:Bind helpers:XamlHelpers.UriToImageSource(LogoUri), Mode=OneWay}"
-                                                MaxHeight="28"
-                                                MaxWidth="110"
+                                                MaxHeight="{x:Bind LogoMaxHeight, Mode=OneWay}"
+                                                MaxWidth="{x:Bind LogoMaxWidth, Mode=OneWay}"
                                                 Stretch="Uniform"
                                                 Tag="{x:Bind}"
                                                 AutomationProperties.Name="{x:Bind helpers:XamlHelpers.FormatGateDisplayName(SiteName, PhoneNumber)}"
                                                 ImageFailed="OnGateCardLogoFailed" />
                                         </Border>
-                                        <StackPanel Spacing="4" VerticalAlignment="Center">
-                                            <TextBlock
-                                                Text="{x:Bind helpers:XamlHelpers.FormatGateDisplayName(SiteName, PhoneNumber)}"
-                                                Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowSiteName), Mode=OneWay}" />
-                                            <TextBlock
-                                                Text="{x:Bind PhoneNumber}"
-                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                Foreground="{ThemeResource SubtleTextBrush}" />
-                                        </StackPanel>
+                                        <TextBlock
+                                            Text="{x:Bind helpers:XamlHelpers.FormatGateDisplayName(SiteName, PhoneNumber)}"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                            VerticalAlignment="Center"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowSiteName), Mode=OneWay}" />
                                     </StackPanel>
 
-                                    <Border
+                                    <StackPanel
                                         Grid.Column="1"
-                                        Style="{StaticResource StatusBadgeBorderStyle}"
+                                        Orientation="Horizontal"
+                                        Spacing="8"
                                         VerticalAlignment="Center">
-                                        <TextBlock
-                                            Text="{x:Bind Role}"
-                                            Style="{StaticResource CaptionTextBlockStyle}" />
-                                    </Border>
+                                        <Border
+                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                            VerticalAlignment="Center"
+                                            Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(FormattedPhoneNumber)}">
+                                            <TextBlock
+                                                Text="{x:Bind FormattedPhoneNumber}"
+                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                        </Border>
+                                        <Border
+                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                            VerticalAlignment="Center">
+                                            <TextBlock
+                                                Text="{x:Bind Role}"
+                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                        </Border>
+                                    </StackPanel>
 
                                     <Button
                                         Grid.Column="2"
