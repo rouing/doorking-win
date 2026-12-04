@@ -1002,7 +1002,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         }
     }
 
-    public bool HasBanner
+    public bool HasBrandBanner
     {
         get => _hasBanner;
         private set
@@ -1033,16 +1033,16 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         }
     }
 
-    public bool HasAnyBrandingAsset => HasIcon || HasIconDark || HasBanner || HasBannerDark;
+    public bool HasAnyBrandingAsset => HasIcon || HasIconDark || HasBrandBanner || HasBannerDark;
 
     public bool ShowIconThumb => HasIcon && !_iconThumbFailed;
     public bool ShowIconDarkThumb => HasIconDark && !_iconDarkThumbFailed;
-    public bool ShowBannerThumb => HasBanner && !_bannerThumbFailed;
+    public bool ShowBannerThumb => HasBrandBanner && !_bannerThumbFailed;
     public bool ShowBannerDarkThumb => HasBannerDark && !_bannerDarkThumbFailed;
 
     public string IconUploadButtonText => HasIcon ? "Replace Icon" : "Upload Icon";
     public string IconDarkUploadButtonText => HasIconDark ? "Replace Dark Icon" : "Upload Dark Icon";
-    public string BannerUploadButtonText => HasBanner ? "Replace Banner" : "Upload Banner";
+    public string BannerUploadButtonText => HasBrandBanner ? "Replace Banner" : "Upload Banner";
     public string BannerDarkUploadButtonText => HasBannerDark ? "Replace Dark Banner" : "Upload Dark Banner";
 
     public bool SeparateIconDarkVariant
@@ -1695,7 +1695,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
             HasIcon = _vm.HasIcon;
             HasIconDark = _vm.HasIconDark;
-            HasBanner = _vm.HasBanner;
+            HasBrandBanner = _vm.HasBanner;
             HasBannerDark = _vm.HasBannerDark;
 
             _isSyncingForms = true;

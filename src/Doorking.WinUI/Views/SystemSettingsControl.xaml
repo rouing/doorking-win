@@ -516,7 +516,7 @@
                                                     AutomationProperties.AutomationId="SysRemoveBannerButton"
                                                     Content="Remove"
                                                     Tag="banner"
-                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasBanner), Mode=OneWay}"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasBrandBanner), Mode=OneWay}"
                                                     IsEnabled="{x:Bind CanEditBranding, Mode=OneWay}"
                                                     Click="OnRemoveBrandingSlotClick" />
                                             </StackPanel>
