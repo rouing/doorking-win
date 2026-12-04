@@ -113,6 +113,8 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
 
     public bool CanSwitchPortalMode => _shellVm.CanSwitchPortalMode;
 
+    public bool HasHiddenStaffGates => _vm.HasHiddenStaffGates || _shellVm.Session?.HasHiddenStaffGates == true;
+
     public string GateTitle
     {
         get => _gateTitle;
@@ -397,6 +399,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
             or nameof(ResidentPortalViewModel.ErrorMessage)
             or nameof(ResidentPortalViewModel.BannerMessage)
             or nameof(ResidentPortalViewModel.ShowSnapshots)
+            or nameof(ResidentPortalViewModel.HasHiddenStaffGates)
             or nameof(ResidentPortalViewModel.GatePhone) =>
                 PortalDirtyFlags.Status,
 
@@ -426,8 +429,10 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
         {
             if (IsLoaded)
             {
+                _vm.ApplySession(_shellVm.Session);
                 OnPropertyChanged(nameof(CanSwitchGate));
                 OnPropertyChanged(nameof(CanSwitchPortalMode));
+                OnPropertyChanged(nameof(HasHiddenStaffGates));
                 SyncGateBranding();
             }
         }, "ResidentPortalPage.OnShellVmPropertyChanged");
@@ -492,6 +497,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
             VisibilityStatusText = _vm.VisibilityStatusText ?? string.Empty;
             ErrorText = _vm.ErrorMessage ?? string.Empty;
             BannerText = _vm.BannerMessage ?? string.Empty;
+            OnPropertyChanged(nameof(HasHiddenStaffGates));
         }
 
         if ((flags & PortalDirtyFlags.UnitAndHeader) != 0)

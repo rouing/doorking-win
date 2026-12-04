@@ -789,4 +789,92 @@ public sealed class DoorkingApiClientTests
         Assert.Null(fullDelete.LogoUrl);
         Assert.Null(fullDelete.BannerUrl);
     }
+
+    [Fact]
+    public async Task SocialLoginEndpoints_SendExpectedPayloadsHeadersAndParseResponses()
+    {
+        var store = new InMemorySessionStore();
+        await store.SaveAsync(new SessionState("https://gate.example.com", "dks_existing_token"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("POST", "/api/social/start") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "url": "https://hub.example.com/api/social/begin?t=ticket-1",
+                  "nativeVerifier": "verifier-abc"
+                }
+                """),
+            ("POST", "/api/social/native-exchange") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "ok": true,
+                  "sessionToken": "dks_social_123",
+                  "authClass": "social_resident"
+                }
+                """),
+            ("GET", "/api/me/social") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "enabled": true,
+                  "providers": [{ "id": "google", "kind": "google", "name": "Google" }],
+                  "identities": [{
+                    "provider": "google",
+                    "providerKind": "google",
+                    "providerName": "Google",
+                    "subject": "sub/with+chars",
+                    "email": "resident@example.com",
+                    "linkedAt": "2026-12-01T00:00:00Z"
+                  }],
+                  "canLink": true,
+                  "lockReason": null
+                }
+                """),
+            ("POST", "/api/me/social/start") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "url": "https://hub.example.com/api/social/begin?t=link-ticket"
+                }
+                """),
+            ("DELETE", "/api/me/social/google/sub%2Fwith%2Bchars") => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "identities": []
+                }
+                """),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Unexpected"}""", HttpStatusCode.NotFound),
+        });
+
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+
+        var start = await api.StartSocialAsync("google", invite: "inv_1234567890", native: true, gateSlug: "oakwood");
+        Assert.Equal("https://hub.example.com/api/social/begin?t=ticket-1", start.Url);
+        Assert.Equal("verifier-abc", start.NativeVerifier);
+        Assert.False(stub.Requests[0].Headers.ContainsKey("Authorization"));
+        Assert.Contains("\"provider\":\"google\"", stub.Requests[0].Body);
+        Assert.Contains("\"invite\":\"inv_1234567890\"", stub.Requests[0].Body);
+        Assert.Contains("\"native\":true", stub.Requests[0].Body);
+        Assert.Contains("\"gateSlug\":\"oakwood\"", stub.Requests[0].Body);
+
+        var exchange = await api.ExchangeSocialNativeAsync("SocialCode_123456", "verifier-abc");
+        Assert.True(exchange.Ok);
+        Assert.Equal("dks_social_123", exchange.SessionToken);
+        Assert.Equal("social_resident", exchange.AuthClass);
+        Assert.False(stub.Requests[1].Headers.ContainsKey("Authorization"));
+        Assert.True(stub.Requests[1].Headers.TryGetValue("X-Client-Auth", out var authHeader));
+        Assert.Contains("bearer", authHeader);
+
+        var accounts = await api.GetSocialAccountsAsync();
+        Assert.True(accounts.Enabled);
+        Assert.True(accounts.CanLink);
+        Assert.Single(accounts.Identities);
+        Assert.StartsWith("Bearer ", stub.Requests[2].Headers["Authorization"], StringComparison.Ordinal);
+
+        var linkStart = await api.StartSocialLinkAsync("google", "CorrectHorseBattery1!");
+        Assert.Equal("https://hub.example.com/api/social/begin?t=link-ticket", linkStart.Url);
+        Assert.Contains("\"provider\":\"google\"", stub.Requests[3].Body);
+        Assert.Contains("\"password\":\"CorrectHorseBattery1!\"", stub.Requests[3].Body);
+        Assert.Contains("\"native\":true", stub.Requests[3].Body);
+
+        var unlink = await api.UnlinkSocialIdentityAsync("google", "sub/with+chars");
+        Assert.Empty(unlink.Identities);
+        Assert.Equal("/api/me/social/google/sub%2Fwith%2Bchars", stub.Requests[4].RequestUri!.AbsolutePath);
+    }
 }

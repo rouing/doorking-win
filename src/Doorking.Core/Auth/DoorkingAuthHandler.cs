@@ -27,6 +27,10 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
         "/api/sso/native-exchange",
         "/api/sso/google-nonce",
         "/api/sso/google-id-token",
+        "/api/social/start",
+        "/api/social/native-exchange",
+        "/api/social/google-nonce",
+        "/api/social/google-id-token",
         "/api/passkey/options",
         "/api/passkey/session",
     };
@@ -44,6 +48,8 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
         "/api/passkey/session",
         "/api/sso/native-exchange",
         "/api/sso/google-id-token",
+        "/api/social/native-exchange",
+        "/api/social/google-id-token",
         "/api/setup",
         "/api/invite",
     };

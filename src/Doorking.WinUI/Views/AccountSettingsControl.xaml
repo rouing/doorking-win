@@ -12,6 +12,40 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="16" HorizontalAlignment="Stretch" Padding="0,0,0,24">
             <InfoBar
+                x:Name="AccountHiddenStaffGatesInfoBar"
+                AutomationProperties.AutomationId="AccountHiddenStaffGatesInfoBar"
+                Severity="Informational"
+                IsClosable="False"
+                IsOpen="{x:Bind HasHiddenStaffGates, Mode=OneWay}"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasHiddenStaffGates), Mode=OneWay}"
+                Title="Staff &amp; admin gates are hidden"
+                Message="You signed in with a resident social account. Sign out and sign in with your password, passkey, or enterprise SSO to access staff and admin gates.">
+                <InfoBar.ActionButton>
+                    <Button
+                        AutomationProperties.AutomationId="AccountHiddenStaffSignOutButton"
+                        Content="Sign Out"
+                        Click="OnSignOutClick" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <InfoBar
+                x:Name="AccountSecurityLockedInfoBar"
+                AutomationProperties.AutomationId="AccountSecurityLockedInfoBar"
+                Severity="Informational"
+                IsClosable="False"
+                IsOpen="{x:Bind AccountSecurityLocked, Mode=OneWay}"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(AccountSecurityLocked), Mode=OneWay}"
+                Title="Account security settings are locked"
+                Message="Email, password, passkeys, SSO, push devices, and AI clients cannot be modified during a resident social sign-in session. Sign out and sign in with your password, passkey, or enterprise SSO to change security settings.">
+                <InfoBar.ActionButton>
+                    <Button
+                        AutomationProperties.AutomationId="AccountSecurityLockedSignOutButton"
+                        Content="Sign Out"
+                        Click="OnSignOutClick" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <InfoBar
                 Severity="Error"
                 IsClosable="True"
                 IsOpen="{x:Bind HasError, Mode=OneWay}"
@@ -51,7 +85,7 @@
                             Header="Email Address"
                             PlaceholderText="you@example.com"
                             Text="{x:Bind EmailInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+                            IsEnabled="{x:Bind CanEditEmail, Mode=OneWay}" />
 
                         <StackPanel
                             Orientation="Horizontal"
@@ -67,7 +101,8 @@
                                 x:Name="ResendEmailVerificationButton"
                                 AutomationProperties.AutomationId="AccountResendEmailButton"
                                 Content="Resend Verification"
-                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanEditAccountSecurity), Mode=OneWay}"
+                                IsEnabled="{x:Bind CanEditEmail, Mode=OneWay}"
                                 Click="OnResendEmailVerificationClick" />
                         </StackPanel>
 
@@ -76,7 +111,8 @@
                             AutomationProperties.AutomationId="AccountEmailChangePasswordBox"
                             Header="Current Password (required when changing email)"
                             PlaceholderText="Enter current password to confirm email change"
-                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanEditAccountSecurity), Mode=OneWay}"
+                            IsEnabled="{x:Bind CanEditEmail, Mode=OneWay}" />
 
                         <Button
                             x:Name="SaveEmailButton"
@@ -84,7 +120,8 @@
                             Content="Save Email"
                             Style="{StaticResource AccentButtonStyle}"
                             HorizontalAlignment="Left"
-                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanEditAccountSecurity), Mode=OneWay}"
+                            IsEnabled="{x:Bind CanEditEmail, Mode=OneWay}"
                             Click="OnSaveEmailClick" />
                     </StackPanel>
 
@@ -311,8 +348,11 @@
             </Border>
 
             <!-- Push & Mobile Devices -->
-            <TextBlock Text="Push &amp; Mobile Devices" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
-            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+            <StackPanel
+                Spacing="12"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanEditAccountSecurity), Mode=OneWay}">
+                <TextBlock Text="Push &amp; Mobile Devices" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+                <Border Style="{StaticResource DoorkingCardBorderStyle}">
                 <StackPanel Spacing="14">
                     <StackPanel Spacing="8">
                         <Grid ColumnSpacing="12">
@@ -431,6 +471,102 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
+            </StackPanel>
+
+            <!-- Social Sign-In (Resident Portal) -->
+            <StackPanel
+                Spacing="12"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowSocialSection), Mode=OneWay}">
+                <Grid ColumnSpacing="12" Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        Grid.Column="0"
+                        Text="Social Sign-In (Resident Portal)"
+                        Style="{StaticResource SubtitleTextBlockStyle}"
+                        VerticalAlignment="Center" />
+                    <Button
+                        x:Name="RefreshSocialAccountsButton"
+                        Grid.Column="1"
+                        AutomationProperties.AutomationId="RefreshSocialAccountsButton"
+                        Content="Refresh"
+                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                        Click="OnRefreshSocialAccountsClick" />
+                </Grid>
+                <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                    <StackPanel Spacing="12">
+                        <TextBlock
+                            Text="{x:Bind SocialLockReasonText, Mode=OneWay}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasSocialLockReason), Mode=OneWay}" />
+
+                        <TextBlock
+                            Text="No social accounts are linked for Resident Portal sign-in."
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(SocialIdentityItems.Count), Mode=OneWay}" />
+
+                        <ItemsRepeater ItemsSource="{x:Bind SocialIdentityItems, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="8" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="models:SocialIdentityInfo">
+                                    <Grid ColumnSpacing="12" Padding="0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Spacing="2">
+                                            <TextBlock
+                                                Text="{x:Bind helpers:XamlHelpers.FormatFallback(ProviderName, Provider), Mode=OneWay}"
+                                                Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                            <TextBlock
+                                                Text="{x:Bind helpers:XamlHelpers.FormatSsoIdentityMeta(Email, LinkedAt, LastUsedAt), Mode=OneWay}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}"
+                                                TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Button
+                                            Grid.Column="1"
+                                            AutomationProperties.AutomationId="UnlinkSocialIdentityButton"
+                                            Content="Unlink"
+                                            Tag="{x:Bind}"
+                                            Click="OnUnlinkSocialIdentityClick" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+
+                        <StackPanel
+                            Spacing="8"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowLinkSocialProviders), Mode=OneWay}">
+                            <TextBlock
+                                Text="Link a social account"
+                                Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                            <ItemsRepeater ItemsSource="{x:Bind SocialProviderItems, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" Orientation="Vertical" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="models:PublicSocialProviderInfo">
+                                        <Button
+                                            AutomationProperties.AutomationId="LinkSocialProviderButton"
+                                            Content="{x:Bind helpers:XamlHelpers.FormatSocialLinkLabel(Name)}"
+                                            Tag="{x:Bind}"
+                                            Click="OnLinkSocialProviderClick" />
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
 
             <!-- Single Sign-On (SSO) Identities (Staff View Only) -->
             <StackPanel
@@ -480,8 +616,12 @@
                 </Border>
             </StackPanel>
 
-            <!-- Passkeys -->
-            <TextBlock Text="Passkeys" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
+            <!-- Passkeys, Biometrics, AI Clients & Password (Locked during social_resident sessions) -->
+            <StackPanel
+                Spacing="16"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanEditAccountSecurity), Mode=OneWay}">
+                <!-- Passkeys -->
+                <TextBlock Text="Passkeys" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />
             <Border Style="{StaticResource DoorkingCardBorderStyle}">
                 <StackPanel Spacing="12">
                     <TextBlock
@@ -700,6 +840,7 @@
                         Click="OnChangePasswordClick" />
                 </StackPanel>
             </Border>
+            </StackPanel>
 
             <!-- Privacy Policy -->
             <TextBlock Text="Privacy" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,8,0,0" />

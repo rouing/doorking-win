@@ -2199,6 +2199,17 @@
                         </controls:SettingsCard>
 
                         <controls:SettingsCard
+                            Header="Allow resident social sign-in"
+                            Description="Allow residents to sign in to the Resident Portal with linked Google, Microsoft, Apple, Facebook, or LinkedIn accounts.">
+                            <ToggleSwitch
+                                x:Name="PortalAllowSocialLoginToggle"
+                                AutomationProperties.AutomationId="SysPortalAllowSocialLoginToggle"
+                                OnContent="Allowed"
+                                OffContent="Disabled"
+                                IsOn="{x:Bind PortalAllowSocialLogin, Mode=TwoWay}" />
+                        </controls:SettingsCard>
+
+                        <controls:SettingsCard
                             Header="Auto-Send Code Rerolls"
                             Description="Automatically push newly rerolled resident entry codes to the gate controller.">
                             <ToggleSwitch

@@ -32,8 +32,9 @@
 
 ### Native Windows 11 Experience & Security
 - **Fluent Design:** Mica backdrop, extended custom title bar, Light/Dark/High Contrast theme support, `Ctrl+K` Quick Jump command palette, and Windows 11 system tray quick-buzz menu.
-- **Single-Instance Protocol Handling:** Registers `doorking://` (`doorking://signin?server=...`, `doorking://invite?server=...&token=<invite-token>`, `doorking://configure?server=...`, and `doorking://sso/callback`) and routes deep links directly to the running window, auto-filling the server URL with no hardcoded default server required.
+- **Single-Instance Protocol Handling:** Registers `doorking://` (`doorking://signin?server=...`, `doorking://invite?server=...&token=<invite-token>`, `doorking://configure?server=...`, `doorking://sso/callback`, and `doorking://social/callback`) and routes deep links directly to the running window, auto-filling the server URL with no hardcoded default server required.
 - **Custom Per-Gate Domains, Branding & Email-First OIDC SSO:** Supports per-gate custom domains (`community.example.org`), custom community display names, logos, and accent colors across sign-in, app headers, and the Resident Portal; dynamically reveals per-gate branding and staff/admin OIDC Single Sign-On buttons as you type your email or username on the login page (`POST /api/auth/lookup`).
+- **Resident Social Login:** Residents can sign in or accept community invitations with **Google**, **Microsoft**, **Apple**, **Facebook**, and **LinkedIn** via the system browser and `doorking://social/callback` deep-link relay (`POST /api/social/start` + `POST /api/social/native-exchange`). Social sessions scope access to Resident Portal units, show a `hasHiddenStaffGates` notice on the Gate Picker and Resident Portal when the user also holds staff roles, and lock sensitive security controls (`accountSecurityLocked`) until signed in with a password, passkey, or enterprise SSO.
 - **Security & Native Passkeys:** DPAPI (`CurrentUser`) encrypted session storage, native Windows WebAuthn (`webauthn.dll`) passkey sign-in, passkey registration, and step-up verification, optional Windows Hello app unlock, and password step-up confirmation.
 
 ### Resident Self-Service Portal
@@ -53,11 +54,11 @@
   - **Single Sign-On (OIDC):** Google Workspace, Microsoft Entra ID, Okta, and Custom OIDC presets, multi-URI `redirectUris` copy buttons, inline **Test Discovery**, and **Apply to all staff/admins** bulk enforcement.
   - **Per-Gate Outbound Email:** Choose between **Platform** default delivery and **Custom SMTP** (BYO SMTP host, port, TLS mode, and AES-256-GCM encrypted credentials), configure a custom sender display name (`From Name`) and `Reply-To` address, reset to platform defaults, and verify delivery with **Send test email**.
   - **Email & Gate Alerts:** Extra alert recipients, repeated denied entry code alert thresholds, admin audit alerts, and **Send test alert**.
-  - **Cameras, API Keys & Webhooks:** Dahua/Amcrest P2P camera configuration with live MJPEG camera streaming, **Gate Configuration**, **Working Copy Files**, Scoped API Keys, and signed outbound Webhooks.
+  - **Cameras, API Keys, Webhooks & Resident Portal:** Dahua/Amcrest P2P camera configuration with live MJPEG camera streaming, **Gate Configuration**, **Working Copy Files**, Scoped API Keys, signed outbound Webhooks, and per-gate **Allow resident social sign-in** (`allowSocialLogin`) toggle.
 
 ### Account & Security Settings
 - **Personal Preferences:** Theme switcher (System / Light / Dark), per-category Email & Push alert toggles, and Windows Hello lock toggle.
-- **Credentials & Sessions:** Native WebAuthn passkey registration and revocation, biometric key inventory, linked SSO identities, device approval code entry, **Connected AI Clients** OAuth grant revocation, and password updates.
+- **Credentials & Sessions:** Native WebAuthn passkey registration and revocation, biometric key inventory, linked enterprise SSO identities, **Linked Social Accounts** (`GET /api/me/social`, `POST /api/me/social/start`, `DELETE /api/me/social/:provider/:subject`) with `accountSecurityLocked` protection during resident social sessions, device approval code entry, **Connected AI Clients** OAuth grant revocation, and password updates.
 
 ---
 

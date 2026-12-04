@@ -5,6 +5,7 @@ namespace Doorking.Core.Domain;
 public abstract record DeepLinkResult
 {
     public sealed record SsoCallback(string Code) : DeepLinkResult;
+    public sealed record SocialCallback(string? Code = null, string? Linked = null, string? Error = null) : DeepLinkResult;
     public sealed record Invite(string ServerUrl, string Token) : DeepLinkResult;
     public sealed record Configure(string ServerUrl, string? GateSlug = null) : DeepLinkResult;
     public sealed record Invalid(string Reason) : DeepLinkResult;
@@ -14,20 +15,99 @@ public abstract record DeepLinkResult
 /// Parses and strictly validates <c>doorking://</c> protocol activation URIs:
 /// <list type="bullet">
 ///   <item><c>doorking://sso/callback?code=...</c></item>
+///   <item><c>doorking://social/callback?code=...|linked=...|error=...</c></item>
 ///   <item><c>doorking://invite?server=https://...&amp;token=...</c></item>
 ///   <item><c>doorking://configure?server=https://...[&amp;gate=...]</c></item>
 /// </list>
 /// </summary>
 public static partial class DeepLinkParser
 {
+    public const string SocialGenericError = "Social sign-in could not be completed. Please try again.";
+
+    private static readonly (Regex Pattern, string SafeMessage)[] SocialErrorAllowlist =
+    [
+        (new Regex(@"already linked to another (?:DoorKing\s+)?(?:user|account)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            "This social account is already linked to another DoorKing user."),
+        (new Regex(@"no resident portal account (?:is )?linked", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            "No Resident Portal account is linked to this social login. Accept your community invitation link or sign in with your password and link it in Account Settings."),
+        (new Regex(@"already been accepted", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            "This invitation has already been accepted. Please sign in instead."),
+        (new Regex(@"different (?:community )?gate", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            "This invitation belongs to a different community gate."),
+        (new Regex(@"resident portal invitations", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            "Social sign-in is only available for Resident Portal invitations."),
+        (new Regex(@"invitation", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            "This invitation link is invalid, used, or expired. Ask your property manager to send a new one."),
+        (new Regex(@"expired|already used", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            "This sign-in link has expired or was already used. Please try signing in again."),
+        (new Regex(@"another browser or tab", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            "This sign-in was started in another browser or tab. Please try again in the same window."),
+        (new Regex(@"not enabled for this gate", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            "Social sign-in is not enabled for this gate."),
+        (new Regex(@"manages gates as staff|belongs to a staff|staff(?:\s*[/&]\s*|\s+or\s+)admin|admin account", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            "This email belongs to an account that manages gates as staff. Sign in with your password, passkey, or staff SSO and link this social login in Account Settings."),
+        (new Regex(@"limited to resident portal|only available for resident portal|resident portal only|only be linked to accounts with resident portal", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            "Social sign-in is limited to Resident Portal access. Sign in with your password, passkey, or staff SSO."),
+        (new Regex(@"sign in first to link", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            "Sign in first to link a social account in Account Settings."),
+        (new Regex(@"provider is not available|not available right now", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            "That social sign-in provider is not available right now."),
+        (new Regex(@"didn't sign you in|authorization code|didn't say who you are|could not be verified|could not start|sign-in failed", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+            SocialGenericError),
+    ];
+
+    private static readonly Dictionary<string, string> SocialProviderLabels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["google"] = "Google",
+        ["microsoft"] = "Microsoft",
+        ["apple"] = "Apple",
+        ["facebook"] = "Facebook",
+        ["linkedin"] = "LinkedIn",
+    };
+
     [GeneratedRegex(@"^[A-Za-z0-9_-]{8,256}$", RegexOptions.CultureInvariant)]
     private static partial Regex SsoCodeRegex();
+
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9_-]{0,31}$", RegexOptions.CultureInvariant)]
+    private static partial Regex SocialProviderIdRegex();
 
     [GeneratedRegex(@"^[A-Za-z0-9_-]{16,128}$", RegexOptions.CultureInvariant)]
     private static partial Regex InviteTokenRegex();
 
     [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,63}$", RegexOptions.CultureInvariant)]
     private static partial Regex GateSlugRegex();
+
+    public static string MapSocialError(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return SocialGenericError;
+        }
+
+        var trimmed = raw.Trim();
+        foreach (var (pattern, safeMessage) in SocialErrorAllowlist)
+        {
+            if (pattern.IsMatch(trimmed))
+            {
+                return safeMessage;
+            }
+        }
+
+        return SocialGenericError;
+    }
+
+    public static string FormatSocialLinkedNotice(string? providerId)
+    {
+        if (string.IsNullOrWhiteSpace(providerId))
+        {
+            return "Social sign-in was linked to your account.";
+        }
+
+        var key = providerId.Trim();
+        return SocialProviderLabels.TryGetValue(key, out var label)
+            ? $"{label} was linked to your account."
+            : "Social sign-in was linked to your account.";
+    }
 
     public static DeepLinkResult Parse(Uri? uri)
     {
@@ -64,6 +144,33 @@ public static partial class DeepLinkParser
             }
 
             return new DeepLinkResult.SsoCallback(code);
+        }
+
+        if (string.Equals(host, "social", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(path, "/callback", StringComparison.OrdinalIgnoreCase))
+        {
+            if (query.TryGetValue("error", out var rawError) && !string.IsNullOrWhiteSpace(rawError))
+            {
+                return new DeepLinkResult.SocialCallback(Error: MapSocialError(rawError));
+            }
+
+            if (query.TryGetValue("linked", out var rawLinked))
+            {
+                var providerId = rawLinked.Trim().ToLowerInvariant();
+                if (!SocialProviderIdRegex().IsMatch(providerId))
+                {
+                    return new DeepLinkResult.Invalid("Invalid social provider identifier.");
+                }
+
+                return new DeepLinkResult.SocialCallback(Linked: providerId);
+            }
+
+            if (!query.TryGetValue("code", out var code) || !SsoCodeRegex().IsMatch(code))
+            {
+                return new DeepLinkResult.Invalid("Missing or invalid social sign-in callback code.");
+            }
+
+            return new DeepLinkResult.SocialCallback(Code: code);
         }
 
         if (string.Equals(host, "invite", StringComparison.OrdinalIgnoreCase)

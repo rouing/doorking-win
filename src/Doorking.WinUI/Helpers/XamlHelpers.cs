@@ -272,6 +272,12 @@ public static class XamlHelpers
     public static string FormatSsoSignInLabel(string? name) =>
         string.IsNullOrWhiteSpace(name) ? "Continue with Single Sign-On" : $"Sign in with {name.Trim()}";
 
+    public static string FormatSocialSignInLabel(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? "Continue with Social Sign-In" : $"Continue with {name.Trim()}";
+
+    public static string FormatSocialLinkLabel(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? "Link Social Account" : $"Link {name.Trim()}";
+
     public static string FormatSsoModeBadge(string? ssoMode, string? providerName = null)
     {
         var mode = (ssoMode ?? "off").Trim().ToLowerInvariant();

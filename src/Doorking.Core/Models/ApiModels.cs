@@ -489,6 +489,18 @@ public sealed record SessionResponse
 
     [JsonPropertyName("verifiedGateCount")]
     public int? VerifiedGateCount { get; set; }
+
+    [JsonPropertyName("social")]
+    public IReadOnlyList<PublicSocialProviderInfo> Social { get; set; } = [];
+
+    [JsonPropertyName("authClass")]
+    public string AuthClass { get; set; } = "full";
+
+    [JsonPropertyName("accountSecurityLocked")]
+    public bool AccountSecurityLocked { get; set; }
+
+    [JsonPropertyName("hasHiddenStaffGates")]
+    public bool HasHiddenStaffGates { get; set; }
 }
 
 public sealed record GatesReply
@@ -551,6 +563,9 @@ public sealed record InviteCheckResponse
     public string Username { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
     public bool IsResident { get; set; }
+
+    [JsonPropertyName("allowSocialLogin")]
+    public bool AllowSocialLogin { get; set; }
 }
 
 public sealed record AcceptInviteRequest
@@ -628,6 +643,169 @@ public sealed record NativeSsoExchangeRequest
 
     public string Code { get; set; } = string.Empty;
     public string Verifier { get; set; } = string.Empty;
+}
+
+public sealed record PublicSocialProviderInfo
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("kind")]
+    public string Kind { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("googleClientId")]
+    public string? GoogleClientId { get; set; }
+}
+
+public sealed record SocialIdentityInfo
+{
+    [JsonPropertyName("provider")]
+    public string Provider { get; set; } = string.Empty;
+
+    [JsonPropertyName("providerKind")]
+    public string? ProviderKind { get; set; }
+
+    [JsonPropertyName("providerName")]
+    public string ProviderName { get; set; } = string.Empty;
+
+    [JsonPropertyName("subject")]
+    public string Subject { get; set; } = string.Empty;
+
+    [JsonPropertyName("email")]
+    public string Email { get; set; } = string.Empty;
+
+    [JsonPropertyName("linkedAt")]
+    public string LinkedAt { get; set; } = string.Empty;
+
+    [JsonPropertyName("lastUsedAt")]
+    public string? LastUsedAt { get; set; }
+}
+
+public sealed record SocialStartRequest
+{
+    public SocialStartRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public SocialStartRequest(
+        string provider,
+        string? invite = null,
+        bool native = true,
+        string? gateSlug = null)
+    {
+        Provider = provider;
+        Invite = invite;
+        Native = native;
+        GateSlug = gateSlug;
+    }
+
+    [JsonPropertyName("provider")]
+    public string Provider { get; set; } = string.Empty;
+
+    [JsonPropertyName("invite")]
+    public string? Invite { get; set; }
+
+    [JsonPropertyName("native")]
+    public bool Native { get; set; } = true;
+
+    [JsonPropertyName("gateSlug")]
+    public string? GateSlug { get; set; }
+}
+
+public sealed record SocialStartResponse
+{
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("nativeVerifier")]
+    public string? NativeVerifier { get; set; }
+}
+
+public sealed record SocialNativeExchangeRequest
+{
+    public SocialNativeExchangeRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public SocialNativeExchangeRequest(string code, string verifier)
+    {
+        Code = code;
+        Verifier = verifier;
+    }
+
+    [JsonPropertyName("code")]
+    public string Code { get; set; } = string.Empty;
+
+    [JsonPropertyName("verifier")]
+    public string Verifier { get; set; } = string.Empty;
+}
+
+public sealed record SocialNativeExchangeResponse
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("sessionToken")]
+    public string? SessionToken { get; set; }
+
+    [JsonPropertyName("authClass")]
+    public string? AuthClass { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+}
+
+public sealed record SocialAccountsResponse
+{
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; set; }
+
+    [JsonPropertyName("providers")]
+    public IReadOnlyList<PublicSocialProviderInfo> Providers { get; set; } = [];
+
+    [JsonPropertyName("identities")]
+    public IReadOnlyList<SocialIdentityInfo> Identities { get; set; } = [];
+
+    [JsonPropertyName("canLink")]
+    public bool CanLink { get; set; }
+
+    [JsonPropertyName("lockReason")]
+    public string? LockReason { get; set; }
+}
+
+public sealed record SocialLinkStartRequest
+{
+    public SocialLinkStartRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public SocialLinkStartRequest(string provider, string? password = null, bool native = true)
+    {
+        Provider = provider;
+        Password = password;
+        Native = native;
+    }
+
+    [JsonPropertyName("provider")]
+    public string Provider { get; set; } = string.Empty;
+
+    [JsonPropertyName("password")]
+    public string? Password { get; set; }
+
+    [JsonPropertyName("native")]
+    public bool Native { get; init; } = true;
+}
+
+public sealed record SocialUnlinkResponse
+{
+    [JsonPropertyName("identities")]
+    public IReadOnlyList<SocialIdentityInfo> Identities { get; set; } = [];
 }
 
 public sealed record ResidentRowDto
@@ -1481,6 +1659,9 @@ public sealed record ResidentPortalPrefsDto
     public bool ShowSnapshots { get; set; } = true;
     public bool AllowRequests { get; set; } = true;
     public bool RequirePasskeyForBuzz { get; set; }
+
+    [JsonPropertyName("allowSocialLogin")]
+    public bool AllowSocialLogin { get; set; } = true;
 }
 
 public sealed record GateFeaturesDto

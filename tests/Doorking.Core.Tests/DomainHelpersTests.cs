@@ -172,6 +172,95 @@ public sealed class DomainHelpersTests
     }
 
     [Fact]
+    public void DeepLinkParser_ValidatesSocialCallbackCodeLinkedErrorAndRejectsMalformed()
+    {
+        var valid = DeepLinkParser.Parse(new Uri("doorking://social/callback?code=SocialCode_123456"));
+        var callback = Assert.IsType<DeepLinkResult.SocialCallback>(valid);
+        Assert.Equal("SocialCode_123456", callback.Code);
+        Assert.Null(callback.Linked);
+        Assert.Null(callback.Error);
+
+        var linked = DeepLinkParser.Parse(new Uri("doorking://social/callback?linked=google"));
+        var linkedCallback = Assert.IsType<DeepLinkResult.SocialCallback>(linked);
+        Assert.Equal("google", linkedCallback.Linked);
+        Assert.Null(linkedCallback.Code);
+        Assert.Null(linkedCallback.Error);
+
+        var linkedNormalized = DeepLinkParser.Parse(new Uri("doorking://social/callback?linked=Custom_OIDC-1"));
+        var linkedNormalizedCallback = Assert.IsType<DeepLinkResult.SocialCallback>(linkedNormalized);
+        Assert.Equal("custom_oidc-1", linkedNormalizedCallback.Linked);
+
+        var errGateDisabled = DeepLinkParser.Parse(
+            new Uri("doorking://social/callback?error=Social+sign-in+is+not+enabled+for+this+gate."));
+        var cbGateDisabled = Assert.IsType<DeepLinkResult.SocialCallback>(errGateDisabled);
+        Assert.Equal("Social sign-in is not enabled for this gate.", cbGateDisabled.Error);
+        Assert.Null(cbGateDisabled.Code);
+        Assert.Null(cbGateDisabled.Linked);
+
+        var errStaff = DeepLinkParser.Parse(
+            new Uri("doorking://social/callback?error=This+email+belongs+to+a+staff+account."));
+        var cbStaff = Assert.IsType<DeepLinkResult.SocialCallback>(errStaff);
+        Assert.Contains("manages gates as staff", cbStaff.Error, StringComparison.OrdinalIgnoreCase);
+
+        var errResidentOnly = DeepLinkParser.Parse(
+            new Uri("doorking://social/callback?error=Social+sign-in+is+only+available+for+Resident+Portal+access."));
+        var cbResidentOnly = Assert.IsType<DeepLinkResult.SocialCallback>(errResidentOnly);
+        Assert.Contains("Resident Portal access", cbResidentOnly.Error, StringComparison.OrdinalIgnoreCase);
+
+        var errInviteExpired = DeepLinkParser.Parse(
+            new Uri("doorking://social/callback?error=This+invitation+link+is+invalid%2C+used+or+expired."));
+        var cbInviteExpired = Assert.IsType<DeepLinkResult.SocialCallback>(errInviteExpired);
+        Assert.Contains("invitation link is invalid", cbInviteExpired.Error, StringComparison.OrdinalIgnoreCase);
+
+        var errDiffGate = DeepLinkParser.Parse(
+            new Uri("doorking://social/callback?error=This+invitation+belongs+to+a+different+gate."));
+        var cbDiffGate = Assert.IsType<DeepLinkResult.SocialCallback>(errDiffGate);
+        Assert.Contains("different community gate", cbDiffGate.Error, StringComparison.OrdinalIgnoreCase);
+
+        var errAlreadyLinked = DeepLinkParser.Parse(
+            new Uri("doorking://social/callback?error=This+social+account+is+already+linked+to+another+account."));
+        var cbAlreadyLinked = Assert.IsType<DeepLinkResult.SocialCallback>(errAlreadyLinked);
+        Assert.Contains("already linked to another DoorKing user", cbAlreadyLinked.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(cbAlreadyLinked.Error, DeepLinkParser.MapSocialError(cbAlreadyLinked.Error));
+
+        var errNoResidentAccount = DeepLinkParser.Parse(
+            new Uri("doorking://social/callback?error=No+Resident+Portal+account+linked+to+this+social+login."));
+        var cbNoResidentAccount = Assert.IsType<DeepLinkResult.SocialCallback>(errNoResidentAccount);
+        Assert.Contains("No Resident Portal account is linked", cbNoResidentAccount.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(cbNoResidentAccount.Error, DeepLinkParser.MapSocialError(cbNoResidentAccount.Error));
+
+        var errExpired = DeepLinkParser.Parse(
+            new Uri("doorking://social/callback?error=Sign-in+link+expired.+Please+try+again."));
+        var cbExpired = Assert.IsType<DeepLinkResult.SocialCallback>(errExpired);
+        Assert.Contains("expired or was already used", cbExpired.Error, StringComparison.OrdinalIgnoreCase);
+
+        // Unknown / untrusted raw errors collapse safely to generic message
+        var errUntrusted = DeepLinkParser.Parse(
+            new Uri("doorking://social/callback?error=Click+https%3A%2F%2Fevil.example%2Fphish"));
+        var cbUntrusted = Assert.IsType<DeepLinkResult.SocialCallback>(errUntrusted);
+        Assert.Equal(DeepLinkParser.SocialGenericError, cbUntrusted.Error);
+
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://social/callback")));
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://social/callback?linked=")));
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://social/callback?linked=-bad")));
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://social/callback?linked=bad%20provider")));
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri($"doorking://social/callback?linked={new string('a', 33)}")));
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://social/callback?code=short")));
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://social/callback?code=invalid!chars$here")));
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://social/other?code=SocialCode_123456")));
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("https://social/callback?code=SocialCode_123456")));
+    }
+
+    [Fact]
     public void DeepLinkParser_ValidatesConfigureLinksAndRejectsUnsafeInputs()
     {
         // Valid HTTPS with uppercase host, default port, and path -> normalized to origin

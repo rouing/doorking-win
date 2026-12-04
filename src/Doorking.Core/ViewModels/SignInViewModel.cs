@@ -12,6 +12,7 @@ public sealed partial class SignInViewModel : ObservableObject
 {
     private readonly DoorkingApiClient _api;
     private readonly ISessionStore _sessionStore;
+    private readonly AppShellViewModel? _shell;
     private readonly object _syncLock = new();
     private readonly LoadCancellationScope _lookupScope = new();
     private GateBranding? _sessionBranding;
@@ -19,10 +20,11 @@ public sealed partial class SignInViewModel : ObservableObject
     private IReadOnlyList<SsoProviderInfo> _lookupSsoProviders = [];
     private bool _lookupSsoRequired;
 
-    public SignInViewModel(DoorkingApiClient api, ISessionStore sessionStore)
+    public SignInViewModel(DoorkingApiClient api, ISessionStore sessionStore, AppShellViewModel? shell = null)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
+        _shell = shell;
 
         ServerUrl = string.IsNullOrWhiteSpace(_sessionStore.Current.ServerUrl)
             ? DoorkingDefaults.DefaultServerUrl
@@ -40,9 +42,13 @@ public sealed partial class SignInViewModel : ObservableObject
 
     public ObservableCollection<SsoProviderInfo> SsoProviders { get; } = [];
     public ObservableCollection<SsoProviderInfo> EffectiveSsoProviders { get; } = [];
+    public ObservableCollection<PublicSocialProviderInfo> SocialProviders { get; } = [];
 
     public IReadOnlyList<SsoProviderInfo> SessionSsoProviders => _sessionSsoProviders;
     public IReadOnlyList<SsoProviderInfo> LookupSsoProviders => _lookupSsoProviders;
+
+    public bool HasSocialProviders => SocialProviders.Count > 0;
+    public bool ShowSocialInviteSection => IsInviteMode && AllowSocialLogin && HasSocialProviders;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(BrandingLogoUri))]
@@ -67,7 +73,12 @@ public sealed partial class SignInViewModel : ObservableObject
     public partial string InviteEmail { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSocialInviteSection))]
     public partial bool IsInviteMode { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSocialInviteSection))]
+    public partial bool AllowSocialLogin { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowPasswordForm))]
@@ -90,6 +101,12 @@ public sealed partial class SignInViewModel : ObservableObject
 
     [ObservableProperty]
     public partial string? PendingSsoUrl { get; set; }
+
+    [ObservableProperty]
+    public partial string? PendingSocialVerifier { get; set; }
+
+    [ObservableProperty]
+    public partial string? PendingSocialUrl { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(BrandingLogoUri))]
@@ -143,6 +160,7 @@ public sealed partial class SignInViewModel : ObservableObject
 
     public event EventHandler<SessionResponse>? SignedIn;
     public event EventHandler<string>? SsoLaunchRequested;
+    public event EventHandler<string>? SocialLaunchRequested;
 
     public void ClearBranding()
     {
@@ -165,6 +183,7 @@ public sealed partial class SignInViewModel : ObservableObject
         _lookupSsoProviders = [];
         _lookupSsoRequired = false;
         RebuildEffectiveSsoState();
+        ReplaceSocialProviders(session.Social);
         _sessionBranding = session.Branding;
         ActiveBranding = session.Branding;
     }
@@ -178,8 +197,10 @@ public sealed partial class SignInViewModel : ObservableObject
         }
 
         _sessionSsoProviders = [];
+        ReplaceSocialProviders(null);
         ClearBranding();
         IsInviteMode = false;
+        AllowSocialLogin = false;
         InviteToken = string.Empty;
         InviteUsername = string.Empty;
         InviteEmail = string.Empty;
@@ -216,7 +237,16 @@ public sealed partial class SignInViewModel : ObservableObject
             _lookupSsoProviders = [];
             _lookupSsoRequired = false;
             RebuildEffectiveSsoState();
+            ReplaceSocialProviders(null);
         }
+    }
+
+    private void ReplaceSocialProviders(IReadOnlyList<PublicSocialProviderInfo>? providers)
+    {
+        ViewModelSyncHelper.SafeReplace(_syncLock, SocialProviders, providers);
+        OnPropertyChanged(nameof(SocialProviders));
+        OnPropertyChanged(nameof(HasSocialProviders));
+        OnPropertyChanged(nameof(ShowSocialInviteSection));
     }
 
     [RelayCommand]
@@ -491,6 +521,128 @@ public sealed partial class SignInViewModel : ObservableObject
         }
     }
 
+    [RelayCommand]
+    public Task<string?> StartSocialSignInAsync(string? providerId, CancellationToken ct = default) =>
+        StartSocialCoreAsync(providerId, inviteToken: null, ct);
+
+    public Task<string?> StartSocialInviteAsync(string? providerId, string? inviteToken = null, CancellationToken ct = default)
+    {
+        var effectiveToken = string.IsNullOrWhiteSpace(inviteToken) ? InviteToken : inviteToken.Trim();
+        if (string.IsNullOrWhiteSpace(effectiveToken))
+        {
+            ErrorMessage = "Invite token is required.";
+            return Task.FromResult<string?>(null);
+        }
+
+        return StartSocialCoreAsync(providerId, effectiveToken, ct);
+    }
+
+    private async Task<string?> StartSocialCoreAsync(
+        string? providerId,
+        string? inviteToken,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(providerId))
+        {
+            return null;
+        }
+
+        var normalized = ServerUrlHelper.NormalizeServerUrl(ServerUrl);
+        if (!ServerUrlHelper.TryParseServerUri(normalized, out _))
+        {
+            ErrorMessage = "Enter a valid server URL.";
+            return null;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+
+        try
+        {
+            ServerUrl = normalized;
+            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+
+            var start = await _api.StartSocialAsync(
+                providerId.Trim(),
+                invite: inviteToken,
+                native: true,
+                gateSlug: _shell?.PendingGateSlug,
+                ct: ct);
+
+            PendingSocialVerifier = start.NativeVerifier;
+            PendingSocialUrl = start.Url;
+            if (_shell is not null)
+            {
+                _shell.PendingSocialVerifier = start.NativeVerifier;
+                _shell.PendingSocialUrl = start.Url;
+            }
+
+            SocialLaunchRequested?.Invoke(this, start.Url);
+            return start.Url;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            return null;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task CompleteSocialCallbackAsync(string code, CancellationToken ct = default)
+    {
+        var verifier = PendingSocialVerifier ?? _shell?.PendingSocialVerifier;
+        if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(verifier))
+        {
+            ErrorMessage = "No active social sign-in flow to complete.";
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+
+        try
+        {
+            var exchange = await _api.ExchangeSocialNativeAsync(code, verifier, ct);
+            PendingSocialVerifier = null;
+            PendingSocialUrl = null;
+            if (_shell is not null)
+            {
+                _shell.PendingSocialVerifier = null;
+                _shell.PendingSocialUrl = null;
+            }
+
+            if (!exchange.Ok || string.IsNullOrWhiteSpace(exchange.SessionToken))
+            {
+                ErrorMessage = string.IsNullOrWhiteSpace(exchange.Error)
+                    ? "Social sign-in did not return a session token."
+                    : exchange.Error;
+                return;
+            }
+
+            await _sessionStore.SaveAsync(
+                _sessionStore.Current with { Token = exchange.SessionToken },
+                ct);
+
+            InviteToken = string.Empty;
+            IsInviteMode = false;
+            AllowSocialLogin = false;
+
+            var session = await _api.GetSessionAsync(ct);
+            SignedIn?.Invoke(this, session);
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
     public async Task LoadInviteAsync(string serverUrl, string token, CancellationToken ct = default)
     {
         IsBusy = true;
@@ -504,12 +656,28 @@ public sealed partial class SignInViewModel : ObservableObject
             InviteToken = token;
             InviteUsername = info.Username;
             InviteEmail = info.Email;
+            AllowSocialLogin = info.AllowSocialLogin;
             IsInviteMode = true;
+
+            if (info.AllowSocialLogin && SocialProviders.Count == 0)
+            {
+                try
+                {
+                    await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+                    var probe = await _api.GetSessionAsync(_shell?.PendingGateSlug, ct);
+                    ReplaceSocialProviders(probe.Social);
+                }
+                catch
+                {
+                    // Best-effort social provider discovery for invite screen.
+                }
+            }
         }
         catch (Exception ex)
         {
             ErrorMessage = ex.Message;
             IsInviteMode = false;
+            AllowSocialLogin = false;
         }
         finally
         {
