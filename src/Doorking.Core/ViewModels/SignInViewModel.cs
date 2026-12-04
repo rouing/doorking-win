@@ -113,7 +113,8 @@ public sealed partial class SignInViewModel : ObservableObject
             ActiveBranding?.LogoUrl,
             ActiveBranding?.LogoDarkUrl,
             ActiveBranding?.BannerUrl,
-            ActiveBranding?.BannerDarkUrl);
+            ActiveBranding?.BannerDarkUrl,
+            ActiveBranding?.LogoMode);
 
     public Uri? BrandingLogoUri => ResolveBrandingAsset(isDark: false).Uri;
 
@@ -121,9 +122,17 @@ public sealed partial class SignInViewModel : ObservableObject
 
     public bool ShowBrandingLogo => BrandingLogoUri is not null;
 
-    public bool ShowBrandText =>
-        !ShowBrandingLogo
-        || !string.Equals(ActiveBranding?.LogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
+    public bool ShowBrandText
+    {
+        get
+        {
+            var resolved = ResolveBrandingAsset(isDark: false);
+            return BrandHelper.ShouldShowGateName(
+                resolved.Uri is not null,
+                resolved.IsBanner,
+                ActiveBranding?.LogoMode);
+        }
+    }
 
     public string BrandingTitle =>
         !string.IsNullOrWhiteSpace(ActiveBranding?.SiteName)

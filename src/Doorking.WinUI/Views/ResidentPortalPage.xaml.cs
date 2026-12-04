@@ -133,13 +133,8 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
     {
         get
         {
-            if (!ShowGateLogo)
-            {
-                return true;
-            }
-
             var mode = _vm.Me is not null ? _vm.LogoMode : _shellVm.ActiveGateLogoMode;
-            return !string.Equals(mode, "replace_name", StringComparison.OrdinalIgnoreCase);
+            return BrandHelper.ShouldShowGateName(ShowGateLogo, _gateLogoIsBanner, mode);
         }
     }
 

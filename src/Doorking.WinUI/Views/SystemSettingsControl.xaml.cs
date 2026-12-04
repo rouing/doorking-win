@@ -426,6 +426,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private Uri? _previewLightCompactUri;
     private ImageSource? _previewLightCompactSource;
     private bool _previewLightCompactFailed;
+    private bool _previewLightCompactIsBanner;
     private Uri? _previewLightHeroUri;
     private ImageSource? _previewLightHeroSource;
     private bool _previewLightHeroFailed;
@@ -433,6 +434,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private Uri? _previewDarkCompactUri;
     private ImageSource? _previewDarkCompactSource;
     private bool _previewDarkCompactFailed;
+    private bool _previewDarkCompactIsBanner;
     private Uri? _previewDarkHeroUri;
     private ImageSource? _previewDarkHeroSource;
     private bool _previewDarkHeroFailed;
@@ -1084,17 +1086,25 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public bool ShowIconDarkPendingRemovalHint => !SeparateIconDarkVariant && HasIconDark;
     public bool ShowBannerDarkPendingRemovalHint => !SeparateBannerDarkVariant && HasBannerDark;
 
+    private string EffectivePreviewLogoMode => ReplaceGateName ? "replace_name" : "with_name";
+
     public bool ShowPreviewLightCompactImage => _previewLightCompactUri is not null && !_previewLightCompactFailed;
-    public bool ShowPreviewLightCompactTitle => !ShowPreviewLightCompactImage || !ReplaceGateName;
+    public bool ShowPreviewLightCompactTitle =>
+        BrandHelper.ShouldShowGateName(ShowPreviewLightCompactImage, _previewLightCompactIsBanner, EffectivePreviewLogoMode);
+    public double PreviewLightCompactMaxWidth => _previewLightCompactIsBanner ? 160.0 : 110.0;
     public bool ShowPreviewLightHeroImage => _previewLightHeroUri is not null && !_previewLightHeroFailed;
-    public bool ShowPreviewLightHeroTitle => !ShowPreviewLightHeroImage || !ReplaceGateName;
+    public bool ShowPreviewLightHeroTitle =>
+        BrandHelper.ShouldShowGateName(ShowPreviewLightHeroImage, _previewLightHeroIsBanner, EffectivePreviewLogoMode);
     public double PreviewLightHeroMaxWidth => _previewLightHeroIsBanner ? 240.0 : 140.0;
     public double PreviewLightHeroMaxHeight => _previewLightHeroIsBanner ? 44.0 : 40.0;
 
     public bool ShowPreviewDarkCompactImage => _previewDarkCompactUri is not null && !_previewDarkCompactFailed;
-    public bool ShowPreviewDarkCompactTitle => !ShowPreviewDarkCompactImage || !ReplaceGateName;
+    public bool ShowPreviewDarkCompactTitle =>
+        BrandHelper.ShouldShowGateName(ShowPreviewDarkCompactImage, _previewDarkCompactIsBanner, EffectivePreviewLogoMode);
+    public double PreviewDarkCompactMaxWidth => _previewDarkCompactIsBanner ? 160.0 : 110.0;
     public bool ShowPreviewDarkHeroImage => _previewDarkHeroUri is not null && !_previewDarkHeroFailed;
-    public bool ShowPreviewDarkHeroTitle => !ShowPreviewDarkHeroImage || !ReplaceGateName;
+    public bool ShowPreviewDarkHeroTitle =>
+        BrandHelper.ShouldShowGateName(ShowPreviewDarkHeroImage, _previewDarkHeroIsBanner, EffectivePreviewLogoMode);
     public double PreviewDarkHeroMaxWidth => _previewDarkHeroIsBanner ? 240.0 : 140.0;
     public double PreviewDarkHeroMaxHeight => _previewDarkHeroIsBanner ? 44.0 : 40.0;
 
@@ -1125,9 +1135,12 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 if (!_isSyncingForms)
                 {
                     _vm.ReplaceGateName = value;
+                    RefreshBrandingPreviewImages();
                 }
-
-                NotifyPreviewTitleVisibility();
+                else
+                {
+                    NotifyPreviewTitleVisibility();
+                }
             }
         }
     }
@@ -4621,6 +4634,11 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             ref _previewLightCompactFailed,
             source => PreviewLightCompactSource = source,
             nameof(ShowPreviewLightCompactImage));
+        if (_previewLightCompactIsBanner != lightCompact.IsBanner)
+        {
+            _previewLightCompactIsBanner = lightCompact.IsBanner;
+            OnPropertyChanged(nameof(PreviewLightCompactMaxWidth));
+        }
 
         var lightHero = _vm.ResolvePreviewAsset(BrandSurface.Hero, isDark: false);
         SyncThumbImage(
@@ -4643,6 +4661,11 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             ref _previewDarkCompactFailed,
             source => PreviewDarkCompactSource = source,
             nameof(ShowPreviewDarkCompactImage));
+        if (_previewDarkCompactIsBanner != darkCompact.IsBanner)
+        {
+            _previewDarkCompactIsBanner = darkCompact.IsBanner;
+            OnPropertyChanged(nameof(PreviewDarkCompactMaxWidth));
+        }
 
         var darkHero = _vm.ResolvePreviewAsset(BrandSurface.Hero, isDark: true);
         SyncThumbImage(

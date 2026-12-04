@@ -103,12 +103,14 @@ public static partial class BrandHelper
         || !string.IsNullOrWhiteSpace(bannerDarkUrl);
 
     /// <summary>
-    /// Resolves the best branding asset URL for a given <paramref name="surface"/> and theme.
+    /// Resolves the best branding asset URL for a given <paramref name="surface"/>, theme, and <paramref name="logoMode"/>.
     /// <list type="bullet">
-    ///   <item><see cref="BrandSurface.Hero"/> (dark): <c>bannerDark ?? banner ?? logoDark ?? logo</c></item>
-    ///   <item><see cref="BrandSurface.Hero"/> (light): <c>banner ?? logo ?? bannerDark ?? logoDark</c></item>
-    ///   <item><see cref="BrandSurface.Compact"/> (dark): <c>logoDark ?? logo ?? bannerDark ?? banner</c></item>
-    ///   <item><see cref="BrandSurface.Compact"/> (light): <c>logo ?? banner ?? logoDark ?? bannerDark</c></item>
+    ///   <item>Banner-first (<see cref="BrandSurface.Hero"/> or <c>logoMode == "replace_name"</c>):
+    ///     dark: <c>bannerDark ?? banner ?? logoDark ?? logo</c>;
+    ///     light: <c>banner ?? logo ?? bannerDark ?? logoDark</c>.</item>
+    ///   <item>Icon-first (<see cref="BrandSurface.Compact"/> when <c>logoMode != "replace_name"</c>):
+    ///     dark: <c>logoDark ?? logo ?? bannerDark ?? banner</c>;
+    ///     light: <c>logo ?? banner ?? logoDark ?? bannerDark</c>.</item>
     /// </list>
     /// </summary>
     public static ResolvedBrandAsset ResolveBrandAsset(
@@ -117,14 +119,17 @@ public static partial class BrandHelper
         string? logoUrl,
         string? logoDarkUrl,
         string? bannerUrl,
-        string? bannerDarkUrl)
+        string? bannerDarkUrl,
+        string? logoMode = null)
     {
         var logo = CleanUrl(logoUrl);
         var logoDark = CleanUrl(logoDarkUrl);
         var banner = CleanUrl(bannerUrl);
         var bannerDark = CleanUrl(bannerDarkUrl);
+        var preferBanner = surface == BrandSurface.Hero
+            || string.Equals(logoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
 
-        if (surface == BrandSurface.Hero)
+        if (preferBanner)
         {
             if (isDark)
             {
@@ -174,7 +179,7 @@ public static partial class BrandHelper
             return new ResolvedBrandAsset(null, IsBanner: false);
         }
 
-        // Compact surface
+        // Icon-first (Compact + not replace_name)
         if (isDark)
         {
             if (logoDark is not null)
@@ -224,8 +229,17 @@ public static partial class BrandHelper
     }
 
     /// <summary>
+    /// Determines whether the gate name text should be shown next to or below the branding asset.
+    /// Always shows the name when no logo is rendered, hides it whenever a banner is rendered
+    /// (banners already contain the wordmark), and hides it for icons when <paramref name="logoMode"/>
+    /// is <c>"replace_name"</c>.
+    /// </summary>
+    public static bool ShouldShowGateName(bool showLogo, bool isBanner, string? logoMode) =>
+        !showLogo || (!isBanner && !string.Equals(logoMode, "replace_name", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Validates every candidate branding path against <paramref name="serverUrl"/> first, then selects
-    /// the highest-priority valid <see cref="Uri"/> for the surface and theme.
+    /// the highest-priority valid <see cref="Uri"/> for the surface, theme, and <paramref name="logoMode"/>.
     /// </summary>
     public static ResolvedBrandUri ResolveBrandUri(
         string? serverUrl,
@@ -234,7 +248,8 @@ public static partial class BrandHelper
         string? logoUrl,
         string? logoDarkUrl,
         string? bannerUrl,
-        string? bannerDarkUrl)
+        string? bannerDarkUrl,
+        string? logoMode = null)
     {
         var validLogo = ServerUrlHelper.ResolveBrandingImageUri(serverUrl, logoUrl);
         var validLogoDark = ServerUrlHelper.ResolveBrandingImageUri(serverUrl, logoDarkUrl);
@@ -247,7 +262,8 @@ public static partial class BrandHelper
             validLogo is not null ? logoUrl : null,
             validLogoDark is not null ? logoDarkUrl : null,
             validBanner is not null ? bannerUrl : null,
-            validBannerDark is not null ? bannerDarkUrl : null);
+            validBannerDark is not null ? bannerDarkUrl : null,
+            logoMode);
 
         if (resolved.Url is null)
         {

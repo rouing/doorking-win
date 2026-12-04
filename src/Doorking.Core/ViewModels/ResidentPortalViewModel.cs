@@ -77,7 +77,8 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
             EffectiveLogoUrl,
             EffectiveLogoDarkUrl,
             EffectiveBannerUrl,
-            EffectiveBannerDarkUrl);
+            EffectiveBannerDarkUrl,
+            LogoMode);
 
     public Uri? LogoUri => ResolveBrand(isDark: false).Uri;
 
@@ -113,9 +114,14 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
 
     public bool ShowLogo => LogoUri is not null;
 
-    public bool ShowSiteName =>
-        !ShowLogo
-        || !string.Equals(LogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
+    public bool ShowSiteName
+    {
+        get
+        {
+            var resolved = ResolveBrand(isDark: false);
+            return BrandHelper.ShouldShowGateName(resolved.Uri is not null, resolved.IsBanner, LogoMode);
+        }
+    }
 
     [ObservableProperty]
     public partial PortalStatusReply Status { get; set; }

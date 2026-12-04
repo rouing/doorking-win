@@ -119,6 +119,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     public partial string? BannerDarkUrl { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LogoUri))]
+    [NotifyPropertyChangedFor(nameof(ShowLogo))]
     [NotifyPropertyChangedFor(nameof(ShowSiteName))]
     public partial string LogoMode { get; set; } = "with_name";
 
@@ -130,15 +132,21 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             LogoUrl,
             LogoDarkUrl,
             BannerUrl,
-            BannerDarkUrl);
+            BannerDarkUrl,
+            LogoMode);
 
     public Uri? LogoUri => ResolveBrand(isDark: false).Uri;
 
     public bool ShowLogo => LogoUri is not null;
 
-    public bool ShowSiteName =>
-        !ShowLogo
-        || !string.Equals(LogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
+    public bool ShowSiteName
+    {
+        get
+        {
+            var resolved = ResolveBrand(isDark: false);
+            return BrandHelper.ShouldShowGateName(resolved.Uri is not null, resolved.IsBanner, LogoMode);
+        }
+    }
 
     public void ApplyGateBranding(GateInfoDto? gate) =>
         ApplyGateBranding(

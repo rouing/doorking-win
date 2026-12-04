@@ -533,7 +533,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             LogoUrl,
             SeparateIconDarkVariant ? LogoDarkUrl : null,
             BannerUrl,
-            SeparateBannerDarkVariant ? BannerDarkUrl : null);
+            SeparateBannerDarkVariant ? BannerDarkUrl : null,
+            LogoMode);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ReplaceGateName))]

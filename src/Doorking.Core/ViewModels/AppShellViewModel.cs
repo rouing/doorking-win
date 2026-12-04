@@ -91,16 +91,22 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             ActiveGate?.LogoUrl,
             ActiveGate?.LogoDarkUrl,
             ActiveGate?.BannerUrl,
-            ActiveGate?.BannerDarkUrl);
+            ActiveGate?.BannerDarkUrl,
+            ActiveGateLogoMode);
 
     public string ActiveGateLogoMode =>
         !string.IsNullOrWhiteSpace(ActiveGate?.LogoMode) ? ActiveGate!.LogoMode : "with_name";
 
     public bool ShowActiveGateLogo => ActiveGateLogoUri is not null;
 
-    public bool ShowActiveGateSiteName =>
-        !ShowActiveGateLogo
-        || !string.Equals(ActiveGateLogoMode, "replace_name", StringComparison.OrdinalIgnoreCase);
+    public bool ShowActiveGateSiteName
+    {
+        get
+        {
+            var resolved = ResolveActiveGateBrand(BrandSurface.Compact, isDark: false);
+            return BrandHelper.ShouldShowGateName(resolved.Uri is not null, resolved.IsBanner, ActiveGateLogoMode);
+        }
+    }
 
     public void UpdateActiveGateBranding(string? logoUrl, string? logoMode, string? logoSlug) =>
         UpdateActiveGateBranding(
