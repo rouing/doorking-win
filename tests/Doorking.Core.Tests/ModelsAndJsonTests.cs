@@ -1218,4 +1218,37 @@ public sealed class ModelsAndJsonTests
         Assert.Contains("\"dksPhone\":\"\"", clearPhone);
         Assert.DoesNotContain("netHost", clearPhone);
     }
+
+    [Fact]
+    public void GateInfo_And_GateLogin_LocalSerial_DeserializeServerInitiated()
+    {
+        var gate = JsonSerializer.Deserialize(
+            """
+            {"phoneNumber":"9000001","siteName":"Shop Gate","connType":"local_serial",
+             "capabilities":{"liveRelays":false,"fullImageSync":true,"incrementalTransactions":false,"serverInitiated":false}}
+            """,
+            DoorkingJsonContext.Default.GateInfoDto);
+        Assert.NotNull(gate);
+        Assert.Equal(ConnTypes.LocalSerial, gate.ConnType);
+        Assert.NotNull(gate.Capabilities);
+        Assert.False(gate.Capabilities.LiveRelays);
+        Assert.True(gate.Capabilities.FullImageSync);
+        Assert.False(gate.Capabilities.IncrementalTransactions);
+        Assert.False(gate.Capabilities.ServerInitiated);
+
+        // Older servers omit serverInitiated on server-side gates -> defaults to true.
+        var legacy = JsonSerializer.Deserialize(
+            """{"phoneNumber":"5550100","connType":"dks_cellular","capabilities":{"liveRelays":true,"fullImageSync":false,"incrementalTransactions":false}}""",
+            DoorkingJsonContext.Default.GateInfoDto);
+        Assert.NotNull(legacy?.Capabilities);
+        Assert.True(legacy.Capabilities.ServerInitiated);
+
+        var login = JsonSerializer.Deserialize(
+            """{"connType":"local_serial","serialBaud":9600,"capabilities":{"liveRelays":false,"fullImageSync":true,"incrementalTransactions":false,"serverInitiated":false}}""",
+            DoorkingJsonContext.Default.GateLoginDto);
+        Assert.NotNull(login);
+        Assert.Equal(ConnTypes.LocalSerial, login.ConnType);
+        Assert.Equal(9600, login.SerialBaud);
+        Assert.False(login.Capabilities?.ServerInitiated);
+    }
 }

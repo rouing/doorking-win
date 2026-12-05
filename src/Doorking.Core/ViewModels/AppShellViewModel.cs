@@ -61,11 +61,15 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(ShowActiveGateLogo))]
     [NotifyPropertyChangedFor(nameof(ShowActiveGateSiteName))]
     [NotifyPropertyChangedFor(nameof(ActiveGateSupportsLiveRelays))]
+    [NotifyPropertyChangedFor(nameof(ActiveGateSupportsServerInitiated))]
     [NotifyPropertyChangedFor(nameof(ActiveGateUsesFullImageSync))]
     public partial GateInfoDto? ActiveGate { get; set; }
 
-    /// <summary>False when the active gate's connection type has no live relays (IM Server Modem).</summary>
+    /// <summary>False when the active gate's connection type has no live relays (IM Server Modem, Local RS-232).</summary>
     public bool ActiveGateSupportsLiveRelays => ConnTypeHelper.SupportsLiveRelays(ActiveGate);
+
+    /// <summary>False when the active gate is synced from a desktop browser via Web Serial (Local RS-232).</summary>
+    public bool ActiveGateSupportsServerInitiated => ConnTypeHelper.SupportsServerInitiated(ActiveGate);
 
     public bool ActiveGateUsesFullImageSync => ConnTypeHelper.UsesFullImageSync(ActiveGate);
 

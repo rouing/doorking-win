@@ -346,7 +346,10 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private bool _hasWorkingCopyEdits;
     private bool _hasOlderTransactions;
     private bool _hasSendPreview;
+    private bool _supportsServerInitiated = true;
+    private string _serverInitiatedUnavailableNote = string.Empty;
     private bool _supportsLiveRelays = true;
+    private string _liveRelaysUnavailableNote = ConnTypeHelper.LiveRelaysUnavailableNote;
     private string _fullImageSyncNote = string.Empty;
     private bool _hasConfiguredCameras;
     private string _gateDisplayName = "DoorKing Gate Manager";
@@ -692,8 +695,16 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     public bool IsSendPreviewBusy
     {
         get => _isSendPreviewBusy;
-        private set => SetField(ref _isSendPreviewBusy, value);
+        private set
+        {
+            if (SetField(ref _isSendPreviewBusy, value))
+            {
+                OnPropertyChanged(nameof(CanPreviewSend));
+            }
+        }
     }
+
+    public bool CanPreviewSend => SupportsServerInitiated && !IsSendPreviewBusy;
 
     public bool HasWorkingCopyEdits
     {
@@ -713,14 +724,37 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         private set => SetField(ref _hasSendPreview, value);
     }
 
-    /// <summary>False for connection types without live relays (IM Server Modem).</summary>
+    /// <summary>False for client-initiated connection types (Local RS-232 / Web Serial).</summary>
+    public bool SupportsServerInitiated
+    {
+        get => _supportsServerInitiated;
+        private set
+        {
+            if (SetField(ref _supportsServerInitiated, value))
+            {
+                OnPropertyChanged(nameof(CanPreviewSend));
+            }
+        }
+    }
+
+    public string ServerInitiatedUnavailableNote
+    {
+        get => _serverInitiatedUnavailableNote;
+        private set => SetField(ref _serverInitiatedUnavailableNote, value ?? string.Empty);
+    }
+
+    /// <summary>False for connection types without live relays (IM Server Modem, Local RS-232).</summary>
     public bool SupportsLiveRelays
     {
         get => _supportsLiveRelays;
         private set => SetField(ref _supportsLiveRelays, value);
     }
 
-    public string LiveRelaysUnavailableNote => ConnTypeHelper.LiveRelaysUnavailableNote;
+    public string LiveRelaysUnavailableNote
+    {
+        get => _liveRelaysUnavailableNote;
+        private set => SetField(ref _liveRelaysUnavailableNote, value ?? string.Empty);
+    }
 
     /// <summary>Send preview note for connection types that sync the full board image; empty otherwise.</summary>
     public string FullImageSyncNote
@@ -933,7 +967,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
                 VmDirtyFlags.PrefsAndMeta | VmDirtyFlags.Relays | VmDirtyFlags.Details,
 
             nameof(StaffGateViewModel.SupportsLiveRelays)
-            or nameof(StaffGateViewModel.LiveRelaysUnavailableNote) =>
+            or nameof(StaffGateViewModel.LiveRelaysUnavailableNote)
+            or nameof(StaffGateViewModel.SupportsServerInitiated)
+            or nameof(StaffGateViewModel.ServerInitiatedUnavailableNote) =>
                 VmDirtyFlags.Status | VmDirtyFlags.Relays,
 
             nameof(StaffGateViewModel.SendPreview)
@@ -971,6 +1007,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             if (e.PropertyName is null or nameof(AppShellViewModel.ActiveGate))
             {
                 _vm.ApplyGateConnection(_shellVm.ActiveGate);
+                SchedulesPaneControl?.ApplyGateConnection(_shellVm.ActiveGate);
             }
 
             if (IsLoaded)
@@ -1047,6 +1084,11 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             IsBusy = _vm.IsLoading || _vm.IsRefreshing || _vm.IsEditBusy;
             IsLoadingOlderTransactions = _vm.IsLoadingOlderTransactions;
             IsRelaysBusy = _vm.IsRelaysBusy;
+            SupportsServerInitiated = _vm.SupportsServerInitiated;
+            ServerInitiatedUnavailableNote = _vm.ServerInitiatedUnavailableNote;
+            LiveRelaysUnavailableNote = string.IsNullOrEmpty(_vm.LiveRelaysUnavailableNote)
+                ? ConnTypeHelper.GetLiveRelaysUnavailableNote(_vm.ConnType)
+                : _vm.LiveRelaysUnavailableNote;
             if (SupportsLiveRelays != _vm.SupportsLiveRelays)
             {
                 SupportsLiveRelays = _vm.SupportsLiveRelays;
@@ -1734,6 +1776,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
             if (SchedulesPaneControl is { } schedulesControl)
             {
+                schedulesControl.ApplyGateConnection(_shellVm.ActiveGate);
                 await schedulesControl.EnsureLoadedAsync(phone);
             }
         }

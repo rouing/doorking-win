@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 
@@ -24,6 +25,31 @@ public sealed partial class SchedulesViewModel : ObservableObject
 
     [ObservableProperty]
     public partial string GatePhone { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ServerInitiatedUnavailableNote))]
+    public partial bool SupportsServerInitiated { get; set; } = true;
+
+    public string ServerInitiatedUnavailableNote =>
+        SupportsServerInitiated ? string.Empty : ConnTypeHelper.LocalSerialSchedulesNote;
+
+    public void ApplyGateConnection(GateInfoDto? gate) =>
+        SupportsServerInitiated = ConnTypeHelper.SupportsServerInitiated(gate);
+
+    public static bool IsSnapshotAction(string? action) =>
+        string.Equals(action, "snapshots", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(action, "pull_snapshots", StringComparison.OrdinalIgnoreCase);
+
+    public string? GetScheduleValidationError(ScheduleInputDto input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (!SupportsServerInitiated && input.Actions.Any(static a => !IsSnapshotAction(a)))
+        {
+            return ConnTypeHelper.LocalSerialSchedulesNote;
+        }
+
+        return null;
+    }
 
     [ObservableProperty]
     public partial bool IsLoading { get; set; }
@@ -76,6 +102,14 @@ public sealed partial class SchedulesViewModel : ObservableObject
             return null;
         }
 
+        var validationError = GetScheduleValidationError(input);
+        if (validationError is not null)
+        {
+            BannerMessage = null;
+            ErrorMessage = validationError;
+            return null;
+        }
+
         IsBusy = true;
         ErrorMessage = null;
         BannerMessage = null;
@@ -108,6 +142,14 @@ public sealed partial class SchedulesViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(input);
         if (IsBusy || string.IsNullOrWhiteSpace(GatePhone))
         {
+            return null;
+        }
+
+        var validationError = GetScheduleValidationError(input);
+        if (validationError is not null)
+        {
+            BannerMessage = null;
+            ErrorMessage = validationError;
             return null;
         }
 
@@ -186,6 +228,17 @@ public sealed partial class SchedulesViewModel : ObservableObject
         if (IsBusy || string.IsNullOrWhiteSpace(GatePhone) || string.IsNullOrWhiteSpace(id))
         {
             return;
+        }
+
+        if (!SupportsServerInitiated)
+        {
+            var match = Snapshot(Schedules).FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.Ordinal));
+            if (match is not null && match.Actions.Any(static a => !IsSnapshotAction(a)))
+            {
+                BannerMessage = null;
+                ErrorMessage = ConnTypeHelper.LocalSerialSchedulesNote;
+                return;
+            }
         }
 
         IsBusy = true;

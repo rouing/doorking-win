@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
@@ -34,6 +35,8 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
     private string _loadedPhone = string.Empty;
     private bool _isSyncing;
     private bool _isBusy;
+    private bool _supportsServerInitiated = true;
+    private string _serverInitiatedUnavailableNote = string.Empty;
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
 
@@ -56,6 +59,25 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
     {
         get => _isBusy;
         private set => SetField(ref _isBusy, value);
+    }
+
+    public bool SupportsServerInitiated
+    {
+        get => _supportsServerInitiated;
+        private set => SetField(ref _supportsServerInitiated, value);
+    }
+
+    public string ServerInitiatedUnavailableNote
+    {
+        get => _serverInitiatedUnavailableNote;
+        private set => SetField(ref _serverInitiatedUnavailableNote, value ?? string.Empty);
+    }
+
+    public void ApplyGateConnection(GateInfoDto? gate)
+    {
+        _vm.ApplyGateConnection(gate);
+        SupportsServerInitiated = _vm.SupportsServerInitiated;
+        ServerInitiatedUnavailableNote = _vm.ServerInitiatedUnavailableNote;
     }
 
     public string ErrorText
@@ -127,6 +149,8 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
         {
             nameof(SchedulesViewModel.IsLoading)
                 or nameof(SchedulesViewModel.IsBusy)
+                or nameof(SchedulesViewModel.SupportsServerInitiated)
+                or nameof(SchedulesViewModel.ServerInitiatedUnavailableNote)
                 or nameof(SchedulesViewModel.ErrorMessage)
                 or nameof(SchedulesViewModel.BannerMessage) => SyncFlags.Status,
             _ => SyncFlags.None,
@@ -174,6 +198,8 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
             if ((flags & SyncFlags.Status) != 0)
             {
                 IsBusy = _vm.IsLoading || _vm.IsBusy;
+                SupportsServerInitiated = _vm.SupportsServerInitiated;
+                ServerInitiatedUnavailableNote = _vm.ServerInitiatedUnavailableNote;
                 ErrorText = _vm.ErrorMessage ?? string.Empty;
                 BannerText = _vm.BannerMessage ?? string.Empty;
             }
@@ -288,8 +314,22 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
     private async Task ShowScheduleEditorDialogAsync(ScheduleDto? existing)
     {
         var isEdit = existing is not null;
+        var serverInitiated = _vm.SupportsServerInitiated;
         var selectedDays = new HashSet<int>(existing?.Days ?? (int[])[1, 2, 3, 4, 5]);
-        var selectedActions = new HashSet<string>(existing?.Actions ?? (string[])["pull_residents", "pull_transactions"], StringComparer.Ordinal);
+        var defaultActions = serverInitiated
+            ? (string[])["pull_residents", "pull_transactions"]
+            : (string[])["pull_snapshots"];
+        var selectedActions = new HashSet<string>(
+            existing?.Actions ?? defaultActions,
+            StringComparer.Ordinal);
+        if (!serverInitiated)
+        {
+            selectedActions.RemoveWhere(static a => !SchedulesViewModel.IsSnapshotAction(a));
+            if (selectedActions.Count == 0)
+            {
+                selectedActions.Add("pull_snapshots");
+            }
+        }
 
         (int Day, string Label, string Id)[] daySpecs =
         [
@@ -335,9 +375,23 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
         ];
 
         var actionsStack = new StackPanel { Spacing = 4 };
+        if (!serverInitiated)
+        {
+            actionsStack.Children.Add(new TextBlock
+            {
+                Text = ConnTypeHelper.LocalSerialSchedulesNote,
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+
         var actionBoxes = new List<(string Action, CheckBox Box)>(4);
         foreach (var (action, label, id) in actionSpecs)
         {
+            if (!serverInitiated && !SchedulesViewModel.IsSnapshotAction(action))
+            {
+                continue;
+            }
+
             var box = new CheckBox
             {
                 Content = label,

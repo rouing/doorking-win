@@ -1156,6 +1156,13 @@
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
                             <StackPanel Spacing="12">
                                 <TextBlock Text="Controller Sync" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <InfoBar
+                                    x:Name="LocalSerialSyncInfoBar"
+                                    AutomationProperties.AutomationId="LocalSerialSyncInfoBar"
+                                    Severity="Informational"
+                                    IsClosable="False"
+                                    IsOpen="{x:Bind helpers:XamlHelpers.Not(SupportsServerInitiated), Mode=OneWay}"
+                                    Message="{x:Bind ServerInitiatedUnavailableNote, Mode=OneWay}" />
                                 <TextBlock
                                     Text="Pull latest data from the DoorKing board, preview pending working-copy changes, send edits, or reset unsent edits back to the gate."
                                     Style="{StaticResource BodyTextBlockStyle}"
@@ -1167,11 +1174,13 @@
                                         x:Name="PullResidentsButton"
                                         AutomationProperties.AutomationId="PullResidentsButton"
                                         Content="Pull Residents"
+                                        IsEnabled="{x:Bind SupportsServerInitiated, Mode=OneWay}"
                                         Click="OnPullResidentsClick" />
                                     <Button
                                         x:Name="PullTransactionsButton"
                                         AutomationProperties.AutomationId="PullTransactionsButton"
                                         Content="Pull Activity"
+                                        IsEnabled="{x:Bind SupportsServerInitiated, Mode=OneWay}"
                                         Click="OnPullTransactionsClick" />
                                     <Button
                                         x:Name="PullSnapshotsButton"
@@ -1183,7 +1192,7 @@
                                         AutomationProperties.AutomationId="PreviewSendButton"
                                         Content="Preview Send"
                                         Style="{StaticResource AccentButtonStyle}"
-                                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsSendPreviewBusy), Mode=OneWay}"
+                                        IsEnabled="{x:Bind CanPreviewSend, Mode=OneWay}"
                                         Click="OnPreviewSendClick" />
                                     <Button
                                         x:Name="ResetWorkingCopyButton"
@@ -1216,6 +1225,7 @@
                                                 AutomationProperties.AutomationId="ConfirmSendButton"
                                                 Content="Confirm &amp; Send to Gate"
                                                 Style="{StaticResource AccentButtonStyle}"
+                                                IsEnabled="{x:Bind SupportsServerInitiated, Mode=OneWay}"
                                                 Click="OnConfirmSendClick" />
                                         </Grid>
 
@@ -1300,7 +1310,7 @@
                             Severity="Informational"
                             IsClosable="False"
                             IsOpen="{x:Bind helpers:XamlHelpers.Not(SupportsLiveRelays), Mode=OneWay}"
-                            Message="{x:Bind LiveRelaysUnavailableNote}" />
+                            Message="{x:Bind LiveRelaysUnavailableNote, Mode=OneWay}" />
 
                         <!-- Live Relay Control -->
                         <Border

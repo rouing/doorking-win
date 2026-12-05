@@ -218,7 +218,7 @@
                             <controls:SettingsCard
                                 Header="Baud Rate"
                                 Description="Serial speed configured on the gate."
-                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSerialLinkSelected), Mode=OneWay}">
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsBaudRateVisible), Mode=OneWay}">
                                 <ComboBox
                                     x:Name="GateSerialBaudComboBox"
                                     AutomationProperties.AutomationId="SysGateSerialBaudComboBox"
@@ -226,7 +226,10 @@
                                     MinWidth="240"
                                     IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
                             </controls:SettingsCard>
-                            <controls:SettingsCard Header="Master Code (optional)" Description="Update the 4-digit board master code if changed.">
+                            <controls:SettingsCard
+                                Header="Master Code (optional)"
+                                Description="Update the 4-digit board master code if changed."
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsMasterCodeEditable), Mode=OneWay}">
                                 <PasswordBox
                                     x:Name="MasterCodePasswordBox"
                                     AutomationProperties.AutomationId="SysMasterCodeBox"
@@ -234,6 +237,10 @@
                                     PlaceholderText="Leave blank to keep current"
                                     IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
                             </controls:SettingsCard>
+                            <controls:SettingsCard
+                                Header="Master Code"
+                                Description="{x:Bind LocalSerialMasterCodeNote}"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsClientLinkSelected), Mode=OneWay}" />
                             <controls:SettingsCard Header="Save Connection" Description="Update the gate's connection settings on the server.">
                                 <Button
                                     x:Name="SaveGateLoginButton"
@@ -2227,7 +2234,7 @@
                             Severity="Informational"
                             IsClosable="False"
                             IsOpen="{x:Bind helpers:XamlHelpers.Not(LiveRelaysSupported), Mode=OneWay}"
-                            Message="{x:Bind LiveRelaysUnavailableNote}" />
+                            Message="{x:Bind LiveRelaysUnavailableNote, Mode=OneWay}" />
                         <controls:SettingsCard
                             Header="Allow Remote Gate Buzz"
                             Description="Permit residents to pulse configured relays from the portal.">

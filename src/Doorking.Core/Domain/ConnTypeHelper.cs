@@ -13,10 +13,15 @@ public sealed record ConnTypeOption(
     bool IsDirect = false,
     bool SupportsLiveRelays = true,
     bool FullImageSync = false,
-    bool IncrementalTransactions = false)
+    bool IncrementalTransactions = false,
+    bool ServerInitiated = true)
 {
     public GateCapabilities DefaultCapabilities =>
-        new(liveRelays: SupportsLiveRelays, fullImageSync: FullImageSync, incrementalTransactions: IncrementalTransactions);
+        new(
+            liveRelays: SupportsLiveRelays,
+            fullImageSync: FullImageSync,
+            incrementalTransactions: IncrementalTransactions,
+            serverInitiated: ServerInitiated);
 }
 
 /// <summary>
@@ -27,6 +32,18 @@ public static class ConnTypeHelper
 {
     public const string LiveRelaysUnavailableNote =
         "Live relay control is not available for IM Server Modem connections.";
+
+    public const string LocalSerialLiveRelaysUnavailableNote =
+        "Server-side live relays are not available for Local RS-232 gates. Plug in via Web Serial from a desktop browser to test relays on-site.";
+
+    public const string LocalSerialSyncNote =
+        "Synced via desktop browser Web Serial";
+
+    public const string LocalSerialSchedulesNote =
+        "Gate transfers require desktop browser Web Serial. Only camera snapshot schedules run from the server.";
+
+    public const string LocalSerialMasterCodeError =
+        "Master code changes for Local RS-232 gates must be verified on-site via desktop browser Web Serial.";
 
     public const string FullImageSyncNote =
         "This connection type syncs the full board image (131 KB) on send.";
@@ -68,11 +85,21 @@ public static class ConnTypeHelper
             "Direct serial link from the server to the gate. No DKS Cloud login. Pulls and sends move the full board image (131 KB) at once.",
             IsDirect: true,
             FullImageSync: true),
+        new(
+            ConnTypes.LocalSerial,
+            "Local RS-232 (Web Serial)",
+            "Synced via desktop Chromium browser over a local USB-to-RS-232 cable. No DKS Cloud login.",
+            IsDirect: false,
+            SupportsLiveRelays: false,
+            FullImageSync: true,
+            IncrementalTransactions: false,
+            ServerInitiated: false),
     ];
 
     /// <summary>
     /// The connection types this server offers: the DKS Cloud types always, <c>network_tcp</c> / <c>rs232</c> only when
-    /// <paramref name="transports"/> enables them, plus <paramref name="currentConnType"/> so a gate's saved type stays selectable.
+    /// <paramref name="transports"/> enables them, <c>local_serial</c> only when it is already the gate's saved type,
+    /// plus <paramref name="currentConnType"/> so a gate's saved type stays selectable.
     /// </summary>
     public static IReadOnlyList<ConnTypeOption> GetAvailableOptions(TransportsInfo? transports, string? currentConnType = null)
     {
@@ -84,6 +111,7 @@ public static class ConnTypeHelper
             {
                 ConnTypes.NetworkTcp => transports?.NetworkEnabled == true,
                 ConnTypes.Rs232 => transports?.SerialEnabled == true,
+                ConnTypes.LocalSerial => false,
                 _ => true,
             };
             if (allowed || option.Value == current)
@@ -96,6 +124,12 @@ public static class ConnTypeHelper
     }
 
     public static bool IsDirect(string? connType) => GetOption(connType).IsDirect;
+
+    public static bool IsClient(string? connType) =>
+        string.Equals(Normalize(connType), ConnTypes.LocalSerial, StringComparison.Ordinal);
+
+    public static string GetLiveRelaysUnavailableNote(string? connType) =>
+        IsClient(connType) ? LocalSerialLiveRelaysUnavailableNote : LiveRelaysUnavailableNote;
 
     /// <summary>Index of <paramref name="connType"/> in <paramref name="options"/>, or 0 when absent.</summary>
     public static int IndexOf(IReadOnlyList<ConnTypeOption> options, string? connType)
@@ -150,6 +184,8 @@ public static class ConnTypeHelper
 
     public static string GetLabel(string? connType) => GetOption(connType).Label;
 
+    public static string Label(string? connType) => GetLabel(connType);
+
     public static string GetDescription(string? connType) => GetOption(connType).Description;
 
     public static int IndexOf(string? connType) => IndexOf(Options, connType);
@@ -162,6 +198,11 @@ public static class ConnTypeHelper
     {
         if (capabilities is not null)
         {
+            if (IsClient(connType) && (capabilities.LiveRelays || capabilities.ServerInitiated))
+            {
+                return capabilities with { LiveRelays = false, ServerInitiated = false };
+            }
+
             return capabilities;
         }
 
@@ -176,6 +217,15 @@ public static class ConnTypeHelper
 
     public static bool SupportsLiveRelays(PortalGateDto? gate) =>
         gate is null || SupportsLiveRelays(gate.ConnType, gate.Capabilities);
+
+    public static bool SupportsServerInitiated(string? connType, GateCapabilities? capabilities = null) =>
+        ResolveCapabilities(connType, capabilities).ServerInitiated;
+
+    public static bool SupportsServerInitiated(GateInfoDto? gate) =>
+        gate is null || SupportsServerInitiated(gate.ConnType, gate.Capabilities);
+
+    public static bool SupportsServerInitiated(GateLoginDto? login) =>
+        login is null || SupportsServerInitiated(login.ConnType, login.Capabilities);
 
     public static bool UsesFullImageSync(GateInfoDto? gate) =>
         gate is not null && ResolveCapabilities(gate.ConnType, gate.Capabilities).FullImageSync;

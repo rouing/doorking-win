@@ -999,7 +999,7 @@ public sealed class DomainHelpersTests
     public void ConnTypeHelper_ListsAllModesWithLabels()
     {
         Assert.Equal(
-            [ConnTypes.DksCellular, ConnTypes.DksDataIp, ConnTypes.DksVoip, ConnTypes.ImServerModem, ConnTypes.NetworkTcp, ConnTypes.Rs232],
+            [ConnTypes.DksCellular, ConnTypes.DksDataIp, ConnTypes.DksVoip, ConnTypes.ImServerModem, ConnTypes.NetworkTcp, ConnTypes.Rs232, ConnTypes.LocalSerial],
             ConnTypeHelper.Options.Select(o => o.Value).ToArray());
         Assert.Equal("DKS Cellular", ConnTypeHelper.GetLabel(ConnTypes.DksCellular));
         Assert.Equal("DKS Data over IP", ConnTypeHelper.GetLabel(ConnTypes.DksDataIp));
@@ -1007,9 +1007,12 @@ public sealed class DomainHelpersTests
         Assert.Equal("IM Server Modem", ConnTypeHelper.GetLabel(ConnTypes.ImServerModem));
         Assert.Equal("Network (TCP)", ConnTypeHelper.GetLabel(ConnTypes.NetworkTcp));
         Assert.Equal("RS-232 Direct", ConnTypeHelper.GetLabel(ConnTypes.Rs232));
+        Assert.Equal("Local RS-232 (Web Serial)", ConnTypeHelper.GetLabel(ConnTypes.LocalSerial));
+        Assert.Equal("Local RS-232 (Web Serial)", ConnTypeHelper.Label(ConnTypes.LocalSerial));
         Assert.Empty(ConnTypeHelper.GetDescription(ConnTypes.DksCellular));
         Assert.NotEmpty(ConnTypeHelper.GetDescription(ConnTypes.ImServerModem));
         Assert.NotEmpty(ConnTypeHelper.GetDescription(ConnTypes.DksDataIp));
+        Assert.NotEmpty(ConnTypeHelper.GetDescription(ConnTypes.LocalSerial));
     }
 
     [Theory]
@@ -1087,5 +1090,43 @@ public sealed class DomainHelpersTests
 
         Assert.False(ConnTypeHelper.SupportsLiveRelays(new PortalGateDto { ConnType = ConnTypes.ImServerModem }));
         Assert.True(ConnTypeHelper.SupportsLiveRelays(new PortalGateDto()));
+    }
+
+    [Fact]
+    public void ConnTypeHelper_LocalSerial_PreservesConnTypeAndDisablesServerInitiated()
+    {
+        Assert.Equal(ConnTypes.LocalSerial, ConnTypeHelper.Normalize("local_serial"));
+        Assert.Equal(ConnTypes.LocalSerial, ConnTypeHelper.Normalize(" LOCAL_SERIAL "));
+        Assert.Equal(6, ConnTypeHelper.IndexOf(ConnTypes.LocalSerial));
+        Assert.True(ConnTypeHelper.IsClient(ConnTypes.LocalSerial));
+        Assert.False(ConnTypeHelper.IsDirect(ConnTypes.LocalSerial));
+
+        var option = ConnTypeHelper.GetOption(ConnTypes.LocalSerial);
+        Assert.Equal(ConnTypes.LocalSerial, option.Value);
+        Assert.Equal("Local RS-232 (Web Serial)", option.Label);
+        Assert.False(option.SupportsLiveRelays);
+        Assert.True(option.FullImageSync);
+        Assert.False(option.IncrementalTransactions);
+        Assert.False(option.ServerInitiated);
+
+        var caps = ConnTypeHelper.ResolveCapabilities(ConnTypes.LocalSerial, null);
+        Assert.False(caps.LiveRelays);
+        Assert.True(caps.FullImageSync);
+        Assert.False(caps.IncrementalTransactions);
+        Assert.False(caps.ServerInitiated);
+
+        var gate = new GateInfoDto("9000001", connType: ConnTypes.LocalSerial);
+        Assert.False(ConnTypeHelper.SupportsServerInitiated(gate));
+        Assert.False(ConnTypeHelper.SupportsLiveRelays(gate));
+        Assert.True(ConnTypeHelper.UsesFullImageSync(gate));
+        Assert.True(ConnTypeHelper.SupportsServerInitiated(new GateInfoDto("5550100", connType: ConnTypes.DksCellular)));
+        Assert.True(ConnTypeHelper.SupportsServerInitiated((GateInfoDto?)null));
+
+        // Add Gate never offers local_serial on Windows; Gate Login keeps it when it is the gate's current type (M5).
+        var allServerTransports = new TransportsInfo(networkEnabled: true, allowedPorts: [1040], serialEnabled: true);
+        Assert.DoesNotContain(ConnTypeHelper.GetAvailableOptions(allServerTransports), o => o.Value == ConnTypes.LocalSerial);
+        var withCurrent = ConnTypeHelper.GetAvailableOptions(allServerTransports, ConnTypes.LocalSerial);
+        Assert.Contains(withCurrent, o => o.Value == ConnTypes.LocalSerial);
+        Assert.Equal(6, ConnTypeHelper.IndexOf(withCurrent, ConnTypes.LocalSerial));
     }
 }

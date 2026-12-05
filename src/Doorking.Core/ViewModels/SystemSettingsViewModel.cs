@@ -383,6 +383,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LiveRelaysSupported))]
+    [NotifyPropertyChangedFor(nameof(SupportsServerInitiated))]
     [NotifyPropertyChangedFor(nameof(GateConnTypeLabel))]
     [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
     public partial GateLoginDto? GateLogin { get; set; }
@@ -414,6 +415,10 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     /// <summary>False when the gate's connection type has no live relays, so Buzz Me In cannot work.</summary>
     public bool LiveRelaysSupported =>
         GateLogin is null || ConnTypeHelper.SupportsLiveRelays(GateLogin.ConnType, GateLogin.Capabilities);
+
+    /// <summary>False when the gate is synced from a desktop browser via Web Serial (Local RS-232).</summary>
+    public bool SupportsServerInitiated =>
+        GateLogin is null || ConnTypeHelper.SupportsServerInitiated(GateLogin);
 
     [ObservableProperty]
     public partial GatePrefsDto? Prefs { get; set; }
@@ -617,7 +622,9 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(request);
         var savedType = ConnTypeHelper.Normalize(GateLogin?.ConnType);
         var targetType = string.IsNullOrWhiteSpace(request.ConnType) ? savedType : ConnTypeHelper.Normalize(request.ConnType);
-        var saved = targetType == savedType || (!ConnTypeHelper.IsDirect(targetType) && !ConnTypeHelper.IsDirect(savedType))
+        var saved = targetType == savedType
+            || (!ConnTypeHelper.IsDirect(targetType) && !ConnTypeHelper.IsClient(targetType)
+                && !ConnTypeHelper.IsDirect(savedType) && !ConnTypeHelper.IsClient(savedType))
             ? GateLogin
             : null;
 
@@ -625,6 +632,15 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         switch (targetType)
         {
+            case ConnTypes.LocalSerial:
+                if (Has(request.MasterCode))
+                {
+                    return ConnTypeHelper.LocalSerialMasterCodeError;
+                }
+
+                return request.SerialBaud is { } localBaud && !ConnTypeHelper.SerialBaudRates.Contains(localBaud)
+                    ? "Serial baud rate must be 9600 or 19200."
+                    : null;
             case ConnTypes.NetworkTcp:
                 if (!Has(request.NetHost ?? saved?.NetHost))
                 {
