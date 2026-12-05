@@ -45,7 +45,7 @@
 ### Staff & HOA Administration
 - **Directory (`Residents` & `Vendors`):** Split directory tabs with instant search, safe non-colliding entry code generation, add/edit/delete dialogs, conflict resolution, and DoorKing CSV export.
 - **Transactions, Cameras & Insights:** Full transaction log with authenticated snapshot and H.265 clip viewer, **Insights** dashboard with hourly volume chart, 180-day activity window, dormant codes, and unknown-card camera snapshots.
-- **Live Relays & Controller Sync:** Live relay pulse/hold/cancel controls, field-by-field diff preview before sending working-copy changes to the physical gate controller, pull/reset actions, and real-time Server-Sent Events job progress logs.
+- **Live Relays & Controller Sync:** Supports all 6 gate connection types (**DKS Cellular**, **DKS Data over IP**, **DKS VoIP Voice + Data**, **IM Server Modem**, and server-enabled **Network (TCP)** and **RS-232 Direct**, plus dual-panel `dksPhone` shared System IDs) with capability-aware live relay pulse/hold/cancel controls, field-by-field diff preview before sending working-copy changes to the physical gate controller, pull/reset actions, and real-time Server-Sent Events job progress logs.
 - **History & Rollback:** Audit trail organized by **Gate users**, **Past pulls** archive, collapsible **Email Delivery Log**, and revertible **Events**.
 - **Board Settings:** Dedicated tabs for Facility Codes, Holidays, Security Levels, Hold Open schedules, Display messages, Anti-Pass Back, Elevators, Relays, and Gate Settings.
 - **System Settings:**

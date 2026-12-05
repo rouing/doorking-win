@@ -148,6 +148,35 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>False for connection types without live relays (IM Server Modem): relay reads and changes are skipped.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
+    public partial bool SupportsLiveRelays { get; set; } = true;
+
+    /// <summary>True when sends move the full board image (DKS Data over IP, DKS VoIP Voice + Data).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FullImageSyncNote))]
+    public partial bool UsesFullImageSync { get; set; }
+
+    public string LiveRelaysUnavailableNote =>
+        SupportsLiveRelays ? string.Empty : ConnTypeHelper.LiveRelaysUnavailableNote;
+
+    public string FullImageSyncNote => UsesFullImageSync ? ConnTypeHelper.FullImageSyncNote : string.Empty;
+
+    /// <summary>Applies the gate's connection type capabilities. Clears relay state when live relays are unavailable.</summary>
+    public void ApplyGateConnection(GateInfoDto? gate)
+    {
+        SupportsLiveRelays = ConnTypeHelper.SupportsLiveRelays(gate);
+        UsesFullImageSync = ConnTypeHelper.UsesFullImageSync(gate);
+        if (!SupportsLiveRelays)
+        {
+            RelaysCheckedAt = string.Empty;
+            ViewModelSyncHelper.SafeReplace(_syncLock, Relays, Array.Empty<RelayDto>());
+            ViewModelSyncHelper.SafeReplace(_syncLock, VisibleRelays, Array.Empty<RelayDisplayItem>());
+            ViewModelSyncHelper.SafeReplace(_syncLock, RelayTimers, Array.Empty<RelayTimerDto>());
+        }
+    }
+
     public void ApplyGateBranding(GateInfoDto? gate) =>
         ApplyGateBranding(
             gate?.LogoUrl,
@@ -658,7 +687,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task RefreshRelaysAsync(CancellationToken ct = default)
     {
-        if (IsRelaysBusy || string.IsNullOrWhiteSpace(GatePhone))
+        if (!SupportsLiveRelays || IsRelaysBusy || string.IsNullOrWhiteSpace(GatePhone))
         {
             return;
         }
@@ -687,7 +716,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         int? holdMinutes = null,
         CancellationToken ct = default)
     {
-        if (IsRelaysBusy || string.IsNullOrWhiteSpace(GatePhone))
+        if (!SupportsLiveRelays || IsRelaysBusy || string.IsNullOrWhiteSpace(GatePhone))
         {
             return;
         }
@@ -719,7 +748,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task CancelRelayTimerAsync(int relay, CancellationToken ct = default)
     {
-        if (IsRelaysBusy || string.IsNullOrWhiteSpace(GatePhone))
+        if (!SupportsLiveRelays || IsRelaysBusy || string.IsNullOrWhiteSpace(GatePhone))
         {
             return;
         }

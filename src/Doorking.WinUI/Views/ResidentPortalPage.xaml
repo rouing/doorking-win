@@ -224,9 +224,11 @@
                             </Grid>
 
                             <TextBlock
-                                Text="Remote gate opening is not enabled for your unit."
+                                AutomationProperties.AutomationId="PortalBuzzUnavailableText"
+                                Text="{x:Bind BuzzUnavailableText, Mode=OneWay}"
                                 Style="{StaticResource BodyTextBlockStyle}"
                                 Foreground="{ThemeResource SubtleTextBrush}"
+                                TextWrapping="Wrap"
                                 Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(RelayItems.Count), Mode=OneWay}" />
 
                             <ItemsRepeater ItemsSource="{x:Bind RelayItems}">

@@ -1,5 +1,7 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
@@ -254,6 +256,128 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         };
         AutomationProperties.SetAutomationId(siteNameBox, "AddGateSiteNameBox");
 
+        _vm.ApplySession(_shellVm.Session);
+        var connTypeOptions = _vm.ConnTypeOptions;
+        var connTypeBox = new ComboBox
+        {
+            Header = "Connection type",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        foreach (var option in connTypeOptions)
+        {
+            connTypeBox.Items.Add(option.Label);
+        }
+
+        AutomationProperties.SetAutomationId(connTypeBox, "AddGateConnTypeBox");
+
+        var connTypeHelpText = new TextBlock
+        {
+            Text = string.Empty,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+        };
+        Style? captionTextStyle = null;
+        if (Application.Current.Resources.TryGetValue("CaptionTextBlockStyle", out var connTypeHelpStyleObj)
+            && connTypeHelpStyleObj is Style connTypeHelpStyle)
+        {
+            captionTextStyle = connTypeHelpStyle;
+            connTypeHelpText.Style = connTypeHelpStyle;
+        }
+
+        var dksPhoneBox = new TextBox
+        {
+            Header = "DKS System Phone (optional)",
+            PlaceholderText = "Phone number in DKS Cloud, if different",
+        };
+        AutomationProperties.SetAutomationId(dksPhoneBox, "AddGateDksPhoneBox");
+
+        var soapPanel = new StackPanel { Spacing = 12 };
+        soapPanel.Children.Add(dksUserBox);
+        soapPanel.Children.Add(dksPasswordBox);
+        soapPanel.Children.Add(dksPhoneBox);
+
+        var netHostBox = new TextBox
+        {
+            Header = "Gate Host",
+            PlaceholderText = "IP address or host name",
+        };
+        AutomationProperties.SetAutomationId(netHostBox, "AddGateNetHostBox");
+
+        var netPortBox = new NumberBox
+        {
+            Header = "Gate Port",
+            Value = ConnTypeHelper.DefaultNetPort,
+            Minimum = 1,
+            Maximum = 65535,
+            SmallChange = 1,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        AutomationProperties.SetAutomationId(netPortBox, "AddGateNetPortBox");
+
+        var netPortHintText = new TextBlock
+        {
+            Text = _vm.AllowedPortsHint,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        if (captionTextStyle is not null)
+        {
+            netPortHintText.Style = captionTextStyle;
+        }
+
+        var tcpPanel = new StackPanel { Spacing = 12, Visibility = Visibility.Collapsed };
+        tcpPanel.Children.Add(netHostBox);
+        tcpPanel.Children.Add(netPortBox);
+        tcpPanel.Children.Add(netPortHintText);
+
+        var serialDeviceBox = new TextBox
+        {
+            Header = "Serial Device",
+            PlaceholderText = "e.g. COM3 or /dev/ttyUSB0",
+        };
+        AutomationProperties.SetAutomationId(serialDeviceBox, "AddGateSerialDeviceBox");
+
+        var serialBaudBox = new ComboBox
+        {
+            Header = "Baud Rate",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        foreach (var baud in ConnTypeHelper.SerialBaudRates)
+        {
+            serialBaudBox.Items.Add(baud.ToString(CultureInfo.InvariantCulture));
+        }
+
+        serialBaudBox.SelectedIndex = Math.Max(0, IndexOfBaud(ConnTypeHelper.DefaultSerialBaud));
+        AutomationProperties.SetAutomationId(serialBaudBox, "AddGateSerialBaudBox");
+
+        var serialPanel = new StackPanel { Spacing = 12, Visibility = Visibility.Collapsed };
+        serialPanel.Children.Add(serialDeviceBox);
+        serialPanel.Children.Add(serialBaudBox);
+
+        string SelectedConnType()
+        {
+            var index = connTypeBox.SelectedIndex;
+            return index >= 0 && index < connTypeOptions.Count ? connTypeOptions[index].Value : ConnTypes.DksCellular;
+        }
+
+        void ApplyConnTypeSelection()
+        {
+            var option = ConnTypeHelper.GetOption(SelectedConnType());
+            connTypeHelpText.Text = option.Description;
+            connTypeHelpText.Visibility = string.IsNullOrEmpty(option.Description) ? Visibility.Collapsed : Visibility.Visible;
+            soapPanel.Visibility = option.IsDirect ? Visibility.Collapsed : Visibility.Visible;
+            tcpPanel.Visibility = option.Value == ConnTypes.NetworkTcp ? Visibility.Visible : Visibility.Collapsed;
+            serialPanel.Visibility = option.Value == ConnTypes.Rs232 ? Visibility.Visible : Visibility.Collapsed;
+            phoneBox.Header = option.IsDirect ? "Gate Phone Number (optional)" : "Gate Phone Number";
+            phoneBox.PlaceholderText = option.IsDirect
+                ? "Leave blank to let the server assign a gate key"
+                : "e.g. 5551234567 (optional when DKS System Phone is set)";
+        }
+
+        connTypeBox.SelectionChanged += (_, _) => ApplyConnTypeSelection();
+        connTypeBox.SelectedIndex = 0;
+        ApplyConnTypeSelection();
+
         var validationText = new TextBlock
         {
             Text = string.Empty,
@@ -321,10 +445,13 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         }
 
         var formStack = new StackPanel { Spacing = 12, MinWidth = 420 };
+        formStack.Children.Add(connTypeBox);
+        formStack.Children.Add(connTypeHelpText);
         formStack.Children.Add(phoneBox);
         formStack.Children.Add(masterCodeBox);
-        formStack.Children.Add(dksUserBox);
-        formStack.Children.Add(dksPasswordBox);
+        formStack.Children.Add(soapPanel);
+        formStack.Children.Add(tcpPanel);
+        formStack.Children.Add(serialPanel);
         formStack.Children.Add(siteNameBox);
         formStack.Children.Add(validationText);
         formStack.Children.Add(progressRow);
@@ -364,7 +491,13 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             masterCodeBox.IsEnabled = enabled;
             dksUserBox.IsEnabled = enabled;
             dksPasswordBox.IsEnabled = enabled;
+            dksPhoneBox.IsEnabled = enabled;
+            netHostBox.IsEnabled = enabled;
+            netPortBox.IsEnabled = enabled;
+            serialDeviceBox.IsEnabled = enabled;
+            serialBaudBox.IsEnabled = enabled;
             siteNameBox.IsEnabled = enabled;
+            connTypeBox.IsEnabled = enabled;
             dialog.IsPrimaryButtonEnabled = enabled;
         }
 
@@ -383,18 +516,26 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             var deferral = args.GetDeferral();
             try
             {
-                var phone = phoneBox.Text.Trim();
-                var masterCode = masterCodeBox.Password.Trim();
-                var dksUser = dksUserBox.Text.Trim();
-                var dksPassword = dksPasswordBox.Password;
-                var siteName = siteNameBox.Text.Trim();
+                var baudIndex = serialBaudBox.SelectedIndex;
+                var request = GatePickerViewModel.NormalizeAddGateRequest(new AddGateRequest(
+                    phoneNumber: phoneBox.Text,
+                    masterCode: masterCodeBox.Password,
+                    dksUser: dksUserBox.Text,
+                    dksPassword: dksPasswordBox.Password,
+                    gateConfig: new GateConfigDto { SiteName = siteNameBox.Text.Trim() },
+                    connType: SelectedConnType(),
+                    dksPhone: dksPhoneBox.Text,
+                    netHost: netHostBox.Text,
+                    netPort: double.IsNaN(netPortBox.Value) ? null : (int)Math.Round(netPortBox.Value),
+                    serialDevice: serialDeviceBox.Text,
+                    serialBaud: baudIndex >= 0 && baudIndex < ConnTypeHelper.SerialBaudRates.Count
+                        ? ConnTypeHelper.SerialBaudRates[baudIndex]
+                        : null));
 
-                if (string.IsNullOrWhiteSpace(phone)
-                    || string.IsNullOrWhiteSpace(masterCode)
-                    || string.IsNullOrWhiteSpace(dksUser)
-                    || string.IsNullOrWhiteSpace(dksPassword))
+                var validationError = _vm.GetAddGateValidationError(request);
+                if (validationError is not null)
                 {
-                    validationText.Text = "Gate phone number, master code, DKS username, and DKS password are required.";
+                    validationText.Text = validationError;
                     validationText.Visibility = Visibility.Visible;
                     args.Cancel = true;
                     return;
@@ -405,15 +546,10 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
                 progressRow.Visibility = Visibility.Visible;
                 progressRing.IsActive = true;
                 progressRing.Visibility = Visibility.Visible;
-                statusLabel.Text = "Verifying credentials and pulling gate data...";
+                statusLabel.Text = ConnTypeHelper.IsDirect(request.ConnType)
+                    ? "Connecting to the gate and pulling gate data..."
+                    : "Verifying credentials and pulling gate data...";
                 statusLabel.Visibility = Visibility.Visible;
-
-                var request = new AddGateRequest(
-                    phoneNumber: phone,
-                    masterCode: masterCode,
-                    dksUser: dksUser,
-                    dksPassword: dksPassword,
-                    gateConfig: new GateConfigDto { SiteName = siteName });
 
                 var started = await _vm.AddGateAsync(request, pollCts.Token);
                 RefreshLogOnUi();
@@ -464,6 +600,20 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
         await _dialogService.ShowAsync(() => XamlRoot, _ => dialog);
         SyncFromVm();
+    }
+
+    private static int IndexOfBaud(int baud)
+    {
+        var rates = ConnTypeHelper.SerialBaudRates;
+        for (var i = 0; i < rates.Count; i++)
+        {
+            if (rates[i] == baud)
+            {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     private void OnOpenUserSettingsClick(object sender, RoutedEventArgs e)

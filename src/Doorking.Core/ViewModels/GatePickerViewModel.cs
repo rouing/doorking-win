@@ -3,6 +3,7 @@ using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Doorking.Core.Auth;
+using Doorking.Core.Domain;
 using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
@@ -36,6 +37,8 @@ public sealed class GatePickerItem : INotifyPropertyChanged, IEquatable<GatePick
     public string Role => Gate.Role;
     public bool CanLeave => Gate.CanLeave;
     public string? CustomDomain => Gate.CustomDomain;
+    public string ConnTypeLabel => ConnTypeHelper.GetLabel(Gate.ConnType);
+    public bool SupportsLiveRelays => ConnTypeHelper.SupportsLiveRelays(Gate);
     public Uri? LogoUri { get; private set; }
     public bool IsBanner { get; private set; }
     public double LogoMaxHeight => IsBanner ? 48.0 : 32.0;
@@ -179,7 +182,16 @@ public sealed partial class GatePickerViewModel : ObservableObject
         }
 
         HasHiddenStaffGates = session.HasHiddenStaffGates;
+        Transports = session.Transports;
     }
+
+    /// <summary>Direct-link transports the server allows; null on older servers (DKS Cloud types only).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
+    [NotifyPropertyChangedFor(nameof(AllowedPortsHint))]
+    public partial TransportsInfo? Transports { get; set; }
+
+    public string AllowedPortsHint => ConnTypeHelper.FormatAllowedPortsHint(Transports);
 
     public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
         ViewModelSyncHelper.Snapshot(_syncLock, source);
@@ -239,6 +251,117 @@ public sealed partial class GatePickerViewModel : ObservableObject
 
     public event EventHandler<GateInfoDto>? GateOpened;
 
+    public IReadOnlyList<ConnTypeOption> ConnTypeOptions => ConnTypeHelper.GetAvailableOptions(Transports);
+
+    /// <summary>
+    /// Returns the request with the fields that do not apply to its connection type removed and blanks turned
+    /// into nulls (a blank phone number lets the server allocate the gate key).
+    /// </summary>
+    public static AddGateRequest NormalizeAddGateRequest(AddGateRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+        var connType = ConnTypeHelper.Normalize(request.ConnType);
+        var normalized = request with
+        {
+            ConnType = connType,
+            PhoneNumber = Blank(request.PhoneNumber),
+            MasterCode = request.MasterCode?.Trim() ?? string.Empty,
+        };
+
+        return connType switch
+        {
+            ConnTypes.NetworkTcp => normalized with
+            {
+                DksUser = null,
+                DksPassword = null,
+                DksPhone = null,
+                NetHost = Blank(request.NetHost),
+                NetPort = request.NetPort ?? ConnTypeHelper.DefaultNetPort,
+                SerialDevice = null,
+                SerialBaud = null,
+            },
+            ConnTypes.Rs232 => normalized with
+            {
+                DksUser = null,
+                DksPassword = null,
+                DksPhone = null,
+                NetHost = null,
+                NetPort = null,
+                SerialDevice = Blank(request.SerialDevice),
+                SerialBaud = request.SerialBaud ?? ConnTypeHelper.DefaultSerialBaud,
+            },
+            _ => normalized with
+            {
+                DksUser = Blank(request.DksUser),
+                DksPassword = string.IsNullOrEmpty(request.DksPassword) ? null : request.DksPassword,
+                DksPhone = Blank(request.DksPhone),
+                NetHost = null,
+                NetPort = null,
+                SerialDevice = null,
+                SerialBaud = null,
+            },
+        };
+    }
+
+    /// <summary>Returns a user-facing error for a missing or unavailable field, or null when the request can be sent.</summary>
+    public string? GetAddGateValidationError(AddGateRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var normalized = NormalizeAddGateRequest(request);
+        var connType = normalized.ConnType;
+        if (!ConnTypeOptions.Any(option => option.Value == connType))
+        {
+            return $"{ConnTypeHelper.GetLabel(connType)} links are not enabled on this server.";
+        }
+
+        if (string.IsNullOrWhiteSpace(normalized.MasterCode))
+        {
+            return "Master code is required.";
+        }
+
+        switch (connType)
+        {
+            case ConnTypes.NetworkTcp:
+                if (normalized.NetHost is null)
+                {
+                    return "Gate host is required for a network link.";
+                }
+
+                if (normalized.NetPort is < 1 or > 65535)
+                {
+                    return "Gate port must be a whole number from 1 to 65535.";
+                }
+
+                return null;
+            case ConnTypes.Rs232:
+                if (normalized.SerialDevice is null)
+                {
+                    return "Serial device is required for an RS-232 link (e.g. COM3 or /dev/ttyUSB0).";
+                }
+
+                if (normalized.SerialBaud is not { } baud || !ConnTypeHelper.SerialBaudRates.Contains(baud))
+                {
+                    return "Serial baud rate must be 9600 or 19200.";
+                }
+
+                return null;
+            default:
+                if (normalized.PhoneNumber is null && normalized.DksPhone is null)
+                {
+                    return "Gate phone number or DKS System Phone is required.";
+                }
+
+                if (normalized.DksUser is null || normalized.DksPassword is null)
+                {
+                    return "DKS username and DKS password are required.";
+                }
+
+                return null;
+        }
+    }
+
     [RelayCommand]
     public Task LoadGatesAsync(CancellationToken ct = default) => LoadInternalAsync(initial: true, ct);
 
@@ -253,15 +376,14 @@ public sealed partial class GatePickerViewModel : ObservableObject
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(request.PhoneNumber)
-            || string.IsNullOrWhiteSpace(request.MasterCode)
-            || string.IsNullOrWhiteSpace(request.DksUser)
-            || string.IsNullOrWhiteSpace(request.DksPassword))
+        var validationError = GetAddGateValidationError(request);
+        if (validationError is not null)
         {
-            ErrorMessage = "Gate phone number, master code, DKS username, and DKS password are required.";
+            ErrorMessage = validationError;
             return false;
         }
 
+        request = NormalizeAddGateRequest(request);
         IsAddingGate = true;
         ErrorMessage = null;
         BannerMessage = null;

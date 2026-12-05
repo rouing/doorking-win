@@ -60,7 +60,14 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(ActiveGateCustomDomain))]
     [NotifyPropertyChangedFor(nameof(ShowActiveGateLogo))]
     [NotifyPropertyChangedFor(nameof(ShowActiveGateSiteName))]
+    [NotifyPropertyChangedFor(nameof(ActiveGateSupportsLiveRelays))]
+    [NotifyPropertyChangedFor(nameof(ActiveGateUsesFullImageSync))]
     public partial GateInfoDto? ActiveGate { get; set; }
+
+    /// <summary>False when the active gate's connection type has no live relays (IM Server Modem).</summary>
+    public bool ActiveGateSupportsLiveRelays => ConnTypeHelper.SupportsLiveRelays(ActiveGate);
+
+    public bool ActiveGateUsesFullImageSync => ConnTypeHelper.UsesFullImageSync(ActiveGate);
 
     public bool CanSwitchPortalMode =>
         Session?.HasPortalUnit == true
@@ -146,6 +153,31 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             LogoMode = normalizedMode,
             LogoSlug = logoSlug,
         };
+        ActiveGate = updatedGate;
+
+        if (Session?.Gate is not null
+            && string.Equals(Session.Gate.PhoneNumber, updatedGate.PhoneNumber, StringComparison.Ordinal))
+        {
+            Session = Session with { Gate = updatedGate };
+        }
+    }
+
+    /// <summary>Applies a saved connection type and its capabilities to the active gate (and the session copy).</summary>
+    public void UpdateActiveGateConnection(string? connType, GateCapabilities? capabilities)
+    {
+        if (ActiveGate is null)
+        {
+            return;
+        }
+
+        var normalized = ConnTypeHelper.Normalize(connType);
+        if (string.Equals(ActiveGate.ConnType, normalized, StringComparison.Ordinal)
+            && Equals(ActiveGate.Capabilities, capabilities))
+        {
+            return;
+        }
+
+        var updatedGate = ActiveGate with { ConnType = normalized, Capabilities = capabilities };
         ActiveGate = updatedGate;
 
         if (Session?.Gate is not null

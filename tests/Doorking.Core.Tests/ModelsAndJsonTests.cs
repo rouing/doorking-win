@@ -973,4 +973,249 @@ public sealed class ModelsAndJsonTests
         Assert.Equal("alex@gmail.com", accounts.Identities[0].Email);
         Assert.Equal("google", accounts.Identities[0].ProviderKind);
     }
+
+
+    [Fact]
+    public void GateInfo_WithoutConnType_DefaultsToDksCellular()
+    {
+        var gate = JsonSerializer.Deserialize(
+            """{"phoneNumber":"5550100","siteName":"North Gate","role":"admin"}""",
+            DoorkingJsonContext.Default.GateInfoDto);
+
+        Assert.NotNull(gate);
+        Assert.Equal(ConnTypes.DksCellular, gate.ConnType);
+        Assert.Null(gate.Capabilities);
+    }
+
+    [Fact]
+    public void GateInfo_WithConnTypeAndCapabilities_Deserializes()
+    {
+        var gate = JsonSerializer.Deserialize(
+            """
+            {
+              "phoneNumber": "5550100",
+              "role": "admin",
+              "connType": "im_server_modem",
+              "capabilities": { "liveRelays": false, "fullImageSync": false, "incrementalTransactions": true }
+            }
+            """,
+            DoorkingJsonContext.Default.GateInfoDto);
+
+        Assert.NotNull(gate);
+        Assert.Equal(ConnTypes.ImServerModem, gate.ConnType);
+        Assert.NotNull(gate.Capabilities);
+        Assert.False(gate.Capabilities.LiveRelays);
+        Assert.False(gate.Capabilities.FullImageSync);
+        Assert.True(gate.Capabilities.IncrementalTransactions);
+    }
+
+    [Fact]
+    public void GateCapabilities_MissingFields_UseDefaults()
+    {
+        var caps = JsonSerializer.Deserialize("{}", DoorkingJsonContext.Default.GateCapabilities);
+
+        Assert.NotNull(caps);
+        Assert.True(caps.LiveRelays);
+        Assert.False(caps.FullImageSync);
+        Assert.False(caps.IncrementalTransactions);
+    }
+
+    [Fact]
+    public void GateLogin_DeserializesConnTypeWithAndWithoutCapabilities()
+    {
+        var legacy = JsonSerializer.Deserialize(
+            """{"dksUser":"dks_admin","dksPasswordSet":true}""",
+            DoorkingJsonContext.Default.GateLoginDto);
+        Assert.NotNull(legacy);
+        Assert.Equal(ConnTypes.DksCellular, legacy.ConnType);
+        Assert.Null(legacy.Capabilities);
+
+        var dataIp = JsonSerializer.Deserialize(
+            """
+            {
+              "dksUser": "dks_admin",
+              "dksPasswordSet": true,
+              "connType": "dks_data_ip",
+              "capabilities": { "liveRelays": true, "fullImageSync": true, "incrementalTransactions": false }
+            }
+            """,
+            DoorkingJsonContext.Default.GateLoginDto);
+        Assert.NotNull(dataIp);
+        Assert.Equal(ConnTypes.DksDataIp, dataIp.ConnType);
+        Assert.True(dataIp.Capabilities?.FullImageSync);
+    }
+
+    [Fact]
+    public void PortalMeReply_GateCarriesConnTypeAndCapabilities()
+    {
+        var legacy = JsonSerializer.Deserialize(
+            """{"gate":{"phoneNumber":"5550100"},"portal":{"buzzEnabled":true}}""",
+            DoorkingJsonContext.Default.PortalMeReply);
+        Assert.NotNull(legacy);
+        Assert.Equal(ConnTypes.DksCellular, legacy.Gate.ConnType);
+        Assert.Null(legacy.Gate.Capabilities);
+
+        var modem = JsonSerializer.Deserialize(
+            """
+            {
+              "gate": {
+                "phoneNumber": "5550100",
+                "connType": "im_server_modem",
+                "capabilities": { "liveRelays": false, "fullImageSync": false, "incrementalTransactions": true }
+              },
+              "portal": { "buzzEnabled": false }
+            }
+            """,
+            DoorkingJsonContext.Default.PortalMeReply);
+        Assert.NotNull(modem);
+        Assert.Equal(ConnTypes.ImServerModem, modem.Gate.ConnType);
+        Assert.False(modem.Gate.Capabilities?.LiveRelays);
+        Assert.False(modem.Portal.BuzzEnabled);
+    }
+
+    [Fact]
+    public void PortalStatusReply_LiveRelaysSupportedDefaultsToTrue()
+    {
+        var legacy = JsonSerializer.Deserialize(
+            """{"available":true,"cooldownSeconds":0}""",
+            DoorkingJsonContext.Default.PortalStatusReply);
+        Assert.NotNull(legacy);
+        Assert.True(legacy.LiveRelaysSupported);
+
+        var modem = JsonSerializer.Deserialize(
+            """{"available":true,"cooldownSeconds":0,"liveRelaysSupported":false}""",
+            DoorkingJsonContext.Default.PortalStatusReply);
+        Assert.NotNull(modem);
+        Assert.False(modem.LiveRelaysSupported);
+    }
+
+    [Fact]
+    public void GateRequests_SerializeConnTypeOnlyWhenSet()
+    {
+        var addJson = JsonSerializer.Serialize(
+            new AddGateRequest("5550199", "1234", "dks-user", "dks-pass", connType: ConnTypes.DksVoip),
+            DoorkingJsonContext.Default.AddGateRequest);
+        Assert.Contains("\"connType\":\"dks_voip\"", addJson);
+
+        var loginJson = JsonSerializer.Serialize(
+            new GateLoginUpdateRequest("dks_admin"),
+            DoorkingJsonContext.Default.GateLoginUpdateRequest);
+        Assert.DoesNotContain("connType", loginJson);
+
+        var loginWithType = JsonSerializer.Serialize(
+            new GateLoginUpdateRequest("dks_admin", connType: ConnTypes.ImServerModem),
+            DoorkingJsonContext.Default.GateLoginUpdateRequest);
+        Assert.Contains("\"connType\":\"im_server_modem\"", loginWithType);
+    }
+
+    [Fact]
+    public void SessionResponse_Transports_DeserializeWhenPresentAndNullWhenMissing()
+    {
+        var session = JsonSerializer.Deserialize(
+            """{"transports":{"networkEnabled":true,"allowedPorts":[1040,2040],"serialEnabled":false}}""",
+            DoorkingJsonContext.Default.SessionResponse);
+        Assert.NotNull(session?.Transports);
+        Assert.True(session.Transports.NetworkEnabled);
+        Assert.Equal([1040, 2040], session.Transports.AllowedPorts);
+        Assert.False(session.Transports.SerialEnabled);
+        Assert.Equal(new TransportsInfo(true, [1040, 2040], false), session.Transports);
+
+        Assert.Null(JsonSerializer.Deserialize("{}", DoorkingJsonContext.Default.SessionResponse)?.Transports);
+
+        var partial = JsonSerializer.Deserialize("""{"serialEnabled":true}""", DoorkingJsonContext.Default.TransportsInfo);
+        Assert.NotNull(partial);
+        Assert.True(partial.SerialEnabled);
+        Assert.False(partial.NetworkEnabled);
+        Assert.Empty(partial.AllowedPorts);
+    }
+
+    [Fact]
+    public void GateLogin_DeserializesDirectLinkFields()
+    {
+        var tcp = JsonSerializer.Deserialize(
+            """{"dksUser":"","dksPasswordSet":false,"connType":"network_tcp","netHost":"10.0.0.5","netPort":1040,"dksPhone":null}""",
+            DoorkingJsonContext.Default.GateLoginDto);
+        Assert.NotNull(tcp);
+        Assert.Equal("network_tcp", tcp.ConnType);
+        Assert.Equal("10.0.0.5", tcp.NetHost);
+        Assert.Equal(1040, tcp.NetPort);
+        Assert.Null(tcp.DksPhone);
+
+        var serial = JsonSerializer.Deserialize(
+            """{"connType":"rs232","serialDevice":"COM3","serialBaud":19200}""",
+            DoorkingJsonContext.Default.GateLoginDto);
+        Assert.Equal("COM3", serial?.SerialDevice);
+        Assert.Equal(19200, serial?.SerialBaud);
+
+        var soap = JsonSerializer.Deserialize(
+            """{"dksUser":"dks_admin","dksPasswordSet":true,"dksPhone":"5550123"}""",
+            DoorkingJsonContext.Default.GateLoginDto);
+        Assert.Equal("5550123", soap?.DksPhone);
+        Assert.Null(soap?.NetHost);
+    }
+
+    [Fact]
+    public void AddGateRequest_DirectLinks_OmitDksFieldsAndBlankPhone()
+    {
+        var tcpJson = JsonSerializer.Serialize(
+            new AddGateRequest(null, "1234", null, null, connType: ConnTypes.NetworkTcp, netHost: "gate.local", netPort: 1040),
+            DoorkingJsonContext.Default.AddGateRequest);
+        Assert.Contains("\"netHost\":\"gate.local\"", tcpJson);
+        Assert.Contains("\"netPort\":1040", tcpJson);
+        Assert.DoesNotContain("dksUser", tcpJson);
+        Assert.DoesNotContain("dksPassword", tcpJson);
+        Assert.DoesNotContain("phoneNumber", tcpJson);
+        Assert.DoesNotContain("serial", tcpJson);
+
+        var serialJson = JsonSerializer.Serialize(
+            new AddGateRequest(null, "1234", null, null, connType: ConnTypes.Rs232, serialDevice: "/dev/ttyUSB0", serialBaud: 19200),
+            DoorkingJsonContext.Default.AddGateRequest);
+        Assert.Contains("\"serialDevice\":\"/dev/ttyUSB0\"", serialJson);
+        Assert.Contains("\"serialBaud\":19200", serialJson);
+        Assert.DoesNotContain("netHost", serialJson);
+        Assert.DoesNotContain("dksUser", serialJson);
+
+        var soapJson = JsonSerializer.Serialize(
+            new AddGateRequest(null, "1234", "dks-user", "dks-pass", dksPhone: "5550123"),
+            DoorkingJsonContext.Default.AddGateRequest);
+        Assert.Contains("\"dksPhone\":\"5550123\"", soapJson);
+        Assert.Contains("\"dksUser\":\"dks-user\"", soapJson);
+        Assert.DoesNotContain("phoneNumber", soapJson);
+    }
+
+    [Fact]
+    public void GateLoginUpdateRequest_SerializesOnlyGivenLinkFields()
+    {
+        var tcpJson = JsonSerializer.Serialize(
+            new GateLoginUpdateRequest(null, connType: ConnTypes.NetworkTcp, netHost: "10.0.0.5", netPort: 2040),
+            DoorkingJsonContext.Default.GateLoginUpdateRequest);
+        Assert.Contains("\"connType\":\"network_tcp\"", tcpJson);
+        Assert.Contains("\"netHost\":\"10.0.0.5\"", tcpJson);
+        Assert.Contains("\"netPort\":2040", tcpJson);
+        Assert.DoesNotContain("dksUser", tcpJson);
+        Assert.DoesNotContain("dksPhone", tcpJson);
+        Assert.DoesNotContain("serial", tcpJson);
+        Assert.DoesNotContain("dksPassword", tcpJson);
+        Assert.DoesNotContain("masterCode", tcpJson);
+
+        var serialJson = JsonSerializer.Serialize(
+            new GateLoginUpdateRequest(null, serialDevice: "COM3", serialBaud: 9600),
+            DoorkingJsonContext.Default.GateLoginUpdateRequest);
+        Assert.Contains("\"serialDevice\":\"COM3\"", serialJson);
+        Assert.Contains("\"serialBaud\":9600", serialJson);
+        Assert.DoesNotContain("dksPassword", serialJson);
+        Assert.DoesNotContain("masterCode", serialJson);
+
+        var withCode = JsonSerializer.Serialize(
+            new GateLoginUpdateRequest(null, masterCode: "1234", connType: ConnTypes.Rs232),
+            DoorkingJsonContext.Default.GateLoginUpdateRequest);
+        Assert.Contains("\"masterCode\":\"1234\"", withCode);
+        Assert.DoesNotContain("dksPassword", withCode);
+
+        var clearPhone = JsonSerializer.Serialize(
+            new GateLoginUpdateRequest("dks_admin", dksPhone: string.Empty),
+            DoorkingJsonContext.Default.GateLoginUpdateRequest);
+        Assert.Contains("\"dksPhone\":\"\"", clearPhone);
+        Assert.DoesNotContain("netHost", clearPhone);
+    }
 }

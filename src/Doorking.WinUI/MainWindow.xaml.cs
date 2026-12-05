@@ -351,6 +351,11 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             ? $"— {XamlHelpers.FormatGateDisplayName(gate.SiteName, gate.PhoneNumber)}"
             : string.Empty;
 
+        if (!_shellVm.ActiveGateSupportsLiveRelays && _dynamicTrayItems.Count > 0)
+        {
+            UpdateTrayQuickBuzz([]);
+        }
+
         var targetScreen = _shellVm.CurrentScreen;
         if (targetScreen == AppScreen.Loading)
         {

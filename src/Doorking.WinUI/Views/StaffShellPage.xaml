@@ -1219,6 +1219,14 @@
                                                 Click="OnConfirmSendClick" />
                                         </Grid>
 
+                                        <TextBlock
+                                            AutomationProperties.AutomationId="SendPreviewFullImageSyncNote"
+                                            Text="{x:Bind FullImageSyncNote, Mode=OneWay}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            TextWrapping="Wrap"
+                                            Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(FullImageSyncNote), Mode=OneWay}" />
+
                                         <ItemsRepeater ItemsSource="{x:Bind SendChangeItems}">
                                             <ItemsRepeater.Layout>
                                                 <StackLayout Spacing="4" />
@@ -1286,8 +1294,18 @@
                     VerticalScrollBarVisibility="Auto"
                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsLiveRelaysPane), Mode=OneWay}">
                     <StackPanel Spacing="16" HorizontalAlignment="Stretch" Padding="0,0,0,24">
+                        <InfoBar
+                            x:Name="LiveRelaysUnavailableInfoBar"
+                            AutomationProperties.AutomationId="LiveRelaysUnavailableInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="{x:Bind helpers:XamlHelpers.Not(SupportsLiveRelays), Mode=OneWay}"
+                            Message="{x:Bind LiveRelaysUnavailableNote}" />
+
                         <!-- Live Relay Control -->
-                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                        <Border
+                            Style="{StaticResource DoorkingCardBorderStyle}"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsLiveRelays), Mode=OneWay}">
                             <StackPanel Spacing="12">
                                 <StackPanel Spacing="4">
                                     <TextBlock Text="Live Relay Control" Style="{StaticResource SubtitleTextBlockStyle}" />
