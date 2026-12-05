@@ -145,6 +145,32 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
     [ObservableProperty]
     public partial PortalStatusReply Status { get; set; }
 
+    /// <summary>
+    /// False when the gate's connection type has no live relays (IM Server Modem): Buzz Me In is hidden and skipped.
+    /// Either the gate capabilities or the portal status can turn it off.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
+    public partial bool SupportsLiveRelays { get; set; } = true;
+
+    public string LiveRelaysUnavailableNote =>
+        SupportsLiveRelays ? string.Empty : "Buzz Me In is not available for this gate's connection type.";
+
+    partial void OnMeChanged(PortalMeReply? value) => UpdateLiveRelaysSupport();
+
+    partial void OnStatusChanged(PortalStatusReply value) => UpdateLiveRelaysSupport();
+
+    private void UpdateLiveRelaysSupport()
+    {
+        var supported = (Status?.LiveRelaysSupported ?? true) && ConnTypeHelper.SupportsLiveRelays(Me?.Gate);
+        if (!supported)
+        {
+            ViewModelSyncHelper.SafeReplace(_syncLock, Relays, Array.Empty<BuzzRelayLabelDto>());
+        }
+
+        SupportsLiveRelays = supported;
+    }
+
     [ObservableProperty]
     public partial bool ShowSnapshots { get; set; }
 
@@ -228,7 +254,7 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
     [RelayCommand]
     public async Task BuzzAsync(BuzzRelayLabelDto? relay, CancellationToken ct = default)
     {
-        if (relay is null || BuzzingRelay is not null || string.IsNullOrWhiteSpace(GatePhone))
+        if (relay is null || !SupportsLiveRelays || BuzzingRelay is not null || string.IsNullOrWhiteSpace(GatePhone))
         {
             return;
         }
@@ -550,7 +576,10 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
             Status = statusTask.Result;
 
             ViewModelSyncHelper.SafeReplace(_syncLock, Units, me.Units);
-            ViewModelSyncHelper.SafeReplace(_syncLock, Relays, me.Portal.BuzzRelayLabels);
+            ViewModelSyncHelper.SafeReplace(
+                _syncLock,
+                Relays,
+                SupportsLiveRelays ? me.Portal.BuzzRelayLabels : Array.Empty<BuzzRelayLabelDto>());
             ViewModelSyncHelper.SafeReplace(_syncLock, Cards, me.Unit.Cards);
 
             var activityReply = activityTask.Result;

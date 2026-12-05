@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Doorking.Core.Auth;
+using Doorking.Core.Domain;
 using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
@@ -381,7 +382,38 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     public partial int DirDigits { get; set; } = 3;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LiveRelaysSupported))]
+    [NotifyPropertyChangedFor(nameof(GateConnTypeLabel))]
+    [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
     public partial GateLoginDto? GateLogin { get; set; }
+
+    /// <summary>Direct-link transports the server allows; null on older servers (DKS Cloud types only).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
+    [NotifyPropertyChangedFor(nameof(AllowedPortsHint))]
+    public partial TransportsInfo? Transports { get; set; }
+
+    public string AllowedPortsHint => ConnTypeHelper.FormatAllowedPortsHint(Transports);
+
+    /// <summary>True while a residents pull checks a new master code or connection type (HTTP 202 from the login save).</summary>
+    [ObservableProperty]
+    public partial bool IsGateLoginChecking { get; set; }
+
+    /// <summary>Delay between gate job polls while a login check runs.</summary>
+    public TimeSpan GateLoginCheckPollInterval { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>Longest time a login check is polled before the user is told to look at the gate job.</summary>
+    public TimeSpan GateLoginCheckTimeout { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Connection types the server offers, always including the gate's saved type.</summary>
+    public IReadOnlyList<ConnTypeOption> ConnTypeOptions =>
+        ConnTypeHelper.GetAvailableOptions(Transports, GateLogin?.ConnType);
+
+    public string GateConnTypeLabel => ConnTypeHelper.GetLabel(GateLogin?.ConnType);
+
+    /// <summary>False when the gate's connection type has no live relays, so Buzz Me In cannot work.</summary>
+    public bool LiveRelaysSupported =>
+        GateLogin is null || ConnTypeHelper.SupportsLiveRelays(GateLogin.ConnType, GateLogin.Capabilities);
 
     [ObservableProperty]
     public partial GatePrefsDto? Prefs { get; set; }
@@ -573,6 +605,52 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     {
         SessionHubOrigin = session?.HubOrigin;
         SessionVerifiedGateCount = session?.VerifiedGateCount;
+        Transports = session?.Transports;
+    }
+
+    /// <summary>
+    /// Returns a user-facing error when the login change leaves the gate without the link fields its connection type
+    /// needs (values not given fall back to the saved ones when the type is unchanged or stays a DKS Cloud type), or null when it can be sent.
+    /// </summary>
+    public string? GetGateLoginValidationError(GateLoginUpdateRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var savedType = ConnTypeHelper.Normalize(GateLogin?.ConnType);
+        var targetType = string.IsNullOrWhiteSpace(request.ConnType) ? savedType : ConnTypeHelper.Normalize(request.ConnType);
+        var saved = targetType == savedType || (!ConnTypeHelper.IsDirect(targetType) && !ConnTypeHelper.IsDirect(savedType))
+            ? GateLogin
+            : null;
+
+        static bool Has(string? value) => !string.IsNullOrWhiteSpace(value);
+
+        switch (targetType)
+        {
+            case ConnTypes.NetworkTcp:
+                if (!Has(request.NetHost ?? saved?.NetHost))
+                {
+                    return "Gate host is required for a network link.";
+                }
+
+                return request.NetPort is < 1 or > 65535 ? "Gate port must be a whole number from 1 to 65535." : null;
+            case ConnTypes.Rs232:
+                if (!Has(request.SerialDevice ?? saved?.SerialDevice))
+                {
+                    return "Serial device is required for an RS-232 link (e.g. COM3 or /dev/ttyUSB0).";
+                }
+
+                return request.SerialBaud is { } baud && !ConnTypeHelper.SerialBaudRates.Contains(baud)
+                    ? "Serial baud rate must be 9600 or 19200."
+                    : null;
+            default:
+                if (!Has(request.DksUser ?? saved?.DksUser))
+                {
+                    return "DKS Cloud username is required.";
+                }
+
+                return GateLogin is not null && string.IsNullOrEmpty(request.DksPassword) && saved?.DksPasswordSet != true
+                    ? "DKS Cloud password is required."
+                    : null;
+        }
     }
 
     public void ApplyGateBranding(GateInfoDto? gate)
@@ -775,15 +853,50 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
+        var validationError = GetGateLoginValidationError(request);
+        if (validationError is not null)
+        {
+            BannerMessage = null;
+            ErrorMessage = validationError;
+            return;
+        }
+
         IsBusy = true;
         ErrorMessage = null;
         BannerMessage = null;
 
+        var phone = GatePhone;
         try
         {
-            await _api.UpdateGateLoginAsync(GatePhone, request, ct);
-            GateLogin = await _api.GetGateLoginAsync(GatePhone, ct);
-            BannerMessage = "Gate DKS Cloud credentials updated.";
+            var reply = await _api.UpdateGateLoginAsync(phone, request, ct);
+            if (!reply.Checking)
+            {
+                GateLogin = await _api.GetGateLoginAsync(phone, ct);
+                BannerMessage = "Gate connection updated.";
+                return;
+            }
+
+            IsGateLoginChecking = true;
+            BannerMessage = "Checking the new master code or connection type with a residents pull. It is saved when the pull succeeds.";
+            var job = await WaitForGateJobAsync(phone, ct);
+            GateLogin = await _api.GetGateLoginAsync(phone, ct);
+
+            if (job is null || string.Equals(job.State, "running", StringComparison.OrdinalIgnoreCase))
+            {
+                BannerMessage = "The check is still running. See the gate job for progress.";
+            }
+            else if (string.Equals(job.State, "failed", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(job.State, "error", StringComparison.OrdinalIgnoreCase))
+            {
+                BannerMessage = null;
+                ErrorMessage = string.IsNullOrWhiteSpace(job.Error)
+                    ? "Not saved: the residents pull failed."
+                    : $"Not saved: {job.Error}";
+            }
+            else
+            {
+                BannerMessage = $"Gate login saved. Connection type: {GateConnTypeLabel}.";
+            }
         }
         catch (Exception ex)
         {
@@ -791,8 +904,27 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
         finally
         {
+            IsGateLoginChecking = false;
             IsBusy = false;
         }
+    }
+
+    private async Task<JobDto?> WaitForGateJobAsync(string phone, CancellationToken ct)
+    {
+        var deadline = DateTimeOffset.UtcNow + GateLoginCheckTimeout;
+        JobDto? job = null;
+        do
+        {
+            await Task.Delay(GateLoginCheckPollInterval, ct);
+            job = await _api.GetJobAsync(phone, ct);
+            if (job is null || !string.Equals(job.State, "running", StringComparison.OrdinalIgnoreCase))
+            {
+                return job;
+            }
+        }
+        while (DateTimeOffset.UtcNow < deadline);
+
+        return job;
     }
 
     public async Task<CreateGateUserReply?> CreateGateUserAsync(

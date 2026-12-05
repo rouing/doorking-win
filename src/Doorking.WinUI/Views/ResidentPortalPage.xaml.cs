@@ -269,6 +269,12 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
         }
     }
 
+    /// <summary>Shown when no Buzz Me In buttons are available.</summary>
+    public string BuzzUnavailableText =>
+        _vm.SupportsLiveRelays
+            ? "Remote gate opening is not enabled for your unit."
+            : _vm.LiveRelaysUnavailableNote;
+
     public string GateStatusBadge
     {
         get
@@ -388,6 +394,10 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
 
             nameof(ResidentPortalViewModel.Status) or nameof(ResidentPortalViewModel.BuzzingRelay) =>
                 PortalDirtyFlags.GateStatus,
+
+            nameof(ResidentPortalViewModel.SupportsLiveRelays)
+            or nameof(ResidentPortalViewModel.LiveRelaysUnavailableNote) =>
+                PortalDirtyFlags.GateStatus | PortalDirtyFlags.Collections,
 
             nameof(ResidentPortalViewModel.IsRerollBusy) =>
                 PortalDirtyFlags.EntryCode,
@@ -568,6 +578,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
             UpdateCooldownFromStatus();
             OnPropertyChanged(nameof(GateStatusBadge));
             OnPropertyChanged(nameof(GateStatusMessage));
+            OnPropertyChanged(nameof(BuzzUnavailableText));
         }
 
         if ((flags & PortalDirtyFlags.EntryCode) != 0)
@@ -709,6 +720,12 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
 
         await UiErrorGuard.RunAsync(async () =>
         {
+            if (!_vm.SupportsLiveRelays)
+            {
+                ErrorText = BuzzUnavailableText;
+                return;
+            }
+
             if (!_vm.Status.Available || _cooldownRemaining > 0)
             {
                 ErrorText = GateStatusMessage;

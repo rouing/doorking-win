@@ -4499,5 +4499,314 @@ public sealed class ViewModelsAndDiTests
         Assert.Contains("\"allowSocialLogin\":true", savedPrefsBody);
     }
 
+    [Fact]
+    public async Task StaffGateViewModel_ImServerModem_SkipsRelayCalls()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "test-token"));
+
+        var stub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var sse = new GateSseClient(httpClient, store);
+        using var vm = new StaffGateViewModel(api, sse) { GatePhone = "5550100" };
+
+        var gate = JsonSerializer.Deserialize(
+            """{"phoneNumber":"5550100","connType":"im_server_modem","capabilities":{"liveRelays":false,"fullImageSync":false,"incrementalTransactions":true}}""",
+            DoorkingJsonContext.Default.GateInfoDto);
+        vm.ApplyGateConnection(gate);
+
+        Assert.False(vm.SupportsLiveRelays);
+        Assert.False(vm.UsesFullImageSync);
+        Assert.Equal("Live relay control is not available for IM Server Modem connections.", vm.LiveRelaysUnavailableNote);
+
+        await vm.RefreshRelaysAsync();
+        await vm.SetRelayAsync(1, active: true);
+        await vm.CancelRelayTimerAsync(1);
+
+        Assert.DoesNotContain(stub.Requests, r => r.RequestUri!.AbsolutePath.Contains("/relays", StringComparison.Ordinal));
+        Assert.Empty(vm.VisibleRelays);
+
+        vm.ApplyGateConnection(gate! with { ConnType = "dks_data_ip", Capabilities = null });
+        Assert.True(vm.SupportsLiveRelays);
+        Assert.True(vm.UsesFullImageSync);
+        Assert.Equal("This connection type syncs the full board image (131 KB) on send.", vm.FullImageSyncNote);
+    }
+
+    [Fact]
+    public async Task ResidentPortalViewModel_NoLiveRelays_HidesBuzzAndKeepsEntryCode()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "test-token"));
+
+        var stub = new StubHttpMessageHandler(req => req.RequestUri!.AbsolutePath switch
+        {
+            "/api/portal/gates/5550100/me" => StubHttpMessageHandler.JsonResponse("""
+                {
+                  "gate": { "phoneNumber": "5550100", "siteName": "North Gate", "connType": "im_server_modem",
+                            "capabilities": { "liveRelays": false, "fullImageSync": false, "incrementalTransactions": true } },
+                  "units": [{ "directoryCode": "101", "name": "Unit 101" }],
+                  "unit": { "directoryCode": "101", "name": "Unit 101", "entryCode": "4829" },
+                  "portal": { "enabled": true, "buzzEnabled": false, "buzzRelayLabels": [{ "relay": 0, "name": "Main Gate" }] },
+                  "reroll": { "usedToday": 0, "maxPerDay": 2, "remainingToday": 2 }
+                }
+                """),
+            "/api/portal/gates/5550100/status" => StubHttpMessageHandler.JsonResponse(
+                """{"available":true,"cooldownSeconds":0,"liveRelaysSupported":false}"""),
+            "/api/portal/gates/5550100/activity" => StubHttpMessageHandler.JsonResponse("""{"rows":[],"showSnapshots":false}"""),
+            "/api/portal/gates/5550100/requests" => StubHttpMessageHandler.JsonResponse("""{"requests":[]}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var sse = new GateSseClient(httpClient, store);
+        using var vm = new ResidentPortalViewModel(api, sse);
+
+        await vm.LoadAsync("5550100");
+
+        Assert.False(vm.SupportsLiveRelays);
+        Assert.Empty(vm.Relays);
+        Assert.NotEmpty(vm.LiveRelaysUnavailableNote);
+        Assert.Equal("101", vm.SelectedUnitCode);
+        Assert.Equal("4829", vm.Me?.Unit.EntryCode);
+
+        await vm.BuzzAsync(new BuzzRelayLabelDto { Relay = 0, Name = "Main Gate" });
+        Assert.DoesNotContain(stub.Requests, r => r.RequestUri!.AbsolutePath.EndsWith("/buzz", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task GatePickerViewModel_AddGateSendsConnTypeAndExposesGating()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "test-token"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("POST", "/api/gates") => StubHttpMessageHandler.JsonResponse("""{"ok":true}""", HttpStatusCode.Accepted),
+            ("GET", "/api/gate-add") => StubHttpMessageHandler.JsonResponse(
+                """{"job":{"state":"done","what":"residents","log":["Saved gate"]}}"""),
+            ("GET", "/api/gates") => StubHttpMessageHandler.JsonResponse(
+                """{"gates":[{"phoneNumber":"5550199","siteName":"West Gate","role":"admin","connType":"im_server_modem","capabilities":{"liveRelays":false,"fullImageSync":false,"incrementalTransactions":true}}]}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new GatePickerViewModel(api, store);
+
+        Assert.Equal(4, vm.ConnTypeOptions.Count);
+        var started = await vm.AddGateAsync(
+            new AddGateRequest("5550199", "1234", "dks-user", "dks-pass") { ConnType = "im_server_modem" });
+        Assert.True(started);
+
+        var post = Assert.Single(stub.Requests, r => r.Method == HttpMethod.Post);
+        Assert.Contains("\"connType\":\"im_server_modem\"", post.Body);
+
+        await vm.PollGateAddJobAsync();
+        var item = Assert.Single(vm.Gates);
+        var pickerItem = new GatePickerItem(item, "https://gate.example.com");
+        Assert.False(pickerItem.SupportsLiveRelays);
+        Assert.Equal("IM Server Modem", pickerItem.ConnTypeLabel);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_ConnTypeChangeWaitsForCheckingPull()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "test-token"));
+
+        var saved = false;
+        var jobPolls = 0;
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("PUT", "/api/gates/5550100/login") => Execute(() =>
+            {
+                saved = true;
+                return StubHttpMessageHandler.JsonResponse("""{"checking":true}""", HttpStatusCode.Accepted);
+            }),
+            ("GET", "/api/gates/5550100/job") => StubHttpMessageHandler.JsonResponse(
+                (++jobPolls) == 1 ? """{"state":"running","what":"residents"}""" : """{"state":"done","what":"residents"}"""),
+            ("GET", "/api/gates/5550100/login") => StubHttpMessageHandler.JsonResponse(saved
+                ? """{"dksUser":"dks-user","dksPasswordSet":true,"connType":"im_server_modem","capabilities":{"liveRelays":false,"fullImageSync":false,"incrementalTransactions":true}}"""
+                : """{"dksUser":"dks-user","dksPasswordSet":true}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SystemSettingsViewModel(api)
+        {
+            GatePhone = "5550100",
+            GateLoginCheckPollInterval = TimeSpan.FromMilliseconds(1),
+        };
+
+        await vm.SaveGateLoginAsync(new GateLoginUpdateRequest("dks-user", connType: "im_server_modem"));
+
+        var put = Assert.Single(stub.Requests, r => r.Method == HttpMethod.Put);
+        Assert.Contains("\"connType\":\"im_server_modem\"", put.Body);
+        Assert.Equal(2, jobPolls);
+        Assert.False(vm.IsGateLoginChecking);
+        Assert.Equal("im_server_modem", vm.GateLogin?.ConnType);
+        Assert.False(vm.LiveRelaysSupported);
+        Assert.Equal("Gate login saved. Connection type: IM Server Modem.", vm.BannerMessage);
+    }
+
+    [Fact]
+    public async Task GatePickerViewModel_DirectLinks_FollowTransportsValidateAndOmitDksFields()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "test-token"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("POST", "/api/gates") => StubHttpMessageHandler.JsonResponse("""{"ok":true}""", HttpStatusCode.Accepted),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new GatePickerViewModel(api, store);
+
+        var tcpRequest = new AddGateRequest("  ", "1234", "ignored-user", "ignored-pass", connType: ConnTypes.NetworkTcp, netHost: " gate.local ");
+        Assert.DoesNotContain(vm.ConnTypeOptions, o => o.IsDirect);
+        Assert.False(await vm.AddGateAsync(tcpRequest));
+        Assert.Contains("not enabled", vm.ErrorMessage);
+        Assert.Empty(stub.Requests);
+
+        vm.Transports = new TransportsInfo(networkEnabled: true, allowedPorts: [1040, 2040], serialEnabled: true);
+        Assert.Equal(6, vm.ConnTypeOptions.Count);
+        Assert.Equal("Allowed ports: 1040, 2040", vm.AllowedPortsHint);
+
+        Assert.Equal(
+            "Gate host is required for a network link.",
+            vm.GetAddGateValidationError(tcpRequest with { NetHost = " " }));
+        Assert.Equal(
+            "Gate port must be a whole number from 1 to 65535.",
+            vm.GetAddGateValidationError(tcpRequest with { NetPort = 70000 }));
+        Assert.Contains(
+            "Serial device is required",
+            vm.GetAddGateValidationError(new AddGateRequest(null, "1234", null, null, connType: ConnTypes.Rs232)));
+        Assert.Equal(
+            "Gate phone number or DKS System Phone is required.",
+            vm.GetAddGateValidationError(new AddGateRequest(null, "1234", "u", "p")));
+        Assert.Null(vm.GetAddGateValidationError(new AddGateRequest(null, "1234", "u", "p", dksPhone: "5550123")));
+
+        var serial = GatePickerViewModel.NormalizeAddGateRequest(
+            new AddGateRequest(null, "1234", "u", "p", connType: ConnTypes.Rs232, serialDevice: "COM3"));
+        Assert.Equal(19200, serial.SerialBaud);
+        Assert.Null(serial.DksUser);
+        Assert.Null(serial.DksPassword);
+
+        Assert.True(await vm.AddGateAsync(tcpRequest));
+        var post = Assert.Single(stub.Requests, r => r.Method == HttpMethod.Post);
+        Assert.Contains("\"connType\":\"network_tcp\"", post.Body);
+        Assert.Contains("\"netHost\":\"gate.local\"", post.Body);
+        Assert.Contains("\"netPort\":1040", post.Body);
+        Assert.DoesNotContain("phoneNumber", post.Body);
+        Assert.DoesNotContain("dksUser", post.Body);
+        Assert.DoesNotContain("dksPassword", post.Body);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_DirectLinks_KeepCurrentTypeAndValidateLinkFields()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "test-token"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("PUT", "/api/gates/5550100/login") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            ("GET", "/api/gates/5550100/login") => StubHttpMessageHandler.JsonResponse(
+                """{"dksUser":"","dksPasswordSet":false,"connType":"rs232","serialDevice":"COM3","serialBaud":19200,"capabilities":{"liveRelays":true,"fullImageSync":true,"incrementalTransactions":false}}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SystemSettingsViewModel(api) { GatePhone = "5550100" };
+
+        vm.ApplySessionContext(new SessionResponse { Transports = new TransportsInfo(networkEnabled: true, allowedPorts: [1040]) });
+        Assert.Contains(vm.ConnTypeOptions, o => o.Value == ConnTypes.NetworkTcp);
+        Assert.DoesNotContain(vm.ConnTypeOptions, o => o.Value == ConnTypes.Rs232);
+        Assert.Equal("Allowed ports: 1040", vm.AllowedPortsHint);
+
+        vm.GateLogin = new GateLoginDto { ConnType = ConnTypes.Rs232, SerialDevice = "COM3", SerialBaud = 19200 };
+        Assert.Contains(vm.ConnTypeOptions, o => o.Value == ConnTypes.Rs232);
+        Assert.True(vm.LiveRelaysSupported);
+        Assert.Equal("RS-232 Direct", vm.GateConnTypeLabel);
+
+        Assert.Null(vm.GetGateLoginValidationError(new GateLoginUpdateRequest(null, masterCode: "1234")));
+        Assert.Equal(
+            "Gate host is required for a network link.",
+            vm.GetGateLoginValidationError(new GateLoginUpdateRequest(null, connType: ConnTypes.NetworkTcp)));
+        Assert.Equal(
+            "Serial baud rate must be 9600 or 19200.",
+            vm.GetGateLoginValidationError(new GateLoginUpdateRequest(null, serialBaud: 4800)));
+        Assert.Equal(
+            "DKS Cloud username is required.",
+            vm.GetGateLoginValidationError(new GateLoginUpdateRequest(null, connType: ConnTypes.DksCellular)));
+
+        await vm.SaveGateLoginAsync(new GateLoginUpdateRequest(null, connType: ConnTypes.NetworkTcp));
+        Assert.Equal("Gate host is required for a network link.", vm.ErrorMessage);
+        Assert.DoesNotContain(stub.Requests, r => r.Method == HttpMethod.Put);
+
+        await vm.SaveGateLoginAsync(new GateLoginUpdateRequest(null, serialDevice: "COM4", serialBaud: 9600));
+        var put = Assert.Single(stub.Requests, r => r.Method == HttpMethod.Put);
+        Assert.Contains("\"serialDevice\":\"COM4\"", put.Body);
+        Assert.Contains("\"serialBaud\":9600", put.Body);
+        Assert.DoesNotContain("dksUser", put.Body);
+        Assert.Null(vm.ErrorMessage);
+        Assert.Equal("COM3", vm.GateLogin?.SerialDevice);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_SwitchBetweenDksCloudTypes_KeepsStoredPassword()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "test-token"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("PUT", "/api/gates/5550100/login") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            ("GET", "/api/gates/5550100/login") => StubHttpMessageHandler.JsonResponse(
+                """{"dksUser":"dks-user","dksPasswordSet":true,"connType":"dks_data_ip"}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SystemSettingsViewModel(api)
+        {
+            GatePhone = "5550100",
+            GateLogin = new GateLoginDto { DksUser = "dks-user", DksPasswordSet = true, ConnType = ConnTypes.DksCellular },
+        };
+
+        var request = new GateLoginUpdateRequest("dks-user", connType: ConnTypes.DksDataIp);
+        Assert.Null(vm.GetGateLoginValidationError(request));
+        Assert.Equal(
+            "DKS Cloud password is required.",
+            new SystemSettingsViewModel(api)
+            {
+                GateLogin = new GateLoginDto { ConnType = ConnTypes.NetworkTcp, DksPasswordSet = true },
+            }.GetGateLoginValidationError(request));
+
+        await vm.SaveGateLoginAsync(request);
+
+        Assert.Null(vm.ErrorMessage);
+        var put = Assert.Single(stub.Requests, r => r.Method == HttpMethod.Put);
+        Assert.Contains("\"connType\":\"dks_data_ip\"", put.Body);
+        Assert.DoesNotContain("dksPassword", put.Body);
+        Assert.DoesNotContain("masterCode", put.Body);
+        Assert.Equal(ConnTypes.DksDataIp, vm.GateLogin?.ConnType);
+    }
+
     private static HttpResponseMessage Execute(Func<HttpResponseMessage> action) => action();
 }

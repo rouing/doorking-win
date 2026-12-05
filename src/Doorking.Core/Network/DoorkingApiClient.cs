@@ -1067,18 +1067,42 @@ public sealed class DoorkingApiClient
             DoorkingJsonContext.Default.GateLoginDto,
             ct);
 
-    public Task<OkResponse> UpdateGateLoginAsync(
+    /// <summary>
+    /// Saves the gate's DKS login, master code or connection type. A new master code or connection type replies
+    /// 202 <c>{ checking: true }</c>: a residents pull checks it and saves it only when the pull succeeds.
+    /// </summary>
+    public async Task<GateLoginUpdateReply> UpdateGateLoginAsync(
         string phone,
         GateLoginUpdateRequest request,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return SendAndExpectOkAsync(
+        using var httpRequest = CreateJsonRequest(
             HttpMethod.Put,
-            $"api/gates/{EscapeSegment(phone)}/login",
+            ResolveUrl($"api/gates/{EscapeSegment(phone)}/login"),
             request,
-            DoorkingJsonContext.Default.GateLoginUpdateRequest,
-            ct);
+            DoorkingJsonContext.Default.GateLoginUpdateRequest);
+        using var response = await _httpClient.SendAsync(httpRequest, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, ct).ConfigureAwait(false);
+
+        GateLoginUpdateReply? reply = null;
+        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(body))
+        {
+            try
+            {
+                reply = JsonSerializer.Deserialize(body, DoorkingJsonContext.Default.GateLoginUpdateReply);
+            }
+            catch (JsonException)
+            {
+                reply = null;
+            }
+        }
+
+        reply ??= new GateLoginUpdateReply();
+        return response.StatusCode == System.Net.HttpStatusCode.Accepted && !reply.Checking
+            ? reply with { Checking = true }
+            : reply;
     }
 
     public Task<GateUsersReply> GetGateUsersAsync(string phone, CancellationToken ct = default) =>

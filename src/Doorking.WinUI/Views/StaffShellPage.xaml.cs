@@ -346,6 +346,8 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private bool _hasWorkingCopyEdits;
     private bool _hasOlderTransactions;
     private bool _hasSendPreview;
+    private bool _supportsLiveRelays = true;
+    private string _fullImageSyncNote = string.Empty;
     private bool _hasConfiguredCameras;
     private string _gateDisplayName = "DoorKing Gate Manager";
     private string _gateSubtitle = string.Empty;
@@ -711,6 +713,22 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         private set => SetField(ref _hasSendPreview, value);
     }
 
+    /// <summary>False for connection types without live relays (IM Server Modem).</summary>
+    public bool SupportsLiveRelays
+    {
+        get => _supportsLiveRelays;
+        private set => SetField(ref _supportsLiveRelays, value);
+    }
+
+    public string LiveRelaysUnavailableNote => ConnTypeHelper.LiveRelaysUnavailableNote;
+
+    /// <summary>Send preview note for connection types that sync the full board image; empty otherwise.</summary>
+    public string FullImageSyncNote
+    {
+        get => _fullImageSyncNote;
+        private set => SetField(ref _fullImageSyncNote, value ?? string.Empty);
+    }
+
     public bool HasConfiguredCameras
     {
         get => _hasConfiguredCameras;
@@ -816,6 +834,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             if (gate is not null)
             {
                 _vm.ApplyGateBranding(gate);
+                _vm.ApplyGateConnection(gate);
                 SyncGateBranding();
                 await _vm.LoadAsync(gate.PhoneNumber);
                 _vm.StartLiveUpdates();
@@ -913,7 +932,13 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             or nameof(StaffGateViewModel.IsTracker2Enabled) =>
                 VmDirtyFlags.PrefsAndMeta | VmDirtyFlags.Relays | VmDirtyFlags.Details,
 
-            nameof(StaffGateViewModel.SendPreview) =>
+            nameof(StaffGateViewModel.SupportsLiveRelays)
+            or nameof(StaffGateViewModel.LiveRelaysUnavailableNote) =>
+                VmDirtyFlags.Status | VmDirtyFlags.Relays,
+
+            nameof(StaffGateViewModel.SendPreview)
+            or nameof(StaffGateViewModel.UsesFullImageSync)
+            or nameof(StaffGateViewModel.FullImageSyncNote) =>
                 VmDirtyFlags.SendPreview,
 
             nameof(StaffGateViewModel.CurrentJob) =>
@@ -943,6 +968,11 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private void OnShellVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
         {
+            if (e.PropertyName is null or nameof(AppShellViewModel.ActiveGate))
+            {
+                _vm.ApplyGateConnection(_shellVm.ActiveGate);
+            }
+
             if (IsLoaded)
             {
                 OnPropertyChanged(nameof(CanSwitchPortalMode));
@@ -1017,6 +1047,12 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             IsBusy = _vm.IsLoading || _vm.IsRefreshing || _vm.IsEditBusy;
             IsLoadingOlderTransactions = _vm.IsLoadingOlderTransactions;
             IsRelaysBusy = _vm.IsRelaysBusy;
+            if (SupportsLiveRelays != _vm.SupportsLiveRelays)
+            {
+                SupportsLiveRelays = _vm.SupportsLiveRelays;
+                UpdateTrayQuickBuzzItems();
+            }
+
             IsSendPreviewBusy = _vm.IsSendPreviewBusy;
             HasWorkingCopyEdits = _vm.HasWorkingCopyEdits;
             HasOlderTransactions = _vm.TxNextBefore.HasValue;
@@ -1055,9 +1091,11 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
                 .ToList();
             UiDispatcherHelper.SyncCollection(RelayTimerItems, timerItems);
 
-            RelaysStatusText = string.IsNullOrWhiteSpace(_vm.RelaysCheckedAt)
-                ? "Click Refresh State to view live relay state."
-                : $"Last checked: {TimestampFormatter.FormatLocalDateTime(_vm.RelaysCheckedAt)}";
+            RelaysStatusText = !_vm.SupportsLiveRelays
+                ? string.Empty
+                : string.IsNullOrWhiteSpace(_vm.RelaysCheckedAt)
+                    ? "Click Refresh State to view live relay state."
+                    : $"Last checked: {TimestampFormatter.FormatLocalDateTime(_vm.RelaysCheckedAt)}";
         }
 
         if ((flags & VmDirtyFlags.PrefsAndMeta) != 0)
@@ -1084,6 +1122,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         {
             var preview = _vm.SendPreview;
             HasSendPreview = preview is not null;
+            FullImageSyncNote = _vm.FullImageSyncNote;
             if (preview is not null)
             {
                 SendPreviewSummary = string.Format(
@@ -1301,7 +1340,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
     private void UpdateTrayQuickBuzzItems()
     {
-        var openable = _vm.GetOpenableRelays();
+        IReadOnlyList<int> openable = _vm.SupportsLiveRelays ? _vm.GetOpenableRelays() : [];
         var signature = string.Join("|", openable.Select(r => $"{r}:{_vm.GetRelayDisplayName(r)}"));
         if (string.Equals(signature, _lastTraySignature, StringComparison.Ordinal))
         {
@@ -1653,7 +1692,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
                 await liveRelaysControl.EnsureLoadedAsync(phone);
             }
 
-            if (VisibleRelayItems.Count == 0 && !_vm.IsRelaysBusy)
+            if (_vm.SupportsLiveRelays && VisibleRelayItems.Count == 0 && !_vm.IsRelaysBusy)
             {
                 await _vm.RefreshRelaysAsync();
                 SyncFromVm(VmDirtyFlags.Status | VmDirtyFlags.Relays);
@@ -3296,6 +3335,16 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         await UiErrorGuard.RunAsync(async () =>
         {
             var count = _vm.SendPreview?.Changes.Count ?? 0;
+            var confirmText = string.Format(
+                CultureInfo.CurrentCulture,
+                "Write {0} pending change(s) to the DoorKing controller now?",
+                count);
+            var fullImageSyncNote = _vm.FullImageSyncNote;
+            if (!string.IsNullOrEmpty(fullImageSyncNote))
+            {
+                confirmText += Environment.NewLine + Environment.NewLine + fullImageSyncNote;
+            }
+
             var result = await _dialogService.ShowAsync(
                 () => XamlRoot,
                 root =>
@@ -3306,10 +3355,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
                         Title = "Send Changes to Gate",
                         Content = new TextBlock
                         {
-                            Text = string.Format(
-                                CultureInfo.CurrentCulture,
-                                "Write {0} pending change(s) to the DoorKing controller now?",
-                                count),
+                            Text = confirmText,
                             TextWrapping = TextWrapping.Wrap,
                         },
                         PrimaryButtonText = "Send to Gate",

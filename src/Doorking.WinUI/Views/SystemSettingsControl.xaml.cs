@@ -329,13 +329,14 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         GateSso = 1 << 14,
         CustomDomain = 1 << 15,
         GateEmail = 1 << 16,
+        ConnTypeOptions = 1 << 17,
         PortalSection = PrefsPortal | Reports | Requests,
         GateConfigSection = PrefsGateConfig,
         CamerasSection = Cameras | CameraTest,
         IntegrationsSection = ApiKeys | Webhooks,
         All = Status | GateLogin | PrefsGeneral | PrefsPortal | PrefsGateConfig | Cameras | CameraTest
             | GateUsers | ApiKeys | Webhooks | Reports | Requests | ExtraRecipients | Branding | GateSso
-            | CustomDomain | GateEmail,
+            | CustomDomain | GateEmail | ConnTypeOptions,
     }
 
     private enum EditGateUserDialogAction
@@ -394,6 +395,16 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private string _dksUser = string.Empty;
     private string _dksLoginDescription = "Configure DoorKing DKS Cloud login credentials.";
     private string _dksPasswordPlaceholder = "Enter new DKS password";
+    private string _connTypeHelpText = string.Empty;
+    private string _selectedGateConnType = ConnTypes.DksCellular;
+    private IReadOnlyList<ConnTypeOption> _gateConnTypeOptions = [];
+    private bool _isSyncingGateConnType;
+    private string _gateDksPhone = string.Empty;
+    private string _gateNetHost = string.Empty;
+    private double _gateNetPort = ConnTypeHelper.DefaultNetPort;
+    private string _gateSerialDevice = string.Empty;
+    private string _netPortHintText = ConnTypeHelper.FormatAllowedPortsHint(null);
+    private bool _liveRelaysSupported = true;
     private bool _portalEnabled;
     private bool _portalBuzzEnabled;
     private bool _portalRequirePasskeyForBuzz;
@@ -489,6 +500,14 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         _vm = services.GetRequiredService<SystemSettingsViewModel>();
         _dialogService = services.GetRequiredService<DialogService>();
         InitializeComponent();
+
+        foreach (var baud in ConnTypeHelper.SerialBaudRates)
+        {
+            GateSerialBaudComboBox.Items.Add(baud.ToString(CultureInfo.InvariantCulture));
+        }
+
+        SelectGateSerialBaud(ConnTypeHelper.DefaultSerialBaud);
+        RebuildGateConnTypeItems(ConnTypes.DksCellular);
 
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -1358,6 +1377,58 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         set => SetField(ref _portalEnabled, value);
     }
 
+    public string ConnTypeHelpText
+    {
+        get => _connTypeHelpText;
+        private set => SetField(ref _connTypeHelpText, value ?? string.Empty);
+    }
+
+    public bool IsSoapLinkSelected => !ConnTypeHelper.IsDirect(_selectedGateConnType);
+
+    public bool IsTcpLinkSelected => _selectedGateConnType == ConnTypes.NetworkTcp;
+
+    public bool IsSerialLinkSelected => _selectedGateConnType == ConnTypes.Rs232;
+
+    public string GateDksPhone
+    {
+        get => _gateDksPhone;
+        set => SetField(ref _gateDksPhone, value ?? string.Empty);
+    }
+
+    public string GateNetHost
+    {
+        get => _gateNetHost;
+        set => SetField(ref _gateNetHost, value ?? string.Empty);
+    }
+
+    public double GateNetPort
+    {
+        get => _gateNetPort;
+        set => SetField(ref _gateNetPort, value);
+    }
+
+    public string GateSerialDevice
+    {
+        get => _gateSerialDevice;
+        set => SetField(ref _gateSerialDevice, value ?? string.Empty);
+    }
+
+    public string NetPortHintText
+    {
+        get => _netPortHintText;
+        private set => SetField(ref _netPortHintText, value ?? string.Empty);
+    }
+
+    /// <summary>False when the gate's connection type has no live relays, so portal Buzz Me In is unavailable.</summary>
+    public bool LiveRelaysSupported
+    {
+        get => _liveRelaysSupported;
+        private set => SetField(ref _liveRelaysSupported, value);
+    }
+
+    public string LiveRelaysUnavailableNote =>
+        "Buzz Me In is unavailable: " + ConnTypeHelper.LiveRelaysUnavailableNote;
+
     public bool PortalBuzzEnabled
     {
         get => _portalBuzzEnabled;
@@ -1633,6 +1704,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 or nameof(SystemSettingsViewModel.CanTestGateEmail)
                 or nameof(SystemSettingsViewModel.CanResetGateEmail) => SyncFlags.GateEmail,
             nameof(SystemSettingsViewModel.GateLogin) => SyncFlags.GateLogin,
+            nameof(SystemSettingsViewModel.Transports) => SyncFlags.ConnTypeOptions,
             nameof(SystemSettingsViewModel.Prefs) =>
                 SyncFlags.PrefsGeneral | SyncFlags.PrefsPortal | SyncFlags.PrefsGateConfig | SyncFlags.Cameras,
             nameof(SystemSettingsViewModel.RepeatedDeniedEnabled)
@@ -1695,12 +1767,27 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         if ((flags & SyncFlags.GateLogin) != 0 && _vm.GateLogin is { } login)
         {
             DksUser = login.DksUser ?? string.Empty;
-            DksLoginDescription = login.DksPasswordSet
-                ? "DKS Cloud password is stored on the server."
-                : "No DKS Cloud password is currently stored.";
+            DksLoginDescription = ConnTypeHelper.IsDirect(login.ConnType)
+                ? $"{ConnTypeHelper.GetLabel(login.ConnType)}: direct link from the server. No DKS Cloud login is stored."
+                : login.DksPasswordSet
+                    ? "DKS Cloud password is stored on the server."
+                    : "No DKS Cloud password is currently stored.";
             DksPasswordPlaceholder = login.DksPasswordSet
                 ? "Password set (leave blank to keep)"
                 : "Enter DKS password";
+            GateDksPhone = login.DksPhone ?? string.Empty;
+            GateNetHost = login.NetHost ?? string.Empty;
+            GateNetPort = login.NetPort ?? ConnTypeHelper.DefaultNetPort;
+            GateSerialDevice = login.SerialDevice ?? string.Empty;
+            SelectGateSerialBaud(login.SerialBaud ?? ConnTypeHelper.DefaultSerialBaud);
+            RebuildGateConnTypeItems(login.ConnType);
+            LiveRelaysSupported = _vm.LiveRelaysSupported;
+        }
+
+        if ((flags & SyncFlags.ConnTypeOptions) != 0)
+        {
+            RebuildGateConnTypeItems(_selectedGateConnType);
+            NetPortHintText = _vm.AllowedPortsHint;
         }
 
         if ((flags & SyncFlags.Branding) != 0)
@@ -3421,17 +3508,36 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     {
         await UiErrorGuard.RunAsync(async () =>
         {
-            var user = DksUser.Trim();
-            if (string.IsNullOrWhiteSpace(user))
+            var selectedConnType = _selectedGateConnType;
+            var connTypeChange = !string.Equals(
+                selectedConnType,
+                ConnTypeHelper.Normalize(_vm.GateLogin?.ConnType),
+                StringComparison.Ordinal)
+                    ? selectedConnType
+                    : null;
+            var masterCode = MasterCodePasswordBox.Password.Trim();
+            var masterCodeOrNull = string.IsNullOrEmpty(masterCode) ? null : masterCode;
+            var request = selectedConnType switch
             {
-                ErrorText = "DKS Cloud username is required.";
-                return;
-            }
-
-            var request = new GateLoginUpdateRequest(
-                dksUser: user,
-                dksPassword: DksPasswordBox.Password,
-                masterCode: MasterCodePasswordBox.Password.Trim());
+                ConnTypes.NetworkTcp => new GateLoginUpdateRequest(
+                    dksUser: null,
+                    masterCode: masterCodeOrNull,
+                    connType: connTypeChange,
+                    netHost: GateNetHost.Trim(),
+                    netPort: double.IsNaN(GateNetPort) ? ConnTypeHelper.DefaultNetPort : (int)Math.Round(GateNetPort)),
+                ConnTypes.Rs232 => new GateLoginUpdateRequest(
+                    dksUser: null,
+                    masterCode: masterCodeOrNull,
+                    connType: connTypeChange,
+                    serialDevice: GateSerialDevice.Trim(),
+                    serialBaud: SelectedGateSerialBaud()),
+                _ => new GateLoginUpdateRequest(
+                    dksUser: DksUser.Trim(),
+                    dksPassword: string.IsNullOrEmpty(DksPasswordBox.Password) ? null : DksPasswordBox.Password,
+                    masterCode: masterCodeOrNull,
+                    connType: connTypeChange,
+                    dksPhone: GateDksPhone.Trim()),
+            };
 
             await _vm.SaveGateLoginAsync(request);
             if (string.IsNullOrWhiteSpace(_vm.ErrorMessage))
@@ -3440,8 +3546,85 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 MasterCodePasswordBox.Password = string.Empty;
             }
 
-            ApplySync(SyncFlags.Status | SyncFlags.GateLogin, forceRebuild: false);
+            if (_vm.GateLogin is { } savedLogin)
+            {
+                _shellVm.UpdateActiveGateConnection(savedLogin.ConnType, savedLogin.Capabilities);
+            }
+
+            ApplySync(
+                string.IsNullOrWhiteSpace(_vm.ErrorMessage) ? SyncFlags.Status | SyncFlags.GateLogin : SyncFlags.Status,
+                forceRebuild: false);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnSaveGateLoginClick");
+    }
+
+    private void OnGateConnTypeSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingGateConnType)
+        {
+            return;
+        }
+
+        var index = GateConnTypeComboBox.SelectedIndex;
+        if (index >= 0 && index < _gateConnTypeOptions.Count)
+        {
+            SetSelectedGateConnType(_gateConnTypeOptions[index].Value);
+        }
+    }
+
+    private void RebuildGateConnTypeItems(string? selectedConnType)
+    {
+        var options = _vm.ConnTypeOptions;
+        _isSyncingGateConnType = true;
+        try
+        {
+            _gateConnTypeOptions = options;
+            GateConnTypeComboBox.Items.Clear();
+            foreach (var option in options)
+            {
+                GateConnTypeComboBox.Items.Add(option.Label);
+            }
+
+            GateConnTypeComboBox.SelectedIndex = options.Count > 0 ? ConnTypeHelper.IndexOf(options, selectedConnType) : -1;
+        }
+        finally
+        {
+            _isSyncingGateConnType = false;
+        }
+
+        var index = GateConnTypeComboBox.SelectedIndex;
+        SetSelectedGateConnType(index >= 0 && index < options.Count ? options[index].Value : ConnTypes.DksCellular);
+    }
+
+    private void SetSelectedGateConnType(string connType)
+    {
+        _selectedGateConnType = ConnTypeHelper.Normalize(connType);
+        ConnTypeHelpText = ConnTypeHelper.GetDescription(_selectedGateConnType);
+        OnPropertyChanged(nameof(IsSoapLinkSelected));
+        OnPropertyChanged(nameof(IsTcpLinkSelected));
+        OnPropertyChanged(nameof(IsSerialLinkSelected));
+    }
+
+    private void SelectGateSerialBaud(int baud)
+    {
+        var rates = ConnTypeHelper.SerialBaudRates;
+        var index = 0;
+        for (var i = 0; i < rates.Count; i++)
+        {
+            if (rates[i] == baud)
+            {
+                index = i;
+                break;
+            }
+        }
+
+        GateSerialBaudComboBox.SelectedIndex = index;
+    }
+
+    private int SelectedGateSerialBaud()
+    {
+        var index = GateSerialBaudComboBox.SelectedIndex;
+        var rates = ConnTypeHelper.SerialBaudRates;
+        return index >= 0 && index < rates.Count ? rates[index] : ConnTypeHelper.DefaultSerialBaud;
     }
 
     private async void OnShareGateClick(object sender, RoutedEventArgs e)

@@ -387,6 +387,70 @@ public sealed record LogoActionResponse
     public string? LogoSlug { get; set; }
 }
 
+/// <summary>Wire values for a gate's DKS Cloud connection type (<c>ConnType</c> in the OpenAPI spec).</summary>
+public static class ConnTypes
+{
+    public const string DksCellular = "dks_cellular";
+    public const string DksDataIp = "dks_data_ip";
+    public const string DksVoip = "dks_voip";
+    public const string ImServerModem = "im_server_modem";
+    public const string NetworkTcp = "network_tcp";
+    public const string Rs232 = "rs232";
+}
+
+/// <summary>Direct-link transports this server allows (<c>transports</c> on <c>GET /api/session</c>).</summary>
+public sealed record TransportsInfo
+{
+    public TransportsInfo()
+    {
+    }
+
+    [JsonConstructor]
+    public TransportsInfo(bool networkEnabled = false, IReadOnlyList<int>? allowedPorts = null, bool serialEnabled = false)
+    {
+        NetworkEnabled = networkEnabled;
+        AllowedPorts = allowedPorts ?? [];
+        SerialEnabled = serialEnabled;
+    }
+
+    [JsonPropertyName("networkEnabled")]
+    public bool NetworkEnabled { get; set; }
+
+    [JsonPropertyName("allowedPorts")]
+    public IReadOnlyList<int> AllowedPorts { get; set; } = [];
+
+    [JsonPropertyName("serialEnabled")]
+    public bool SerialEnabled { get; set; }
+
+    public bool Equals(TransportsInfo? other) =>
+        other is not null
+        && NetworkEnabled == other.NetworkEnabled
+        && SerialEnabled == other.SerialEnabled
+        && AllowedPorts.SequenceEqual(other.AllowedPorts);
+
+    public override int GetHashCode() => HashCode.Combine(NetworkEnabled, SerialEnabled, AllowedPorts.Count);
+}
+
+/// <summary>What the gate's connection type allows.</summary>
+public sealed record GateCapabilities
+{
+    public GateCapabilities()
+    {
+    }
+
+    [JsonConstructor]
+    public GateCapabilities(bool liveRelays = true, bool fullImageSync = false, bool incrementalTransactions = false)
+    {
+        LiveRelays = liveRelays;
+        FullImageSync = fullImageSync;
+        IncrementalTransactions = incrementalTransactions;
+    }
+
+    public bool LiveRelays { get; set; } = true;
+    public bool FullImageSync { get; set; }
+    public bool IncrementalTransactions { get; set; }
+}
+
 public sealed record GateInfoDto
 {
     public GateInfoDto()
@@ -405,7 +469,9 @@ public sealed record GateInfoDto
         string? logoDarkUrl = null,
         string? bannerUrl = null,
         string? bannerDarkUrl = null,
-        string? customDomain = null)
+        string? customDomain = null,
+        string connType = ConnTypes.DksCellular,
+        GateCapabilities? capabilities = null)
     {
         PhoneNumber = phoneNumber;
         SiteName = siteName;
@@ -418,6 +484,8 @@ public sealed record GateInfoDto
         LogoMode = string.IsNullOrWhiteSpace(logoMode) ? "with_name" : logoMode;
         LogoSlug = logoSlug;
         CustomDomain = customDomain;
+        ConnType = string.IsNullOrWhiteSpace(connType) ? ConnTypes.DksCellular : connType;
+        Capabilities = capabilities;
     }
 
     public string PhoneNumber { get; set; } = string.Empty;
@@ -445,6 +513,12 @@ public sealed record GateInfoDto
 
     [JsonPropertyName("customDomain")]
     public string? CustomDomain { get; set; }
+
+    [JsonPropertyName("connType")]
+    public string ConnType { get; set; } = ConnTypes.DksCellular;
+
+    [JsonPropertyName("capabilities")]
+    public GateCapabilities? Capabilities { get; set; }
 
     [JsonIgnore]
     public bool CanLeave => !string.Equals(Role, "resident", StringComparison.OrdinalIgnoreCase);
@@ -501,6 +575,9 @@ public sealed record SessionResponse
 
     [JsonPropertyName("hasHiddenStaffGates")]
     public bool HasHiddenStaffGates { get; set; }
+
+    [JsonPropertyName("transports")]
+    public TransportsInfo? Transports { get; set; }
 }
 
 public sealed record GatesReply
@@ -1066,6 +1143,12 @@ public sealed record PortalGateDto
     public string AdminPhone { get; set; } = string.Empty;
     public string GrantAccessDigit { get; set; } = "9";
 
+    [JsonPropertyName("connType")]
+    public string ConnType { get; set; } = ConnTypes.DksCellular;
+
+    [JsonPropertyName("capabilities")]
+    public GateCapabilities? Capabilities { get; set; }
+
     [JsonPropertyName("logoUrl")]
     public string? LogoUrl { get; set; }
 
@@ -1178,6 +1261,7 @@ public sealed record PortalStatusReply
     public int? Percent { get; set; }
     public string? Phase { get; set; }
     public int CooldownSeconds { get; set; }
+    public bool LiveRelaysSupported { get; set; } = true;
 }
 
 public sealed record BuzzRequest
@@ -1513,24 +1597,67 @@ public sealed record AddGateRequest
 
     [JsonConstructor]
     public AddGateRequest(
-        string phoneNumber,
+        string? phoneNumber,
         string masterCode,
-        string dksUser,
-        string dksPassword,
-        GateConfigDto? gateConfig = null)
+        string? dksUser,
+        string? dksPassword,
+        GateConfigDto? gateConfig = null,
+        string? connType = null,
+        string? dksPhone = null,
+        string? netHost = null,
+        int? netPort = null,
+        string? serialDevice = null,
+        int? serialBaud = null)
     {
         PhoneNumber = phoneNumber;
         MasterCode = masterCode;
         DksUser = dksUser;
         DksPassword = dksPassword;
         GateConfig = gateConfig ?? new();
+        ConnType = connType;
+        DksPhone = dksPhone;
+        NetHost = netHost;
+        NetPort = netPort;
+        SerialDevice = serialDevice;
+        SerialBaud = serialBaud;
     }
 
-    public string PhoneNumber { get; set; } = string.Empty;
+    /// <summary>Optional for direct links or when <see cref="DksPhone"/> is given (the server then allocates a key).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PhoneNumber { get; set; }
+
     public string MasterCode { get; set; } = string.Empty;
-    public string DksUser { get; set; } = string.Empty;
-    public string DksPassword { get; set; } = string.Empty;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DksUser { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DksPassword { get; set; }
+
     public GateConfigDto GateConfig { get; set; } = new();
+
+    [JsonPropertyName("connType")]
+    public string? ConnType { get; set; }
+
+    [JsonPropertyName("dksPhone")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DksPhone { get; set; }
+
+    [JsonPropertyName("netHost")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NetHost { get; set; }
+
+    [JsonPropertyName("netPort")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? NetPort { get; set; }
+
+    [JsonPropertyName("serialDevice")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SerialDevice { get; set; }
+
+    [JsonPropertyName("serialBaud")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? SerialBaud { get; set; }
 }
 
 public sealed record GateAddStatusReply
@@ -2226,6 +2353,37 @@ public sealed record GateLoginDto
 {
     public string DksUser { get; set; } = string.Empty;
     public bool DksPasswordSet { get; set; }
+
+    [JsonPropertyName("connType")]
+    public string ConnType { get; set; } = ConnTypes.DksCellular;
+
+    [JsonPropertyName("capabilities")]
+    public GateCapabilities? Capabilities { get; set; }
+
+    [JsonPropertyName("dksPhone")]
+    public string? DksPhone { get; set; }
+
+    [JsonPropertyName("netHost")]
+    public string? NetHost { get; set; }
+
+    [JsonPropertyName("netPort")]
+    public int? NetPort { get; set; }
+
+    [JsonPropertyName("serialDevice")]
+    public string? SerialDevice { get; set; }
+
+    [JsonPropertyName("serialBaud")]
+    public int? SerialBaud { get; set; }
+}
+
+/// <summary>
+/// Reply to <c>PUT /api/gates/:phone/login</c>. <see cref="Checking"/> is true (HTTP 202) when a new master code
+/// or connection type is being checked by a residents pull and is only saved once that pull succeeds.
+/// </summary>
+public sealed record GateLoginUpdateReply
+{
+    public bool Changed { get; set; }
+    public bool Checking { get; set; }
 }
 
 public sealed record GateLoginUpdateRequest
@@ -2235,16 +2393,61 @@ public sealed record GateLoginUpdateRequest
     }
 
     [JsonConstructor]
-    public GateLoginUpdateRequest(string dksUser, string dksPassword = "", string masterCode = "")
+    public GateLoginUpdateRequest(
+        string? dksUser,
+        string? dksPassword = null,
+        string? masterCode = null,
+        string? connType = null,
+        string? dksPhone = null,
+        string? netHost = null,
+        int? netPort = null,
+        string? serialDevice = null,
+        int? serialBaud = null)
     {
         DksUser = dksUser;
         DksPassword = dksPassword;
         MasterCode = masterCode;
+        ConnType = connType;
+        DksPhone = dksPhone;
+        NetHost = netHost;
+        NetPort = netPort;
+        SerialDevice = serialDevice;
+        SerialBaud = serialBaud;
     }
 
-    public string DksUser { get; set; } = string.Empty;
-    public string DksPassword { get; set; } = string.Empty;
-    public string MasterCode { get; set; } = string.Empty;
+    /// <summary>Null keeps the saved DKS user (direct links store none).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DksUser { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DksPassword { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MasterCode { get; set; }
+
+    [JsonPropertyName("connType")]
+    public string? ConnType { get; set; }
+
+    /// <summary>Null keeps the saved System Phone; an empty string clears it.</summary>
+    [JsonPropertyName("dksPhone")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DksPhone { get; set; }
+
+    [JsonPropertyName("netHost")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NetHost { get; set; }
+
+    [JsonPropertyName("netPort")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? NetPort { get; set; }
+
+    [JsonPropertyName("serialDevice")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SerialDevice { get; set; }
+
+    [JsonPropertyName("serialBaud")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? SerialBaud { get; set; }
 }
 
 public sealed record GateUsersReply

@@ -993,4 +993,99 @@ public sealed class DomainHelpersTests
         Assert.Null(invalidSlug.HubSlugWebUrl);
         Assert.Null(invalidSlug.HubSlugOpenAppUrl);
     }
+
+
+    [Fact]
+    public void ConnTypeHelper_ListsAllModesWithLabels()
+    {
+        Assert.Equal(
+            [ConnTypes.DksCellular, ConnTypes.DksDataIp, ConnTypes.DksVoip, ConnTypes.ImServerModem, ConnTypes.NetworkTcp, ConnTypes.Rs232],
+            ConnTypeHelper.Options.Select(o => o.Value).ToArray());
+        Assert.Equal("DKS Cellular", ConnTypeHelper.GetLabel(ConnTypes.DksCellular));
+        Assert.Equal("DKS Data over IP", ConnTypeHelper.GetLabel(ConnTypes.DksDataIp));
+        Assert.Equal("DKS VoIP Voice + Data", ConnTypeHelper.GetLabel(ConnTypes.DksVoip));
+        Assert.Equal("IM Server Modem", ConnTypeHelper.GetLabel(ConnTypes.ImServerModem));
+        Assert.Equal("Network (TCP)", ConnTypeHelper.GetLabel(ConnTypes.NetworkTcp));
+        Assert.Equal("RS-232 Direct", ConnTypeHelper.GetLabel(ConnTypes.Rs232));
+        Assert.Empty(ConnTypeHelper.GetDescription(ConnTypes.DksCellular));
+        Assert.NotEmpty(ConnTypeHelper.GetDescription(ConnTypes.ImServerModem));
+        Assert.NotEmpty(ConnTypeHelper.GetDescription(ConnTypes.DksDataIp));
+    }
+
+    [Theory]
+    [InlineData(ConnTypes.NetworkTcp)]
+    [InlineData(ConnTypes.Rs232)]
+    public void ConnTypeHelper_DirectLinks_HaveFullImageLiveRelayCapabilities(string connType)
+    {
+        var option = ConnTypeHelper.GetOption(connType);
+        Assert.True(option.IsDirect);
+        Assert.True(option.SupportsLiveRelays);
+        Assert.True(option.FullImageSync);
+        Assert.False(option.IncrementalTransactions);
+        Assert.True(ConnTypeHelper.IsDirect(connType));
+        Assert.False(ConnTypeHelper.IsDirect(ConnTypes.DksCellular));
+
+        var caps = ConnTypeHelper.ResolveCapabilities(connType, null);
+        Assert.True(caps.LiveRelays);
+        Assert.True(caps.FullImageSync);
+        Assert.False(caps.IncrementalTransactions);
+        Assert.Equal(19200, ConnTypeHelper.DefaultSerialBaud);
+        Assert.Equal([9600, 19200], ConnTypeHelper.SerialBaudRates);
+    }
+
+    [Fact]
+    public void ConnTypeHelper_AvailableOptions_FollowTransportsAndKeepCurrentType()
+    {
+        static string[] Values(IReadOnlyList<ConnTypeOption> options) => options.Select(o => o.Value).ToArray();
+        string[] soap = [ConnTypes.DksCellular, ConnTypes.DksDataIp, ConnTypes.DksVoip, ConnTypes.ImServerModem];
+
+        Assert.Equal(soap, Values(ConnTypeHelper.GetAvailableOptions(null)));
+        Assert.Equal(
+            [.. soap, ConnTypes.NetworkTcp],
+            Values(ConnTypeHelper.GetAvailableOptions(new TransportsInfo(networkEnabled: true, allowedPorts: [1040]))));
+        Assert.Equal(
+            [.. soap, ConnTypes.NetworkTcp, ConnTypes.Rs232],
+            Values(ConnTypeHelper.GetAvailableOptions(new TransportsInfo(true, [1040], true))));
+        Assert.Equal(
+            [.. soap, ConnTypes.Rs232],
+            Values(ConnTypeHelper.GetAvailableOptions(new TransportsInfo(), ConnTypes.Rs232)));
+
+        var options = ConnTypeHelper.GetAvailableOptions(new TransportsInfo(serialEnabled: true));
+        Assert.Equal(4, ConnTypeHelper.IndexOf(options, ConnTypes.Rs232));
+        Assert.Equal(0, ConnTypeHelper.IndexOf(options, ConnTypes.NetworkTcp));
+
+        Assert.Equal("Allowed ports: 1040, 2040", ConnTypeHelper.FormatAllowedPortsHint(new TransportsInfo(true, [1040, 2040])));
+        Assert.Equal("Default port: 1040", ConnTypeHelper.FormatAllowedPortsHint(null));
+    }
+
+    [Theory]
+    [InlineData(null, "dks_cellular", 0)]
+    [InlineData("", "dks_cellular", 0)]
+    [InlineData("bogus", "dks_cellular", 0)]
+    [InlineData(" IM_SERVER_MODEM ", "im_server_modem", 3)]
+    [InlineData("dks_voip", "dks_voip", 2)]
+    public void ConnTypeHelper_NormalizesUnknownValuesToCellular(string? input, string expected, int index)
+    {
+        Assert.Equal(expected, ConnTypeHelper.Normalize(input));
+        Assert.Equal(index, ConnTypeHelper.IndexOf(input));
+    }
+
+    [Fact]
+    public void ConnTypeHelper_CapabilitiesPreferServerValueAndFallBackToConnType()
+    {
+        Assert.True(ConnTypeHelper.SupportsLiveRelays((GateInfoDto?)null));
+        Assert.True(ConnTypeHelper.SupportsLiveRelays(new GateInfoDto("5550100")));
+        Assert.False(ConnTypeHelper.SupportsLiveRelays(new GateInfoDto("5550100", connType: ConnTypes.ImServerModem)));
+        Assert.True(ConnTypeHelper.UsesFullImageSync(new GateInfoDto("5550100", connType: ConnTypes.DksDataIp)));
+        Assert.False(ConnTypeHelper.UsesFullImageSync(new GateInfoDto("5550100")));
+
+        var serverSaysNoRelays = new GateInfoDto(
+            "5550100",
+            connType: ConnTypes.DksCellular,
+            capabilities: new GateCapabilities(liveRelays: false));
+        Assert.False(ConnTypeHelper.SupportsLiveRelays(serverSaysNoRelays));
+
+        Assert.False(ConnTypeHelper.SupportsLiveRelays(new PortalGateDto { ConnType = ConnTypes.ImServerModem }));
+        Assert.True(ConnTypeHelper.SupportsLiveRelays(new PortalGateDto()));
+    }
 }

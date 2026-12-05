@@ -110,17 +110,37 @@
                 VerticalScrollBarVisibility="Auto"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsGeneralSection), Mode=OneWay}">
                 <StackPanel Spacing="12" HorizontalAlignment="Stretch" Padding="0,0,0,24">
-                    <!-- Gate Login (DKS Cloud) -->
-                    <TextBlock Text="Gate Login (DKS Cloud)" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <!-- Gate Connection (DKS Cloud or direct link) -->
+                    <TextBlock Text="Gate Connection" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <controls:SettingsExpander
-                        Header="DKS Cloud Credentials"
+                        Header="Connection &amp; Credentials"
                         Description="{x:Bind DksLoginDescription, Mode=OneWay}"
                         IsExpanded="True">
                         <controls:SettingsExpander.HeaderIcon>
                             <FontIcon Glyph="&#xE8D7;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
                         </controls:SettingsExpander.HeaderIcon>
                         <controls:SettingsExpander.Items>
-                            <controls:SettingsCard Header="DKS Cloud Username" Description="Username used to connect to the DoorKing controller.">
+                            <controls:SettingsCard Header="Connection type" Description="How the server reaches this gate. A change is checked by a residents pull and saved only when it succeeds.">
+                                <StackPanel Spacing="4" MinWidth="240" MaxWidth="320">
+                                    <ComboBox
+                                        x:Name="GateConnTypeComboBox"
+                                        AutomationProperties.AutomationId="SysGateConnTypeComboBox"
+                                        AutomationProperties.Name="Connection type"
+                                        HorizontalAlignment="Stretch"
+                                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                        SelectionChanged="OnGateConnTypeSelectionChanged" />
+                                    <TextBlock
+                                        Text="{x:Bind ConnTypeHelpText, Mode=OneWay}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(ConnTypeHelpText), Mode=OneWay}" />
+                                </StackPanel>
+                            </controls:SettingsCard>
+                            <controls:SettingsCard
+                                Header="DKS Cloud Username"
+                                Description="Username used to connect to the DoorKing controller."
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSoapLinkSelected), Mode=OneWay}">
                                 <TextBox
                                     x:Name="DksUserTextBox"
                                     AutomationProperties.AutomationId="SysDksUserBox"
@@ -129,12 +149,81 @@
                                     Text="{x:Bind DksUser, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                     IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
                             </controls:SettingsCard>
-                            <controls:SettingsCard Header="New DKS Password (optional)" Description="Leave blank to keep the currently stored password.">
+                            <controls:SettingsCard
+                                Header="New DKS Password (optional)"
+                                Description="Leave blank to keep the currently stored password."
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSoapLinkSelected), Mode=OneWay}">
                                 <PasswordBox
                                     x:Name="DksPasswordBox"
                                     AutomationProperties.AutomationId="SysDksPasswordBox"
                                     MinWidth="240"
                                     PlaceholderText="{x:Bind DksPasswordPlaceholder, Mode=OneWay}"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+                            </controls:SettingsCard>
+                            <controls:SettingsCard
+                                Header="DKS System Phone (optional)"
+                                Description="The gate's phone number in DKS Cloud when it differs from this gate's key. Leave blank to clear."
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSoapLinkSelected), Mode=OneWay}">
+                                <TextBox
+                                    x:Name="GateDksPhoneTextBox"
+                                    AutomationProperties.AutomationId="SysGateDksPhoneBox"
+                                    AutomationProperties.Name="DKS System Phone"
+                                    MinWidth="240"
+                                    PlaceholderText="Same as gate phone number"
+                                    Text="{x:Bind GateDksPhone, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+                            </controls:SettingsCard>
+                            <controls:SettingsCard
+                                Header="Gate Host"
+                                Description="IP address or host name of the gate's network interface."
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsTcpLinkSelected), Mode=OneWay}">
+                                <TextBox
+                                    x:Name="GateNetHostTextBox"
+                                    AutomationProperties.AutomationId="SysGateNetHostBox"
+                                    AutomationProperties.Name="Gate host"
+                                    MinWidth="240"
+                                    PlaceholderText="e.g. 192.0.2.10"
+                                    Text="{x:Bind GateNetHost, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+                            </controls:SettingsCard>
+                            <controls:SettingsCard
+                                Header="Gate Port"
+                                Description="{x:Bind NetPortHintText, Mode=OneWay}"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsTcpLinkSelected), Mode=OneWay}">
+                                <NumberBox
+                                    x:Name="GateNetPortNumberBox"
+                                    AutomationProperties.AutomationId="SysGateNetPortBox"
+                                    AutomationProperties.Name="Gate port"
+                                    MinWidth="240"
+                                    Minimum="1"
+                                    Maximum="65535"
+                                    SmallChange="1"
+                                    SpinButtonPlacementMode="Compact"
+                                    Value="{x:Bind GateNetPort, Mode=TwoWay}"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+                            </controls:SettingsCard>
+                            <controls:SettingsCard
+                                Header="Serial Device"
+                                Description="Serial port on the server, e.g. COM3 or /dev/ttyUSB0."
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSerialLinkSelected), Mode=OneWay}">
+                                <TextBox
+                                    x:Name="GateSerialDeviceTextBox"
+                                    AutomationProperties.AutomationId="SysGateSerialDeviceBox"
+                                    AutomationProperties.Name="Serial device"
+                                    MinWidth="240"
+                                    PlaceholderText="e.g. COM3"
+                                    Text="{x:Bind GateSerialDevice, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+                            </controls:SettingsCard>
+                            <controls:SettingsCard
+                                Header="Baud Rate"
+                                Description="Serial speed configured on the gate."
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSerialLinkSelected), Mode=OneWay}">
+                                <ComboBox
+                                    x:Name="GateSerialBaudComboBox"
+                                    AutomationProperties.AutomationId="SysGateSerialBaudComboBox"
+                                    AutomationProperties.Name="Baud rate"
+                                    MinWidth="240"
                                     IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
                             </controls:SettingsCard>
                             <controls:SettingsCard Header="Master Code (optional)" Description="Update the 4-digit board master code if changed.">
@@ -145,11 +234,11 @@
                                     PlaceholderText="Leave blank to keep current"
                                     IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
                             </controls:SettingsCard>
-                            <controls:SettingsCard Header="Save Credentials" Description="Update DKS Cloud login credentials on the server.">
+                            <controls:SettingsCard Header="Save Connection" Description="Update the gate's connection settings on the server.">
                                 <Button
                                     x:Name="SaveGateLoginButton"
                                     AutomationProperties.AutomationId="SysSaveGateLoginButton"
-                                    Content="Save Credentials"
+                                    Content="Save Connection"
                                     Style="{StaticResource AccentButtonStyle}"
                                     IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
                                     Click="OnSaveGateLoginClick" />
@@ -2133,6 +2222,12 @@
                     <StackPanel
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(PortalEnabled), Mode=OneWay}">
+                        <InfoBar
+                            AutomationProperties.AutomationId="SysPortalBuzzUnavailableInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="{x:Bind helpers:XamlHelpers.Not(LiveRelaysSupported), Mode=OneWay}"
+                            Message="{x:Bind LiveRelaysUnavailableNote}" />
                         <controls:SettingsCard
                             Header="Allow Remote Gate Buzz"
                             Description="Permit residents to pulse configured relays from the portal.">
