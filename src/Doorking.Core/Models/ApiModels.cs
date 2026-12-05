@@ -387,7 +387,7 @@ public sealed record LogoActionResponse
     public string? LogoSlug { get; set; }
 }
 
-/// <summary>Wire values for a gate's DKS Cloud connection type (<c>ConnType</c> in the OpenAPI spec).</summary>
+/// <summary>Wire values for a gate's connection type (<c>ConnType</c> in the OpenAPI spec).</summary>
 public static class ConnTypes
 {
     public const string DksCellular = "dks_cellular";
@@ -396,6 +396,7 @@ public static class ConnTypes
     public const string ImServerModem = "im_server_modem";
     public const string NetworkTcp = "network_tcp";
     public const string Rs232 = "rs232";
+    public const string LocalSerial = "local_serial";
 }
 
 /// <summary>Direct-link transports this server allows (<c>transports</c> on <c>GET /api/session</c>).</summary>
@@ -439,16 +440,22 @@ public sealed record GateCapabilities
     }
 
     [JsonConstructor]
-    public GateCapabilities(bool liveRelays = true, bool fullImageSync = false, bool incrementalTransactions = false)
+    public GateCapabilities(
+        bool liveRelays = true,
+        bool fullImageSync = false,
+        bool incrementalTransactions = false,
+        bool serverInitiated = true)
     {
         LiveRelays = liveRelays;
         FullImageSync = fullImageSync;
         IncrementalTransactions = incrementalTransactions;
+        ServerInitiated = serverInitiated;
     }
 
     public bool LiveRelays { get; set; } = true;
     public bool FullImageSync { get; set; }
     public bool IncrementalTransactions { get; set; }
+    public bool ServerInitiated { get; set; } = true;
 }
 
 public sealed record GateInfoDto

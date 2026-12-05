@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Doorking.Core;
 using Doorking.Core.Auth;
+using Doorking.Core.Domain;
 using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
@@ -4806,6 +4807,146 @@ public sealed class ViewModelsAndDiTests
         Assert.DoesNotContain("dksPassword", put.Body);
         Assert.DoesNotContain("masterCode", put.Body);
         Assert.Equal(ConnTypes.DksDataIp, vm.GateLogin?.ConnType);
+    }
+
+    [Fact]
+    public async Task StaffGateViewModel_LocalSerial_BlocksServerInitiatedPullSendAndRelays()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "[redacted]"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("POST", "/api/gates/9000001/pull") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            ("GET", "/api/gates/9000001/job") => StubHttpMessageHandler.JsonResponse("""{"state":"running","what":"snapshots"}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var sseClient = new GateSseClient(httpClient, store);
+        using var vm = new StaffGateViewModel(api, sseClient) { GatePhone = "9000001" };
+
+        var localGate = new GateInfoDto(
+            "9000001",
+            siteName: "Shop Gate",
+            connType: ConnTypes.LocalSerial,
+            capabilities: new GateCapabilities(liveRelays: false, fullImageSync: true, incrementalTransactions: false, serverInitiated: false));
+        vm.ApplyGateConnection(localGate);
+
+        Assert.False(vm.SupportsServerInitiated);
+        Assert.False(vm.SupportsLiveRelays);
+        Assert.Equal(ConnTypeHelper.LocalSerialSyncNote, vm.ServerInitiatedUnavailableNote);
+        Assert.Equal(ConnTypeHelper.LocalSerialLiveRelaysUnavailableNote, vm.LiveRelaysUnavailableNote);
+
+        await vm.StartPullAsync("residents");
+        Assert.Equal(ConnTypeHelper.LocalSerialSyncNote, vm.ErrorMessage);
+        await vm.StartPullAsync("transactions");
+        Assert.Equal(ConnTypeHelper.LocalSerialSyncNote, vm.ErrorMessage);
+        await vm.LoadSendPreviewAsync();
+        Assert.Equal(ConnTypeHelper.LocalSerialSyncNote, vm.ErrorMessage);
+        await vm.ConfirmSendAsync();
+        Assert.Equal(ConnTypeHelper.LocalSerialSyncNote, vm.ErrorMessage);
+        await vm.SetRelayAsync(1, active: true);
+        Assert.Empty(stub.Requests);
+
+        // Camera snapshot pulls remain allowed from the server.
+        await vm.StartPullAsync("snapshots");
+        Assert.Contains(stub.Requests, r => r.Method == HttpMethod.Post && r.RequestUri?.AbsolutePath == "/api/gates/9000001/pull");
+        Assert.Null(vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_LocalSerial_PreservesConnTypeAllowsBaudAndRejectsMasterCode()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "[redacted]"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("PUT", "/api/gates/9000001/login") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            ("GET", "/api/gates/9000001/login") => StubHttpMessageHandler.JsonResponse(
+                """{"connType":"local_serial","serialBaud":9600,"capabilities":{"liveRelays":false,"fullImageSync":true,"incrementalTransactions":false,"serverInitiated":false}}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SystemSettingsViewModel(api)
+        {
+            GatePhone = "9000001",
+            GateLogin = new GateLoginDto
+            {
+                ConnType = ConnTypes.LocalSerial,
+                SerialBaud = 19200,
+                Capabilities = new GateCapabilities(liveRelays: false, fullImageSync: true, incrementalTransactions: false, serverInitiated: false),
+            },
+        };
+
+        Assert.False(vm.SupportsServerInitiated);
+        Assert.False(vm.LiveRelaysSupported);
+        Assert.Equal("Local RS-232 (Web Serial)", vm.GateConnTypeLabel);
+        Assert.Contains(vm.ConnTypeOptions, o => o.Value == ConnTypes.LocalSerial);
+
+        // Unverified master code change is rejected with a clear Web Serial message.
+        var masterCodeErr = vm.GetGateLoginValidationError(new GateLoginUpdateRequest(null, masterCode: "4321", serialBaud: 9600));
+        Assert.Equal(ConnTypeHelper.LocalSerialMasterCodeError, masterCodeErr);
+        await vm.SaveGateLoginAsync(new GateLoginUpdateRequest(null, masterCode: "4321", serialBaud: 9600));
+        Assert.Equal(ConnTypeHelper.LocalSerialMasterCodeError, vm.ErrorMessage);
+        Assert.DoesNotContain(stub.Requests, r => r.Method == HttpMethod.Put);
+
+        // Switching to DKS Cellular still demands DKS credentials.
+        Assert.Equal(
+            "DKS Cloud username is required.",
+            vm.GetGateLoginValidationError(new GateLoginUpdateRequest(null, connType: ConnTypes.DksCellular)));
+
+        // Baud-only update succeeds cleanly via PUT /login without DKS fields.
+        await vm.SaveGateLoginAsync(new GateLoginUpdateRequest(null, serialBaud: 9600));
+        Assert.Null(vm.ErrorMessage);
+        var put = Assert.Single(stub.Requests, r => r.Method == HttpMethod.Put);
+        Assert.Contains("\"serialBaud\":9600", put.Body);
+        Assert.DoesNotContain("dksUser", put.Body);
+        Assert.DoesNotContain("masterCode", put.Body);
+        Assert.Equal(ConnTypes.LocalSerial, vm.GateLogin?.ConnType);
+        Assert.Equal(9600, vm.GateLogin?.SerialBaud);
+    }
+
+    [Fact]
+    public async Task SchedulesViewModel_LocalSerial_AllowsSnapshotsOnly()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "[redacted]"));
+
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("POST", "/api/gates/9000001/schedules") => StubHttpMessageHandler.JsonResponse(
+                """{"id":"sch-snap","days":[1,2,3],"time":"02:00","actions":["snapshots"],"enabled":true}""",
+                HttpStatusCode.Created),
+            ("GET", "/api/gates/9000001/schedules") => StubHttpMessageHandler.JsonResponse(
+                """{"schedules":[{"id":"sch-snap","days":[1,2,3],"time":"02:00","actions":["snapshots"],"enabled":true}]}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+        var vm = new SchedulesViewModel(api) { GatePhone = "9000001" };
+        vm.ApplyGateConnection(new GateInfoDto("9000001", connType: ConnTypes.LocalSerial));
+
+        Assert.False(vm.SupportsServerInitiated);
+        Assert.Equal(ConnTypeHelper.LocalSerialSchedulesNote, vm.ServerInitiatedUnavailableNote);
+
+        var blocked = await vm.CreateScheduleAsync(new ScheduleInputDto([1, 2, 3], "02:00", ["residents"], true));
+        Assert.Null(blocked);
+        Assert.Equal(ConnTypeHelper.LocalSerialSchedulesNote, vm.ErrorMessage);
+        Assert.Empty(stub.Requests);
+
+        var allowed = await vm.CreateScheduleAsync(new ScheduleInputDto([1, 2, 3], "02:00", ["snapshots"], true));
+        Assert.NotNull(allowed);
+        Assert.Null(vm.ErrorMessage);
+        Assert.Single(vm.Schedules);
     }
 
     private static HttpResponseMessage Execute(Func<HttpResponseMessage> action) => action();

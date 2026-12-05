@@ -148,7 +148,17 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>False for connection types without live relays (IM Server Modem): relay reads and changes are skipped.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
+    public partial string ConnType { get; set; } = ConnTypes.DksCellular;
+
+    /// <summary>False for client-initiated connection types (Local RS-232 / Web Serial): server pulls, sends, and live relays are disabled.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ServerInitiatedUnavailableNote))]
+    [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
+    public partial bool SupportsServerInitiated { get; set; } = true;
+
+    /// <summary>False for connection types without live relays (IM Server Modem, Local RS-232): relay reads and changes are skipped.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
     public partial bool SupportsLiveRelays { get; set; } = true;
@@ -158,16 +168,26 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(FullImageSyncNote))]
     public partial bool UsesFullImageSync { get; set; }
 
+    public string ServerInitiatedUnavailableNote =>
+        SupportsServerInitiated ? string.Empty : ConnTypeHelper.LocalSerialSyncNote;
+
     public string LiveRelaysUnavailableNote =>
-        SupportsLiveRelays ? string.Empty : ConnTypeHelper.LiveRelaysUnavailableNote;
+        SupportsLiveRelays ? string.Empty : ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnType);
 
     public string FullImageSyncNote => UsesFullImageSync ? ConnTypeHelper.FullImageSyncNote : string.Empty;
 
     /// <summary>Applies the gate's connection type capabilities. Clears relay state when live relays are unavailable.</summary>
     public void ApplyGateConnection(GateInfoDto? gate)
     {
-        SupportsLiveRelays = ConnTypeHelper.SupportsLiveRelays(gate);
+        ConnType = ConnTypeHelper.Normalize(gate?.ConnType);
+        SupportsServerInitiated = ConnTypeHelper.SupportsServerInitiated(gate);
+        SupportsLiveRelays = SupportsServerInitiated && ConnTypeHelper.SupportsLiveRelays(gate);
         UsesFullImageSync = ConnTypeHelper.UsesFullImageSync(gate);
+        if (!SupportsServerInitiated)
+        {
+            SendPreview = null;
+        }
+
         if (!SupportsLiveRelays)
         {
             RelaysCheckedAt = string.Empty;
@@ -596,6 +616,13 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (!SupportsServerInitiated && !string.Equals(what, "snapshots", StringComparison.OrdinalIgnoreCase))
+        {
+            BannerMessage = null;
+            ErrorMessage = ConnTypeHelper.LocalSerialSyncNote;
+            return;
+        }
+
         ErrorMessage = null;
         BannerMessage = null;
 
@@ -614,8 +641,13 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task LoadSendPreviewAsync(CancellationToken ct = default)
     {
-        if (IsSendPreviewBusy || string.IsNullOrWhiteSpace(GatePhone))
+        if (!SupportsServerInitiated || IsSendPreviewBusy || string.IsNullOrWhiteSpace(GatePhone))
         {
+            if (!SupportsServerInitiated)
+            {
+                ErrorMessage = ConnTypeHelper.LocalSerialSyncNote;
+            }
+
             return;
         }
 
@@ -641,6 +673,14 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     {
         if (string.IsNullOrWhiteSpace(GatePhone))
         {
+            return;
+        }
+
+        if (!SupportsServerInitiated)
+        {
+            SendPreview = null;
+            BannerMessage = null;
+            ErrorMessage = ConnTypeHelper.LocalSerialSyncNote;
             return;
         }
 

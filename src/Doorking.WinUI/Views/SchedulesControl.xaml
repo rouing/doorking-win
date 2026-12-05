@@ -67,6 +67,14 @@
         <!-- Feedback Banners -->
         <StackPanel Grid.Row="1" Spacing="8">
             <InfoBar
+                x:Name="LocalSerialSchedulesInfoBar"
+                AutomationProperties.AutomationId="LocalSerialSchedulesInfoBar"
+                Severity="Informational"
+                IsClosable="False"
+                IsOpen="{x:Bind helpers:XamlHelpers.Not(SupportsServerInitiated), Mode=OneWay}"
+                Message="{x:Bind ServerInitiatedUnavailableNote, Mode=OneWay}" />
+
+            <InfoBar
                 Severity="Error"
                 IsClosable="True"
                 IsOpen="{x:Bind HasError, Mode=OneWay}"

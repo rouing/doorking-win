@@ -1383,11 +1383,20 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         private set => SetField(ref _connTypeHelpText, value ?? string.Empty);
     }
 
-    public bool IsSoapLinkSelected => !ConnTypeHelper.IsDirect(_selectedGateConnType);
+    public bool IsSoapLinkSelected =>
+        !ConnTypeHelper.IsDirect(_selectedGateConnType) && !ConnTypeHelper.IsClient(_selectedGateConnType);
 
     public bool IsTcpLinkSelected => _selectedGateConnType == ConnTypes.NetworkTcp;
 
     public bool IsSerialLinkSelected => _selectedGateConnType == ConnTypes.Rs232;
+
+    public bool IsClientLinkSelected => ConnTypeHelper.IsClient(_selectedGateConnType);
+
+    public bool IsBaudRateVisible => IsSerialLinkSelected || IsClientLinkSelected;
+
+    public bool IsMasterCodeEditable => !IsClientLinkSelected;
+
+    public string LocalSerialMasterCodeNote => ConnTypeHelper.LocalSerialMasterCodeError;
 
     public string GateDksPhone
     {
@@ -1427,7 +1436,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     }
 
     public string LiveRelaysUnavailableNote =>
-        "Buzz Me In is unavailable: " + ConnTypeHelper.LiveRelaysUnavailableNote;
+        "Buzz Me In is unavailable: " + ConnTypeHelper.GetLiveRelaysUnavailableNote(_vm.GateLogin?.ConnType);
 
     public bool PortalBuzzEnabled
     {
@@ -1767,11 +1776,13 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         if ((flags & SyncFlags.GateLogin) != 0 && _vm.GateLogin is { } login)
         {
             DksUser = login.DksUser ?? string.Empty;
-            DksLoginDescription = ConnTypeHelper.IsDirect(login.ConnType)
-                ? $"{ConnTypeHelper.GetLabel(login.ConnType)}: direct link from the server. No DKS Cloud login is stored."
-                : login.DksPasswordSet
-                    ? "DKS Cloud password is stored on the server."
-                    : "No DKS Cloud password is currently stored.";
+            DksLoginDescription = ConnTypeHelper.IsClient(login.ConnType)
+                ? $"{ConnTypeHelper.GetLabel(login.ConnType)}: synced via desktop browser Web Serial. No DKS Cloud login is stored."
+                : ConnTypeHelper.IsDirect(login.ConnType)
+                    ? $"{ConnTypeHelper.GetLabel(login.ConnType)}: direct link from the server. No DKS Cloud login is stored."
+                    : login.DksPasswordSet
+                        ? "DKS Cloud password is stored on the server."
+                        : "No DKS Cloud password is currently stored.";
             DksPasswordPlaceholder = login.DksPasswordSet
                 ? "Password set (leave blank to keep)"
                 : "Enter DKS password";
@@ -1782,6 +1793,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             SelectGateSerialBaud(login.SerialBaud ?? ConnTypeHelper.DefaultSerialBaud);
             RebuildGateConnTypeItems(login.ConnType);
             LiveRelaysSupported = _vm.LiveRelaysSupported;
+            OnPropertyChanged(nameof(LiveRelaysUnavailableNote));
         }
 
         if ((flags & SyncFlags.ConnTypeOptions) != 0)
@@ -3519,6 +3531,11 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             var masterCodeOrNull = string.IsNullOrEmpty(masterCode) ? null : masterCode;
             var request = selectedConnType switch
             {
+                ConnTypes.LocalSerial => new GateLoginUpdateRequest(
+                    dksUser: null,
+                    masterCode: masterCodeOrNull,
+                    connType: connTypeChange,
+                    serialBaud: SelectedGateSerialBaud()),
                 ConnTypes.NetworkTcp => new GateLoginUpdateRequest(
                     dksUser: null,
                     masterCode: masterCodeOrNull,
@@ -3602,6 +3619,9 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         OnPropertyChanged(nameof(IsSoapLinkSelected));
         OnPropertyChanged(nameof(IsTcpLinkSelected));
         OnPropertyChanged(nameof(IsSerialLinkSelected));
+        OnPropertyChanged(nameof(IsClientLinkSelected));
+        OnPropertyChanged(nameof(IsBaudRateVisible));
+        OnPropertyChanged(nameof(IsMasterCodeEditable));
     }
 
     private void SelectGateSerialBaud(int baud)
