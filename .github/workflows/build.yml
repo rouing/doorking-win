@@ -7,6 +7,12 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      sign_direct:
+        description: 'Sign Direct MSIX, MSIXBundle, and portable binaries with Certum (requires signing environment)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -177,39 +183,45 @@ jobs:
             -o publish/win-${{ matrix.arch }}
           Compress-Archive -Path "publish/win-${{ matrix.arch }}\*" -DestinationPath "artifacts/DoorkingGate-win-${{ matrix.arch }}-portable.zip" -Force
 
-      - name: Upload build artifacts (${{ matrix.arch }})
+      - name: Upload Store build artifacts (${{ matrix.arch }})
         uses: actions/upload-artifact@v7
         with:
-          name: doorking-gate-win-${{ matrix.arch }}
+          name: doorking-gate-store-${{ matrix.arch }}
           path: |
             artifacts/DoorkingGate-store-${{ matrix.arch }}.msix
             artifacts/DoorkingGate-store-${{ matrix.arch }}.appxsym
+          if-no-files-found: error
+
+      - name: Upload unsigned Direct build artifacts (${{ matrix.arch }})
+        uses: actions/upload-artifact@v7
+        with:
+          name: doorking-gate-direct-unsigned-${{ matrix.arch }}
+          path: |
             artifacts/DoorkingGate-win-${{ matrix.arch }}.msix
             artifacts/DoorkingGate-win-${{ matrix.arch }}-portable.zip
           if-no-files-found: error
 
   bundle-store:
-    name: Bundle MSIXBundles & Store MSIXUpload
+    name: Bundle Store MSIXBundle & MSIXUpload
     needs: build-winui
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Download build artifacts
+      - name: Download Store build artifacts
         uses: actions/download-artifact@v8
         with:
-          path: downloaded-artifacts
+          pattern: doorking-gate-store-*
+          path: downloaded-store
           merge-multiple: true
 
-      - name: Create Store & Direct MSIXBundles and Store MSIXUpload
+      - name: Create Store MSIXBundle and MSIXUpload
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path store-bundle-in, win-bundle-in, store-upload-in, bundle-out | Out-Null
-          Copy-Item "downloaded-artifacts/DoorkingGate-store-arm64.msix" "store-bundle-in/"
-          Copy-Item "downloaded-artifacts/DoorkingGate-store-x64.msix" "store-bundle-in/"
-          Copy-Item "downloaded-artifacts/DoorkingGate-win-arm64.msix" "win-bundle-in/"
-          Copy-Item "downloaded-artifacts/DoorkingGate-win-x64.msix" "win-bundle-in/"
+          New-Item -ItemType Directory -Force -Path store-bundle-in, store-upload-in, bundle-out | Out-Null
+          Copy-Item "downloaded-store/DoorkingGate-store-arm64.msix" "store-bundle-in/"
+          Copy-Item "downloaded-store/DoorkingGate-store-x64.msix" "store-bundle-in/"
 
           [xml]$xml = Get-Content -Path "src/Doorking.WinUI/Package.appxmanifest" -Raw
           $bundleVersion = $xml.Package.Identity.Version
@@ -226,28 +238,164 @@ jobs:
           & $makeappx.FullName bundle /d store-bundle-in /p "bundle-out/DoorkingGate-store.msixbundle" /bv $bundleVersion /o
           if ($LASTEXITCODE -ne 0) { throw "Store makeappx bundle failed with exit code $LASTEXITCODE" }
 
-          & $makeappx.FullName bundle /d win-bundle-in /p "bundle-out/DoorkingGate-win.msixbundle" /bv $bundleVersion /o
-          if ($LASTEXITCODE -ne 0) { throw "Direct makeappx bundle failed with exit code $LASTEXITCODE" }
-
           Copy-Item "bundle-out/DoorkingGate-store.msixbundle" "store-upload-in/"
-          Copy-Item "downloaded-artifacts/DoorkingGate-store-arm64.appxsym" "store-upload-in/"
-          Copy-Item "downloaded-artifacts/DoorkingGate-store-x64.appxsym" "store-upload-in/"
+          Copy-Item "downloaded-store/DoorkingGate-store-arm64.appxsym" "store-upload-in/"
+          Copy-Item "downloaded-store/DoorkingGate-store-x64.appxsym" "store-upload-in/"
           Compress-Archive -Path "store-upload-in\*" -DestinationPath "bundle-out/DoorkingGate-store.msixupload.zip" -Force
           Move-Item -Path "bundle-out/DoorkingGate-store.msixupload.zip" -Destination "bundle-out/DoorkingGate-store.msixupload" -Force
 
-      - name: Upload bundled artifacts
+      - name: Upload Store bundled artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: doorking-gate-bundles
+          name: doorking-gate-store-bundles
           path: |
             bundle-out/DoorkingGate-store.msixbundle
             bundle-out/DoorkingGate-store.msixupload
-            bundle-out/DoorkingGate-win.msixbundle
           if-no-files-found: error
+
+      - name: Download unsigned Direct artifacts for bundle validation
+        if: ${{ !(startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_direct == true)) }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: doorking-gate-direct-unsigned-*
+          path: downloaded-direct-unsigned
+          merge-multiple: true
+
+      - name: Validate unsigned Direct MSIXBundle
+        if: ${{ !(startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_direct == true)) }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path win-bundle-in, direct-bundle-out | Out-Null
+          Copy-Item "downloaded-direct-unsigned/DoorkingGate-win-arm64.msix" "win-bundle-in/"
+          Copy-Item "downloaded-direct-unsigned/DoorkingGate-win-x64.msix" "win-bundle-in/"
+
+          [xml]$xml = Get-Content -Path "src/Doorking.WinUI/Package.appxmanifest" -Raw
+          $bundleVersion = $xml.Package.Identity.Version
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -match '^v(\d+\.\d+\.\d+)$') {
+            $bundleVersion = "$($Matches[1]).0"
+          }
+
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "makeappx.exe" |
+            Where-Object { $_.FullName -like "*\x64\makeappx.exe" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if ($null -eq $makeappx) { throw "makeappx.exe not found in Windows Kits" }
+
+          & $makeappx.FullName bundle /d win-bundle-in /p "direct-bundle-out/DoorkingGate-win.msixbundle" /bv $bundleVersion /o
+          if ($LASTEXITCODE -ne 0) { throw "Direct makeappx bundle failed with exit code $LASTEXITCODE" }
+
+      - name: Upload unsigned Direct MSIXBundle
+        if: ${{ !(startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_direct == true)) }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: doorking-gate-direct-bundle-unsigned
+          path: direct-bundle-out/DoorkingGate-win.msixbundle
+          if-no-files-found: error
+
+  sign-direct:
+    name: Sign Direct MSIX, Bundle & Portable Binaries
+    needs: build-winui
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_direct == true)
+    runs-on: windows-latest
+    environment: signing
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Self-test Certum TOTP generator
+        shell: pwsh
+        run: pwsh -NoProfile -File .github/scripts/certum-sign.ps1 -SelfTest
+
+      - name: Download unsigned Direct build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: doorking-gate-direct-unsigned-*
+          path: unsigned-direct
+          merge-multiple: true
+
+      - name: Prepare Direct bundle & unpack portable archives
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path portable-x64, portable-arm64, signed-out, win-bundle-in | Out-Null
+
+          Expand-Archive -Path "unsigned-direct/DoorkingGate-win-x64-portable.zip" -DestinationPath "portable-x64" -Force
+          Expand-Archive -Path "unsigned-direct/DoorkingGate-win-arm64-portable.zip" -DestinationPath "portable-arm64" -Force
+
+          Copy-Item "unsigned-direct/DoorkingGate-win-x64.msix" "signed-out/"
+          Copy-Item "unsigned-direct/DoorkingGate-win-arm64.msix" "signed-out/"
+          Copy-Item "unsigned-direct/DoorkingGate-win-x64.msix" "win-bundle-in/"
+          Copy-Item "unsigned-direct/DoorkingGate-win-arm64.msix" "win-bundle-in/"
+
+          [xml]$xml = Get-Content -Path "src/Doorking.WinUI/Package.appxmanifest" -Raw
+          $bundleVersion = $xml.Package.Identity.Version
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -match '^v(\d+\.\d+\.\d+)$') {
+            $bundleVersion = "$($Matches[1]).0"
+          }
+
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "makeappx.exe" |
+            Where-Object { $_.FullName -like "*\x64\makeappx.exe" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if ($null -eq $makeappx) { throw "makeappx.exe not found in Windows Kits" }
+
+          & $makeappx.FullName bundle /d win-bundle-in /p "signed-out/DoorkingGate-win.msixbundle" /bv $bundleVersion /o
+          if ($LASTEXITCODE -ne 0) { throw "Direct makeappx bundle failed with exit code $LASTEXITCODE" }
+
+      - name: Sign & verify Direct binaries, MSIX packages, and MSIXBundle
+        shell: pwsh
+        env:
+          CERTUM_EMAIL: ${{ secrets.CERTUM_EMAIL }}
+          CERTUM_USERNAME: ${{ secrets.CERTUM_USERNAME }}
+          CERTUM_OTP: ${{ secrets.CERTUM_OTP }}
+          CERTUM_TOTP_SECRET: ${{ secrets.CERTUM_TOTP_SECRET }}
+          CERTUM_OTP_URI: ${{ secrets.CERTUM_OTP_URI }}
+          CERTUM_CERT_SHA256: ${{ secrets.CERTUM_CERT_SHA256 }}
+          CERTUM_CERT_SHA1: ${{ secrets.CERTUM_CERT_SHA1 }}
+        run: |
+          & .github/scripts/certum-sign.ps1 -Path @(
+            "portable-x64/DoorkingGate.exe",
+            "portable-x64/DoorkingGate.dll",
+            "portable-x64/Doorking.Core.dll",
+            "portable-arm64/DoorkingGate.exe",
+            "portable-arm64/DoorkingGate.dll",
+            "portable-arm64/Doorking.Core.dll",
+            "signed-out/DoorkingGate-win-x64.msix",
+            "signed-out/DoorkingGate-win-arm64.msix",
+            "signed-out/DoorkingGate-win.msixbundle"
+          )
+
+      - name: Repack signed portable archives
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "portable-x64\*" -DestinationPath "signed-out/DoorkingGate-win-x64-portable.zip" -Force
+          Compress-Archive -Path "portable-arm64\*" -DestinationPath "signed-out/DoorkingGate-win-arm64-portable.zip" -Force
+
+      - name: Upload signed Direct artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: doorking-gate-direct-signed
+          path: |
+            signed-out/DoorkingGate-win-x64.msix
+            signed-out/DoorkingGate-win-arm64.msix
+            signed-out/DoorkingGate-win.msixbundle
+            signed-out/DoorkingGate-win-x64-portable.zip
+            signed-out/DoorkingGate-win-arm64-portable.zip
+          if-no-files-found: error
+
+  publish-store:
+    name: Publish to Microsoft Store
+    needs: [ bundle-store, sign-direct ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    steps:
+      - name: Download Store bundle artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: doorking-gate-store-bundles
+          path: bundle-out
 
       - name: Check Microsoft Store publishing credentials
         id: store_creds
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
@@ -264,11 +412,11 @@ jobs:
           "enabled=$($ready.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Setup Microsoft Store CLI
-        if: startsWith(github.ref, 'refs/tags/v') && steps.store_creds.outputs.enabled == 'true'
+        if: steps.store_creds.outputs.enabled == 'true'
         uses: microsoft/microsoft-store-apppublisher@v1.4
 
       - name: Publish MSIXUpload to Microsoft Store
-        if: startsWith(github.ref, 'refs/tags/v') && steps.store_creds.outputs.enabled == 'true'
+        if: steps.store_creds.outputs.enabled == 'true'
         shell: pwsh
         env:
           TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
@@ -286,17 +434,24 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [ build-winui, bundle-store ]
+    needs: [ bundle-store, sign-direct ]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download all build artifacts
+      - name: Download Store release artifacts
         uses: actions/download-artifact@v8
         with:
+          pattern: doorking-gate-store-*
           path: release-artifacts
           merge-multiple: true
+
+      - name: Download signed Direct release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: doorking-gate-direct-signed
+          path: release-artifacts
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

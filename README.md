@@ -69,8 +69,8 @@
 
 Download the latest installer or portable archive for your architecture (**ARM64** for Snapdragon / Windows on ARM, or **x64** for Intel / AMD) from [**GitHub Releases**](https://github.com/rouing/doorking-win/releases):
 
-- **MSIX Bundle / Installer (`DoorkingGate-win.msixbundle`, `DoorkingGate-win-arm64.msix`, `DoorkingGate-win-x64.msix`):** Native packaged Windows 11 installation with automatic `doorking://` protocol registration.
-- **Portable Archive (`DoorkingGate-win-arm64-portable.zip`, `DoorkingGate-win-x64-portable.zip`):** Self-contained unpackaged executable (`WindowsPackageType=None`) that runs without MSIX installation.
+- **MSIX Bundle / Installer (`DoorkingGate-win.msixbundle`, `DoorkingGate-win-arm64.msix`, `DoorkingGate-win-x64.msix`):** Native packaged Windows 11 installation with automatic `doorking://` protocol registration, Authenticode-signed with a Certum Open Source Code Signing certificate (Microsoft Store packages are signed by Microsoft Store).
+- **Portable Archive (`DoorkingGate-win-arm64-portable.zip`, `DoorkingGate-win-x64-portable.zip`):** Self-contained unpackaged executable (`WindowsPackageType=None`) with Certum Authenticode-signed application binaries (`DoorkingGate.exe`, `DoorkingGate.dll`, `Doorking.Core.dll`) that runs without MSIX installation.
 
 ---
 
@@ -138,9 +138,9 @@ GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) ru
 
 1. **Cross-Platform Core Tests:** Runs `Doorking.Core.Tests` on `ubuntu-latest`.
 2. **ARM64 & x64 WinUI Compilation:** Builds `Doorking.WinUI` on `windows-latest` for both `ARM64` and `x64`, including XAML compilation, ReadyToRun (`PublishReadyToRun=true`), and `WinUIAnalyzer` checks.
-3. **Dual Packaging Tracks & Portable Archives:**
-   - **Direct / GitHub Release track:** Packages `DoorkingGate-win-{arm64,x64}.msix`, bundles `DoorkingGate-win.msixbundle` (supporting optional Certum cloud code-signing publisher metadata via repository variables), and builds self-contained `DoorkingGate-win-{arm64,x64}-portable.zip` archives.
-   - **Microsoft Store track:** Packages `DoorkingGate-store-{arm64,x64}.msix` with portable `.appxsym` debug symbols, bundles `DoorkingGate-store.msixupload`, and optionally submits to the Microsoft Store via `msstore publish` when Partner Center credentials are configured.
+3. **Dual Packaging Tracks & Code Signing:**
+   - **Direct / GitHub Release track:** Packages `DoorkingGate-win-{arm64,x64}.msix` and self-contained `DoorkingGate-win-{arm64,x64}-portable.zip` archives, then Authenticode-signs the portable binaries, `.msix` installers, and `DoorkingGate-win.msixbundle` via Certum Open Source Code Signing (`.github/scripts/certum-sign.ps1`, SimplySign Cloud HSM + `signtool.exe` with RFC 3161 timestamping).
+   - **Microsoft Store track:** Packages unsigned `DoorkingGate-store-{arm64,x64}.msix` with portable `.appxsym` debug symbols, bundles `DoorkingGate-store.msixupload`, and submits to the Microsoft Store via `msstore publish` when Partner Center credentials are configured.
 4. **GitHub Release Publishing:** Attaches the `.msix`, `.msixbundle`, `.msixupload`, and `-portable.zip` artifacts to a GitHub Release whenever a `v*` tag is pushed.
 
 ---
