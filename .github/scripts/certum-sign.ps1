@@ -228,11 +228,11 @@ function Parse-OtpInput {
                 }
                 $eqIndex = $pair.IndexOf('=')
                 if ($eqIndex -lt 0) {
-                    $k = [Uri]::UnescapeDataString($pair -replace '\+', ' ').ToLowerInvariant()
+                    $k = [Uri]::UnescapeDataString($pair.Replace('+', ' ')).ToLowerInvariant()
                     $queryParams[$k] = ''
                 } else {
-                    $k = [Uri]::UnescapeDataString($pair.Substring(0, $eqIndex) -replace '\+', ' ').ToLowerInvariant()
-                    $v = [Uri]::UnescapeDataString($pair.Substring($eqIndex + 1) -replace '\+', ' ')
+                    $k = [Uri]::UnescapeDataString($pair.Substring(0, $eqIndex).Replace('+', ' ')).ToLowerInvariant()
+                    $v = [Uri]::UnescapeDataString($pair.Substring($eqIndex + 1).Replace('+', ' '))
                     $queryParams[$k] = $v
                 }
             }
