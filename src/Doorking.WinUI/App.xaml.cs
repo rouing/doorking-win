@@ -1,5 +1,6 @@
 using Doorking.Core;
 using Doorking.Core.Auth;
+using Doorking.WinUI.Helpers;
 using Doorking.WinUI.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
@@ -14,11 +15,8 @@ public partial class App : Application
 
     public App()
     {
+        CrashReporter.AttachApplicationHandlers(this);
         InitializeComponent();
-
-        UnhandledException += OnAppUnhandledException;
-        AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
-        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
 
         var services = new ServiceCollection();
         services.AddSingleton<ISessionStore, DpapiSessionStore>();
@@ -75,44 +73,9 @@ public partial class App : Application
         }
     }
 
-    private static void OnAppUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
-    {
-        WriteCrashLog("App.UnhandledException", e.Exception);
-    }
-
-    private static void OnDomainUnhandledException(object sender, System.UnhandledExceptionEventArgs e)
-    {
-        if (e.ExceptionObject is Exception ex)
-        {
-            WriteCrashLog("AppDomain.UnhandledException", ex);
-        }
-    }
-
-    private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
-    {
-        WriteCrashLog("TaskScheduler.UnobservedTaskException", e.Exception);
-    }
-
     internal static void WriteCrashLog(string source, Exception ex)
     {
-        try
-        {
-            var dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "DoorkingGate");
-            Directory.CreateDirectory(dir);
-            var path = Path.Combine(dir, "last_crash.log");
-            var text = $"[{DateTimeOffset.UtcNow:O}] {source}\n"
-                + $"Type: {ex.GetType().FullName}\n"
-                + $"HResult: 0x{ex.HResult:X8}\n"
-                + $"Message: {ex.Message}\n"
-                + $"StackTrace:\n{ex}\n\n";
-            File.AppendAllText(path, text);
-        }
-        catch
-        {
-            // Never throw while logging a crash.
-        }
+        _ = CrashReporter.WriteLog(source, ex, includeRecentFirstChance: false);
     }
 
     internal static void HandleExternalActivation(Uri? uri)

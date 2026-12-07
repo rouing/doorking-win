@@ -66,10 +66,9 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         InitializeComponent();
         Loaded += OnPageLoaded;
 
-        var logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Square150x150Logo.png");
-        if (File.Exists(logoPath))
+        if (XamlHelpers.TryResolveAssetUri("Square150x150Logo.png", ProtocolRegistrationService.IsPackaged()) is { } logoUri)
         {
-            SignInLogoImage.Source = new BitmapImage(new Uri(logoPath));
+            SignInLogoImage.Source = new BitmapImage(logoUri);
         }
 
         _serverUrl = _vm.ServerUrl;
