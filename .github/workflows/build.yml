@@ -218,16 +218,51 @@ jobs:
             }
 
             Add-Type -AssemblyName System.IO.Compression.FileSystem
-            $directZip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix").Path)
-            try {
-              $entryNames = @($directZip.Entries | ForEach-Object Name)
-              foreach ($requiredPdb in @("DoorkingGate.pdb", "Doorking.Core.pdb")) {
-                if ($entryNames -notcontains $requiredPdb) {
-                  throw "Direct MSIX is missing required PDB: $requiredPdb"
-                }
+            $directMsixPath = (Resolve-Path "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix").Path
+            $requiredPdbs = @("DoorkingGate.pdb", "Doorking.Core.pdb")
+
+            function Get-MissingPdbs([string]$msixFile) {
+              $zip = [System.IO.Compression.ZipFile]::OpenRead($msixFile)
+              try {
+                $names = @($zip.Entries | ForEach-Object Name)
+                return @($requiredPdbs | Where-Object { $names -notcontains $_ })
+              } finally {
+                $zip.Dispose()
               }
-            } finally {
-              $directZip.Dispose()
+            }
+
+            $missingPdbs = Get-MissingPdbs $directMsixPath
+            if ($missingPdbs.Count -gt 0) {
+              Write-Host "Native MSIX omitted PDBs ($($missingPdbs -join ', ')); injecting app PDBs via makeappx..."
+              $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "makeappx.exe" |
+                Where-Object { $_.FullName -like "*\x64\makeappx.exe" } |
+                Sort-Object FullName -Descending |
+                Select-Object -First 1
+              if ($null -eq $makeappx) { throw "makeappx.exe not found in Windows Kits" }
+
+              $unpackDir = "direct-unpack-${{ matrix.arch }}"
+              if (Test-Path $unpackDir) { Remove-Item -Recurse -Force $unpackDir }
+              & $makeappx.FullName unpack /p $directMsixPath /d $unpackDir /o
+              if ($LASTEXITCODE -ne 0) { throw "makeappx unpack failed with exit code $LASTEXITCODE" }
+
+              foreach ($pdb in $requiredPdbs) {
+                $srcPdb = "symbols-staging/$pdb"
+                if (-not (Test-Path $srcPdb)) { throw "Missing staged symbol file: $srcPdb" }
+                Copy-Item $srcPdb -Destination "$unpackDir/$pdb" -Force
+              }
+              foreach ($generated in @("AppxBlockMap.xml", "[Content_Types].xml", "AppxSignature.p7x", "AppxMetadata\CodeIntegrity.cat")) {
+                $genPath = Join-Path $unpackDir $generated
+                if (Test-Path $genPath) { Remove-Item -Force $genPath }
+              }
+
+              & $makeappx.FullName pack /d $unpackDir /p $directMsixPath /o
+              if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed with exit code $LASTEXITCODE" }
+              Remove-Item -Recurse -Force $unpackDir
+            }
+
+            $stillMissing = Get-MissingPdbs $directMsixPath
+            if ($stillMissing.Count -gt 0) {
+              throw "Direct MSIX is missing required PDBs: $($stillMissing -join ', ')"
             }
           } finally {
             $utf8NoBom = [System.Text.UTF8Encoding]::new($false)

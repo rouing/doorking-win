@@ -53,6 +53,8 @@
           AfterTargets="ComputeFilesToPublish"
           Condition="'$(IncludeAppPdbsInPublish)' == 'true'">
     <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(Filename)%(Extension)' == 'DoorkingGate.pdb' or '%(Filename)%(Extension)' == 'Doorking.Core.pdb'" />
       <_AppPdbToPublish Include="$(OutDir)DoorkingGate.pdb"
                         Condition="Exists('$(OutDir)DoorkingGate.pdb')" />
       <_AppPdbToPublish Include="$(OutDir)Doorking.Core.pdb"
