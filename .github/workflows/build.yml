@@ -95,7 +95,13 @@ jobs:
 
       - name: Restore NuGet packages (${{ matrix.arch }})
         shell: pwsh
-        run: dotnet restore src/Doorking.WinUI/Doorking.WinUI.csproj -r win-${{ matrix.arch }} -p:Platform=${{ matrix.platform }}
+        run: >-
+          dotnet restore src/Doorking.WinUI/Doorking.WinUI.csproj
+          -r win-${{ matrix.arch }}
+          -p:Configuration=Release
+          -p:Platform=${{ matrix.platform }}
+          -p:PublishReadyToRun=true
+          -p:SelfContained=true
 
       - name: Stamp MSIX manifest version from git tag
         shell: pwsh
@@ -135,6 +141,7 @@ jobs:
             --no-sign `
             --quiet `
             --output "artifacts/DoorkingGate-store-${{ matrix.arch }}.msix"
+          if ($LASTEXITCODE -ne 0) { throw "Store winapp package failed with exit code $LASTEXITCODE" }
           if (-not (Test-Path "artifacts/DoorkingGate-store-${{ matrix.arch }}.msix")) {
             $msix = Get-ChildItem -Path . -Recurse -Filter *.msix | Sort-Object LastWriteTime -Descending | Select-Object -First 1
             if ($null -eq $msix) { throw "No Store .msix artifact produced." }
@@ -203,6 +210,7 @@ jobs:
               --no-sign `
               --quiet `
               --output "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix"
+            if ($LASTEXITCODE -ne 0) { throw "Direct winapp package failed with exit code $LASTEXITCODE" }
             if (-not (Test-Path "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix")) {
               $msix = Get-ChildItem -Path . -Recurse -Filter *.msix | Sort-Object LastWriteTime -Descending | Select-Object -First 1
               if ($null -eq $msix) { throw "No Direct .msix artifact produced." }
