@@ -36,6 +36,9 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 {
     private const int InitialWidthDip = 1200;
     private const int InitialHeightDip = 780;
+    private const uint ImageIcon = 1;
+    private const uint LrLoadFromFile = 0x0010;
+    private const uint LrDefaultSize = 0x0040;
 
     private readonly IServiceProvider _services;
     private readonly AppShellViewModel _shellVm;
@@ -46,6 +49,8 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private AppScreen? _renderedScreen;
     private string? _appIconPath;
+    private IntPtr _trayIconHandle;
+    private double _windowScale = 1.0;
     private bool _trayIconScheduled;
     private bool _isClosed;
     private string _activeGateSubtitle = string.Empty;
@@ -268,6 +273,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         var hwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
         var dpi = GetDpiForWindow(hwnd);
         var scale = dpi > 0 ? dpi / 96.0 : 1.0;
+        _windowScale = scale;
 
         var widthPx = (int)Math.Round(InitialWidthDip * scale);
         var heightPx = (int)Math.Round(InitialHeightDip * scale);
@@ -280,10 +286,9 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             AppWindow.SetIcon(iconPath);
         }
 
-        var logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Square44x44Logo.png");
-        if (File.Exists(logoPath))
+        if (XamlHelpers.TryResolveAssetUri("Square44x44Logo.png", ProtocolRegistrationService.IsPackaged()) is { } logoUri)
         {
-            TitleBarLogoImage.Source = new BitmapImage(new Uri(logoPath));
+            TitleBarLogoImage.Source = new BitmapImage(logoUri);
         }
     }
 
@@ -306,12 +311,39 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             return;
         }
 
+        var iconPx = Math.Max(16, (int)Math.Round(16 * _windowScale));
+        var hIcon = LoadImageW(IntPtr.Zero, _appIconPath, ImageIcon, iconPx, iconPx, LrLoadFromFile);
+        if (hIcon == IntPtr.Zero)
+        {
+            hIcon = LoadImageW(IntPtr.Zero, _appIconPath, ImageIcon, 0, 0, LrLoadFromFile | LrDefaultSize);
+        }
+
+        if (hIcon == IntPtr.Zero)
+        {
+            App.WriteCrashLog("ConfigureTrayIcon.LoadImageW", new Win32Exception(Marshal.GetLastWin32Error()));
+            return;
+        }
+
         try
         {
-            TrayIcon.IconSource = new BitmapImage(new Uri(_appIconPath));
+            var updated = TrayIcon.TrayIcon.UpdateIcon((nint)hIcon);
+            if (updated)
+            {
+                if (_trayIconHandle != IntPtr.Zero)
+                {
+                    _ = DestroyIcon(_trayIconHandle);
+                }
+
+                _trayIconHandle = hIcon;
+            }
+            else
+            {
+                _ = DestroyIcon(hIcon);
+            }
         }
         catch (Exception ex)
         {
+            _ = DestroyIcon(hIcon);
             App.WriteCrashLog("ConfigureTrayIcon", ex);
         }
     }
@@ -547,6 +579,12 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         {
             // Ignore tray cleanup errors during shutdown.
         }
+
+        if (_trayIconHandle != IntPtr.Zero)
+        {
+            _ = DestroyIcon(_trayIconHandle);
+            _trayIconHandle = IntPtr.Zero;
+        }
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
@@ -567,4 +605,11 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    private static extern IntPtr LoadImageW(IntPtr hInst, string name, uint type, int cx, int cy, uint fuLoad);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
 }

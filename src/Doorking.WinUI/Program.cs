@@ -1,6 +1,7 @@
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
+using Doorking.WinUI.Helpers;
 using Doorking.WinUI.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -24,6 +25,7 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        CrashReporter.InstallEarlyHandlers();
         WinRT.ComWrappersSupport.InitializeComWrappers();
 
         var cliUri = TryExtractProtocolUriFromArgs(args);
@@ -65,6 +67,11 @@ public static class Program
                 SynchronizationContext.SetSynchronizationContext(context);
                 _ = new App();
             });
+        }
+        catch (Exception ex)
+        {
+            CrashReporter.ReportFatal("Program.Main", ex);
+            throw;
         }
         finally
         {

@@ -36,6 +36,23 @@ public static class XamlHelpers
     public static ImageSource? UriToImageSource(Uri? uri) =>
         uri is null ? null : new BitmapImage(uri);
 
+    public static Uri? TryResolveAssetUri(string assetFileName, bool isPackaged)
+    {
+        if (string.IsNullOrWhiteSpace(assetFileName))
+        {
+            return null;
+        }
+
+        var normalized = assetFileName.TrimStart('/');
+        if (isPackaged)
+        {
+            return new Uri($"ms-appx:///Assets/{normalized}");
+        }
+
+        var path = Path.Combine(AppContext.BaseDirectory, "Assets", normalized);
+        return File.Exists(path) ? new Uri(path) : null;
+    }
+
     public static string FormatTransactionHeadline(
         string name,
         string eventType,

@@ -30,6 +30,14 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Cache NuGet packages
+        uses: actions/cache@v5
+        with:
+          path: ~/.nuget/packages
+          key: Linux-nuget-${{ hashFiles('**/*.csproj') }}
+          restore-keys: |
+            Linux-nuget-
+
       - name: Run Doorking.Core unit tests
         run: dotnet test tests/Doorking.Core.Tests/Doorking.Core.Tests.csproj -c Release --verbosity normal
 
@@ -54,17 +62,40 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Cache NuGet packages (${{ matrix.arch }})
+        uses: actions/cache@v5
+        with:
+          path: ~/.nuget/packages
+          key: Windows-${{ matrix.arch }}-nuget-${{ hashFiles('**/*.csproj') }}
+          restore-keys: |
+            Windows-${{ matrix.arch }}-nuget-
+            Windows-nuget-
+
+      - name: Cache WinApp CLI (v0.8.0)
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/winappcli
+          key: winappcli-v0.8.0-x64
+
       - name: Setup WinApp CLI (v0.8.0)
         shell: pwsh
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "winappcli"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          Invoke-WebRequest -Uri "https://github.com/microsoft/WinAppCli/releases/download/v0.8.0/winappcli-x64.zip" -OutFile "$dir\winappcli.zip"
-          Expand-Archive -Path "$dir\winappcli.zip" -DestinationPath $dir -Force
-          $exe = Get-ChildItem -Path $dir -Recurse -Filter "winapp.exe" | Select-Object -First 1
+          $exe = Get-ChildItem -Path $dir -Recurse -Filter "winapp.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($null -eq $exe) {
+            Invoke-WebRequest -Uri "https://github.com/microsoft/WinAppCli/releases/download/v0.8.0/winappcli-x64.zip" -OutFile "$dir\winappcli.zip"
+            Expand-Archive -Path "$dir\winappcli.zip" -DestinationPath $dir -Force
+            Remove-Item -Path "$dir\winappcli.zip" -Force -ErrorAction SilentlyContinue
+            $exe = Get-ChildItem -Path $dir -Recurse -Filter "winapp.exe" | Select-Object -First 1
+          }
           if ($null -eq $exe) { throw "winapp.exe not found in archive" }
           $exe.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           & $exe.FullName --version
+
+      - name: Restore NuGet packages (${{ matrix.arch }})
+        shell: pwsh
+        run: dotnet restore src/Doorking.WinUI/Doorking.WinUI.csproj -r win-${{ matrix.arch }} -p:Platform=${{ matrix.platform }}
 
       - name: Stamp MSIX manifest version from git tag
         shell: pwsh
@@ -93,11 +124,13 @@ jobs:
           winapp package src/Doorking.WinUI/Doorking.WinUI.csproj `
             -c Release `
             --arch ${{ matrix.arch }} `
+            --no-restore `
             -p:Platform=${{ matrix.platform }} `
             -p:PublishReadyToRun=true `
             -p:DebugType=portable `
             -p:DebugSymbols=true `
             -p:CopyOutputSymbolsToPublishDirectory=false `
+            -p:IncludeAppPdbsInPublish=false `
             -p:SatelliteResourceLanguages=en-US `
             --no-sign `
             --quiet `
@@ -106,6 +139,17 @@ jobs:
             $msix = Get-ChildItem -Path . -Recurse -Filter *.msix | Sort-Object LastWriteTime -Descending | Select-Object -First 1
             if ($null -eq $msix) { throw "No Store .msix artifact produced." }
             Copy-Item $msix.FullName "artifacts/DoorkingGate-store-${{ matrix.arch }}.msix"
+          }
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $storeZip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path "artifacts/DoorkingGate-store-${{ matrix.arch }}.msix").Path)
+          try {
+            $storePdbs = @($storeZip.Entries | Where-Object { $_.FullName -like "*.pdb" } | ForEach-Object FullName)
+            if ($storePdbs.Count -gt 0) {
+              throw "Store MSIX must contain zero .pdb entries, found: $($storePdbs -join ', ')"
+            }
+          } finally {
+            $storeZip.Dispose()
           }
 
           $pdbs = Get-ChildItem -Path "src/Doorking.WinUI/bin" -Recurse -Filter "*.pdb" -ErrorAction SilentlyContinue |
@@ -148,10 +192,13 @@ jobs:
             winapp package src/Doorking.WinUI/Doorking.WinUI.csproj `
               -c Release `
               --arch ${{ matrix.arch }} `
+              --no-restore `
               -p:Platform=${{ matrix.platform }} `
               -p:PublishReadyToRun=true `
-              -p:DebugType=none `
-              -p:DebugSymbols=false `
+              -p:DebugType=portable `
+              -p:DebugSymbols=true `
+              -p:CopyOutputSymbolsToPublishDirectory=false `
+              -p:IncludeAppPdbsInPublish=true `
               -p:SatelliteResourceLanguages=en-US `
               --no-sign `
               --quiet `
@@ -160,6 +207,19 @@ jobs:
               $msix = Get-ChildItem -Path . -Recurse -Filter *.msix | Sort-Object LastWriteTime -Descending | Select-Object -First 1
               if ($null -eq $msix) { throw "No Direct .msix artifact produced." }
               Copy-Item $msix.FullName "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix"
+            }
+
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $directZip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path "artifacts/DoorkingGate-win-${{ matrix.arch }}.msix").Path)
+            try {
+              $entryNames = @($directZip.Entries | ForEach-Object Name)
+              foreach ($requiredPdb in @("DoorkingGate.pdb", "Doorking.Core.pdb")) {
+                if ($entryNames -notcontains $requiredPdb) {
+                  throw "Direct MSIX is missing required PDB: $requiredPdb"
+                }
+              }
+            } finally {
+              $directZip.Dispose()
             }
           } finally {
             $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
@@ -172,15 +232,23 @@ jobs:
           dotnet publish src/Doorking.WinUI/Doorking.WinUI.csproj `
             -c Release `
             -r win-${{ matrix.arch }} `
+            --no-restore `
             -p:Platform=${{ matrix.platform }} `
             -p:WindowsPackageType=None `
             -p:SelfContained=true `
             -p:WindowsAppSDKSelfContained=true `
             -p:PublishReadyToRun=true `
-            -p:DebugType=none `
-            -p:DebugSymbols=false `
+            -p:DebugType=portable `
+            -p:DebugSymbols=true `
+            -p:CopyOutputSymbolsToPublishDirectory=false `
+            -p:IncludeAppPdbsInPublish=true `
             -p:SatelliteResourceLanguages=en-US `
             -o publish/win-${{ matrix.arch }}
+          foreach ($requiredPdb in @("DoorkingGate.pdb", "Doorking.Core.pdb")) {
+            if (-not (Test-Path "publish/win-${{ matrix.arch }}/$requiredPdb")) {
+              throw "Portable publish directory is missing required PDB: $requiredPdb"
+            }
+          }
           Compress-Archive -Path "publish/win-${{ matrix.arch }}\*" -DestinationPath "artifacts/DoorkingGate-win-${{ matrix.arch }}-portable.zip" -Force
 
       - name: Upload Store build artifacts (${{ matrix.arch }})
