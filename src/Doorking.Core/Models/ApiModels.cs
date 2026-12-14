@@ -3294,6 +3294,7 @@ public static class BridgeWire
 {
     public const string BoardP4Eth = "p4-eth";
     public const string BoardP4Wifi6 = "p4-wifi6";
+    public const string BoardP4Nano = "p4-nano";
     public const string KeyEcdsaEfuse = "ecdsa_efuse";
     public const string KeyNvsSw = "nvs_sw";
     public const string StateUnassigned = "unassigned";

@@ -1166,6 +1166,7 @@ public sealed class DomainHelpersTests
     {
         Assert.Equal("P4 PoE Ethernet", ConnTypeHelper.FormatBoardVariant("p4-eth"));
         Assert.Equal("P4 Wi-Fi 6 + PoE", ConnTypeHelper.FormatBoardVariant("p4-wifi6"));
+        Assert.Equal("P4 Nano (Wi-Fi 6)", ConnTypeHelper.FormatBoardVariant("p4-nano"));
         Assert.Equal("p5", ConnTypeHelper.FormatBoardVariant(" p5 "));
         Assert.Equal("Unknown", ConnTypeHelper.FormatBoardVariant(null));
         Assert.Equal("ECDSA eFuse", ConnTypeHelper.FormatKeySource("ecdsa_efuse"));

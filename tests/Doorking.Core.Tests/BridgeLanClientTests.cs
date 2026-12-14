@@ -132,12 +132,14 @@ public sealed class BridgeLanClientTests
 
     [Theory]
     [InlineData("p4-wifi6", true, false)]
+    [InlineData("p4-nano", true, false)]
     [InlineData("p4-eth", true, true)]
     [InlineData("p4-wifi6", false, true)]
+    [InlineData("p4-nano", false, true)]
     [InlineData("p4-eth", false, true)]
     public void EnsureConfigureAllowed_GuardsWifiFields(string board, bool sec2, bool refused)
     {
-        var info = new BridgeProvisionInfo { BoardVariant = board, Features = board == "p4-wifi6" ? ["wifi"] : [] };
+        var info = new BridgeProvisionInfo { BoardVariant = board, Features = board != "p4-eth" ? ["wifi"] : [] };
         var request = new BridgeConfigureRequest { WifiSsid = "Office", WifiPass = "password123" };
 
         if (refused)
