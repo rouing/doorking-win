@@ -5047,7 +5047,7 @@ public sealed class ViewModelsAndDiTests
         Assert.True(row.CanIdentify);
         Assert.Equal("Online", row.StatusText);
         Assert.Contains("ECDSA eFuse", row.DetailText);
-        Assert.Contains("ESP32-P4-POE-ETH", row.DetailText);
+        Assert.Contains("ESP32-P4-ETH", row.DetailText);
 
         var current = new BridgeRowItem(bridge with { Firmware = "1.3.0", Features = [] }, latest);
         Assert.False(current.HasUpdate);
