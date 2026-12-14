@@ -1164,7 +1164,7 @@ public sealed class DomainHelpersTests
     [Fact]
     public void ConnTypeHelper_BridgeFormatters()
     {
-        Assert.Equal("ESP32-P4-POE-ETH", ConnTypeHelper.FormatBoardVariant("p4-eth"));
+        Assert.Equal("ESP32-P4-ETH", ConnTypeHelper.FormatBoardVariant("p4-eth"));
         Assert.Equal("ESP32-P4-NANO-WIFI6-DB", ConnTypeHelper.FormatBoardVariant("p4-wifi6"));
         Assert.Equal("ESP32-P4-NANO", ConnTypeHelper.FormatBoardVariant("p4-nano"));
         Assert.Equal("p5", ConnTypeHelper.FormatBoardVariant(" p5 "));

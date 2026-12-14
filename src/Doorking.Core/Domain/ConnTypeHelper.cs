@@ -213,7 +213,7 @@ public static class ConnTypeHelper
     public static string FormatBoardVariant(string? variant) =>
         variant switch
         {
-            BridgeWire.BoardP4Eth => "ESP32-P4-POE-ETH",
+            BridgeWire.BoardP4Eth => "ESP32-P4-ETH",
             BridgeWire.BoardP4Wifi6 => "ESP32-P4-NANO-WIFI6-DB",
             BridgeWire.BoardP4Nano => "ESP32-P4-NANO",
             _ => string.IsNullOrWhiteSpace(variant) ? "Unknown" : variant.Trim(),
