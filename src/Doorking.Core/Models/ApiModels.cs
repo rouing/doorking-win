@@ -397,6 +397,7 @@ public static class ConnTypes
     public const string NetworkTcp = "network_tcp";
     public const string Rs232 = "rs232";
     public const string LocalSerial = "local_serial";
+    public const string SerialBridge = "serial_bridge";
 }
 
 /// <summary>Direct-link transports this server allows (<c>transports</c> on <c>GET /api/session</c>).</summary>
@@ -423,13 +424,27 @@ public sealed record TransportsInfo
     [JsonPropertyName("serialEnabled")]
     public bool SerialEnabled { get; set; }
 
+    /// <summary>True when this server accepts ESP32-P4 Serial Bridge devices (<c>serial_bridge</c> gates).</summary>
+    [JsonPropertyName("bridgeEnabled")]
+    public bool BridgeEnabled { get; set; }
+
+    /// <summary>The <c>wss://</c> address bridges connect to, when the server publishes one.</summary>
+    [JsonPropertyName("bridgeUrl")]
+    public string? BridgeUrl { get; set; }
+
+    [JsonPropertyName("radioUpdateEnabled")]
+    public bool RadioUpdateEnabled { get; set; }
+
     public bool Equals(TransportsInfo? other) =>
         other is not null
         && NetworkEnabled == other.NetworkEnabled
         && SerialEnabled == other.SerialEnabled
+        && BridgeEnabled == other.BridgeEnabled
+        && BridgeUrl == other.BridgeUrl
+        && RadioUpdateEnabled == other.RadioUpdateEnabled
         && AllowedPorts.SequenceEqual(other.AllowedPorts);
 
-    public override int GetHashCode() => HashCode.Combine(NetworkEnabled, SerialEnabled, AllowedPorts.Count);
+    public override int GetHashCode() => HashCode.Combine(NetworkEnabled, SerialEnabled, AllowedPorts.Count, BridgeEnabled, BridgeUrl, RadioUpdateEnabled);
 }
 
 /// <summary>What the gate's connection type allows.</summary>
@@ -1039,6 +1054,10 @@ public sealed record JobDto
     public string? Error { get; set; }
     public bool Adding { get; set; }
     public bool BusyElsewhere { get; set; }
+
+    /// <summary>True when a Serial Bridge gate's bridge is offline, so the job could not reach the gate.</summary>
+    [JsonPropertyName("linkOffline")]
+    public bool? LinkOffline { get; set; }
 }
 
 public sealed record JobEventPayload
@@ -1111,6 +1130,10 @@ public sealed record SendPreviewDto
     public Dictionary<string, List<int>> ChangedBlocks { get; set; } = [];
     public IReadOnlyList<int> ResidentCounts { get; set; } = [];
     public IReadOnlyList<SendChangeDto> Changes { get; set; } = [];
+
+    /// <summary>Board section a Serial Bridge cannot send safely; the send is blocked when set.</summary>
+    [JsonPropertyName("bridgeUnsafeSection")]
+    public string? BridgeUnsafeSection { get; set; }
 }
 
 public sealed record ConfirmRequest
@@ -1614,8 +1637,14 @@ public sealed record AddGateRequest
         string? netHost = null,
         int? netPort = null,
         string? serialDevice = null,
-        int? serialBaud = null)
+        int? serialBaud = null,
+        string? bridgeDevice = null,
+        string? bridgeClaimCode = null,
+        string? bridgeName = null)
     {
+        BridgeDevice = bridgeDevice;
+        BridgeClaimCode = bridgeClaimCode;
+        BridgeName = bridgeName;
         PhoneNumber = phoneNumber;
         MasterCode = masterCode;
         DksUser = dksUser;
@@ -1665,6 +1694,21 @@ public sealed record AddGateRequest
     [JsonPropertyName("serialBaud")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? SerialBaud { get; set; }
+
+    /// <summary>Registered bridge device ID for <c>serial_bridge</c> gates.</summary>
+    [JsonPropertyName("bridgeDevice")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BridgeDevice { get; set; }
+
+    /// <summary>One-time <c>XXXX-XXXX</c> claim code that proves physical access to the bridge (<c>serial_bridge</c> only).</summary>
+    [JsonPropertyName("bridgeClaimCode")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BridgeClaimCode { get; set; }
+
+    /// <summary>Optional display name for the claimed bridge (<c>serial_bridge</c> only).</summary>
+    [JsonPropertyName("bridgeName")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BridgeName { get; set; }
 }
 
 public sealed record GateAddStatusReply
@@ -2381,6 +2425,10 @@ public sealed record GateLoginDto
 
     [JsonPropertyName("serialBaud")]
     public int? SerialBaud { get; set; }
+
+    /// <summary>The gate's Serial Bridge, when its connection type is <c>serial_bridge</c>.</summary>
+    [JsonPropertyName("bridge")]
+    public BridgeDeviceInfo? Bridge { get; set; }
 }
 
 /// <summary>
@@ -2409,8 +2457,10 @@ public sealed record GateLoginUpdateRequest
         string? netHost = null,
         int? netPort = null,
         string? serialDevice = null,
-        int? serialBaud = null)
+        int? serialBaud = null,
+        string? bridgeDevice = null)
     {
+        BridgeDevice = bridgeDevice;
         DksUser = dksUser;
         DksPassword = dksPassword;
         MasterCode = masterCode;
@@ -2455,6 +2505,11 @@ public sealed record GateLoginUpdateRequest
     [JsonPropertyName("serialBaud")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? SerialBaud { get; set; }
+
+    /// <summary>Registered bridge device ID for <c>serial_bridge</c> gates.</summary>
+    [JsonPropertyName("bridgeDevice")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BridgeDevice { get; set; }
 }
 
 public sealed record GateUsersReply
@@ -3230,4 +3285,809 @@ public sealed record GateEmailTestReply
 
     [JsonPropertyName("error")]
     public string? Error { get; set; }
+}
+
+// --- Gate-Owned Serial Bridges (`/api/gates/{phone}/bridges*`; mirrors web-ui `types.ts`) ---
+
+/// <summary>Wire values for bridge board variants, key sources, links, states and radio states.</summary>
+public static class BridgeWire
+{
+    public const string BoardP4Eth = "p4-eth";
+    public const string BoardP4Wifi6 = "p4-wifi6";
+    public const string KeyEcdsaEfuse = "ecdsa_efuse";
+    public const string KeyNvsSw = "nvs_sw";
+    public const string StateUnassigned = "unassigned";
+    public const string StateAssigned = "assigned";
+    public const string StateRevoked = "revoked";
+}
+
+public sealed record BridgeCounters
+{
+    [JsonPropertyName("rxBytes")]
+    public long RxBytes { get; set; }
+
+    [JsonPropertyName("txBytes")]
+    public long TxBytes { get; set; }
+
+    [JsonPropertyName("dropped")]
+    public long Dropped { get; set; }
+}
+
+/// <summary>Progress of a bridge-hosted USB LoRa stick firmware update (<c>RF-15</c>).</summary>
+public sealed record StickUpdateState
+{
+    [JsonPropertyName("state")]
+    public string State { get; set; } = string.Empty;
+
+    [JsonPropertyName("image")]
+    public string? Image { get; set; }
+
+    [JsonPropertyName("stickPresent")]
+    public bool StickPresent { get; set; }
+
+    [JsonPropertyName("blocksDone")]
+    public int BlocksDone { get; set; }
+
+    [JsonPropertyName("blocks")]
+    public int Blocks { get; set; }
+
+    [JsonPropertyName("result")]
+    public string? Result { get; set; }
+
+    [JsonPropertyName("block")]
+    public int? Block { get; set; }
+
+    [JsonPropertyName("finalLine")]
+    public string? FinalLine { get; set; }
+
+    [JsonPropertyName("statusSeen")]
+    public IReadOnlyList<int>? StatusSeen { get; set; }
+
+    [JsonPropertyName("inUpdateMode")]
+    public bool? InUpdateMode { get; set; }
+}
+
+/// <summary>ESP32-P4 Serial Bridge status and hardware identity (<c>AC-16</c>, <c>AC-39</c>, <c>DC-27</c>).</summary>
+public sealed record BridgeDeviceInfo
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("displayId")]
+    public string DisplayId { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary><c>unassigned</c>, <c>assigned</c> or <c>revoked</c>.</summary>
+    [JsonPropertyName("state")]
+    public string State { get; set; } = BridgeWire.StateUnassigned;
+
+    [JsonPropertyName("active")]
+    public bool? Active { get; set; }
+
+    [JsonPropertyName("gatePhone")]
+    public string? GatePhone { get; set; }
+
+    [JsonPropertyName("online")]
+    public bool Online { get; set; }
+
+    [JsonPropertyName("serialReady")]
+    public bool? SerialReady { get; set; }
+
+    [JsonPropertyName("boardVariant")]
+    public string? BoardVariant { get; set; }
+
+    [JsonPropertyName("chipRev")]
+    public string? ChipRev { get; set; }
+
+    [JsonPropertyName("keySource")]
+    public string? KeySource { get; set; }
+
+    [JsonPropertyName("connectedSince")]
+    public string? ConnectedSince { get; set; }
+
+    [JsonPropertyName("lastSeenAt")]
+    public string? LastSeenAt { get; set; }
+
+    [JsonPropertyName("firmware")]
+    public string? Firmware { get; set; }
+
+    [JsonPropertyName("link")]
+    public string? Link { get; set; }
+
+    [JsonPropertyName("wifiRssi")]
+    public int? WifiRssi { get; set; }
+
+    [JsonPropertyName("uptimeS")]
+    public long? UptimeS { get; set; }
+
+    [JsonPropertyName("serialBaud")]
+    public int? SerialBaud { get; set; }
+
+    [JsonPropertyName("counters")]
+    public BridgeCounters? Counters { get; set; }
+
+    [JsonPropertyName("registeredBy")]
+    public string RegisteredBy { get; set; } = string.Empty;
+
+    [JsonPropertyName("registeredAt")]
+    public string RegisteredAt { get; set; } = string.Empty;
+
+    [JsonPropertyName("revokedAt")]
+    public string? RevokedAt { get; set; }
+
+    [JsonPropertyName("radio")]
+    public string? Radio { get; set; }
+
+    [JsonPropertyName("features")]
+    public IReadOnlyList<string>? Features { get; set; }
+
+    [JsonPropertyName("adminInFlight")]
+    public string? AdminInFlight { get; set; }
+
+    [JsonPropertyName("stickUpdate")]
+    public StickUpdateState? StickUpdate { get; set; }
+}
+
+/// <summary>Reply of <c>GET .../bridges</c> and <c>DELETE .../bridges/:id</c>.</summary>
+public sealed record BridgeListReply
+{
+    [JsonPropertyName("bridges")]
+    public IReadOnlyList<BridgeDeviceInfo> Bridges { get; set; } = [];
+}
+
+/// <summary>Reply of <c>POST .../bridges</c> (claim) and <c>PUT .../bridges/:id</c> (rename).</summary>
+public sealed record BridgeReply
+{
+    [JsonPropertyName("bridge")]
+    public BridgeDeviceInfo? Bridge { get; set; }
+}
+
+/// <summary>Body of <c>POST .../bridges</c>: claims a pending bridge for the gate (<c>AC-3</c>).</summary>
+public sealed record ClaimBridgeRequest
+{
+    [JsonPropertyName("deviceId")]
+    public string? DeviceId { get; set; }
+
+    [JsonPropertyName("claimCode")]
+    public string? ClaimCode { get; set; }
+
+    [JsonPropertyName("name")]
+    public string? Name { get; set; }
+
+    /// <summary>Also switch the gate's connection to this bridge.</summary>
+    [JsonPropertyName("assign")]
+    public bool Assign { get; set; }
+}
+
+public sealed record RenameBridgeRequest
+{
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+}
+
+public sealed record IdentifyBridgeRequest
+{
+    /// <summary>1 to 60 seconds; the server defaults to 10 when omitted.</summary>
+    [JsonPropertyName("seconds")]
+    public int? Seconds { get; set; }
+}
+
+public sealed record IdentifyBridgeReply
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("ledSupported")]
+    public bool LedSupported { get; set; }
+}
+
+public sealed record RevokeBridgeRequest
+{
+    [JsonPropertyName("confirm")]
+    public bool Confirm { get; set; } = true;
+}
+
+// --- Remote Admin ---
+
+public sealed record BridgeCrashInfo
+{
+    [JsonPropertyName("task")]
+    public string Task { get; set; } = string.Empty;
+
+    [JsonPropertyName("pc")]
+    public string Pc { get; set; } = string.Empty;
+}
+
+public sealed record BridgeHeapInfo
+{
+    [JsonPropertyName("internalFree")]
+    public long InternalFree { get; set; }
+
+    [JsonPropertyName("internalMinFree")]
+    public long InternalMinFree { get; set; }
+
+    [JsonPropertyName("psramFree")]
+    public long PsramFree { get; set; }
+}
+
+public sealed record BridgeNetworkStatus
+{
+    [JsonPropertyName("link")]
+    public string Link { get; set; } = string.Empty;
+
+    [JsonPropertyName("ethLinkUp")]
+    public bool EthLinkUp { get; set; }
+
+    [JsonPropertyName("ipv4Mode")]
+    public string Ipv4Mode { get; set; } = string.Empty;
+
+    [JsonPropertyName("ipv4")]
+    public string Ipv4 { get; set; } = string.Empty;
+
+    [JsonPropertyName("gateway")]
+    public string Gateway { get; set; } = string.Empty;
+
+    [JsonPropertyName("dns")]
+    public string Dns { get; set; } = string.Empty;
+
+    [JsonPropertyName("wifiSsid")]
+    public string? WifiSsid { get; set; }
+
+    [JsonPropertyName("wifiRssi")]
+    public int? WifiRssi { get; set; }
+}
+
+public sealed record BridgeServerStatus
+{
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("state")]
+    public string State { get; set; } = string.Empty;
+}
+
+public sealed record BridgeSerialStatus
+{
+    [JsonPropertyName("ready")]
+    public bool Ready { get; set; }
+
+    [JsonPropertyName("baud")]
+    public int Baud { get; set; }
+
+    [JsonPropertyName("usbVid")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
+    public string? UsbVid { get; set; }
+
+    [JsonPropertyName("usbPid")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
+    public string? UsbPid { get; set; }
+
+    [JsonPropertyName("rxBytes")]
+    public long RxBytes { get; set; }
+
+    [JsonPropertyName("txBytes")]
+    public long TxBytes { get; set; }
+
+    [JsonPropertyName("dropped")]
+    public long Dropped { get; set; }
+}
+
+public sealed record BridgeRadioStatus
+{
+    [JsonPropertyName("state")]
+    public string State { get; set; } = string.Empty;
+
+    [JsonPropertyName("profileVerified")]
+    public bool ProfileVerified { get; set; }
+
+    [JsonPropertyName("lastResult")]
+    public string? LastResult { get; set; }
+}
+
+public sealed record BridgeConfigStatus
+{
+    [JsonPropertyName("configured")]
+    public bool Configured { get; set; }
+
+    [JsonPropertyName("linked")]
+    public bool Linked { get; set; }
+
+    /// <summary><c>none</c>, <c>committed</c> or <c>reverted</c>.</summary>
+    [JsonPropertyName("lastChange")]
+    public string LastChange { get; set; } = "none";
+}
+
+public sealed record BridgeClockStatus
+{
+    [JsonPropertyName("floorSet")]
+    public bool FloorSet { get; set; }
+
+    [JsonPropertyName("lastServerTimeAt")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
+    public string? LastServerTimeAt { get; set; }
+}
+
+/// <summary>Remote administration status of <c>GET .../bridges/:id/status</c> (<c>RC-6</c>, <c>RC-26</c>).</summary>
+public sealed record BridgeAdminStatus
+{
+    [JsonPropertyName("firmware")]
+    public string Firmware { get; set; } = string.Empty;
+
+    [JsonPropertyName("idf")]
+    public string Idf { get; set; } = string.Empty;
+
+    [JsonPropertyName("boardVariant")]
+    public string BoardVariant { get; set; } = string.Empty;
+
+    [JsonPropertyName("chipRev")]
+    public string ChipRev { get; set; } = string.Empty;
+
+    [JsonPropertyName("keySource")]
+    public string KeySource { get; set; } = string.Empty;
+
+    [JsonPropertyName("features")]
+    public IReadOnlyList<string> Features { get; set; } = [];
+
+    [JsonPropertyName("flashEncryptionEnabled")]
+    public bool FlashEncryptionEnabled { get; set; }
+
+    [JsonPropertyName("nvsEncrypted")]
+    public bool NvsEncrypted { get; set; }
+
+    [JsonPropertyName("uptimeS")]
+    public long UptimeS { get; set; }
+
+    [JsonPropertyName("resetReason")]
+    public string ResetReason { get; set; } = string.Empty;
+
+    [JsonPropertyName("crash")]
+    public BridgeCrashInfo? Crash { get; set; }
+
+    [JsonPropertyName("heap")]
+    public BridgeHeapInfo Heap { get; set; } = new();
+
+    [JsonPropertyName("stacks")]
+    public Dictionary<string, long> Stacks { get; set; } = [];
+
+    [JsonPropertyName("network")]
+    public BridgeNetworkStatus Network { get; set; } = new();
+
+    [JsonPropertyName("server")]
+    public BridgeServerStatus Server { get; set; } = new();
+
+    [JsonPropertyName("serial")]
+    public BridgeSerialStatus Serial { get; set; } = new();
+
+    [JsonPropertyName("radio")]
+    public BridgeRadioStatus Radio { get; set; } = new();
+
+    [JsonPropertyName("config")]
+    public BridgeConfigStatus Config { get; set; } = new();
+
+    [JsonPropertyName("clock")]
+    public BridgeClockStatus Clock { get; set; } = new();
+}
+
+public sealed record BridgeRestartReply
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("restarting")]
+    public bool Restarting { get; set; }
+}
+
+public sealed record BridgeAtCommandResult
+{
+    [JsonPropertyName("command")]
+    public string Command { get; set; } = string.Empty;
+
+    [JsonPropertyName("reply")]
+    public string Reply { get; set; } = string.Empty;
+
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+}
+
+/// <summary>Reply of <c>POST .../radio/recover</c> (also <c>PUT .../radio</c> and <c>POST .../radio/at</c>).</summary>
+public sealed record BridgeAtResult
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("radio")]
+    public string? Radio { get; set; }
+
+    [JsonPropertyName("exitConfirmed")]
+    public bool ExitConfirmed { get; set; }
+
+    [JsonPropertyName("results")]
+    public IReadOnlyList<BridgeAtCommandResult> Results { get; set; } = [];
+}
+
+public sealed record BridgeLocalAuthGrantRequest
+{
+    /// <summary>30 to 600 seconds; the server defaults to 300 when omitted.</summary>
+    [JsonPropertyName("ttlS")]
+    public int? TtlS { get; set; }
+}
+
+/// <summary>One-time Security 2 local sign-in grant (<c>AC-31</c>).</summary>
+public sealed record BridgeLocalAuthGrant
+{
+    [JsonPropertyName("grantId")]
+    public string GrantId { get; set; } = string.Empty;
+
+    [JsonPropertyName("username")]
+    public string Username { get; set; } = string.Empty;
+
+    [JsonPropertyName("password")]
+    public string Password { get; set; } = string.Empty;
+
+    [JsonPropertyName("ttlS")]
+    public int TtlS { get; set; }
+
+    [JsonPropertyName("expiresAt")]
+    public string ExpiresAt { get; set; } = string.Empty;
+}
+
+/// <summary>Offline break-glass credential (<c>AC-32</c>).</summary>
+public sealed record BridgeLocalUserReveal
+{
+    [JsonPropertyName("username")]
+    public string Username { get; set; } = string.Empty;
+
+    [JsonPropertyName("password")]
+    public string Password { get; set; } = string.Empty;
+
+    [JsonPropertyName("generation")]
+    public int Generation { get; set; }
+
+    [JsonPropertyName("revealedAt")]
+    public string RevealedAt { get; set; } = string.Empty;
+}
+
+// --- OTA ---
+
+public sealed record BridgePqSig
+{
+    [JsonPropertyName("alg")]
+    public string Alg { get; set; } = string.Empty;
+
+    [JsonPropertyName("keyId")]
+    public string KeyId { get; set; } = string.Empty;
+
+    [JsonPropertyName("sigB64")]
+    public string SigB64 { get; set; } = string.Empty;
+}
+
+/// <summary>Firmware OTA release metadata (<c>AC-35</c>).</summary>
+public sealed record BridgeOtaRelease
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("version")]
+    public string Version { get; set; } = string.Empty;
+
+    [JsonPropertyName("boardVariant")]
+    public string BoardVariant { get; set; } = string.Empty;
+
+    [JsonPropertyName("sha256")]
+    public string Sha256 { get; set; } = string.Empty;
+
+    [JsonPropertyName("sizeBytes")]
+    public long SizeBytes { get; set; }
+
+    [JsonPropertyName("notes")]
+    public string? Notes { get; set; }
+
+    [JsonPropertyName("pqSig")]
+    public BridgePqSig? PqSig { get; set; }
+
+    [JsonPropertyName("uploadedBy")]
+    public string? UploadedBy { get; set; }
+
+    [JsonPropertyName("createdAt")]
+    public string CreatedAt { get; set; } = string.Empty;
+}
+
+public sealed record GithubBridgeOtaVariant
+{
+    [JsonPropertyName("boardVariant")]
+    public string BoardVariant { get; set; } = string.Empty;
+
+    [JsonPropertyName("version")]
+    public string Version { get; set; } = string.Empty;
+
+    [JsonPropertyName("filename")]
+    public string Filename { get; set; } = string.Empty;
+
+    [JsonPropertyName("size")]
+    public long Size { get; set; }
+
+    [JsonPropertyName("sha256")]
+    public string Sha256 { get; set; } = string.Empty;
+
+    [JsonPropertyName("alreadyImported")]
+    public bool AlreadyImported { get; set; }
+
+    [JsonPropertyName("releaseId")]
+    public string? ReleaseId { get; set; }
+}
+
+public sealed record GithubBridgeOtaLatest
+{
+    [JsonPropertyName("repo")]
+    public string Repo { get; set; } = string.Empty;
+
+    [JsonPropertyName("tag")]
+    public string Tag { get; set; } = string.Empty;
+
+    [JsonPropertyName("version")]
+    public string Version { get; set; } = string.Empty;
+
+    [JsonPropertyName("publishedAt")]
+    public string? PublishedAt { get; set; }
+
+    [JsonPropertyName("releaseUrl")]
+    public string? ReleaseUrl { get; set; }
+
+    [JsonPropertyName("notes")]
+    public string? Notes { get; set; }
+
+    [JsonPropertyName("variants")]
+    public IReadOnlyList<GithubBridgeOtaVariant> Variants { get; set; } = [];
+}
+
+public sealed record GithubBridgeOtaImportRequest
+{
+    [JsonPropertyName("tag")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Tag { get; set; }
+
+    [JsonPropertyName("boardVariant")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BoardVariant { get; set; }
+}
+
+public sealed record GithubBridgeOtaImportResult
+{
+    [JsonPropertyName("repo")]
+    public string Repo { get; set; } = string.Empty;
+
+    [JsonPropertyName("tag")]
+    public string Tag { get; set; } = string.Empty;
+
+    [JsonPropertyName("version")]
+    public string Version { get; set; } = string.Empty;
+
+    [JsonPropertyName("imported")]
+    public IReadOnlyList<BridgeOtaRelease> Imported { get; set; } = [];
+
+    [JsonPropertyName("skipped")]
+    public IReadOnlyList<BridgeOtaRelease> Skipped { get; set; } = [];
+}
+
+public sealed record BridgeOtaStartRequest
+{
+    [JsonPropertyName("releaseId")]
+    public string ReleaseId { get; set; } = string.Empty;
+}
+
+public sealed record BridgeOtaStartReply
+{
+    [JsonPropertyName("releaseId")]
+    public string ReleaseId { get; set; } = string.Empty;
+
+    [JsonPropertyName("boardVariant")]
+    public string BoardVariant { get; set; } = string.Empty;
+
+    [JsonPropertyName("version")]
+    public string Version { get; set; } = string.Empty;
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
+}
+
+/// <summary>Live OTA status (<c>AC-37</c>): state is idle, starting, downloading, verifying, rebooting, succeeded, failed or aborted.</summary>
+public sealed record BridgeOtaStatus
+{
+    [JsonPropertyName("deviceId")]
+    public string DeviceId { get; set; } = string.Empty;
+
+    [JsonPropertyName("state")]
+    public string State { get; set; } = "idle";
+
+    [JsonPropertyName("releaseId")]
+    public string? ReleaseId { get; set; }
+
+    [JsonPropertyName("version")]
+    public string? Version { get; set; }
+
+    [JsonPropertyName("boardVariant")]
+    public string? BoardVariant { get; set; }
+
+    [JsonPropertyName("bytes")]
+    public long Bytes { get; set; }
+
+    [JsonPropertyName("total")]
+    public long Total { get; set; }
+
+    [JsonPropertyName("percent")]
+    public double Percent { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+
+    [JsonPropertyName("restarting")]
+    public bool Restarting { get; set; }
+
+    [JsonPropertyName("updatedAt")]
+    public string UpdatedAt { get; set; } = string.Empty;
+}
+
+/// <summary>Reply of <c>GET .../ota/status</c>; <c>ota</c> is null when no update has run.</summary>
+public sealed record BridgeOtaStatusReply
+{
+    [JsonPropertyName("ota")]
+    public BridgeOtaStatus? Ota { get; set; }
+}
+
+public sealed record BridgeOtaAbortReply
+{
+    [JsonPropertyName("aborted")]
+    public bool Aborted { get; set; }
+}
+
+// --- Local provisioning over LAN HTTP (`/api/prov/*`, `PC-5..PC-7`, `PC-15`) ---
+
+public sealed record BridgeProvisionNetwork
+{
+    [JsonPropertyName("link")]
+    public string Link { get; set; } = "none";
+
+    [JsonPropertyName("ipv4Mode")]
+    public string Ipv4Mode { get; set; } = "dhcp";
+
+    [JsonPropertyName("hostname")]
+    public string Hostname { get; set; } = string.Empty;
+}
+
+public sealed record BridgeProvisionServer
+{
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("stage")]
+    public string Stage { get; set; } = "no_network";
+
+    [JsonPropertyName("state")]
+    public string State { get; set; } = "unknown";
+}
+
+/// <summary>Reply of the local <c>info</c> op. <see cref="Ok"/> false carries <see cref="Error"/> / <see cref="Field"/>.</summary>
+public sealed record BridgeProvisionInfo
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+
+    [JsonPropertyName("field")]
+    public string? Field { get; set; }
+
+    [JsonPropertyName("deviceId")]
+    public string DeviceId { get; set; } = string.Empty;
+
+    [JsonPropertyName("firmware")]
+    public string Firmware { get; set; } = string.Empty;
+
+    [JsonPropertyName("boardVariant")]
+    public string BoardVariant { get; set; } = string.Empty;
+
+    [JsonPropertyName("chipRev")]
+    public string ChipRev { get; set; } = string.Empty;
+
+    [JsonPropertyName("keySource")]
+    public string KeySource { get; set; } = string.Empty;
+
+    [JsonPropertyName("features")]
+    public IReadOnlyList<string> Features { get; set; } = [];
+
+    [JsonPropertyName("configured")]
+    public bool Configured { get; set; }
+
+    [JsonPropertyName("linked")]
+    public bool Linked { get; set; }
+
+    /// <summary>Defaults to <see cref="Linked"/> when the bridge omits it.</summary>
+    [JsonPropertyName("sec2Required")]
+    public bool? Sec2Required { get; set; }
+
+    [JsonPropertyName("identifying")]
+    public bool? Identifying { get; set; }
+
+    [JsonPropertyName("bleReason")]
+    public string? BleReason { get; set; }
+
+    [JsonPropertyName("claimCode")]
+    public string? ClaimCode { get; set; }
+
+    [JsonPropertyName("network")]
+    public BridgeProvisionNetwork Network { get; set; } = new();
+
+    [JsonPropertyName("server")]
+    public BridgeProvisionServer Server { get; set; } = new();
+
+    [JsonPropertyName("serialReady")]
+    public bool SerialReady { get; set; }
+
+    [JsonIgnore]
+    public bool IsSec2Required => Sec2Required ?? Linked;
+}
+
+/// <summary>Body of the local <c>configure</c> op (<c>PC-7</c>). Null fields are left out. Wi-Fi fields are <c>p4-wifi6</c> + Security 2 only.</summary>
+public sealed record BridgeConfigureRequest
+{
+    [JsonPropertyName("op")]
+    public string Op { get; set; } = "configure";
+
+    [JsonPropertyName("serverUrl")]
+    public string? ServerUrl { get; set; }
+
+    [JsonPropertyName("wifiSsid")]
+    public string? WifiSsid { get; set; }
+
+    [JsonPropertyName("wifiPass")]
+    public string? WifiPass { get; set; }
+
+    [JsonPropertyName("wifiClear")]
+    public bool? WifiClear { get; set; }
+
+    [JsonPropertyName("ethUseStatic")]
+    public bool? EthUseStatic { get; set; }
+
+    [JsonPropertyName("ethIp")]
+    public string? EthIp { get; set; }
+
+    [JsonPropertyName("ethNetmask")]
+    public string? EthNetmask { get; set; }
+
+    [JsonPropertyName("ethGateway")]
+    public string? EthGateway { get; set; }
+
+    [JsonPropertyName("ethDns")]
+    public string? EthDns { get; set; }
+
+    [JsonPropertyName("hostname")]
+    public string? Hostname { get; set; }
+
+    [JsonIgnore]
+    public bool HasWifiFields => WifiSsid is not null || WifiPass is not null || WifiClear is not null;
+}
+
+/// <summary>Reply of the local <c>configure</c> / <c>identify</c> ops (or a <c>PC-15</c> error).</summary>
+public sealed record BridgeConfigureReply
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+
+    [JsonPropertyName("field")]
+    public string? Field { get; set; }
+
+    [JsonPropertyName("op")]
+    public string? Op { get; set; }
+
+    [JsonPropertyName("configured")]
+    public bool Configured { get; set; }
+
+    [JsonPropertyName("restart")]
+    public bool Restart { get; set; }
 }

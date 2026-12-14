@@ -386,12 +386,15 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(SupportsServerInitiated))]
     [NotifyPropertyChangedFor(nameof(GateConnTypeLabel))]
     [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
+    [NotifyPropertyChangedFor(nameof(IsConnTypeKnown))]
+    [NotifyPropertyChangedFor(nameof(ShowBridgeSection))]
     public partial GateLoginDto? GateLogin { get; set; }
 
     /// <summary>Direct-link transports the server allows; null on older servers (DKS Cloud types only).</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
     [NotifyPropertyChangedFor(nameof(AllowedPortsHint))]
+    [NotifyPropertyChangedFor(nameof(ShowBridgeSection))]
     public partial TransportsInfo? Transports { get; set; }
 
     public string AllowedPortsHint => ConnTypeHelper.FormatAllowedPortsHint(Transports);
@@ -657,6 +660,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 return request.SerialBaud is { } baud && !ConnTypeHelper.SerialBaudRates.Contains(baud)
                     ? "Serial baud rate must be 9600 or 19200."
                     : null;
+            case ConnTypes.SerialBridge:
+                // A bridge must already be claimed for this gate (Claim bridge below); the choice is sent as bridgeDevice.
+                return Has(request.BridgeDevice) || Snapshot(Bridges).Any(b => !b.IsRevoked)
+                    ? null
+                    : "Claim a bridge first";
             default:
                 if (!Has(request.DksUser ?? saved?.DksUser))
                 {
@@ -744,6 +752,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             LastSsoTestResult = null;
             SsoCallbackBaseUrl = string.Empty;
             ViewModelSyncHelper.SafeReplace(_syncLock, GateSsoProviders, null);
+            ResetBridgeState();
             GateDomain = null;
             DomainInput = string.Empty;
             DomainError = null;

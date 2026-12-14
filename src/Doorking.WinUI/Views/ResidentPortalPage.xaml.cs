@@ -275,6 +275,8 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
             ? "Remote gate opening is not enabled for your unit."
             : _vm.LiveRelaysUnavailableNote;
 
+    public bool CanBuzz => !_vm.IsGateOffline;
+
     public string GateStatusBadge
     {
         get
@@ -282,6 +284,11 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
             if (_vm.BuzzingRelay is not null)
             {
                 return "Opening...";
+            }
+
+            if (_vm.IsGateOffline)
+            {
+                return ResidentPortalViewModel.GateOfflineText;
             }
 
             if (_cooldownRemaining > 0)
@@ -300,6 +307,11 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
             if (_vm.BuzzingRelay is int relay)
             {
                 return string.Format(CultureInfo.CurrentCulture, "Sending open pulse to relay {0}...", relay);
+            }
+
+            if (_vm.IsGateOffline)
+            {
+                return ResidentPortalViewModel.GateOfflineText;
             }
 
             if (_cooldownRemaining > 0)
@@ -579,6 +591,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
             OnPropertyChanged(nameof(GateStatusBadge));
             OnPropertyChanged(nameof(GateStatusMessage));
             OnPropertyChanged(nameof(BuzzUnavailableText));
+            OnPropertyChanged(nameof(CanBuzz));
         }
 
         if ((flags & PortalDirtyFlags.EntryCode) != 0)
@@ -723,6 +736,12 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
             if (!_vm.SupportsLiveRelays)
             {
                 ErrorText = BuzzUnavailableText;
+                return;
+            }
+
+            if (_vm.IsGateOffline)
+            {
+                ErrorText = ResidentPortalViewModel.GateOfflineText;
                 return;
             }
 

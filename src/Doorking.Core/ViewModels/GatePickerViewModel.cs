@@ -268,6 +268,9 @@ public sealed partial class GatePickerViewModel : ObservableObject
             ConnType = connType,
             PhoneNumber = Blank(request.PhoneNumber),
             MasterCode = request.MasterCode?.Trim() ?? string.Empty,
+            BridgeDevice = null,
+            BridgeClaimCode = null,
+            BridgeName = null,
         };
 
         return connType switch
@@ -291,6 +294,19 @@ public sealed partial class GatePickerViewModel : ObservableObject
                 NetPort = null,
                 SerialDevice = Blank(request.SerialDevice),
                 SerialBaud = request.SerialBaud ?? ConnTypeHelper.DefaultSerialBaud,
+            },
+            ConnTypes.SerialBridge => normalized with
+            {
+                DksUser = null,
+                DksPassword = null,
+                DksPhone = null,
+                NetHost = null,
+                NetPort = null,
+                SerialDevice = null,
+                SerialBaud = null,
+                BridgeDevice = Blank(request.BridgeDevice)?.ToLowerInvariant(),
+                BridgeClaimCode = ConnTypeHelper.FormatClaimCode(request.BridgeClaimCode) is { Length: > 0 } code ? code : null,
+                BridgeName = Blank(request.BridgeName),
             },
             _ => normalized with
             {
@@ -347,6 +363,15 @@ public sealed partial class GatePickerViewModel : ObservableObject
                 }
 
                 return null;
+            case ConnTypes.SerialBridge:
+                if (!ConnTypeHelper.IsValidBridgeDeviceId(normalized.BridgeDevice))
+                {
+                    return "Bridge device ID must be 16 hexadecimal characters.";
+                }
+
+                return ConnTypeHelper.IsValidClaimCode(normalized.BridgeClaimCode)
+                    ? null
+                    : "Claim code must look like XXXX-XXXX (letters and digits, without I, L, O or U).";
             default:
                 if (normalized.PhoneNumber is null && normalized.DksPhone is null)
                 {

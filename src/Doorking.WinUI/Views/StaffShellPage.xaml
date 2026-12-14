@@ -1225,9 +1225,17 @@
                                                 AutomationProperties.AutomationId="ConfirmSendButton"
                                                 Content="Confirm &amp; Send to Gate"
                                                 Style="{StaticResource AccentButtonStyle}"
-                                                IsEnabled="{x:Bind SupportsServerInitiated, Mode=OneWay}"
+                                                IsEnabled="{x:Bind CanConfirmSendNow, Mode=OneWay}"
                                                 Click="OnConfirmSendClick" />
                                         </Grid>
+
+                                        <InfoBar
+                                            AutomationProperties.AutomationId="BridgeImageUnsafeInfoBar"
+                                            Severity="Error"
+                                            IsClosable="False"
+                                            IsOpen="{x:Bind HasBridgeUnsafeWarning, Mode=OneWay}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasBridgeUnsafeWarning), Mode=OneWay}"
+                                            Message="{x:Bind BridgeUnsafeWarning, Mode=OneWay}" />
 
                                         <TextBlock
                                             AutomationProperties.AutomationId="SendPreviewFullImageSyncNote"
@@ -1267,6 +1275,14 @@
                                         <TextBlock Text="{x:Bind JobStateBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
                                     </Border>
                                 </Grid>
+
+                                <InfoBar
+                                    AutomationProperties.AutomationId="JobLinkOfflineInfoBar"
+                                    Severity="Warning"
+                                    IsClosable="False"
+                                    IsOpen="{x:Bind HasLinkOffline, Mode=OneWay}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(LinkOfflineText), Mode=OneWay}"
+                                    Message="{x:Bind LinkOfflineText, Mode=OneWay}" />
 
                                 <TextBlock
                                     Text="{x:Bind JobErrorText, Mode=OneWay}"

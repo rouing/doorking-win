@@ -253,10 +253,29 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     public partial long? TxNextBefore { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLinkOffline))]
+    [NotifyPropertyChangedFor(nameof(LinkOfflineNote))]
     public partial JobDto? CurrentJob { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BridgeUnsafeWarning))]
+    [NotifyPropertyChangedFor(nameof(CanConfirmSend))]
     public partial SendPreviewDto? SendPreview { get; set; }
+
+    /// <summary>Warning shown in the Send preview when a Serial Bridge cannot send a board section safely; empty otherwise.</summary>
+    public string BridgeUnsafeWarning =>
+        string.IsNullOrWhiteSpace(SendPreview?.BridgeUnsafeSection)
+            ? string.Empty
+            : $"The bridge cannot safely send the \"{SendPreview!.BridgeUnsafeSection!.Trim()}\" section of the board image, so this send is blocked.";
+
+    /// <summary>False when the Send preview is blocked by a Serial Bridge unsafe section.</summary>
+    public bool CanConfirmSend => SendPreview is not null && string.IsNullOrWhiteSpace(SendPreview.BridgeUnsafeSection);
+
+    /// <summary>True when the current job could not reach the gate because its Serial Bridge is offline.</summary>
+    public bool IsLinkOffline => CurrentJob?.LinkOffline == true;
+
+    public string LinkOfflineNote =>
+        IsLinkOffline ? "Bridge device is offline. Pulls, sends, and live relays are unavailable until it reconnects." : string.Empty;
 
     [ObservableProperty]
     public partial string RelaysCheckedAt { get; set; }
@@ -681,6 +700,13 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             SendPreview = null;
             BannerMessage = null;
             ErrorMessage = ConnTypeHelper.LocalSerialSyncNote;
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(SendPreview?.BridgeUnsafeSection))
+        {
+            BannerMessage = null;
+            ErrorMessage = BridgeUnsafeWarning;
             return;
         }
 

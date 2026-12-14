@@ -20,6 +20,13 @@ public sealed partial class HistoryViewModel : ObservableObject
         GatePhone = string.Empty;
     }
 
+    /// <summary>History event action label: <c>bridge</c> is shown as "Bridge device"; other actions are shown as sent.</summary>
+    public static string FormatEventAction(string? action)
+    {
+        var value = (action ?? string.Empty).Trim();
+        return string.Equals(value, "bridge", StringComparison.OrdinalIgnoreCase) ? "Bridge device" : value;
+    }
+
     public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
         ViewModelSyncHelper.Snapshot(_syncLock, source);
 

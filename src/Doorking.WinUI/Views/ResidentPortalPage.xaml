@@ -231,30 +231,34 @@
                                 TextWrapping="Wrap"
                                 Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(RelayItems.Count), Mode=OneWay}" />
 
-                            <ItemsRepeater ItemsSource="{x:Bind RelayItems}">
-                                <ItemsRepeater.Layout>
-                                    <UniformGridLayout MinItemWidth="220" MinItemHeight="56" MinColumnSpacing="12" MinRowSpacing="12" />
-                                </ItemsRepeater.Layout>
-                                <ItemsRepeater.ItemTemplate>
-                                    <DataTemplate x:DataType="models:BuzzRelayLabelDto">
-                                        <Button
-                                            AutomationProperties.AutomationId="PortalBuzzRelayButton"
-                                            Style="{StaticResource AccentButtonStyle}"
-                                            HorizontalAlignment="Stretch"
-                                            VerticalAlignment="Stretch"
-                                            Padding="16,12"
-                                            Tag="{x:Bind}"
-                                            Click="OnBuzzRelayClick">
-                                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                                                <FontIcon Glyph="&#xE785;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
-                                                <TextBlock
-                                                    Text="{x:Bind helpers:XamlHelpers.FormatRelayLabel(Relay, Name)}"
-                                                    Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                            </StackPanel>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsRepeater.ItemTemplate>
-                            </ItemsRepeater>
+                            <UserControl
+                                AutomationProperties.AutomationId="PortalBuzzRelayGroup"
+                                IsEnabled="{x:Bind CanBuzz, Mode=OneWay}">
+                                <ItemsRepeater ItemsSource="{x:Bind RelayItems}">
+                                    <ItemsRepeater.Layout>
+                                        <UniformGridLayout MinItemWidth="220" MinItemHeight="56" MinColumnSpacing="12" MinRowSpacing="12" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="models:BuzzRelayLabelDto">
+                                            <Button
+                                                AutomationProperties.AutomationId="PortalBuzzRelayButton"
+                                                Style="{StaticResource AccentButtonStyle}"
+                                                HorizontalAlignment="Stretch"
+                                                VerticalAlignment="Stretch"
+                                                Padding="16,12"
+                                                Tag="{x:Bind}"
+                                                Click="OnBuzzRelayClick">
+                                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                                    <FontIcon Glyph="&#xE785;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                                    <TextBlock
+                                                        Text="{x:Bind helpers:XamlHelpers.FormatRelayLabel(Relay, Name)}"
+                                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </UserControl>
                         </StackPanel>
                     </Border>
 

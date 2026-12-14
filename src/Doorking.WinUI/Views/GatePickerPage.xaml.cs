@@ -354,6 +354,60 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         serialPanel.Children.Add(serialDeviceBox);
         serialPanel.Children.Add(serialBaudBox);
 
+        var bridgeDeviceBox = new TextBox
+        {
+            Header = "Bridge device ID",
+            PlaceholderText = "16 hex characters from the bridge label",
+            MaxLength = 16,
+        };
+        AutomationProperties.SetAutomationId(bridgeDeviceBox, "AddGateBridgeDeviceBox");
+
+        var isFormattingBridgeClaim = false;
+        var bridgeClaimBox = new TextBox
+        {
+            Header = "Claim code",
+            PlaceholderText = "XXXX-XXXX",
+            MaxLength = 9,
+        };
+        AutomationProperties.SetAutomationId(bridgeClaimBox, "AddGateBridgeClaimCodeBox");
+        bridgeClaimBox.TextChanging += (box, _) =>
+        {
+            if (isFormattingBridgeClaim)
+            {
+                return;
+            }
+
+            var formatted = ConnTypeHelper.FormatClaimCode(box.Text);
+            if (string.Equals(formatted, box.Text, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            isFormattingBridgeClaim = true;
+            try
+            {
+                box.Text = formatted;
+                box.SelectionStart = formatted.Length;
+            }
+            finally
+            {
+                isFormattingBridgeClaim = false;
+            }
+        };
+
+        var bridgeNameBox = new TextBox
+        {
+            Header = "Bridge name (optional)",
+            PlaceholderText = "e.g. Main gate bridge",
+            MaxLength = 64,
+        };
+        AutomationProperties.SetAutomationId(bridgeNameBox, "AddGateBridgeNameBox");
+
+        var bridgePanel = new StackPanel { Spacing = 12, Visibility = Visibility.Collapsed };
+        bridgePanel.Children.Add(bridgeDeviceBox);
+        bridgePanel.Children.Add(bridgeClaimBox);
+        bridgePanel.Children.Add(bridgeNameBox);
+
         string SelectedConnType()
         {
             var index = connTypeBox.SelectedIndex;
@@ -368,6 +422,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             soapPanel.Visibility = option.IsDirect ? Visibility.Collapsed : Visibility.Visible;
             tcpPanel.Visibility = option.Value == ConnTypes.NetworkTcp ? Visibility.Visible : Visibility.Collapsed;
             serialPanel.Visibility = option.Value == ConnTypes.Rs232 ? Visibility.Visible : Visibility.Collapsed;
+            bridgePanel.Visibility = option.Value == ConnTypes.SerialBridge ? Visibility.Visible : Visibility.Collapsed;
             phoneBox.Header = option.IsDirect ? "Gate Phone Number (optional)" : "Gate Phone Number";
             phoneBox.PlaceholderText = option.IsDirect
                 ? "Leave blank to let the server assign a gate key"
@@ -452,6 +507,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         formStack.Children.Add(soapPanel);
         formStack.Children.Add(tcpPanel);
         formStack.Children.Add(serialPanel);
+        formStack.Children.Add(bridgePanel);
         formStack.Children.Add(siteNameBox);
         formStack.Children.Add(validationText);
         formStack.Children.Add(progressRow);
@@ -496,6 +552,9 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             netPortBox.IsEnabled = enabled;
             serialDeviceBox.IsEnabled = enabled;
             serialBaudBox.IsEnabled = enabled;
+            bridgeDeviceBox.IsEnabled = enabled;
+            bridgeClaimBox.IsEnabled = enabled;
+            bridgeNameBox.IsEnabled = enabled;
             siteNameBox.IsEnabled = enabled;
             connTypeBox.IsEnabled = enabled;
             dialog.IsPrimaryButtonEnabled = enabled;
@@ -530,7 +589,10 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
                     serialDevice: serialDeviceBox.Text,
                     serialBaud: baudIndex >= 0 && baudIndex < ConnTypeHelper.SerialBaudRates.Count
                         ? ConnTypeHelper.SerialBaudRates[baudIndex]
-                        : null));
+                        : null,
+                    bridgeDevice: bridgeDeviceBox.Text,
+                    bridgeClaimCode: bridgeClaimBox.Text,
+                    bridgeName: bridgeNameBox.Text));
 
                 var validationError = _vm.GetAddGateValidationError(request);
                 if (validationError is not null)

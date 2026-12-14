@@ -6,6 +6,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:CommunityToolkit.WinUI.Controls"
     xmlns:models="using:Doorking.Core.Models"
+    xmlns:vm="using:Doorking.Core.ViewModels"
     xmlns:views="using:Doorking.WinUI.Views"
     xmlns:helpers="using:Doorking.WinUI.Helpers">
 
@@ -120,7 +121,20 @@
                             <FontIcon Glyph="&#xE8D7;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
                         </controls:SettingsExpander.HeaderIcon>
                         <controls:SettingsExpander.Items>
-                            <controls:SettingsCard Header="Connection type" Description="How the server reaches this gate. A change is checked by a residents pull and saved only when it succeeds.">
+                            <controls:SettingsCard
+                                Header="Connection type"
+                                Description="{x:Bind UnknownConnTypeNote}"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsGateLoginReadOnly), Mode=OneWay}">
+                                <TextBlock
+                                    AutomationProperties.AutomationId="SysGateConnTypeReadOnlyText"
+                                    Text="{x:Bind GateConnTypeReadOnlyLabel, Mode=OneWay}"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    VerticalAlignment="Center" />
+                            </controls:SettingsCard>
+                            <controls:SettingsCard
+                                Header="Connection type"
+                                Description="How the server reaches this gate. A change is checked by a residents pull and saved only when it succeeds."
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsGateLoginEditable), Mode=OneWay}">
                                 <StackPanel Spacing="4" MinWidth="240" MaxWidth="320">
                                     <ComboBox
                                         x:Name="GateConnTypeComboBox"
@@ -241,7 +255,10 @@
                                 Header="Master Code"
                                 Description="{x:Bind LocalSerialMasterCodeNote}"
                                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsClientLinkSelected), Mode=OneWay}" />
-                            <controls:SettingsCard Header="Save Connection" Description="Update the gate's connection settings on the server.">
+                            <controls:SettingsCard
+                                Header="Save Connection"
+                                Description="Update the gate's connection settings on the server."
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsGateLoginEditable), Mode=OneWay}">
                                 <Button
                                     x:Name="SaveGateLoginButton"
                                     AutomationProperties.AutomationId="SysSaveGateLoginButton"
@@ -252,6 +269,289 @@
                             </controls:SettingsCard>
                         </controls:SettingsExpander.Items>
                     </controls:SettingsExpander>
+
+                    <!-- Gate-Owned Bridges (serial_bridge) -->
+                    <StackPanel
+                        x:Name="BridgeSectionPanel"
+                        Spacing="12"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowBridgeSection), Mode=OneWay}">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                Grid.Column="0"
+                                Text="Gate-Owned Bridges"
+                                Style="{StaticResource SubtitleTextBlockStyle}"
+                                VerticalAlignment="Center" />
+                            <Button
+                                Grid.Column="1"
+                                AutomationProperties.AutomationId="SysBridgeProvisionLanButton"
+                                Content="Provision on LAN"
+                                IsEnabled="{x:Bind IsBridgeIdle, Mode=OneWay}"
+                                Click="OnBridgeProvisionLanClick" />
+                            <Button
+                                Grid.Column="2"
+                                AutomationProperties.AutomationId="SysBridgeRefreshButton"
+                                Content="Refresh"
+                                IsEnabled="{x:Bind IsBridgeIdle, Mode=OneWay}"
+                                Click="OnBridgeRefreshClick" />
+                        </Grid>
+
+                        <InfoBar
+                            AutomationProperties.AutomationId="SysBridgeErrorInfoBar"
+                            Severity="Error"
+                            IsClosable="False"
+                            IsOpen="{x:Bind HasBridgeError, Mode=OneWay}"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasBridgeError), Mode=OneWay}"
+                            Message="{x:Bind BridgeErrorText, Mode=OneWay}" />
+                        <InfoBar
+                            AutomationProperties.AutomationId="SysBridgeStatusInfoBar"
+                            Severity="Success"
+                            IsClosable="False"
+                            IsOpen="{x:Bind HasBridgeStatus, Mode=OneWay}"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasBridgeStatus), Mode=OneWay}"
+                            Message="{x:Bind BridgeStatusText, Mode=OneWay}" />
+
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="12">
+                                <TextBlock
+                                    Text="No bridges are registered for this gate yet."
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(BridgeItems.Count), Mode=OneWay}" />
+
+                                <ItemsRepeater
+                                    AutomationProperties.AutomationId="SysBridgeRepeater"
+                                    ItemsSource="{x:Bind BridgeItems, Mode=OneWay}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="10" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:BridgeRowItem">
+                                            <Border
+                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                Padding="12,10">
+                                                <StackPanel Spacing="8">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <TextBlock
+                                                            Text="{x:Bind Title}"
+                                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                            VerticalAlignment="Center" />
+                                                        <Border Style="{StaticResource StatusBadgeBorderStyle}" VerticalAlignment="Center">
+                                                            <TextBlock Text="{x:Bind StatusText}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                        </Border>
+                                                        <Border
+                                                            Background="{ThemeResource WarningSurfaceBrush}"
+                                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                            Padding="6,2"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasUpdate)}">
+                                                            <TextBlock
+                                                                AutomationProperties.AutomationId="SysBridgeUpdateBadge"
+                                                                Text="{x:Bind UpdateBadgeText}"
+                                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                                Foreground="{ThemeResource WarningAccentBrush}" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <TextBlock
+                                                        Text="{x:Bind DetailText}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                                        TextWrapping="Wrap" />
+                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                        <Button
+                                                            AutomationProperties.AutomationId="SysBridgeManageButton"
+                                                            Content="Manage"
+                                                            Tag="{x:Bind Bridge}"
+                                                            Click="OnBridgeManageClick" />
+                                                        <Button
+                                                            AutomationProperties.AutomationId="SysBridgeActivateButton"
+                                                            Content="Use for gate"
+                                                            Tag="{x:Bind Bridge}"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanActivate)}"
+                                                            Click="OnBridgeActivateClick" />
+                                                        <Button
+                                                            AutomationProperties.AutomationId="SysBridgeIdentifyButton"
+                                                            Content="Identify"
+                                                            Tag="{x:Bind Bridge}"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanIdentify)}"
+                                                            Click="OnBridgeIdentifyClick" />
+                                                        <Button
+                                                            AutomationProperties.AutomationId="SysBridgeRenameButton"
+                                                            Content="Rename"
+                                                            Tag="{x:Bind Bridge}"
+                                                            Click="OnBridgeRenameClick" />
+                                                        <Button
+                                                            AutomationProperties.AutomationId="SysBridgeRevokeButton"
+                                                            Content="Revoke"
+                                                            Foreground="{ThemeResource DangerAccentBrush}"
+                                                            Tag="{x:Bind Bridge}"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanRevoke)}"
+                                                            Click="OnBridgeRevokeClick" />
+                                                        <Button
+                                                            AutomationProperties.AutomationId="SysBridgeForgetButton"
+                                                            Content="Forget"
+                                                            Foreground="{ThemeResource DangerAccentBrush}"
+                                                            Tag="{x:Bind Bridge}"
+                                                            Click="OnBridgeForgetClick" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Claim bridge -->
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Claim bridge" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBox
+                                    x:Name="BridgeClaimDeviceIdBox"
+                                    AutomationProperties.AutomationId="SysBridgeClaimDeviceIdBox"
+                                    Header="Device ID"
+                                    PlaceholderText="Shown on the bridge label"
+                                    MaxLength="24" />
+                                <TextBox
+                                    x:Name="BridgeClaimNameBox"
+                                    AutomationProperties.AutomationId="SysBridgeClaimNameBox"
+                                    Header="Name"
+                                    PlaceholderText="e.g. Main gate bridge"
+                                    MaxLength="48" />
+                                <TextBox
+                                    x:Name="BridgeClaimCodeBox"
+                                    AutomationProperties.AutomationId="SysBridgeClaimCodeBox"
+                                    Header="Claim code"
+                                    PlaceholderText="XXXX-XXXX"
+                                    MaxLength="9"
+                                    TextChanging="OnBridgeClaimCodeTextChanging" />
+                                <CheckBox
+                                    x:Name="BridgeClaimAssignBox"
+                                    AutomationProperties.AutomationId="SysBridgeClaimAssignBox"
+                                    Content="Assign to this gate" />
+                                <Button
+                                    AutomationProperties.AutomationId="SysBridgeClaimButton"
+                                    Content="Claim bridge"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    IsEnabled="{x:Bind IsBridgeIdle, Mode=OneWay}"
+                                    Click="OnBridgeClaimClick" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Bridge Admin & OTA -->
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Bridge admin and firmware" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock
+                                    Text="Choose Manage on a bridge above to administer it."
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(HasSelectedBridge), Mode=OneWay}" />
+                                <StackPanel Spacing="10" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasSelectedBridge), Mode=OneWay}">
+                                    <TextBlock
+                                        Text="{x:Bind SelectedBridgeTitle, Mode=OneWay}"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        AutomationProperties.AutomationId="SysBridgeAdminSummary"
+                                        Text="{x:Bind BridgeAdminSummary, Mode=OneWay}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        TextWrapping="Wrap" />
+                                    <TextBlock
+                                        AutomationProperties.AutomationId="SysBridgeWifiText"
+                                        Text="{x:Bind BridgeWifiText, Mode=OneWay}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowBridgeWifi), Mode=OneWay}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button
+                                            AutomationProperties.AutomationId="SysBridgeLoadStatusButton"
+                                            Content="Load status"
+                                            IsEnabled="{x:Bind IsBridgeIdle, Mode=OneWay}"
+                                            Click="OnBridgeLoadStatusClick" />
+                                        <Button
+                                            AutomationProperties.AutomationId="SysBridgeRecoverRadioButton"
+                                            Content="Recover radio"
+                                            IsEnabled="{x:Bind IsBridgeIdle, Mode=OneWay}"
+                                            Click="OnBridgeRecoverRadioClick" />
+                                        <Button
+                                            AutomationProperties.AutomationId="SysBridgeRestartButton"
+                                            Content="Restart"
+                                            Foreground="{ThemeResource DangerAccentBrush}"
+                                            IsEnabled="{x:Bind IsBridgeIdle, Mode=OneWay}"
+                                            Click="OnBridgeRestartClick" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button
+                                            AutomationProperties.AutomationId="SysBridgeLocalGrantButton"
+                                            Content="Issue local sign-in grant"
+                                            IsEnabled="{x:Bind IsBridgeIdle, Mode=OneWay}"
+                                            Click="OnBridgeLocalGrantClick" />
+                                        <Button
+                                            AutomationProperties.AutomationId="SysBridgeRevealLocalUserButton"
+                                            Content="Reveal break-glass user"
+                                            IsEnabled="{x:Bind IsBridgeIdle, Mode=OneWay}"
+                                            Click="OnBridgeRevealLocalUserClick" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="4" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasBridgeCredential), Mode=OneWay}">
+                                        <TextBlock
+                                            AutomationProperties.AutomationId="SysBridgeCredentialText"
+                                            Text="{x:Bind BridgeCredentialText, Mode=OneWay}"
+                                            IsTextSelectionEnabled="True"
+                                            TextWrapping="Wrap" />
+                                        <Button
+                                            AutomationProperties.AutomationId="SysBridgeCredentialDismissButton"
+                                            Content="Hide"
+                                            Click="OnBridgeCredentialDismissClick" />
+                                    </StackPanel>
+
+                                    <TextBlock Text="Firmware update" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,6,0,0" />
+                                    <TextBlock
+                                        Text="{x:Bind GithubLatestText, Mode=OneWay}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                        TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button
+                                            AutomationProperties.AutomationId="SysBridgePullGithubButton"
+                                            Content="Pull from GitHub"
+                                            IsEnabled="{x:Bind IsBridgeIdle, Mode=OneWay}"
+                                            Click="OnBridgePullGithubClick" />
+                                        <Button
+                                            AutomationProperties.AutomationId="SysBridgeStartOtaButton"
+                                            Content="Start OTA"
+                                            IsEnabled="{x:Bind IsBridgeIdle, Mode=OneWay}"
+                                            Click="OnBridgeStartOtaClick" />
+                                        <Button
+                                            AutomationProperties.AutomationId="SysBridgeOtaStatusButton"
+                                            Content="Check OTA status"
+                                            Click="OnBridgeOtaStatusClick" />
+                                        <Button
+                                            AutomationProperties.AutomationId="SysBridgeAbortOtaButton"
+                                            Content="Abort OTA"
+                                            Foreground="{ThemeResource DangerAccentBrush}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsBridgeOtaVisible), Mode=OneWay}"
+                                            IsEnabled="{x:Bind IsBridgeIdle, Mode=OneWay}"
+                                            Click="OnBridgeAbortOtaClick" />
+                                    </StackPanel>
+                                    <ProgressBar
+                                        Minimum="0"
+                                        Maximum="100"
+                                        Value="{x:Bind BridgeOtaPercent, Mode=OneWay}"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsBridgeOtaVisible), Mode=OneWay}" />
+                                    <TextBlock
+                                        AutomationProperties.AutomationId="SysBridgeOtaStatusText"
+                                        Text="{x:Bind BridgeOtaText, Mode=OneWay}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
 
                     <!-- Gate Branding (Admin Only) -->
                     <StackPanel

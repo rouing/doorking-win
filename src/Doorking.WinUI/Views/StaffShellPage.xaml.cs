@@ -346,6 +346,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private bool _hasWorkingCopyEdits;
     private bool _hasOlderTransactions;
     private bool _hasSendPreview;
+    private string _bridgeUnsafeWarning = string.Empty;
+    private bool _canConfirmSend;
+    private string _linkOfflineText = string.Empty;
     private bool _supportsServerInitiated = true;
     private string _serverInitiatedUnavailableNote = string.Empty;
     private bool _supportsLiveRelays = true;
@@ -718,6 +721,48 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         private set => SetField(ref _hasOlderTransactions, value);
     }
 
+    public string BridgeUnsafeWarning
+    {
+        get => _bridgeUnsafeWarning;
+        private set
+        {
+            if (SetField(ref _bridgeUnsafeWarning, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasBridgeUnsafeWarning));
+            }
+        }
+    }
+
+    public bool HasBridgeUnsafeWarning => _bridgeUnsafeWarning.Length > 0;
+
+    public bool CanConfirmSend
+    {
+        get => _canConfirmSend;
+        private set
+        {
+            if (SetField(ref _canConfirmSend, value))
+            {
+                OnPropertyChanged(nameof(CanConfirmSendNow));
+            }
+        }
+    }
+
+    public bool CanConfirmSendNow => SupportsServerInitiated && _canConfirmSend;
+
+    public string LinkOfflineText
+    {
+        get => _linkOfflineText;
+        private set
+        {
+            if (SetField(ref _linkOfflineText, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasLinkOffline));
+            }
+        }
+    }
+
+    public bool HasLinkOffline => _linkOfflineText.Length > 0;
+
     public bool HasSendPreview
     {
         get => _hasSendPreview;
@@ -733,6 +778,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             if (SetField(ref _supportsServerInitiated, value))
             {
                 OnPropertyChanged(nameof(CanPreviewSend));
+                OnPropertyChanged(nameof(CanConfirmSendNow));
             }
         }
     }
@@ -973,11 +1019,14 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
                 VmDirtyFlags.Status | VmDirtyFlags.Relays,
 
             nameof(StaffGateViewModel.SendPreview)
+            or nameof(StaffGateViewModel.BridgeUnsafeWarning)
+            or nameof(StaffGateViewModel.CanConfirmSend)
             or nameof(StaffGateViewModel.UsesFullImageSync)
             or nameof(StaffGateViewModel.FullImageSyncNote) =>
                 VmDirtyFlags.SendPreview,
 
-            nameof(StaffGateViewModel.CurrentJob) =>
+            nameof(StaffGateViewModel.CurrentJob)
+            or nameof(StaffGateViewModel.LinkOfflineNote) =>
                 VmDirtyFlags.Job,
 
             _ => VmDirtyFlags.Status,
@@ -1165,6 +1214,8 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             var preview = _vm.SendPreview;
             HasSendPreview = preview is not null;
             FullImageSyncNote = _vm.FullImageSyncNote;
+            BridgeUnsafeWarning = _vm.BridgeUnsafeWarning;
+            CanConfirmSend = _vm.CanConfirmSend;
             if (preview is not null)
             {
                 SendPreviewSummary = string.Format(
@@ -1188,6 +1239,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
                     ? job.State
                     : $"{job.State} · {job.What}";
             JobErrorText = job?.Error ?? string.Empty;
+            LinkOfflineText = _vm.LinkOfflineNote;
             UiDispatcherHelper.SyncCollection(JobLogLines, job?.Log ?? []);
         }
 
@@ -3377,6 +3429,11 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     {
         await UiErrorGuard.RunAsync(async () =>
         {
+            if (!_vm.CanConfirmSend)
+            {
+                return;
+            }
+
             var count = _vm.SendPreview?.Changes.Count ?? 0;
             var confirmText = string.Format(
                 CultureInfo.CurrentCulture,

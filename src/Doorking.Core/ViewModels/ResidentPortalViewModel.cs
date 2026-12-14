@@ -143,7 +143,18 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsGateOffline))]
     public partial PortalStatusReply Status { get; set; }
+
+    /// <summary>Portal status <c>BusyReason</c> that means a Serial Bridge gate's bridge is offline.</summary>
+    public const string OfflineBusyReason = "offline";
+
+    /// <summary>Shown instead of the busy reason when the gate's bridge is offline.</summary>
+    public const string GateOfflineText = "Gate offline";
+
+    /// <summary>True when the gate's bridge is offline; Buzz Me In is disabled.</summary>
+    public bool IsGateOffline =>
+        string.Equals(Status?.BusyReason?.Trim(), OfflineBusyReason, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// False when the gate's connection type has no live relays (IM Server Modem): Buzz Me In is hidden and skipped.
@@ -254,7 +265,7 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
     [RelayCommand]
     public async Task BuzzAsync(BuzzRelayLabelDto? relay, CancellationToken ct = default)
     {
-        if (relay is null || !SupportsLiveRelays || BuzzingRelay is not null || string.IsNullOrWhiteSpace(GatePhone))
+        if (relay is null || !SupportsLiveRelays || IsGateOffline || BuzzingRelay is not null || string.IsNullOrWhiteSpace(GatePhone))
         {
             return;
         }

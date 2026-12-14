@@ -1251,4 +1251,135 @@ public sealed class ModelsAndJsonTests
         Assert.Equal(9600, login.SerialBaud);
         Assert.False(login.Capabilities?.ServerInitiated);
     }
+
+    [Fact]
+    public void GateLoginAndAddGate_CarryBridgeFields()
+    {
+        var login = JsonSerializer.Deserialize(
+            """{"connType":"serial_bridge","bridge":{"id":"a1b2","displayId":"A1B2","name":"Gate","state":"assigned","online":true,"features":["identify_led"],"registeredBy":"alice","registeredAt":"t"}}""",
+            DoorkingJsonContext.Default.GateLoginDto)!;
+        Assert.Equal(ConnTypes.SerialBridge, login.ConnType);
+        Assert.Equal("A1B2", login.Bridge!.DisplayId);
+        Assert.Equal(["identify_led"], login.Bridge.Features);
+
+        var json = JsonSerializer.Serialize(
+            new AddGateRequest(null, "1234", null, null, connType: ConnTypes.SerialBridge, bridgeDevice: "a1b2c3d4e5f60718", bridgeClaimCode: "ABCD-2345", bridgeName: "Main"),
+            DoorkingJsonContext.Default.AddGateRequest);
+        Assert.Contains("\"bridgeDevice\":\"a1b2c3d4e5f60718\"", json);
+        Assert.Contains("\"bridgeClaimCode\":\"ABCD-2345\"", json);
+        Assert.Contains("\"bridgeName\":\"Main\"", json);
+        Assert.DoesNotContain("netHost", json);
+    }
+
+    [Fact]
+    public void TransportsJobAndPreview_CarryBridgeFields()
+    {
+        var transports = JsonSerializer.Deserialize(
+            """{"networkEnabled":true,"allowedPorts":[1040],"serialEnabled":false,"bridgeEnabled":true,"bridgeUrl":"wss://bridge.example.test/api/bridge/v1","radioUpdateEnabled":true}""",
+            DoorkingJsonContext.Default.TransportsInfo)!;
+        Assert.True(transports.BridgeEnabled);
+        Assert.Equal("wss://bridge.example.test/api/bridge/v1", transports.BridgeUrl);
+        Assert.True(transports.RadioUpdateEnabled);
+        Assert.NotEqual(transports, transports with { BridgeEnabled = false });
+
+        var job = JsonSerializer.Deserialize("""{"state":"failed","linkOffline":true}""", DoorkingJsonContext.Default.JobDto)!;
+        Assert.True(job.LinkOffline);
+        Assert.Null(JsonSerializer.Deserialize("""{"state":"idle"}""", DoorkingJsonContext.Default.JobDto)!.LinkOffline);
+
+        var preview = JsonSerializer.Deserialize("""{"bridgeUnsafeSection":"relays"}""", DoorkingJsonContext.Default.SendPreviewDto)!;
+        Assert.Equal("relays", preview.BridgeUnsafeSection);
+    }
+
+    [Fact]
+    public void BridgeRequests_SerializeExactWireShapes()
+    {
+        Assert.Equal(
+            """{"deviceId":"a1b2c3d4e5f6","claimCode":"ABCD-EFGH","assign":true}""",
+            JsonSerializer.Serialize(
+                new ClaimBridgeRequest { DeviceId = "a1b2c3d4e5f6", ClaimCode = "ABCD-EFGH", Assign = true },
+                DoorkingJsonContext.Default.ClaimBridgeRequest));
+        Assert.Equal("""{"confirm":true}""", JsonSerializer.Serialize(new RevokeBridgeRequest(), DoorkingJsonContext.Default.RevokeBridgeRequest));
+    }
+
+    [Fact]
+    public void BridgeAdminStatus_Deserializes()
+    {
+        var status = JsonSerializer.Deserialize(
+            """
+            {"deviceId":"d","firmware":"1.2.0","idf":"v6.1.1","boardVariant":"p4-eth","keySource":"ecdsa_efuse","uptimeS":10,"resetReason":"power_on",
+             "network":{"link":"ethernet","ethLinkUp":true,"ipv4Mode":"dhcp","ipv4":"192.0.2.10","gateway":"192.0.2.1","dns":"192.0.2.1"},
+             "server":{"url":"wss://bridge.example.test/api/bridge/v1","state":"connected"},
+             "serial":{"ready":true,"baud":19200,"rxBytes":1,"txBytes":2,"dropped":0},
+             "radio":{"state":"ok","profileVerified":true,"lastResult":null},
+             "config":{"configured":true,"linked":true,"lastChange":"committed"},
+             "clock":{"floorSet":true,"lastServerTimeAt":1767225600000}}
+            """,
+            DoorkingJsonContext.Default.BridgeAdminStatus)!;
+        Assert.Equal("v6.1.1", status.Idf);
+        Assert.Null(status.Radio.LastResult);
+        Assert.Equal("committed", status.Config.LastChange);
+
+        var grant = JsonSerializer.Deserialize(
+            """{"grantId":"g1","username":"dks-grant","password":"p","ttlS":300,"expiresAt":"2026-01-01T00:05:00Z"}""",
+            DoorkingJsonContext.Default.BridgeLocalAuthGrant)!;
+        Assert.Equal(300, grant.TtlS);
+
+        var atResult = JsonSerializer.Deserialize(
+            """{"ok":true,"radio":"ok","exitConfirmed":true,"results":[{"command":"AT+SF?","reply":"7","ok":true}]}""",
+            DoorkingJsonContext.Default.BridgeAtResult)!;
+        Assert.Equal("AT+SF?", Assert.Single(atResult.Results).Command);
+    }
+
+
+    [Fact]
+    public void BridgeOtaReplies_Deserialize()
+    {
+        var latest = JsonSerializer.Deserialize(
+            """
+            {"repo":"owner/repo","tag":"v1.2.0","version":"1.2.0","publishedAt":null,"releaseUrl":"https://example.test/r","notes":null,
+             "variants":[{"boardVariant":"p4-eth","version":"1.2.0","filename":"eth.bin","size":1024,"sha256":"ab","alreadyImported":true,"releaseId":"r1"}]}
+            """,
+            DoorkingJsonContext.Default.GithubBridgeOtaLatest)!;
+        Assert.True(latest.Variants[0].AlreadyImported);
+        Assert.Equal("r1", latest.Variants[0].ReleaseId);
+
+        var release = """{"id":"r1","version":"1.2.0","boardVariant":"p4-eth","sha256":"ab","sizeBytes":1024,"notes":null,"pqSig":{"alg":"ml-dsa","keyId":"k","sigB64":"c2ln"},"createdAt":"t"}""";
+        var import = JsonSerializer.Deserialize(
+            $$"""{"repo":"o/r","tag":"v1.2.0","version":"1.2.0","imported":[{{release}}],"skipped":[]}""",
+            DoorkingJsonContext.Default.GithubBridgeOtaImportResult)!;
+        Assert.Equal("ml-dsa", import.Imported[0].PqSig!.Alg);
+        Assert.Empty(import.Skipped);
+
+        var ota = JsonSerializer.Deserialize(
+            """{"ota":{"deviceId":"d","state":"downloading","releaseId":"r1","version":"1.2.0","boardVariant":"p4-eth","bytes":5,"total":10,"percent":50,"error":null,"restarting":false,"updatedAt":"t"}}""",
+            DoorkingJsonContext.Default.BridgeOtaStatusReply)!;
+        Assert.Equal(50, ota.Ota!.Percent);
+        Assert.Null(JsonSerializer.Deserialize("""{"ota":null}""", DoorkingJsonContext.Default.BridgeOtaStatusReply)!.Ota);
+
+        Assert.Equal(
+            """{"releaseId":"r1"}""",
+            JsonSerializer.Serialize(new BridgeOtaStartRequest { ReleaseId = "r1" }, DoorkingJsonContext.Default.BridgeOtaStartRequest));
+        Assert.Equal(
+            """{"tag":"v1.2.0"}""",
+            JsonSerializer.Serialize(new GithubBridgeOtaImportRequest { Tag = "v1.2.0" }, DoorkingJsonContext.Default.GithubBridgeOtaImportRequest));
+    }
+
+    [Fact]
+    public void BridgeProvisioningDtos_RoundTrip()
+    {
+        var info = JsonSerializer.Deserialize(
+            """{"ok":true,"deviceId":"d","firmware":"1","boardVariant":"p4-wifi6","chipRev":"v1","keySource":"nvs_sw","features":["wifi"],"configured":true,"linked":true,"network":{"link":"wifi","ipv4Mode":"static","hostname":"h"},"server":{"url":"u","stage":"connected","state":"assigned"},"serialReady":true,"unknownField":1}""",
+            DoorkingJsonContext.Default.BridgeProvisionInfo)!;
+        Assert.True(info.IsSec2Required);
+        Assert.Equal("static", info.Network.Ipv4Mode);
+
+        Assert.Equal(
+            """{"op":"configure","wifiSsid":"Office","wifiPass":"password123","hostname":"gate-1"}""",
+            JsonSerializer.Serialize(
+                new BridgeConfigureRequest { WifiSsid = "Office", WifiPass = "password123", Hostname = "gate-1" },
+                DoorkingJsonContext.Default.BridgeConfigureRequest));
+        var err = JsonSerializer.Deserialize("""{"ok":false,"error":"field_not_allowed","field":"wifiSsid"}""", DoorkingJsonContext.Default.BridgeConfigureReply)!;
+        Assert.False(err.Ok);
+        Assert.Equal("wifiSsid", err.Field);
+    }
 }
