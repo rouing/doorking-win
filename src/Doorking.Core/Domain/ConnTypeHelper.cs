@@ -86,6 +86,12 @@ public static class ConnTypeHelper
             IsDirect: true,
             FullImageSync: true),
         new(
+            ConnTypes.SerialBridge,
+            "Serial Bridge",
+            "ESP32-P4 bridge on the gate's RS-232 port, linked to this server. No DKS Cloud login. Pulls and sends move the full board image (131 KB) at once.",
+            IsDirect: true,
+            FullImageSync: true),
+        new(
             ConnTypes.LocalSerial,
             "Local RS-232 (Web Serial)",
             "Synced via desktop Chromium browser over a local USB-to-RS-232 cable. No DKS Cloud login.",
@@ -111,6 +117,7 @@ public static class ConnTypeHelper
             {
                 ConnTypes.NetworkTcp => transports?.NetworkEnabled == true,
                 ConnTypes.Rs232 => transports?.SerialEnabled == true,
+                ConnTypes.SerialBridge => transports?.BridgeEnabled == true,
                 ConnTypes.LocalSerial => false,
                 _ => true,
             };
@@ -153,10 +160,18 @@ public static class ConnTypeHelper
             ? "Allowed ports: " + string.Join(", ", transports.AllowedPorts)
             : $"Default port: {DefaultNetPort}";
 
-    /// <summary>Returns the known wire value, or <see cref="ConnTypes.DksCellular"/> for blank or unknown input.</summary>
+    /// <summary>
+    /// Returns the known wire value, or <see cref="ConnTypes.DksCellular"/> for blank input. An unknown non-blank
+    /// type name is preserved as typed (trimmed) so a newer server's type is never coerced (<c>UD-B10</c>).
+    /// </summary>
     public static string Normalize(string? connType)
     {
         var value = (connType ?? string.Empty).Trim();
+        if (value.Length == 0)
+        {
+            return ConnTypes.DksCellular;
+        }
+
         foreach (var option in Options)
         {
             if (string.Equals(option.Value, value, StringComparison.OrdinalIgnoreCase))
@@ -165,9 +180,17 @@ public static class ConnTypeHelper
             }
         }
 
-        return ConnTypes.DksCellular;
+        return value;
     }
 
+    /// <summary>True for blank (the DKS Cellular default) or a connection type this app knows. Unknown types are read-only.</summary>
+    public static bool IsKnown(string? connType)
+    {
+        var value = (connType ?? string.Empty).Trim();
+        return value.Length == 0 || Options.Any(o => string.Equals(o.Value, value, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The option for a known type; unknown types fall back to the DKS Cellular defaults.</summary>
     public static ConnTypeOption GetOption(string? connType)
     {
         var value = Normalize(connType);
@@ -182,7 +205,103 @@ public static class ConnTypeHelper
         return Options[0];
     }
 
-    public static string GetLabel(string? connType) => GetOption(connType).Label;
+    /// <summary>Display name; an unknown type shows its raw name.</summary>
+    public static string GetLabel(string? connType) =>
+        IsKnown(connType) ? GetOption(connType).Label : Normalize(connType);
+
+    /// <summary>Formats an ESP32-P4 bridge board variant for display.</summary>
+    public static string FormatBoardVariant(string? variant) =>
+        variant switch
+        {
+            BridgeWire.BoardP4Eth => "P4 PoE Ethernet",
+            BridgeWire.BoardP4Wifi6 => "P4 Wi-Fi 6 + PoE",
+            _ => string.IsNullOrWhiteSpace(variant) ? "Unknown" : variant.Trim(),
+        };
+
+    /// <summary>Formats a bridge P-256 identity key source for display.</summary>
+    public static string FormatKeySource(string? keySource) =>
+        keySource switch
+        {
+            BridgeWire.KeyEcdsaEfuse => "ECDSA eFuse",
+            BridgeWire.KeyNvsSw => "Software NVS",
+            _ => string.IsNullOrWhiteSpace(keySource) ? "Unknown" : keySource.Trim(),
+        };
+
+    /// <summary>Auto-formats an 8-character claim code as <c>XXXX-XXXX</c> (letters and digits only, upper case).</summary>
+    public static string FormatClaimCode(string? raw)
+    {
+        var clean = new string((raw ?? string.Empty).Where(char.IsAsciiLetterOrDigit).ToArray()).ToUpperInvariant();
+        if (clean.Length > 8)
+        {
+            clean = clean[..8];
+        }
+
+        return clean.Length > 4 ? $"{clean[..4]}-{clean[4..]}" : clean;
+    }
+
+    /// <summary>True for a full <c>XXXX-XXXX</c> claim code in Crockford Base32 (no I, L, O or U).</summary>
+    public static bool IsValidClaimCode(string? code) =>
+        code is { Length: 9 }
+        && code[4] == '-'
+        && code.Where((_, i) => i != 4).All(c => char.IsAsciiDigit(c) || (c is >= 'A' and <= 'Z' && c is not ('I' or 'L' or 'O' or 'U')));
+
+    /// <summary>True for a bridge device ID: 16 hexadecimal characters.</summary>
+    public static bool IsValidBridgeDeviceId(string? id) =>
+        id is { Length: 16 } && id.All(char.IsAsciiHexDigit);
+
+    /// <summary>
+    /// True when <paramref name="candidate"/> is a higher <c>major.minor.patch</c> than <paramref name="current"/>.
+    /// A leading <c>v</c> and any <c>-pre</c> / <c>+build</c> suffix are ignored; unparsable input is never newer.
+    /// </summary>
+    public static bool IsNewerSemver(string? candidate, string? current)
+    {
+        if (!TryParseSemver(candidate, out var a) || !TryParseSemver(current, out var b))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < 3; i++)
+        {
+            if (a[i] != b[i])
+            {
+                return a[i] > b[i];
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryParseSemver(string? value, out long[] parts)
+    {
+        parts = [0, 0, 0];
+        var text = (value ?? string.Empty).Trim();
+        if (text.StartsWith('v') || text.StartsWith('V'))
+        {
+            text = text[1..];
+        }
+
+        var end = text.IndexOfAny(['-', '+']);
+        if (end >= 0)
+        {
+            text = text[..end];
+        }
+
+        var pieces = text.Split('.');
+        if (pieces.Length is < 1 or > 3)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < pieces.Length; i++)
+        {
+            if (!long.TryParse(pieces[i], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out parts[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     public static string Label(string? connType) => GetLabel(connType);
 

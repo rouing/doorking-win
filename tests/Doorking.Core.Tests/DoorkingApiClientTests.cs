@@ -877,4 +877,67 @@ public sealed class DoorkingApiClientTests
         Assert.Empty(unlink.Identities);
         Assert.Equal("/api/me/social/google/sub%2Fwith%2Bchars", stub.Requests[4].RequestUri!.AbsolutePath);
     }
+
+    [Fact]
+    public async Task BridgeEndpoints_UseGateOwnedPathsAndBodies()
+    {
+        const string bridge = """{"id":"a1b2","displayId":"A1B2","name":"Gate","state":"assigned","online":true,"registeredBy":"alice","registeredAt":"t"}""";
+        var store = new InMemorySessionStore(new SessionState(ServerUrl: "https://gate.example.com/", Token: "dks_token"));
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            var route = $"{req.Method.Method} {req.RequestUri!.PathAndQuery}";
+            return route switch
+            {
+                "GET /api/gates/5550100/bridges" or "DELETE /api/gates/5550100/bridges/a1b2" =>
+                    StubHttpMessageHandler.JsonResponse($$"""{"bridges":[{{bridge}}]}"""),
+                "POST /api/gates/5550100/bridges" => StubHttpMessageHandler.JsonResponse($$"""{"bridge":{{bridge}}}""", HttpStatusCode.Created),
+                "PUT /api/gates/5550100/bridges/a1b2" => StubHttpMessageHandler.JsonResponse($$"""{"bridge":{{bridge}}}"""),
+                "POST /api/gates/5550100/bridges/a1b2/identify" => StubHttpMessageHandler.JsonResponse("""{"ok":true,"ledSupported":true}""", HttpStatusCode.Accepted),
+                "POST /api/gates/5550100/bridges/a1b2/revoke" => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+                "GET /api/gates/5550100/bridges/a1b2/status" => StubHttpMessageHandler.JsonResponse("""{"firmware":"1.2.0","boardVariant":"p4-eth"}"""),
+                "POST /api/gates/5550100/bridges/a1b2/radio/recover" => StubHttpMessageHandler.JsonResponse("""{"ok":true,"radio":"ok","exitConfirmed":true,"results":[]}"""),
+                "POST /api/gates/5550100/bridges/a1b2/restart" => StubHttpMessageHandler.JsonResponse("""{"ok":true,"restarting":true}"""),
+                "POST /api/gates/5550100/bridges/a1b2/local-auth-grant" => StubHttpMessageHandler.JsonResponse("""{"grantId":"g","username":"u","password":"p","ttlS":60,"expiresAt":"t"}"""),
+                "POST /api/gates/5550100/bridges/a1b2/local-user/reveal" => StubHttpMessageHandler.JsonResponse("""{"username":"u","password":"p","generation":1,"revealedAt":"t"}"""),
+                "POST /api/gates/5550100/bridges/a1b2/ota/start" => StubHttpMessageHandler.JsonResponse("""{"releaseId":"r1","boardVariant":"p4-eth","version":"1.2.0","status":"started"}"""),
+                "GET /api/gates/5550100/bridges/a1b2/ota/status" => StubHttpMessageHandler.JsonResponse("""{"ota":null}"""),
+                "POST /api/gates/5550100/bridges/a1b2/ota/abort" => StubHttpMessageHandler.JsonResponse("""{"aborted":true}"""),
+                "GET /api/bridge/ota-releases/github-latest?refresh=1" => StubHttpMessageHandler.JsonResponse("""{"repo":"o/r","tag":"v1","version":"1","releaseUrl":"u","variants":[]}"""),
+                "POST /api/bridge/ota-releases/github-import" => StubHttpMessageHandler.JsonResponse("""{"repo":"o/r","tag":"v1","version":"1","imported":[],"skipped":[]}"""),
+                _ => StubHttpMessageHandler.JsonResponse("""{"error":"Not found"}""", HttpStatusCode.NotFound),
+            };
+        });
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+        const string phone = "5550100";
+
+        Assert.Single(await api.ListBridgesAsync(phone));
+        var claimed = await api.ClaimBridgeAsync(phone, new ClaimBridgeRequest { DeviceId = "a1b2", ClaimCode = "ABCD-EFGH", Assign = true });
+        Assert.Equal("A1B2", claimed.Bridge!.DisplayId);
+        Assert.Equal("""{"deviceId":"a1b2","claimCode":"ABCD-EFGH","assign":true}""", stub.Requests[^1].Body);
+        await api.RenameBridgeAsync(phone, "a1b2", "Front gate");
+        Assert.Equal("""{"name":"Front gate"}""", stub.Requests[^1].Body);
+        Assert.Single(await api.ForgetBridgeAsync(phone, "a1b2"));
+        Assert.True((await api.IdentifyBridgeAsync(phone, "a1b2", 5)).LedSupported);
+        Assert.Equal("""{"seconds":5}""", stub.Requests[^1].Body);
+        Assert.True((await api.RevokeBridgeAsync(phone, "a1b2")).Ok);
+        Assert.Equal("""{"confirm":true}""", stub.Requests[^1].Body);
+        Assert.Equal("1.2.0", (await api.GetBridgeStatusAsync(phone, "a1b2")).Firmware);
+        Assert.True((await api.RecoverBridgeRadioAsync(phone, "a1b2")).ExitConfirmed);
+        Assert.Equal("{}", stub.Requests[^1].Body);
+        Assert.True((await api.RestartBridgeAsync(phone, "a1b2")).Restarting);
+        Assert.Equal("{}", stub.Requests[^1].Body);
+        Assert.Equal(60, (await api.IssueBridgeLocalAuthGrantAsync(phone, "a1b2", 60)).TtlS);
+        Assert.Equal("""{"ttlS":60}""", stub.Requests[^1].Body);
+        Assert.Equal(1, (await api.RevealBridgeLocalUserAsync(phone, "a1b2")).Generation);
+        Assert.Equal("started", (await api.StartBridgeOtaAsync(phone, "a1b2", "r1")).Status);
+        Assert.Equal("""{"releaseId":"r1"}""", stub.Requests[^1].Body);
+        Assert.Null(await api.GetBridgeOtaStatusAsync(phone, "a1b2"));
+        Assert.True((await api.AbortBridgeOtaAsync(phone, "a1b2")).Aborted);
+
+        Assert.Equal("v1", (await api.GetGithubBridgeOtaLatestAsync(refresh: true)).Tag);
+        Assert.Empty((await api.ImportGithubBridgeOtaAsync("v1", "p4-eth")).Imported);
+        Assert.Equal("""{"tag":"v1","boardVariant":"p4-eth"}""", stub.Requests[^1].Body);
+    }
 }

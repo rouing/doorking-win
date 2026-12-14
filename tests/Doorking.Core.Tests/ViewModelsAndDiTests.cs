@@ -4949,5 +4949,208 @@ public sealed class ViewModelsAndDiTests
         Assert.Single(vm.Schedules);
     }
 
+    [Fact]
+    public async Task GatePickerViewModel_SerialBridge_ValidatesAndKeepsBridgeFields()
+    {
+        var (api, _, http) = NewBridgeTestClients(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}""", HttpStatusCode.Accepted));
+        using var _http = http;
+        var vm = new GatePickerViewModel(api, new InMemorySessionStore(new SessionState(ServerUrl: "https://gate.example.com", Token: "x")))
+        {
+            Transports = new TransportsInfo { BridgeEnabled = true },
+        };
+
+        var request = new AddGateRequest(
+            null, "1234", "ignored", "ignored",
+            connType: ConnTypes.SerialBridge,
+            netHost: "ignored",
+            bridgeDevice: " A1B2C3D4E5F60718 ",
+            bridgeClaimCode: "abcd2345",
+            bridgeName: " Main bridge ");
+
+        var normalized = GatePickerViewModel.NormalizeAddGateRequest(request);
+        Assert.Equal("a1b2c3d4e5f60718", normalized.BridgeDevice);
+        Assert.Equal("ABCD-2345", normalized.BridgeClaimCode);
+        Assert.Equal("Main bridge", normalized.BridgeName);
+        Assert.Null(normalized.DksUser);
+        Assert.Null(normalized.NetHost);
+        Assert.Null(vm.GetAddGateValidationError(request));
+
+        Assert.Contains("16 hexadecimal", vm.GetAddGateValidationError(request with { BridgeDevice = "a1b2" }));
+        Assert.Contains("XXXX-XXXX", vm.GetAddGateValidationError(request with { BridgeClaimCode = "ABCD" }));
+        Assert.Contains("XXXX-XXXX", vm.GetAddGateValidationError(request with { BridgeClaimCode = "ABCD-ILOU" }));
+
+        // Bridge fields never leak into other connection types.
+        var cellular = GatePickerViewModel.NormalizeAddGateRequest(request with { ConnType = ConnTypes.DksCellular });
+        Assert.Null(cellular.BridgeDevice);
+        Assert.Null(cellular.BridgeClaimCode);
+
+        var json = JsonSerializer.Serialize(normalized, DoorkingJsonContext.Default.AddGateRequest);
+        Assert.Contains("\"bridgeClaimCode\":\"ABCD-2345\"", json);
+        Assert.Contains("\"bridgeName\":\"Main bridge\"", json);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_SerialBridgeGateLogin_NeedsAClaimedBridge()
+    {
+        var (api, _, http) = NewBridgeTestClients(req => req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath.EndsWith("/bridges", StringComparison.Ordinal)
+            ? StubHttpMessageHandler.JsonResponse("""{"bridges":[{"id":"a1b2","displayId":"A1B2","name":"Gate","state":"assigned","online":true,"registeredBy":"alice","registeredAt":"t"}]}""")
+            : StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
+        using var _http = http;
+        var vm = new SystemSettingsViewModel(api)
+        {
+            GatePhone = "5550100",
+            Transports = new TransportsInfo { BridgeEnabled = true },
+            GateLogin = new GateLoginDto { ConnType = ConnTypes.DksCellular, DksUser = "u" },
+        };
+        var request = new GateLoginUpdateRequest(null, connType: ConnTypes.SerialBridge);
+
+        Assert.Equal("Claim a bridge first", vm.GetGateLoginValidationError(request));
+        Assert.Null(vm.GetGateLoginValidationError(request with { BridgeDevice = "a1b2" }));
+
+        await vm.LoadBridgesAsync();
+        Assert.Null(vm.GetGateLoginValidationError(request));
+
+        var body = JsonSerializer.Serialize(request with { BridgeDevice = "a1b2" }, DoorkingJsonContext.Default.GateLoginUpdateRequest);
+        Assert.Contains("\"connType\":\"serial_bridge\"", body);
+        Assert.Contains("\"bridgeDevice\":\"a1b2\"", body);
+        Assert.DoesNotContain("dksUser", body);
+    }
+
+    private static (DoorkingApiClient Api, GateSseClient Sse, HttpClient Http) NewBridgeTestClients(
+        Func<HttpRequestMessage, HttpResponseMessage> handler)
+    {
+        var store = new InMemorySessionStore(new SessionState(ServerUrl: "https://gate.example.com", Token: "[redacted]]"));
+        var http = new HttpClient(new StubHttpMessageHandler(handler));
+        return (new DoorkingApiClient(http, store), new GateSseClient(http, store), http);
+    }
+
+    [Fact]
+    public void BridgeRowItem_ShowsUpdateBadgeAndCapabilityGatedIdentify()
+    {
+        var bridge = new BridgeDeviceInfo
+        {
+            Id = "dev1",
+            DisplayId = "DEV1",
+            Name = "Main",
+            State = BridgeWire.StateAssigned,
+            Online = true,
+            BoardVariant = BridgeWire.BoardP4Eth,
+            KeySource = BridgeWire.KeyEcdsaEfuse,
+            Firmware = "1.2.0",
+            Features = ["identify_led"],
+        };
+        var latest = new GithubBridgeOtaVariant { BoardVariant = BridgeWire.BoardP4Eth, Version = "1.3.0" };
+
+        var row = new BridgeRowItem(bridge, latest);
+        Assert.True(row.HasUpdate);
+        Assert.Equal("Update v1.3.0", row.UpdateBadgeText);
+        Assert.True(row.CanIdentify);
+        Assert.Equal("Online", row.StatusText);
+        Assert.Contains("ECDSA eFuse", row.DetailText);
+        Assert.Contains("P4 PoE Ethernet", row.DetailText);
+
+        var current = new BridgeRowItem(bridge with { Firmware = "1.3.0", Features = [] }, latest);
+        Assert.False(current.HasUpdate);
+        Assert.False(current.CanIdentify);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_UnknownConnType_IsReadOnlyAndBridgeSectionFollowsTransports()
+    {
+        var (api, _, http) = NewBridgeTestClients(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
+        using var _http = http;
+        var vm = new SystemSettingsViewModel(api);
+
+        Assert.True(vm.IsConnTypeKnown);
+        Assert.False(vm.ShowBridgeSection);
+
+        vm.Transports = new TransportsInfo { BridgeEnabled = true };
+        Assert.True(vm.ShowBridgeSection);
+
+        vm.GateLogin = new GateLoginDto { ConnType = "quantum_link" };
+        Assert.False(vm.IsConnTypeKnown);
+        Assert.False(vm.ShowBridgeSection);
+        Assert.Equal("Manage this gate's connection from the web app.", SystemSettingsViewModel.UnknownConnTypeNote);
+
+        vm.Transports = null;
+        vm.GateLogin = new GateLoginDto { ConnType = ConnTypes.SerialBridge };
+        Assert.True(vm.ShowBridgeSection);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_Bridges_LoadClaimAndRequireCompleteClaimForm()
+    {
+        var (api, _, http) = NewBridgeTestClients(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gates/5550100/bridges") => StubHttpMessageHandler.JsonResponse(
+                """{"bridges":[{"id":"dev1","displayId":"DEV1","name":"Main","state":"assigned","online":true,"boardVariant":"p4-eth","firmware":"1.0.0","registeredBy":"a","registeredAt":"x"}]}"""),
+            ("GET", "/api/bridge/ota-releases/github-latest") => StubHttpMessageHandler.JsonResponse(
+                """{"repo":"r","tag":"v1.1.0","version":"1.1.0","releaseUrl":"u","variants":[{"boardVariant":"p4-eth","version":"1.1.0","filename":"f","size":1,"sha256":"s","alreadyImported":false}]}"""),
+            ("POST", "/api/gates/5550100/bridges") => StubHttpMessageHandler.JsonResponse("""{"bridge":null}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+        using var _http = http;
+        var vm = new SystemSettingsViewModel(api) { GatePhone = "5550100", Transports = new TransportsInfo { BridgeEnabled = true } };
+
+        await vm.LoadBridgesAsync();
+        var row = Assert.Single(vm.Bridges);
+        Assert.True(row.HasUpdate);
+        Assert.Equal("Update v1.1.0", row.UpdateBadgeText);
+
+        Assert.False(await vm.ClaimBridgeAsync("dev2", "Spare", "abcd"));
+        Assert.Contains("XXXX-XXXX", vm.BridgeErrorMessage);
+
+        Assert.True(await vm.ClaimBridgeAsync("dev2", "Spare", "abcd1234"), vm.BridgeErrorMessage);
+    }
+
+    [Fact]
+    public async Task StaffGateViewModel_BridgeUnsafeSection_BlocksConfirmSendAndOfflineJobIsFlagged()
+    {
+        var (api, sse, http) = NewBridgeTestClients(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
+        using var _http = http;
+        using var vm = new StaffGateViewModel(api, sse);
+
+        vm.SendPreview = new SendPreviewDto { BridgeUnsafeSection = "cards" };
+        Assert.False(vm.CanConfirmSend);
+        Assert.Contains("cannot safely send", vm.BridgeUnsafeWarning);
+
+        vm.SendPreview = new SendPreviewDto();
+        Assert.True(vm.CanConfirmSend);
+        Assert.Equal(string.Empty, vm.BridgeUnsafeWarning);
+
+        vm.CurrentJob = new JobDto { State = "failed", LinkOffline = true };
+        Assert.True(vm.IsLinkOffline);
+        Assert.NotEqual(string.Empty, vm.LinkOfflineNote);
+    }
+
+    [Fact]
+    public void ResidentPortalViewModel_OfflineBusyReason_MarksGateOffline()
+    {
+        var (api, sse, http) = NewBridgeTestClients(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
+        using var _http = http;
+        using var vm = new ResidentPortalViewModel(api, sse);
+
+        vm.Status = new PortalStatusReply { Available = false, BusyReason = "offline" };
+        Assert.True(vm.IsGateOffline);
+        Assert.Equal("Gate offline", ResidentPortalViewModel.GateOfflineText);
+
+        vm.Status = new PortalStatusReply { Available = false, BusyReason = "busy" };
+        Assert.False(vm.IsGateOffline);
+    }
+
+    [Fact]
+    public void HistoryAndGatePicker_MapBridgeLoginMethodAndSerialBridgeAddGate()
+    {
+        Assert.Equal("Bridge device", HistoryViewModel.FormatEventAction("bridge"));
+        Assert.Equal("passkey", HistoryViewModel.FormatEventAction(" passkey "));
+
+        var normalized = GatePickerViewModel.NormalizeAddGateRequest(
+            new AddGateRequest(null, "1234", "u", "p", connType: ConnTypes.SerialBridge, dksPhone: "555"));
+        Assert.Equal(ConnTypes.SerialBridge, normalized.ConnType);
+        Assert.Null(normalized.DksUser);
+        Assert.Null(normalized.DksPhone);
+        Assert.Null(normalized.BridgeDevice);
+    }
+
     private static HttpResponseMessage Execute(Func<HttpResponseMessage> action) => action();
 }

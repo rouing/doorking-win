@@ -999,7 +999,7 @@ public sealed class DomainHelpersTests
     public void ConnTypeHelper_ListsAllModesWithLabels()
     {
         Assert.Equal(
-            [ConnTypes.DksCellular, ConnTypes.DksDataIp, ConnTypes.DksVoip, ConnTypes.ImServerModem, ConnTypes.NetworkTcp, ConnTypes.Rs232, ConnTypes.LocalSerial],
+            [ConnTypes.DksCellular, ConnTypes.DksDataIp, ConnTypes.DksVoip, ConnTypes.ImServerModem, ConnTypes.NetworkTcp, ConnTypes.Rs232, ConnTypes.SerialBridge, ConnTypes.LocalSerial],
             ConnTypeHelper.Options.Select(o => o.Value).ToArray());
         Assert.Equal("DKS Cellular", ConnTypeHelper.GetLabel(ConnTypes.DksCellular));
         Assert.Equal("DKS Data over IP", ConnTypeHelper.GetLabel(ConnTypes.DksDataIp));
@@ -1018,6 +1018,7 @@ public sealed class DomainHelpersTests
     [Theory]
     [InlineData(ConnTypes.NetworkTcp)]
     [InlineData(ConnTypes.Rs232)]
+    [InlineData(ConnTypes.SerialBridge)]
     public void ConnTypeHelper_DirectLinks_HaveFullImageLiveRelayCapabilities(string connType)
     {
         var option = ConnTypeHelper.GetOption(connType);
@@ -1064,10 +1065,10 @@ public sealed class DomainHelpersTests
     [Theory]
     [InlineData(null, "dks_cellular", 0)]
     [InlineData("", "dks_cellular", 0)]
-    [InlineData("bogus", "dks_cellular", 0)]
+    [InlineData("bogus", "bogus", 0)]
     [InlineData(" IM_SERVER_MODEM ", "im_server_modem", 3)]
     [InlineData("dks_voip", "dks_voip", 2)]
-    public void ConnTypeHelper_NormalizesUnknownValuesToCellular(string? input, string expected, int index)
+    public void ConnTypeHelper_NormalizesBlankToCellularAndKeepsUnknownNames(string? input, string expected, int index)
     {
         Assert.Equal(expected, ConnTypeHelper.Normalize(input));
         Assert.Equal(index, ConnTypeHelper.IndexOf(input));
@@ -1097,7 +1098,7 @@ public sealed class DomainHelpersTests
     {
         Assert.Equal(ConnTypes.LocalSerial, ConnTypeHelper.Normalize("local_serial"));
         Assert.Equal(ConnTypes.LocalSerial, ConnTypeHelper.Normalize(" LOCAL_SERIAL "));
-        Assert.Equal(6, ConnTypeHelper.IndexOf(ConnTypes.LocalSerial));
+        Assert.Equal(7, ConnTypeHelper.IndexOf(ConnTypes.LocalSerial));
         Assert.True(ConnTypeHelper.IsClient(ConnTypes.LocalSerial));
         Assert.False(ConnTypeHelper.IsDirect(ConnTypes.LocalSerial));
 
@@ -1129,4 +1130,61 @@ public sealed class DomainHelpersTests
         Assert.Contains(withCurrent, o => o.Value == ConnTypes.LocalSerial);
         Assert.Equal(6, ConnTypeHelper.IndexOf(withCurrent, ConnTypes.LocalSerial));
     }
+
+    [Fact]
+    public void ConnTypeHelper_SerialBridge_IsOfferedOnlyWhenBridgeEnabledOrCurrent()
+    {
+        static string[] Values(IReadOnlyList<ConnTypeOption> options) => options.Select(o => o.Value).ToArray();
+
+        Assert.DoesNotContain(ConnTypes.SerialBridge, Values(ConnTypeHelper.GetAvailableOptions(new TransportsInfo(true, [1040], true))));
+        Assert.Contains(
+            ConnTypes.SerialBridge,
+            Values(ConnTypeHelper.GetAvailableOptions(new TransportsInfo { BridgeEnabled = true })));
+        Assert.Contains(
+            ConnTypes.SerialBridge,
+            Values(ConnTypeHelper.GetAvailableOptions(new TransportsInfo(), ConnTypes.SerialBridge)));
+        Assert.Equal("Serial Bridge", ConnTypeHelper.GetLabel(ConnTypes.SerialBridge));
+        Assert.True(ConnTypeHelper.SupportsLiveRelays(ConnTypes.SerialBridge, null));
+        Assert.True(ConnTypeHelper.SupportsServerInitiated(ConnTypes.SerialBridge));
+        Assert.True(ConnTypeHelper.GetOption(ConnTypes.SerialBridge).FullImageSync);
+        Assert.False(ConnTypeHelper.IsClient(ConnTypes.SerialBridge));
+    }
+
+    [Fact]
+    public void ConnTypeHelper_UnknownType_IsPreservedAndNotKnown()
+    {
+        Assert.False(ConnTypeHelper.IsKnown("quantum_link"));
+        Assert.Equal("quantum_link", ConnTypeHelper.Normalize(" quantum_link "));
+        Assert.Equal("quantum_link", ConnTypeHelper.GetLabel("quantum_link"));
+        Assert.True(ConnTypeHelper.IsKnown(null));
+        Assert.True(ConnTypeHelper.IsKnown(" SERIAL_BRIDGE "));
+        Assert.Equal("Serial Bridge", ConnTypeHelper.GetLabel("SERIAL_BRIDGE"));
+    }
+
+    [Fact]
+    public void ConnTypeHelper_BridgeFormatters()
+    {
+        Assert.Equal("P4 PoE Ethernet", ConnTypeHelper.FormatBoardVariant("p4-eth"));
+        Assert.Equal("P4 Wi-Fi 6 + PoE", ConnTypeHelper.FormatBoardVariant("p4-wifi6"));
+        Assert.Equal("p5", ConnTypeHelper.FormatBoardVariant(" p5 "));
+        Assert.Equal("Unknown", ConnTypeHelper.FormatBoardVariant(null));
+        Assert.Equal("ECDSA eFuse", ConnTypeHelper.FormatKeySource("ecdsa_efuse"));
+        Assert.Equal("Software NVS", ConnTypeHelper.FormatKeySource("nvs_sw"));
+        Assert.Equal("Unknown", ConnTypeHelper.FormatKeySource(""));
+        Assert.Equal("AB12-CD34", ConnTypeHelper.FormatClaimCode("ab12 cd34 extra"));
+        Assert.Equal("AB1", ConnTypeHelper.FormatClaimCode("a-b 1"));
+        Assert.Equal(string.Empty, ConnTypeHelper.FormatClaimCode(null));
+    }
+
+    [Theory]
+    [InlineData("1.2.4", "1.2.3", true)]
+    [InlineData("v1.10.0", "1.9.9", true)]
+    [InlineData("2.0.0-rc1", "1.99.99", true)]
+    [InlineData("1.2.3", "1.2.3", false)]
+    [InlineData("1.2.2", "1.2.3", false)]
+    [InlineData("1.3", "1.2.9", true)]
+    [InlineData("garbage", "1.0.0", false)]
+    [InlineData("1.0.0", null, false)]
+    public void ConnTypeHelper_IsNewerSemver(string? candidate, string? current, bool expected) =>
+        Assert.Equal(expected, ConnTypeHelper.IsNewerSemver(candidate, current));
 }

@@ -5,6 +5,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:models="using:Doorking.Core.Models"
+    xmlns:vm="using:Doorking.Core.ViewModels"
     xmlns:helpers="using:Doorking.WinUI.Helpers">
 
     <Grid RowSpacing="12">
@@ -108,7 +109,7 @@
 
                                         <StackPanel Grid.Column="0" Spacing="2">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                                <TextBlock Text="{x:Bind Action}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                <TextBlock Text="{x:Bind vm:HistoryViewModel.FormatEventAction(Action)}" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                                 <TextBlock Text="{x:Bind User}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
                                                 <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(Time)}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
                                             </StackPanel>

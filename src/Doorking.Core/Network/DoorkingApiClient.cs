@@ -1654,6 +1654,142 @@ public sealed class DoorkingApiClient
         return await SendAndReadBytesAsync(request, ct).ConfigureAwait(false);
     }
 
+    // --- Gate-Owned Serial Bridges ---
+
+    private static string BridgePath(string phone, string bridgeId, string suffix = "") =>
+        $"api/gates/{EscapeSegment(phone)}/bridges/{EscapeSegment(bridgeId)}{suffix}";
+
+    public async Task<IReadOnlyList<BridgeDeviceInfo>> ListBridgesAsync(string phone, CancellationToken ct = default) =>
+        (await SendJsonAsync(
+            HttpMethod.Get,
+            $"api/gates/{EscapeSegment(phone)}/bridges",
+            DoorkingJsonContext.Default.BridgeListReply,
+            ct).ConfigureAwait(false)).Bridges;
+
+    /// <summary>Claims a pending bridge for the gate; <see cref="ClaimBridgeRequest.Assign"/> also makes it the gate's connection.</summary>
+    public Task<BridgeReply> ClaimBridgeAsync(string phone, ClaimBridgeRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return SendJsonAsync(
+            HttpMethod.Post,
+            $"api/gates/{EscapeSegment(phone)}/bridges",
+            request,
+            DoorkingJsonContext.Default.ClaimBridgeRequest,
+            DoorkingJsonContext.Default.BridgeReply,
+            ct);
+    }
+
+    public Task<BridgeReply> RenameBridgeAsync(string phone, string bridgeId, string name, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Put,
+            BridgePath(phone, bridgeId),
+            new RenameBridgeRequest { Name = name },
+            DoorkingJsonContext.Default.RenameBridgeRequest,
+            DoorkingJsonContext.Default.BridgeReply,
+            ct);
+
+    /// <summary>Forgets a bridge (refused while it is the gate's active, non-revoked bridge) and returns the remaining list.</summary>
+    public async Task<IReadOnlyList<BridgeDeviceInfo>> ForgetBridgeAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        (await SendJsonAsync(
+            HttpMethod.Delete,
+            BridgePath(phone, bridgeId),
+            DoorkingJsonContext.Default.BridgeListReply,
+            ct).ConfigureAwait(false)).Bridges;
+
+    public Task<IdentifyBridgeReply> IdentifyBridgeAsync(string phone, string bridgeId, int? seconds = null, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            BridgePath(phone, bridgeId, "/identify"),
+            new IdentifyBridgeRequest { Seconds = seconds },
+            DoorkingJsonContext.Default.IdentifyBridgeRequest,
+            DoorkingJsonContext.Default.IdentifyBridgeReply,
+            ct);
+
+    public Task<OkResponse> RevokeBridgeAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        SendAndExpectOkAsync(
+            HttpMethod.Post,
+            BridgePath(phone, bridgeId, "/revoke"),
+            new RevokeBridgeRequest(),
+            DoorkingJsonContext.Default.RevokeBridgeRequest,
+            ct);
+
+    public Task<BridgeAdminStatus> GetBridgeStatusAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        SendJsonAsync(HttpMethod.Get, BridgePath(phone, bridgeId, "/status"), DoorkingJsonContext.Default.BridgeAdminStatus, ct);
+
+    public Task<BridgeAtResult> RecoverBridgeRadioAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        SendEmptyJsonObjectAsync(
+            HttpMethod.Post,
+            BridgePath(phone, bridgeId, "/radio/recover"),
+            DoorkingJsonContext.Default.BridgeAtResult,
+            ct);
+
+    public Task<BridgeRestartReply> RestartBridgeAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        SendEmptyJsonObjectAsync(
+            HttpMethod.Post,
+            BridgePath(phone, bridgeId, "/restart"),
+            DoorkingJsonContext.Default.BridgeRestartReply,
+            ct);
+
+    /// <summary>Issues a one-time Security 2 local sign-in grant (30 to 600 s; server default 300).</summary>
+    public Task<BridgeLocalAuthGrant> IssueBridgeLocalAuthGrantAsync(string phone, string bridgeId, int? ttlS = null, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            BridgePath(phone, bridgeId, "/local-auth-grant"),
+            new BridgeLocalAuthGrantRequest { TtlS = ttlS },
+            DoorkingJsonContext.Default.BridgeLocalAuthGrantRequest,
+            DoorkingJsonContext.Default.BridgeLocalAuthGrant,
+            ct);
+
+    public Task<BridgeLocalUserReveal> RevealBridgeLocalUserAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        SendEmptyJsonObjectAsync(
+            HttpMethod.Post,
+            BridgePath(phone, bridgeId, "/local-user/reveal"),
+            DoorkingJsonContext.Default.BridgeLocalUserReveal,
+            ct);
+
+    public Task<BridgeOtaStartReply> StartBridgeOtaAsync(string phone, string bridgeId, string releaseId, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            BridgePath(phone, bridgeId, "/ota/start"),
+            new BridgeOtaStartRequest { ReleaseId = releaseId },
+            DoorkingJsonContext.Default.BridgeOtaStartRequest,
+            DoorkingJsonContext.Default.BridgeOtaStartReply,
+            ct);
+
+    /// <summary>Live OTA status; null when no update has run for this bridge.</summary>
+    public async Task<BridgeOtaStatus?> GetBridgeOtaStatusAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        (await SendJsonAsync(
+            HttpMethod.Get,
+            BridgePath(phone, bridgeId, "/ota/status"),
+            DoorkingJsonContext.Default.BridgeOtaStatusReply,
+            ct).ConfigureAwait(false)).Ota;
+
+    public Task<BridgeOtaAbortReply> AbortBridgeOtaAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        SendEmptyJsonObjectAsync(
+            HttpMethod.Post,
+            BridgePath(phone, bridgeId, "/ota/abort"),
+            DoorkingJsonContext.Default.BridgeOtaAbortReply,
+            ct);
+
+    // --- Bridge OTA releases ---
+
+    public Task<GithubBridgeOtaLatest> GetGithubBridgeOtaLatestAsync(bool refresh = false, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            "api/bridge/ota-releases/github-latest" + (refresh ? "?refresh=1" : string.Empty),
+            DoorkingJsonContext.Default.GithubBridgeOtaLatest,
+            ct);
+
+    /// <summary>Imports bridge firmware from GitHub Releases onto the server (needs a step-up passkey).</summary>
+    public Task<GithubBridgeOtaImportResult> ImportGithubBridgeOtaAsync(string? tag = null, string? boardVariant = null, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            "api/bridge/ota-releases/github-import",
+            new GithubBridgeOtaImportRequest { Tag = tag, BoardVariant = boardVariant },
+            DoorkingJsonContext.Default.GithubBridgeOtaImportRequest,
+            DoorkingJsonContext.Default.GithubBridgeOtaImportResult,
+            ct);
+
     // --- Helpers ---
 
     private async Task<TResponse> SendJsonAsync<TResponse>(

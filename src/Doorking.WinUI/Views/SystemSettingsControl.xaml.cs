@@ -330,13 +330,14 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         CustomDomain = 1 << 15,
         GateEmail = 1 << 16,
         ConnTypeOptions = 1 << 17,
+        Bridges = 1 << 18,
         PortalSection = PrefsPortal | Reports | Requests,
         GateConfigSection = PrefsGateConfig,
         CamerasSection = Cameras | CameraTest,
         IntegrationsSection = ApiKeys | Webhooks,
         All = Status | GateLogin | PrefsGeneral | PrefsPortal | PrefsGateConfig | Cameras | CameraTest
             | GateUsers | ApiKeys | Webhooks | Reports | Requests | ExtraRecipients | Branding | GateSso
-            | CustomDomain | GateEmail | ConnTypeOptions,
+            | CustomDomain | GateEmail | ConnTypeOptions | Bridges,
     }
 
     private enum EditGateUserDialogAction
@@ -1384,17 +1385,17 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     }
 
     public bool IsSoapLinkSelected =>
-        !ConnTypeHelper.IsDirect(_selectedGateConnType) && !ConnTypeHelper.IsClient(_selectedGateConnType);
+        IsGateLoginEditable && !ConnTypeHelper.IsDirect(_selectedGateConnType) && !ConnTypeHelper.IsClient(_selectedGateConnType);
 
-    public bool IsTcpLinkSelected => _selectedGateConnType == ConnTypes.NetworkTcp;
+    public bool IsTcpLinkSelected => IsGateLoginEditable && _selectedGateConnType == ConnTypes.NetworkTcp;
 
-    public bool IsSerialLinkSelected => _selectedGateConnType == ConnTypes.Rs232;
+    public bool IsSerialLinkSelected => IsGateLoginEditable && _selectedGateConnType == ConnTypes.Rs232;
 
-    public bool IsClientLinkSelected => ConnTypeHelper.IsClient(_selectedGateConnType);
+    public bool IsClientLinkSelected => IsGateLoginEditable && ConnTypeHelper.IsClient(_selectedGateConnType);
 
     public bool IsBaudRateVisible => IsSerialLinkSelected || IsClientLinkSelected;
 
-    public bool IsMasterCodeEditable => !IsClientLinkSelected;
+    public bool IsMasterCodeEditable => IsGateLoginEditable && !ConnTypeHelper.IsClient(_selectedGateConnType);
 
     public string LocalSerialMasterCodeNote => ConnTypeHelper.LocalSerialMasterCodeError;
 
@@ -1566,6 +1567,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         _vm.ResidentRequests.CollectionChanged += OnRequestsCollectionChanged;
         _vm.ExtraRecipients.CollectionChanged += OnExtraRecipientsCollectionChanged;
         _vm.GateSsoProviders.CollectionChanged += OnGateSsoProvidersCollectionChanged;
+        _vm.Bridges.CollectionChanged += OnBridgeItemsCollectionChanged;
         _vm.ApplySessionContext(_shellVm.Session);
         ApplySync(SyncFlags.All, forceRebuild: false);
     }
@@ -1583,6 +1585,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         _vm.ResidentRequests.CollectionChanged -= OnRequestsCollectionChanged;
         _vm.ExtraRecipients.CollectionChanged -= OnExtraRecipientsCollectionChanged;
         _vm.GateSsoProviders.CollectionChanged -= OnGateSsoProvidersCollectionChanged;
+        _vm.Bridges.CollectionChanged -= OnBridgeItemsCollectionChanged;
         Interlocked.Exchange(ref _syncQueued, 0);
         Interlocked.Exchange(ref _pendingSyncFlags, 0);
     }
@@ -1675,7 +1678,17 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 or nameof(SystemSettingsViewModel.SessionVerifiedGateCount)
                 or nameof(SystemSettingsViewModel.DirectSignIn) => SyncFlags.Branding,
             nameof(SystemSettingsViewModel.IsAdmin) =>
-                SyncFlags.GateSso | SyncFlags.Branding | SyncFlags.CustomDomain | SyncFlags.GateEmail,
+                SyncFlags.GateSso | SyncFlags.Branding | SyncFlags.CustomDomain | SyncFlags.GateEmail | SyncFlags.Bridges,
+            nameof(SystemSettingsViewModel.BridgeBusy)
+                or nameof(SystemSettingsViewModel.BridgeErrorMessage)
+                or nameof(SystemSettingsViewModel.BridgeStatusMessage)
+                or nameof(SystemSettingsViewModel.GithubLatest)
+                or nameof(SystemSettingsViewModel.SelectedBridge)
+                or nameof(SystemSettingsViewModel.BridgeAdmin)
+                or nameof(SystemSettingsViewModel.BridgeOta)
+                or nameof(SystemSettingsViewModel.BridgeCredentialText)
+                or nameof(SystemSettingsViewModel.IsConnTypeKnown)
+                or nameof(SystemSettingsViewModel.ShowBridgeSection) => SyncFlags.Bridges,
             nameof(SystemSettingsViewModel.SsoCallbackBaseUrl)
                 or nameof(SystemSettingsViewModel.SsoBusy)
                 or nameof(SystemSettingsViewModel.SsoStatusMessage)
@@ -1712,8 +1725,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 or nameof(SystemSettingsViewModel.CanSaveGateEmail)
                 or nameof(SystemSettingsViewModel.CanTestGateEmail)
                 or nameof(SystemSettingsViewModel.CanResetGateEmail) => SyncFlags.GateEmail,
-            nameof(SystemSettingsViewModel.GateLogin) => SyncFlags.GateLogin,
-            nameof(SystemSettingsViewModel.Transports) => SyncFlags.ConnTypeOptions,
+            nameof(SystemSettingsViewModel.GateLogin) => SyncFlags.GateLogin | SyncFlags.Bridges,
+            nameof(SystemSettingsViewModel.Transports) => SyncFlags.ConnTypeOptions | SyncFlags.Bridges,
             nameof(SystemSettingsViewModel.Prefs) =>
                 SyncFlags.PrefsGeneral | SyncFlags.PrefsPortal | SyncFlags.PrefsGateConfig | SyncFlags.Cameras,
             nameof(SystemSettingsViewModel.RepeatedDeniedEnabled)
@@ -1776,7 +1789,9 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         if ((flags & SyncFlags.GateLogin) != 0 && _vm.GateLogin is { } login)
         {
             DksUser = login.DksUser ?? string.Empty;
-            DksLoginDescription = ConnTypeHelper.IsClient(login.ConnType)
+            DksLoginDescription = !_vm.IsConnTypeKnown
+                ? SystemSettingsViewModel.UnknownConnTypeNote
+                : ConnTypeHelper.IsClient(login.ConnType)
                 ? $"{ConnTypeHelper.GetLabel(login.ConnType)}: synced via desktop browser Web Serial. No DKS Cloud login is stored."
                 : ConnTypeHelper.IsDirect(login.ConnType)
                     ? $"{ConnTypeHelper.GetLabel(login.ConnType)}: direct link from the server. No DKS Cloud login is stored."
@@ -1794,6 +1809,11 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             RebuildGateConnTypeItems(login.ConnType);
             LiveRelaysSupported = _vm.LiveRelaysSupported;
             OnPropertyChanged(nameof(LiveRelaysUnavailableNote));
+        }
+
+        if ((flags & (SyncFlags.GateLogin | SyncFlags.ConnTypeOptions | SyncFlags.Bridges)) != 0)
+        {
+            ApplyBridgeSync();
         }
 
         if ((flags & SyncFlags.ConnTypeOptions) != 0)
@@ -3520,6 +3540,11 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     {
         await UiErrorGuard.RunAsync(async () =>
         {
+            if (!_vm.IsConnTypeKnown)
+            {
+                return;
+            }
+
             var selectedConnType = _selectedGateConnType;
             var connTypeChange = !string.Equals(
                 selectedConnType,
@@ -3548,6 +3573,14 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                     connType: connTypeChange,
                     serialDevice: GateSerialDevice.Trim(),
                     serialBaud: SelectedGateSerialBaud()),
+                ConnTypes.SerialBridge => new GateLoginUpdateRequest(
+                    dksUser: null,
+                    masterCode: masterCodeOrNull,
+                    connType: connTypeChange,
+                    bridgeDevice: _vm.SelectedBridge is { } picked
+                        && !string.Equals(picked.State, BridgeWire.StateRevoked, StringComparison.OrdinalIgnoreCase)
+                            ? picked.Id
+                            : null),
                 _ => new GateLoginUpdateRequest(
                     dksUser: DksUser.Trim(),
                     dksPassword: string.IsNullOrEmpty(DksPasswordBox.Password) ? null : DksPasswordBox.Password,
@@ -3616,6 +3649,16 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     {
         _selectedGateConnType = ConnTypeHelper.Normalize(connType);
         ConnTypeHelpText = ConnTypeHelper.GetDescription(_selectedGateConnType);
+        OnPropertyChanged(nameof(IsSoapLinkSelected));
+        OnPropertyChanged(nameof(IsTcpLinkSelected));
+        OnPropertyChanged(nameof(IsSerialLinkSelected));
+        OnPropertyChanged(nameof(IsClientLinkSelected));
+        OnPropertyChanged(nameof(IsBaudRateVisible));
+        OnPropertyChanged(nameof(IsMasterCodeEditable));
+    }
+
+    private void NotifyGateLoginEditabilityChanged()
+    {
         OnPropertyChanged(nameof(IsSoapLinkSelected));
         OnPropertyChanged(nameof(IsTcpLinkSelected));
         OnPropertyChanged(nameof(IsSerialLinkSelected));
