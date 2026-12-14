@@ -215,6 +215,7 @@ public static class ConnTypeHelper
         {
             BridgeWire.BoardP4Eth => "P4 PoE Ethernet",
             BridgeWire.BoardP4Wifi6 => "P4 Wi-Fi 6 + PoE",
+            BridgeWire.BoardP4Nano => "P4 Nano (Wi-Fi 6)",
             _ => string.IsNullOrWhiteSpace(variant) ? "Unknown" : variant.Trim(),
         };
 
