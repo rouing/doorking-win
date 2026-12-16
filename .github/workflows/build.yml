@@ -17,6 +17,14 @@ on:
 permissions:
   contents: read
 
+# Superseded main/PR runs are cancelled; tag (release) runs never are.
+concurrency:
+  # Manual runs get their own group so a push to main cannot cancel a signing run.
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && 'manual-' || '' }}${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+# Artifacts are uploaded (and bundle/sign/publish/release run) only for v* tags or a manual
+# workflow_dispatch with sign_direct=true. Main pushes and PRs build and verify every package but upload nothing.
 jobs:
   test-core:
     name: Test Doorking.Core (.NET 10)
@@ -42,12 +50,13 @@ jobs:
         run: dotnet test tests/Doorking.Core.Tests/Doorking.Core.Tests.csproj -c Release --verbosity normal
 
   build-winui:
-    name: Build & Package WinUI (${{ matrix.arch }})
-    needs: test-core
+    name: Build & Package WinUI (${{ matrix.arch }}, ${{ matrix.flavor }})
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
+        arch: [ arm64, x64 ]
+        flavor: [ store, direct, portable ]
         include:
           - arch: arm64
             platform: ARM64
@@ -124,6 +133,7 @@ jobs:
           winapp manifest update-assets src/Doorking.WinUI/Assets/icon.svg --manifest src/Doorking.WinUI/Package.appxmanifest
 
       - name: Package Microsoft Store MSIX & debug symbols (${{ matrix.arch }})
+        if: matrix.flavor == 'store'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts, symbols-staging | Out-Null
@@ -175,11 +185,13 @@ jobs:
           Write-Host "Created Store symbols archive with: $(($pdbs | ForEach-Object Name) -join ', ')"
 
       - name: Package Direct/GitHub Release MSIX (${{ matrix.arch }})
+        if: matrix.flavor == 'direct'
         shell: pwsh
         env:
           CERTUM_PUBLISHER: ${{ vars.CERTUM_PUBLISHER }}
           CERTUM_PUBLISHER_DISPLAY_NAME: ${{ vars.CERTUM_PUBLISHER_DISPLAY_NAME }}
         run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           $manifestPath = (Resolve-Path "src/Doorking.WinUI/Package.appxmanifest").Path
           $storeManifestBackup = [System.IO.File]::ReadAllText($manifestPath)
           try {
@@ -245,10 +257,14 @@ jobs:
               & $makeappx.FullName unpack /p $directMsixPath /d $unpackDir /o
               if ($LASTEXITCODE -ne 0) { throw "makeappx unpack failed with exit code $LASTEXITCODE" }
 
+              # This job no longer shares a workspace with the Store build, so take the PDBs from its own bin output.
+              $builtPdbs = Get-ChildItem -Path "src/Doorking.WinUI/bin" -Recurse -Filter "*.pdb" -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -in $requiredPdbs } |
+                Sort-Object LastWriteTime -Descending
               foreach ($pdb in $requiredPdbs) {
-                $srcPdb = "symbols-staging/$pdb"
-                if (-not (Test-Path $srcPdb)) { throw "Missing staged symbol file: $srcPdb" }
-                Copy-Item $srcPdb -Destination "$unpackDir/$pdb" -Force
+                $srcPdb = $builtPdbs | Where-Object Name -eq $pdb | Select-Object -First 1
+                if ($null -eq $srcPdb) { throw "Missing app symbol file under src/Doorking.WinUI/bin: $pdb" }
+                Copy-Item $srcPdb.FullName -Destination "$unpackDir/$pdb" -Force
               }
               foreach ($generated in @("AppxBlockMap.xml", "[Content_Types].xml", "AppxSignature.p7x", "AppxMetadata\CodeIntegrity.cat")) {
                 $genPath = Join-Path $unpackDir $generated
@@ -270,8 +286,10 @@ jobs:
           }
 
       - name: Publish self-contained portable build (${{ matrix.arch }})
+        if: matrix.flavor == 'portable'
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           dotnet publish src/Doorking.WinUI/Doorking.WinUI.csproj `
             -c Release `
             -r win-${{ matrix.arch }} `
@@ -295,6 +313,7 @@ jobs:
           Compress-Archive -Path "publish/win-${{ matrix.arch }}\*" -DestinationPath "artifacts/DoorkingGate-win-${{ matrix.arch }}-portable.zip" -Force
 
       - name: Upload Store build artifacts (${{ matrix.arch }})
+        if: ${{ matrix.flavor == 'store' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_direct == true)) }}
         uses: actions/upload-artifact@v7
         with:
           name: doorking-gate-store-${{ matrix.arch }}
@@ -302,19 +321,31 @@ jobs:
             artifacts/DoorkingGate-store-${{ matrix.arch }}.msix
             artifacts/DoorkingGate-store-${{ matrix.arch }}.appxsym
           if-no-files-found: error
+          retention-days: 1
 
-      - name: Upload unsigned Direct build artifacts (${{ matrix.arch }})
+      - name: Upload unsigned Direct MSIX (${{ matrix.arch }})
+        if: ${{ matrix.flavor == 'direct' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_direct == true)) }}
         uses: actions/upload-artifact@v7
         with:
           name: doorking-gate-direct-unsigned-${{ matrix.arch }}
-          path: |
-            artifacts/DoorkingGate-win-${{ matrix.arch }}.msix
-            artifacts/DoorkingGate-win-${{ matrix.arch }}-portable.zip
+          path: artifacts/DoorkingGate-win-${{ matrix.arch }}.msix
           if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload unsigned portable zip (${{ matrix.arch }})
+        if: ${{ matrix.flavor == 'portable' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_direct == true)) }}
+        uses: actions/upload-artifact@v7
+        with:
+          # Name keeps the doorking-gate-direct-unsigned-* prefix so sign-direct's pattern download picks it up.
+          name: doorking-gate-direct-unsigned-portable-${{ matrix.arch }}
+          path: artifacts/DoorkingGate-win-${{ matrix.arch }}-portable.zip
+          if-no-files-found: error
+          retention-days: 1
 
   bundle-store:
     name: Bundle Store MSIXBundle & MSIXUpload
-    needs: build-winui
+    needs: [ test-core, build-winui ]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_direct == true)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -363,49 +394,11 @@ jobs:
             bundle-out/DoorkingGate-store.msixbundle
             bundle-out/DoorkingGate-store.msixupload
           if-no-files-found: error
-
-      - name: Download unsigned Direct artifacts for bundle validation
-        if: ${{ !(startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_direct == true)) }}
-        uses: actions/download-artifact@v8
-        with:
-          pattern: doorking-gate-direct-unsigned-*
-          path: downloaded-direct-unsigned
-          merge-multiple: true
-
-      - name: Validate unsigned Direct MSIXBundle
-        if: ${{ !(startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_direct == true)) }}
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path win-bundle-in, direct-bundle-out | Out-Null
-          Copy-Item "downloaded-direct-unsigned/DoorkingGate-win-arm64.msix" "win-bundle-in/"
-          Copy-Item "downloaded-direct-unsigned/DoorkingGate-win-x64.msix" "win-bundle-in/"
-
-          [xml]$xml = Get-Content -Path "src/Doorking.WinUI/Package.appxmanifest" -Raw
-          $bundleVersion = $xml.Package.Identity.Version
-          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -match '^v(\d+\.\d+\.\d+)$') {
-            $bundleVersion = "$($Matches[1]).0"
-          }
-
-          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "makeappx.exe" |
-            Where-Object { $_.FullName -like "*\x64\makeappx.exe" } |
-            Sort-Object FullName -Descending |
-            Select-Object -First 1
-          if ($null -eq $makeappx) { throw "makeappx.exe not found in Windows Kits" }
-
-          & $makeappx.FullName bundle /d win-bundle-in /p "direct-bundle-out/DoorkingGate-win.msixbundle" /bv $bundleVersion /o
-          if ($LASTEXITCODE -ne 0) { throw "Direct makeappx bundle failed with exit code $LASTEXITCODE" }
-
-      - name: Upload unsigned Direct MSIXBundle
-        if: ${{ !(startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_direct == true)) }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: doorking-gate-direct-bundle-unsigned
-          path: direct-bundle-out/DoorkingGate-win.msixbundle
-          if-no-files-found: error
+          retention-days: 7
 
   sign-direct:
     name: Sign Direct MSIX, Bundle & Portable Binaries
-    needs: build-winui
+    needs: [ test-core, build-winui ]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_direct == true)
     runs-on: windows-latest
     environment: signing
@@ -492,10 +485,11 @@ jobs:
             signed-out/DoorkingGate-win-x64-portable.zip
             signed-out/DoorkingGate-win-arm64-portable.zip
           if-no-files-found: error
+          retention-days: 7
 
   publish-store:
     name: Publish to Microsoft Store
-    needs: [ bundle-store, sign-direct ]
+    needs: [ test-core, bundle-store, sign-direct ]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     steps:
@@ -545,7 +539,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [ bundle-store, sign-direct ]
+    needs: [ test-core, bundle-store, sign-direct ]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
