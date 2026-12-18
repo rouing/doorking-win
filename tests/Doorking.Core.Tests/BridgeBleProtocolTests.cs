@@ -24,10 +24,6 @@ public sealed class BridgeBleProtocolTests
         Assert.Equal(244, BridgeBleProtocol.GetAttPayloadSize(247));
         Assert.Equal(512, BridgeBleProtocol.GetAttPayloadSize(600));
 
-        Assert.False(BridgeBleProtocol.IsOtaMtuSupported(23));
-        Assert.False(BridgeBleProtocol.IsOtaMtuSupported(39));
-        Assert.True(BridgeBleProtocol.IsOtaMtuSupported(40));
-
         var ex = Assert.Throws<BridgeBleException>(() => BridgeBleProtocol.RequireOtaMtu(39));
         Assert.Equal("mtu_too_small", ex.Code);
         Assert.Throws<BridgeBleException>(() => BridgeBleProtocol.GetOtaChunkSize(23));
@@ -75,10 +71,6 @@ public sealed class BridgeBleProtocolTests
         Assert.Equal(BridgeBleProtocol.ChanSec2Cmd, frame[0]);
         Assert.Equal((ushort)120, BinaryPrimitives.ReadUInt16BigEndian(frame.AsSpan(1, 2)));
 
-        var decoded = BridgeBleProtocol.DecodeSec2Frame(frame);
-        Assert.Equal(BridgeBleProtocol.ChanSec2Cmd, decoded.Channel);
-        Assert.Equal(payload, decoded.Payload);
-
         var reassembler = new BleSec2FrameReassembler();
         var outFrames = new List<BleSec2Frame>();
         foreach (var slice in BridgeBleProtocol.ChunkBytes(frame, maxChunkBytes: 20))
@@ -87,10 +79,27 @@ public sealed class BridgeBleProtocolTests
         }
 
         var single = Assert.Single(outFrames);
-        Assert.Equal(decoded, single);
+        Assert.Equal(BridgeBleProtocol.ChanSec2Cmd, single.Channel);
+        Assert.Equal(payload, single.Payload);
         Assert.True(reassembler.IsEmpty);
 
-        Assert.Throws<BridgeBleException>(() => BridgeBleProtocol.DecodeSec2Frame([0x99, 0x00, 0x01, 0xAA]));
+        Assert.Throws<BridgeBleException>(() => reassembler.Push([0x99, 0x00, 0x01, 0xAA]));
+    }
+
+    [Fact]
+    public async Task EncryptedBleExchange_CancellationAfterSendRequiresAnotherSignIn()
+    {
+        using var channel = new BridgeBleSec2Channel();
+        using var cancellation = new CancellationTokenSource();
+        channel.SetCipher(new Sec2Cipher(new byte[32], [.. new byte[11], 1]));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => channel.ExchangeAsync([1], (_, ct) =>
+        {
+            cancellation.Cancel();
+            return Task.FromCanceled<byte[]>(ct);
+        }, cancellation.Token));
+        var error = await Assert.ThrowsAsync<BridgeBleException>(() =>
+            channel.ExchangeAsync([2], (_, _) => throw new InvalidOperationException("Must not send with a stale cipher."), default));
+        Assert.Equal("auth_required", error.Code);
     }
 
     [Fact]

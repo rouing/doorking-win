@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Doorking.Core;
 using Doorking.Core.Auth;
+using Doorking.Core.Bridge;
 using Doorking.Core.Domain;
 using Doorking.Core.Helpers;
 using Doorking.Core.Models;
@@ -707,7 +708,8 @@ public sealed class ViewModelsAndDiTests
 
         using var httpClient = new HttpClient(stub);
         var api = new DoorkingApiClient(httpClient, store);
-        var vm = new SystemSettingsViewModel(api);
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks);
 
         await vm.LoadAsync("5550100");
         Assert.Equal("dks_admin", vm.GateLogin?.DksUser);
@@ -829,7 +831,8 @@ public sealed class ViewModelsAndDiTests
 
         using var httpClient = new HttpClient(stub);
         var api = new DoorkingApiClient(httpClient, store);
-        var vm = new SystemSettingsViewModel(api);
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks);
 
         var refreshRequests = 0;
         vm.GateDataRefreshRequested += (_, _) => refreshRequests++;
@@ -1261,7 +1264,8 @@ public sealed class ViewModelsAndDiTests
 
         using var httpClient = new HttpClient(stub);
         var api = new DoorkingApiClient(httpClient, store);
-        var vm = new SystemSettingsViewModel(api);
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks);
 
         await vm.LoadAsync("5550100");
         Assert.True(vm.RepeatedDeniedEnabled);
@@ -1361,7 +1365,8 @@ public sealed class ViewModelsAndDiTests
         Assert.True(stub.Requests.Count > afterHistoryFirst);
 
         // SystemSettingsViewModel
-        var sysVm = new SystemSettingsViewModel(api);
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var sysVm = new SystemSettingsViewModel(api, bridgeLocks);
         var beforeSys = stub.Requests.Count;
         await sysVm.LoadAsync("5550100");
         var afterSysFirst = stub.Requests.Count;
@@ -2550,7 +2555,8 @@ public sealed class ViewModelsAndDiTests
         using var authHandler = new DoorkingAuthHandler(store, stub);
         using var httpClient = new HttpClient(authHandler);
         var api = new DoorkingApiClient(httpClient, store);
-        var vm = new SystemSettingsViewModel(api) { GatePhone = "5550100" };
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks) { GatePhone = "5550100" };
 
         var events = new List<GateBrandingChangedEventArgs>();
         vm.BrandingChanged += (_, args) => events.Add(args);
@@ -3006,7 +3012,8 @@ public sealed class ViewModelsAndDiTests
         using var authHandler = new DoorkingAuthHandler(store, stub);
         using var httpClient = new HttpClient(authHandler);
         var api = new DoorkingApiClient(httpClient, store);
-        var vm = new SystemSettingsViewModel(api);
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks);
 
         // Non-admin load skips Gate SSO endpoint
         vm.IsAdmin = false;
@@ -3239,7 +3246,8 @@ public sealed class ViewModelsAndDiTests
         using var authHandler = new DoorkingAuthHandler(store, stub);
         using var httpClient = new HttpClient(authHandler);
         var api = new DoorkingApiClient(httpClient, store);
-        var vm = new SystemSettingsViewModel(api);
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks);
 
         // Non-admin load skips Gate Domain endpoint
         vm.IsAdmin = false;
@@ -3316,7 +3324,8 @@ public sealed class ViewModelsAndDiTests
         var stub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse("{}"));
         using var httpClient = new HttpClient(stub);
         var api = new DoorkingApiClient(httpClient, store);
-        var vm = new SystemSettingsViewModel(api) { IsAdmin = true };
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks) { IsAdmin = true };
 
         // Disabled / unloaded / blank input cannot save
         Assert.False(vm.CanSaveDomain);
@@ -3500,7 +3509,8 @@ public sealed class ViewModelsAndDiTests
 
         using var httpClient = new HttpClient(stub);
         var api = new DoorkingApiClient(httpClient, store);
-        var vm = new SystemSettingsViewModel(api) { IsAdmin = true };
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks) { IsAdmin = true };
 
         // 1. Load initial platform default state
         await vm.LoadAsync("5550100");
@@ -3698,7 +3708,8 @@ public sealed class ViewModelsAndDiTests
 
         using var httpClient = new HttpClient(stub);
         var api = new DoorkingApiClient(httpClient, store);
-        var vm = new SystemSettingsViewModel(api) { IsAdmin = true };
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks) { IsAdmin = true };
 
         // Load failure on /email must not break Prefs or DirDigits
         await vm.LoadAsync("5550100");
@@ -3938,7 +3949,8 @@ public sealed class ViewModelsAndDiTests
 
         // 5. SystemSettingsViewModel: Live Preview obeys Option A, DirectSignIn hides hub slug on single-gate
         //    custom domain, shows HubOrigin-anchored slug on multi-gate, and deletes dark variants when toggled OFF + saved.
-        var settingsVm = new SystemSettingsViewModel(api) { IsAdmin = true, GatePhone = "5550100" };
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var settingsVm = new SystemSettingsViewModel(api, bridgeLocks) { IsAdmin = true, GatePhone = "5550100" };
         settingsVm.ApplySessionContext(shell.Session);
         settingsVm.ApplyGateBranding(gate);
 
@@ -4479,7 +4491,8 @@ public sealed class ViewModelsAndDiTests
         using var authHandler = new DoorkingAuthHandler(store, stub);
         using var httpClient = new HttpClient(authHandler);
         var api = new DoorkingApiClient(httpClient, store);
-        var vm = new SystemSettingsViewModel(api) { IsAdmin = true, GatePhone = "5550100" };
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks) { IsAdmin = true, GatePhone = "5550100" };
 
         Assert.True(vm.PortalAllowSocialLogin);
 
@@ -4640,7 +4653,8 @@ public sealed class ViewModelsAndDiTests
 
         using var httpClient = new HttpClient(stub);
         var api = new DoorkingApiClient(httpClient, store);
-        var vm = new SystemSettingsViewModel(api)
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks)
         {
             GatePhone = "5550100",
             GateLoginCheckPollInterval = TimeSpan.FromMilliseconds(1),
@@ -4731,7 +4745,8 @@ public sealed class ViewModelsAndDiTests
 
         using var httpClient = new HttpClient(stub);
         var api = new DoorkingApiClient(httpClient, store);
-        var vm = new SystemSettingsViewModel(api) { GatePhone = "5550100" };
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks) { GatePhone = "5550100" };
 
         vm.ApplySessionContext(new SessionResponse { Transports = new TransportsInfo(networkEnabled: true, allowedPorts: [1040]) });
         Assert.Contains(vm.ConnTypeOptions, o => o.Value == ConnTypes.NetworkTcp);
@@ -4784,7 +4799,8 @@ public sealed class ViewModelsAndDiTests
 
         using var httpClient = new HttpClient(stub);
         var api = new DoorkingApiClient(httpClient, store);
-        var vm = new SystemSettingsViewModel(api)
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks)
         {
             GatePhone = "5550100",
             GateLogin = new GateLoginDto { DksUser = "dks-user", DksPasswordSet = true, ConnType = ConnTypes.DksCellular },
@@ -4794,7 +4810,7 @@ public sealed class ViewModelsAndDiTests
         Assert.Null(vm.GetGateLoginValidationError(request));
         Assert.Equal(
             "DKS Cloud password is required.",
-            new SystemSettingsViewModel(api)
+            new SystemSettingsViewModel(api, bridgeLocks)
             {
                 GateLogin = new GateLoginDto { ConnType = ConnTypes.NetworkTcp, DksPasswordSet = true },
             }.GetGateLoginValidationError(request));
@@ -4874,7 +4890,8 @@ public sealed class ViewModelsAndDiTests
 
         using var httpClient = new HttpClient(stub);
         var api = new DoorkingApiClient(httpClient, store);
-        var vm = new SystemSettingsViewModel(api)
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks)
         {
             GatePhone = "9000001",
             GateLogin = new GateLoginDto
@@ -4996,7 +5013,8 @@ public sealed class ViewModelsAndDiTests
             ? StubHttpMessageHandler.JsonResponse("""{"bridges":[{"id":"a1b2","displayId":"A1B2","name":"Gate","state":"assigned","online":true,"registeredBy":"alice","registeredAt":"t"}]}""")
             : StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
         using var _http = http;
-        var vm = new SystemSettingsViewModel(api)
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks)
         {
             GatePhone = "5550100",
             Transports = new TransportsInfo { BridgeEnabled = true },
@@ -5059,7 +5077,8 @@ public sealed class ViewModelsAndDiTests
     {
         var (api, _, http) = NewBridgeTestClients(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
         using var _http = http;
-        var vm = new SystemSettingsViewModel(api);
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks);
 
         Assert.True(vm.IsConnTypeKnown);
         Assert.False(vm.ShowBridgeSection);
@@ -5090,7 +5109,8 @@ public sealed class ViewModelsAndDiTests
             _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
         });
         using var _http = http;
-        var vm = new SystemSettingsViewModel(api) { GatePhone = "5550100", Transports = new TransportsInfo { BridgeEnabled = true } };
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks) { GatePhone = "5550100", Transports = new TransportsInfo { BridgeEnabled = true } };
 
         await vm.LoadBridgesAsync();
         var row = Assert.Single(vm.Bridges);

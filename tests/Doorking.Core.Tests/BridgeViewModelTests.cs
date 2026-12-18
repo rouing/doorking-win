@@ -1,12 +1,11 @@
 using System.Net;
-using System.Text;
+using System.Security.Cryptography;
 using Doorking.Core.Auth;
 using Doorking.Core.Bridge;
 using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 using Doorking.Core.ViewModels;
-using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Doorking.Core.Tests;
@@ -45,23 +44,6 @@ public sealed class BridgeViewModelTests
         Firmware = firmware,
         Features = ["admin", "device_admin", "e220_config", "radio_at", "ota", "local_auth", "console_auth", "identify_led"],
     };
-
-    [Fact]
-    public void AddDoorkingCore_RegistersBridgeAdminLockRegistrySingletonAndBridgeAdminViewModel()
-    {
-        var services = new ServiceCollection();
-        services.AddDoorkingCore();
-
-        using var provider = services.BuildServiceProvider();
-        var lock1 = provider.GetRequiredService<BridgeAdminLockRegistry>();
-        var lock2 = provider.GetRequiredService<BridgeAdminLockRegistry>();
-        Assert.Same(lock1, lock2);
-
-        using var vm1 = provider.GetRequiredService<BridgeAdminViewModel>();
-        using var vm2 = provider.GetRequiredService<BridgeAdminViewModel>();
-        Assert.NotNull(vm1);
-        Assert.NotSame(vm1, vm2);
-    }
 
     [Fact]
     public async Task DoorkingApiClient_Wave14RoutesAndBinaryDownloads_RoundTrip()
@@ -118,7 +100,7 @@ public sealed class BridgeViewModelTests
                     var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3, 4]) };
                     resp.Headers.TryAddWithoutValidation("X-Bridge-Version", "1.20.1");
                     resp.Headers.TryAddWithoutValidation("X-Bridge-Variant", "p4-eth");
-                    resp.Headers.TryAddWithoutValidation("X-Bridge-Sha256", "deadbeef");
+                    resp.Headers.TryAddWithoutValidation("X-Bridge-Sha256", Convert.ToHexString(SHA256.HashData(new byte[] { 1, 2, 3, 4 })));
                     resp.Content.Headers.ContentDisposition = new System.Net.Http.Headers.ContentDispositionHeaderValue("attachment") { FileName = "dks-bridge-p4-eth-v1.20.1.bin" };
                     return resp;
                 }
@@ -127,7 +109,7 @@ public sealed class BridgeViewModelTests
                     var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([5, 6, 7]) };
                     resp.Headers.TryAddWithoutValidation("X-Bridge-Version", "1.20.1");
                     resp.Headers.TryAddWithoutValidation("X-Bridge-Variant", "p4-eth");
-                    resp.Headers.TryAddWithoutValidation("X-Bridge-Sha256", "cafebabe");
+                    resp.Headers.TryAddWithoutValidation("X-Bridge-Sha256", Convert.ToHexString(SHA256.HashData(new byte[] { 5, 6, 7 })));
                     return resp;
                 }
                 case ("GET", "/api/bridge/console-auth/ABCD-EFGH"):
@@ -165,11 +147,11 @@ public sealed class BridgeViewModelTests
         Assert.Equal([1, 2, 3, 4], appBytes);
         Assert.Equal("1.20.1", appVer);
         Assert.Equal("p4-eth", appVar);
-        Assert.Equal("deadbeef", appSha);
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(appBytes)), appSha);
         Assert.Equal("dks-bridge-p4-eth-v1.20.1.bin", appFile);
 
         var relBin = await api.DownloadBridgeOtaReleaseBinaryAsync("5550100", "r1");
-        Assert.Equal("cafebabe", relBin.Sha256);
+        Assert.Equal([5, 6, 7], relBin.Bytes);
 
         var authInfo = await api.GetBridgeConsoleAuthAsync("ABCD-EFGH");
         Assert.False(authInfo.Linked);
@@ -179,9 +161,25 @@ public sealed class BridgeViewModelTests
     }
 
     [Fact]
+    public async Task DownloadBridgeOtaReleaseBinary_RejectsChecksumMismatch()
+    {
+        var (api, _) = CreateApi(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) };
+            response.Headers.TryAddWithoutValidation("X-Bridge-Sha256", Convert.ToHexString(SHA256.HashData(new byte[] { 1, 2, 4 })));
+            return response;
+        });
+
+        var ex = await Assert.ThrowsAsync<BridgeLanException>(() =>
+            api.DownloadBridgeOtaReleaseBinaryAsync("5550100", "r1"));
+        Assert.Equal("sha256_mismatch", ex.Code);
+    }
+
+    [Fact]
     public async Task BridgeAdminViewModel_IsDecoupledFromSystemSettingsBusyAndDoesNotStarveServerPolling()
     {
         var timeout = TimeSpan.FromSeconds(10);
+        var otaReads = 0;
         var (api, _) = CreateApi(req => req.RequestUri!.AbsolutePath switch
         {
             "/api/gates/5550100/bridges/0123456789abcdef/status" => StubHttpMessageHandler.JsonResponse("""
@@ -194,16 +192,18 @@ public sealed class BridgeViewModelTests
                  "radio":{"state":"ok","profileVerified":true},"config":{"configured":true,"linked":true,"lastChange":"none"},
                  "clock":{"floorSet":true}}
                 """),
-            "/api/gates/5550100/bridges/0123456789abcdef/ota/status" => StubHttpMessageHandler.JsonResponse(
-                """{"ota":{"deviceId":"0123456789abcdef","state":"succeeded","version":"1.20.1"}}"""),
+            "/api/gates/5550100/bridges/0123456789abcdef/ota/status" => StubHttpMessageHandler.JsonResponse(++otaReads == 1
+                ? """{"ota":{"state":"downloading","version":"1.20.1"}}"""
+                : """{"ota":{"state":"succeeded","version":"1.20.1"}}"""),
+            "/api/admin/bridge-ota/releases" => StubHttpMessageHandler.JsonResponse("""{"releases":[]}"""),
             "/api/gates/5550100/bridges/0123456789abcdef/audit" => StubHttpMessageHandler.JsonResponse(
                 """{"entries":[{"id":1,"deviceId":"0123456789abcdef","action":"ota_start","createdAt":"t"}],"nextBefore":null}"""),
             _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
         });
 
         using var lockRegistry = new BridgeAdminLockRegistry();
-        var sysVm = new SystemSettingsViewModel(api) { GatePhone = "5550100", BridgeBusy = true };
-        using var adminVm = new BridgeAdminViewModel(api, lockRegistry) { OtaPollInterval = TimeSpan.FromMilliseconds(1) };
+        var sysVm = new SystemSettingsViewModel(api, lockRegistry) { GatePhone = "5550100", BridgeBusy = true };
+        using var adminVm = new BridgeAdminViewModel(api, lockRegistry) { PollDelayAsync = (_, _) => Task.CompletedTask };
 
         var bridge = MakeBridge(firmware: "1.20.1");
         adminVm.Initialize("5550100", bridge);
@@ -236,22 +236,35 @@ public sealed class BridgeViewModelTests
         });
         await held.Task.WaitAsync(timeout);
 
-        var audit = await adminVm.LoadAuditAsync().WaitAsync(timeout);
-        Assert.NotNull(audit);
-        Assert.Single(adminVm.AuditEvents);
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sawSuccess = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        adminVm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(adminVm.OtaStatus) && adminVm.OtaStatus?.State == "succeeded")
+            {
+                sawSuccess.TrySetResult();
+            }
+            if (args.PropertyName == nameof(adminVm.StatusLoading) && !adminVm.StatusLoading)
+            {
+                completed.TrySetResult();
+            }
+        };
+        try
+        {
+            Assert.NotNull(await adminVm.LoadAuditAsync().WaitAsync(timeout));
+            Assert.Single(adminVm.AuditEvents);
+            await adminVm.LoadOtaTabAsync().WaitAsync(timeout);
+            await sawSuccess.Task.WaitAsync(timeout);
+            Assert.False(completed.Task.IsCompleted);
+        }
+        finally
+        {
+            holdGate.TrySetResult();
+        }
 
-        // ota/status is server-only and is answered while the lock is held. A terminal "succeeded"
-        // then refreshes bridge status over the WS, which correctly waits for the lock.
-        var pollTask = adminVm.PollOtaStatusAsync();
-        Assert.True(SpinWait.SpinUntil(() => adminVm.OtaStatus is not null, timeout));
-        Assert.Equal("succeeded", adminVm.OtaStatus!.State);
-        Assert.False(pollTask.IsCompleted);
-
-        holdGate.SetResult();
         await lockHolder.WaitAsync(timeout);
-        var ota = await pollTask.WaitAsync(timeout);
-        Assert.NotNull(ota);
-        Assert.Equal("succeeded", ota.State);
+        await completed.Task.WaitAsync(timeout);
+        Assert.True(sysVm.BridgeBusy);
     }
 
     [Fact]
@@ -271,6 +284,21 @@ public sealed class BridgeViewModelTests
                 return StubHttpMessageHandler.JsonResponse("""{"status":"pending","remainingS":297}""");
             }
 
+            if (req.Method == HttpMethod.Put && path.EndsWith("/config", StringComparison.Ordinal))
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"ok":true,"trialId":"trial-1","restarting":true}""");
+            }
+
+            if (path.EndsWith("/ota/start", StringComparison.Ordinal))
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"releaseId":"rel-1201","version":"1.20.1","status":"starting"}""");
+            }
+
+            if (path.EndsWith("/ota/status", StringComparison.Ordinal))
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"ota":{"state":"succeeded","version":"1.20.1"}}""");
+            }
+
             if (path == "/api/gates/5550100/bridges")
             {
                 reconnectPollCount++;
@@ -283,7 +311,7 @@ public sealed class BridgeViewModelTests
             if (path.EndsWith("/status", StringComparison.Ordinal))
             {
                 return StubHttpMessageHandler.JsonResponse("""
-                    {"firmware":"1.20.1","idf":"v6.1.1","boardVariant":"p4-eth","chipRev":"v3.2","keySource":"ecdsa_efuse",
+                    {"firmware":"1.20.0","idf":"v6.1.1","boardVariant":"p4-eth","chipRev":"v3.2","keySource":"ecdsa_efuse",
                      "features":["admin","e220_config"],"uptimeS":5,"resetReason":"power_on",
                      "heap":{"internalFree":1,"internalMinFree":1,"psramFree":1},
                      "network":{"link":"ethernet","ethLinkUp":true,"ipv4Mode":"dhcp","ipv4":"10.0.0.2","gateway":"10.0.0.1","dns":"1.1.1.1"},
@@ -300,9 +328,8 @@ public sealed class BridgeViewModelTests
         using var lockRegistry = new BridgeAdminLockRegistry();
         using var vm = new BridgeAdminViewModel(api, lockRegistry)
         {
-            TrialPollInterval = TimeSpan.FromMilliseconds(1),
+            PollDelayAsync = (_, _) => Task.CompletedTask,
             MaxTrialPolls = 4,
-            OtaPollInterval = TimeSpan.FromMilliseconds(1),
             MaxReconnectPolls = 5,
         };
         vm.Initialize("5550100", MakeBridge(firmware: "1.20.0"), initialTab: BridgeAdminTab.Radio);
@@ -312,16 +339,403 @@ public sealed class BridgeViewModelTests
         Assert.Equal(BridgeAdminTab.Status, vm.SelectedTab);
         Assert.DoesNotContain(requestedPaths, p => p.EndsWith("/radio", StringComparison.Ordinal));
 
-        // Bounded trial polling stops at MaxTrialPolls
-        var trial = await vm.PollConfigTrialAsync();
-        Assert.Equal("pending", trial!.Status);
+        vm.Config = ValidConfig("old-name");
+        Assert.True(await vm.SaveConfigAsync(ValidConfig("new-name")));
+        await vm.TrialPollingTask.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal("pending", vm.Trial!.Status);
         Assert.Equal(4, trialPollCount);
+        Assert.Contains("Timed out", vm.FeedbackMessage);
 
-        // Bounded reconnect polling succeeds as soon as bridge reports Online && Firmware == 1.20.1
-        var reconnected = await vm.PollPostOtaReconnectAsync("v1.20.1");
-        Assert.True(reconnected);
+        Assert.NotNull(await vm.StartOtaAsync("rel-1201"));
+        await vm.OtaPollingTask.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.Equal(3, reconnectPollCount);
         Assert.False(vm.IsReconnectingAfterOta);
+    }
+
+    private static BridgeAdminConfig ValidConfig(string hostname) => new()
+    {
+        Hostname = hostname,
+        ServerUrl = "wss://bridge.example.test/api/bridge/v1",
+        Timezone = "UTC0",
+    };
+
+    [Fact]
+    public async Task BridgeConfigSave_RestartWithoutTrialUsesSavedDraftAsBaseline()
+    {
+        var (api, stub) = CreateApi(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true,"restarting":true}"""));
+        using var locks = new BridgeAdminLockRegistry();
+        using var vm = new BridgeAdminViewModel(api, locks);
+        vm.Initialize("5550100", MakeBridge());
+        vm.Config = ValidConfig("old-name");
+
+        Assert.True(await vm.SaveConfigAsync(ValidConfig("new-name")));
+        Assert.Equal("new-name", vm.ConfigDraft?.Hostname);
+        Assert.False(await vm.SaveConfigAsync(vm.ConfigDraft!));
+        Assert.Single(stub.Requests);
+    }
+
+    [Theory]
+    [InlineData("committed", "confirmed-name", BridgeFeedbackSeverity.Success, "confirmed")]
+    [InlineData("reverted", "old-name", BridgeFeedbackSeverity.Warning, "reverted")]
+    [InlineData("timed_out", "old-name", BridgeFeedbackSeverity.Warning, "timed out")]
+    public async Task BridgeConfigSave_ReloadsActualSettingsAfterTrial(
+        string status, string actualHostname, BridgeFeedbackSeverity severity, string feedback)
+    {
+        var releaseResponse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (api, stub) = CreateApi(async (req, ct) =>
+        {
+            if (req.Method == HttpMethod.Put)
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"ok":true,"trialId":"trial-1","trialSeconds":300,"restarting":true}""");
+            }
+            if (req.RequestUri!.AbsolutePath.EndsWith("/config/trial", StringComparison.Ordinal))
+            {
+                await releaseResponse.Task.WaitAsync(ct);
+                return StubHttpMessageHandler.JsonResponse($$"""{"status":"{{status}}","trialId":"trial-1"}""");
+            }
+            return StubHttpMessageHandler.JsonResponse($$"""{"hostname":"{{actualHostname}}","netMode":"dhcp","serverUrl":"wss://bridge.example.test/api/bridge/v1","timezone":"UTC0"}""");
+        });
+
+        using var locks = new BridgeAdminLockRegistry();
+        using var vm = new BridgeAdminViewModel(api, locks);
+        vm.Initialize("5550100", MakeBridge());
+        vm.Config = ValidConfig("old-name");
+        var confirmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(vm.FeedbackMessage)
+                && vm.FeedbackMessage?.Contains(feedback, StringComparison.OrdinalIgnoreCase) == true)
+            {
+                confirmed.TrySetResult();
+            }
+        };
+        try
+        {
+            Assert.True(await vm.SaveConfigAsync(ValidConfig("new-name")));
+            Assert.Equal("new-name", vm.Config?.Hostname);
+        }
+        finally
+        {
+            releaseResponse.TrySetResult();
+        }
+
+        await confirmed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(actualHostname, vm.Config?.Hostname);
+        Assert.Equal(actualHostname, vm.ConfigDraft?.Hostname);
+        Assert.Equal(severity, vm.FeedbackSeverity);
+        Assert.False(await vm.SaveConfigAsync(vm.ConfigDraft!));
+        Assert.Single(stub.Requests, r => r.Method == HttpMethod.Put);
+    }
+
+    [Fact]
+    public async Task BridgePolling_BacksOffOnThrottlingAndResetsAfterSuccess()
+    {
+        var attempts = 0;
+        var (api, _) = CreateApi(req =>
+        {
+            if (req.Method == HttpMethod.Put)
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"ok":true,"trialId":"trial-1","restarting":true}""");
+            }
+
+            return ++attempts switch
+            {
+                1 or 2 or 4 => StubHttpMessageHandler.JsonResponse("""{"error":"rate_limited"}""", HttpStatusCode.TooManyRequests),
+                3 => StubHttpMessageHandler.JsonResponse("""{"status":"pending"}"""),
+                _ => StubHttpMessageHandler.JsonResponse("""{"status":"none"}"""),
+            };
+        });
+        var delays = new List<double>();
+        using var locks = new BridgeAdminLockRegistry();
+        using var vm = new BridgeAdminViewModel(api, locks)
+        {
+            PollDelayAsync = (delay, _) =>
+            {
+                delays.Add(delay.TotalSeconds);
+                return Task.CompletedTask;
+            },
+        };
+        vm.Initialize("5550100", MakeBridge());
+        vm.Config = ValidConfig("old-name");
+        var feedback = new List<string?>();
+        vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(vm.FeedbackMessage))
+            {
+                feedback.Add(vm.FeedbackMessage);
+            }
+        };
+
+        Assert.True(await vm.SaveConfigAsync(ValidConfig("new-name")));
+        await vm.TrialPollingTask.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal([6d, 12d, 3d, 6d], delays);
+        Assert.Contains(feedback, text => text?.Contains("too many bridge requests", StringComparison.Ordinal) == true);
+        Assert.Equal("none", vm.Trial?.Status);
+    }
+
+    [Fact]
+    public async Task WaveshareRadioAndAt_DiffAndBatchValidateAndReloadStatus()
+    {
+        var radioPutBodies = new List<string>();
+        var radioGetCount = 0;
+        var statusGetCount = 0;
+        var (api, _) = CreateApi(async (req, ct) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/radio", StringComparison.Ordinal) && req.Method == HttpMethod.Get)
+            {
+                radioGetCount++;
+                return StubHttpMessageHandler.JsonResponse("""
+                    {"readSupported":false,"radio":"waveshare","cached":{"sf":7,"bw":0,"cr":1,"pwr":20}}
+                    """);
+            }
+
+            if (path.EndsWith("/radio", StringComparison.Ordinal) && req.Method == HttpMethod.Put)
+            {
+                radioPutBodies.Add(await req.Content!.ReadAsStringAsync(ct));
+                return StubHttpMessageHandler.JsonResponse("""{"ok":true,"results":[]}""");
+            }
+
+            if (path.EndsWith("/status", StringComparison.Ordinal))
+            {
+                statusGetCount++;
+                return StubHttpMessageHandler.JsonResponse("""
+                    {"firmware":"1.20.0","boardVariant":"p4-eth",
+                     "serial":{"ready":true,"baud":19200,"usbVid":"1a86","usbPid":"55d3"}}
+                    """);
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        });
+
+        using var locks = new BridgeAdminLockRegistry();
+        using var vm = new BridgeAdminViewModel(api, locks);
+        vm.Initialize("5550100", MakeBridge(), initialTab: BridgeAdminTab.Radio);
+        await vm.LoadRadioTabAsync();
+        var initialStatusGets = statusGetCount;
+        var initialRadioGets = radioGetCount;
+
+        // >8 changed fields are rejected client-side without hitting the server.
+        var tooManyDraft = new BridgeRadioSettings
+        {
+            Sf = 9, Bw = 1, Cr = 2, Pwr = 22, NetId = 2, TxCh = 11, RxCh = 11, Addr = 2, Lbt = 1, Key = 1,
+        };
+        Assert.Null(await vm.UpdateWaveshareRadioAsync(tooManyDraft, farUnitAcknowledged: true));
+        Assert.Empty(radioPutBodies);
+
+        // Only changed fields are sent, and RadioInfo + Status reload after success.
+        var twoChanged = new BridgeRadioSettings { Sf = 9, Bw = 0, Cr = 1, Pwr = 22 };
+        var res = await vm.UpdateWaveshareRadioAsync(twoChanged, farUnitAcknowledged: true);
+        Assert.NotNull(res);
+        var sentBody = Assert.Single(radioPutBodies);
+        Assert.Contains("\"sf\":9", sentBody);
+        Assert.Contains("\"pwr\":22", sentBody);
+        Assert.DoesNotContain("\"bw\"", sentBody);
+        Assert.Equal(initialRadioGets + 1, radioGetCount);
+        Assert.Equal(initialStatusGets + 1, statusGetCount);
+
+        // Batch AT rejects >6 slow commands.
+        Assert.Null(await vm.RunRadioAtAsync(Enumerable.Repeat("AT+VER", 7).ToArray(), farUnitAcknowledged: false));
+    }
+
+    [Fact]
+    public async Task LoadOtaTabAsync_SkipsPollingForTerminalOtaState_AndImportUpdatesSelectionOnce()
+    {
+        var otaStatusCalls = 0;
+        var (api, _) = CreateApi(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/ota/status", StringComparison.Ordinal))
+            {
+                otaStatusCalls++;
+                return StubHttpMessageHandler.JsonResponse("""{"ota":{"state":"succeeded","version":"1.20.1"}}""");
+            }
+
+            if (path == "/api/admin/bridge-ota/releases")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"releases":[]}""");
+            }
+
+            if (path == "/api/bridge/ota-releases/github-latest")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"tag":"v1.20.1","publishedAt":"2026-01-01T00:00:00Z","assets":[]}""");
+            }
+
+            if (path == "/api/bridge/ota-releases/github-import")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"tag":"v1.20.1","imported":[{"id":"rel-new","version":"1.20.1","boardVariant":"p4-eth","sizeBytes":100,"createdAt":"t"}],"skipped":[]}""");
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        });
+
+        using var locks = new BridgeAdminLockRegistry();
+        using var vm = new BridgeAdminViewModel(api, locks);
+        vm.Initialize("5550100", MakeBridge(), initialTab: BridgeAdminTab.Ota);
+
+        await vm.LoadOtaTabAsync();
+        await vm.OtaPollingTask.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(1, otaStatusCalls);
+        Assert.Equal("succeeded", vm.OtaStatus?.State);
+
+        var imported = await vm.ImportGithubReleaseAsync();
+        Assert.NotNull(imported);
+        Assert.Equal("rel-new", vm.SelectedReleaseId);
+        Assert.Equal(1, otaStatusCalls);
+    }
+
+    [Fact]
+    public async Task DownloadBridgeBinaryAsync_RejectsOversizeContentLengthAndStream()
+    {
+        var (apiHeader, _) = CreateApi(_ =>
+        {
+            var resp = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent([1, 2, 3]),
+            };
+            resp.Content.Headers.ContentLength = BridgeFirmwareImage.MaxBytes + 1L;
+            return resp;
+        });
+
+        var headerEx = await Assert.ThrowsAsync<BridgeLanException>(() =>
+            apiHeader.DownloadBridgeOtaReleaseBinaryAsync("5550100", "rel-1"));
+        Assert.Equal("invalid_size", headerEx.Code);
+
+        var (apiStream, _) = CreateApi(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(new byte[BridgeFirmwareImage.MaxBytes + 1]),
+        });
+
+        var streamEx = await Assert.ThrowsAsync<BridgeLanException>(() =>
+            apiStream.DownloadBridgeOtaReleaseBinaryAsync("5550100", "rel-1"));
+        Assert.Equal("invalid_size", streamEx.Code);
+    }
+
+    [Fact]
+    public async Task BridgeTabLoad_PublishesChangesOnCapturedContextAfterContendedLock()
+    {
+        var (api, _) = CreateApi(req => req.RequestUri!.AbsolutePath.EndsWith("/config", StringComparison.Ordinal)
+            ? StubHttpMessageHandler.JsonResponse("""{"hostname":"bridge-from-wire"}""")
+            : StubHttpMessageHandler.JsonResponse("""{"firmware":"1.20.1"}"""));
+        using var locks = new BridgeAdminLockRegistry();
+        var context = new RecordingContext();
+        var bridge = MakeBridge();
+        var semaphore = locks.SemaphoreFor(bridge.Id);
+        await semaphore.WaitAsync();
+        var ready = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var observed = new Dictionary<string, SynchronizationContext?>();
+        BridgeAdminViewModel? vm = null;
+        try
+        {
+            context.Post(_ =>
+            {
+                vm = new BridgeAdminViewModel(api, locks);
+                vm.Initialize("5550100", bridge);
+                vm.PropertyChanged += (_, args) => observed[args.PropertyName!] = SynchronizationContext.Current;
+                ready.TrySetResult(vm.SelectTabAsync(BridgeAdminTab.Network));
+            }, null);
+            Assert.False((await ready.Task.WaitAsync(TimeSpan.FromSeconds(2))).IsCompleted);
+        }
+        finally
+        {
+            semaphore.Release();
+        }
+
+        await (await ready.Task).WaitAsync(TimeSpan.FromSeconds(2));
+        using (vm!)
+        {
+            Assert.Equal("bridge-from-wire", vm!.ConfigDraft?.Hostname);
+            Assert.Same(context, observed[nameof(vm.ConfigDraft)]);
+            Assert.Same(context, observed[nameof(vm.Status)]);
+            Assert.Same(context, observed[nameof(vm.ConfigLoading)]);
+        }
+    }
+
+    [Fact]
+    public async Task BridgeAdminRunOp_DuplicateIsBusyAndApiFailureClearsBusyFlag()
+    {
+        var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseResponse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (api, stub) = CreateApi(async (_, ct) =>
+        {
+            requestStarted.TrySetResult();
+            await releaseResponse.Task.WaitAsync(ct);
+            return StubHttpMessageHandler.JsonResponse("""{"error":"BRIDGE_BUSY"}""", HttpStatusCode.ServiceUnavailable);
+        });
+        using var locks = new BridgeAdminLockRegistry();
+        using var vm = new BridgeAdminViewModel(api, locks);
+        vm.Initialize("5550100", MakeBridge());
+        using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        var first = vm.LoadStatusAsync(ct.Token);
+        try
+        {
+            await requestStarted.Task.WaitAsync(ct.Token);
+            Assert.Null(await vm.LoadStatusAsync(ct.Token));
+            Assert.True(vm.StatusLoading);
+            Assert.Equal(BridgeFeedbackSeverity.Warning, vm.FeedbackSeverity);
+            Assert.Contains("already running", vm.FeedbackMessage);
+            Assert.Single(stub.Requests);
+        }
+        finally
+        {
+            releaseResponse.TrySetResult();
+        }
+
+        Assert.Null(await first);
+        Assert.False(vm.StatusLoading);
+        Assert.Equal(BridgeFeedbackSeverity.Error, vm.FeedbackSeverity);
+        Assert.Contains("busy with another operation", vm.FeedbackMessage);
+    }
+
+    [Fact]
+    public async Task BridgeIdentify_OverlayUsesSharedLockAndReportsRefusal()
+    {
+        var (api, stub) = CreateApi(_ =>
+            StubHttpMessageHandler.JsonResponse("""{"error":"BRIDGE_BUSY"}""", HttpStatusCode.ServiceUnavailable));
+        using var locks = new BridgeAdminLockRegistry();
+        var bridge = MakeBridge();
+        var settings = new SystemSettingsViewModel(api, locks) { GatePhone = "5550100", BridgeBusy = true };
+        var listResult = await settings.IdentifyBridgeAsync(bridge);
+        Assert.False(listResult.Succeeded);
+        Assert.Contains("Another bridge action is running", listResult.Message, StringComparison.OrdinalIgnoreCase);
+
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        var semaphore = locks.SemaphoreFor(bridge.Id);
+        await semaphore.WaitAsync(cancellation.Token);
+        Task<BridgeActionOutcome> pending;
+        try
+        {
+            pending = settings.IdentifyBridgeAsync(bridge, cancellation.Token, showInList: false);
+            Assert.False(pending.IsCompleted);
+            Assert.Empty(stub.Requests);
+        }
+        finally
+        {
+            semaphore.Release();
+        }
+
+        var overlayResult = await pending;
+        Assert.False(overlayResult.Succeeded);
+        Assert.Contains("busy", overlayResult.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(stub.Requests);
+        Assert.True(settings.BridgeBusy);
+    }
+
+    private sealed class RecordingContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback callback, object? state) => ThreadPool.QueueUserWorkItem(_ =>
+        {
+            var previous = Current;
+            SetSynchronizationContext(this);
+            try
+            {
+                callback(state);
+            }
+            finally
+            {
+                SetSynchronizationContext(previous);
+            }
+        });
     }
 
     [Fact]
@@ -355,7 +769,8 @@ public sealed class BridgeViewModelTests
             };
         });
 
-        var vm = new SystemSettingsViewModel(api)
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks)
         {
             GatePhone = "5550100",
             Transports = new TransportsInfo { BridgeEnabled = true },
@@ -365,9 +780,8 @@ public sealed class BridgeViewModelTests
         Assert.True(vm.Bridges[0].HasUpdate);
         Assert.False(vm.Bridges[0].Bridge.SerialReady);
 
-        // In-place status patch updates row & SelectedBridge without issuing a GET .../bridges reload
+        // In-place status patch updates the row without issuing a GET .../bridges reload.
         var countBeforePatch = stub.Requests.Count;
-        vm.SelectBridge(vm.Bridges[0].Bridge);
         vm.PatchBridgeFromStatus("0123456789abcdef", serialReady: true, firmware: "1.20.1");
         Assert.Equal(countBeforePatch, stub.Requests.Count);
         Assert.True(vm.Bridges[0].Bridge.SerialReady);
@@ -378,7 +792,7 @@ public sealed class BridgeViewModelTests
         vm.PatchBridgeFromStatus("0123456789abcdef", serialReady: true, firmware: "1.20.0");
         var started = await vm.OneClickUpdateBridgeAsync(vm.Bridges[0].Bridge);
         Assert.True(started);
-        Assert.Equal("downloading", vm.BridgeOta?.State);
+        Assert.DoesNotContain(stub.Requests, r => r.RequestUri!.AbsolutePath.EndsWith("/ota/status", StringComparison.Ordinal));
         Assert.Contains(stub.Requests, r => r.RequestUri!.AbsolutePath == "/api/bridge/ota-releases/github-import");
         Assert.Contains(stub.Requests, r => r.RequestUri!.AbsolutePath == "/api/gates/5550100/bridges/0123456789abcdef/ota/start");
 
@@ -448,5 +862,10 @@ public sealed class BridgeViewModelTests
         await shellStaff.HandleDeepLinkAsync(new Uri("doorking://approve?code=wxyz1234"));
         Assert.Equal("WXYZ-1234", shellStaff.PendingConsoleApproveCode);
         Assert.Equal("WXYZ-1234", eventCode);
+        shellStaff.ClearPendingConsoleApproveCode();
+        eventCode = null;
+        await shellStaff.HandleDeepLinkAsync(new Uri("doorking://approve"));
+        Assert.Equal(string.Empty, shellStaff.PendingConsoleApproveCode);
+        Assert.Equal(string.Empty, eventCode);
     }
 }

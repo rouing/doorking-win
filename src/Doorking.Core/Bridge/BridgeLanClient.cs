@@ -3,7 +3,6 @@ using System.Net;
 using System.Net.Sockets;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Doorking.Core.Models;
 
@@ -195,7 +194,7 @@ public sealed class BridgeLanClient : IDisposable
             "request_too_large" => "The request is too large.",
             "internal_error" => "The bridge reported an internal error.",
             "session_open" => "The gate is being read or written through this bridge right now. Try again when that has finished.",
-            "busy" => "The bridge is busy with a radio command or is about to restart. Try again in a moment.",
+            "busy" => "The bridge is busy with another session or operation. Try again when it finishes.",
             "auth_required" => "This bridge is linked to a server. Sign in with a one-time grant or the offline local user first.",
             "auth_locked_out" => "Too many failed local sign-in attempts. Wait a minute and try again.",
             "sec2_auth_failed" => "Local sign-in failed. Check that the grant or offline local user is current and try again.",
@@ -234,66 +233,6 @@ public sealed class BridgeLanClient : IDisposable
     }
 
     /// <summary>
-    /// Sends <c>configure</c> to a linked bridge inside a fresh Security 2 session (handshake, one encrypted
-    /// <c>/sec2/cmd</c>, then the session key is dropped). Credentials are a one-time grant or the offline local user.
-    /// </summary>
-    public async Task<BridgeConfigureReply> SendSec2CommandAsync(
-        string hostOrIp,
-        string username,
-        string password,
-        BridgeConfigureRequest command,
-        BridgeProvisionInfo info,
-        CancellationToken ct = default)
-    {
-        var host = ValidateLanTarget(hostOrIp);
-        EnsureConfigureAllowed(command, info, sec2: true);
-
-        var client = new Sec2Client(username, password);
-        string? cookie;
-        Sec2Cipher cipher;
-        try
-        {
-            var (cookie0, resp0) = await PostOctetsAsync(host, Sec2SessionPath, client.BuildCmd0(), null, ct).ConfigureAwait(false);
-            cookie = cookie0 ?? throw new BridgeLanException("sec2_auth_failed");
-            var cmd1 = client.ProcessResp0(resp0);
-            var (cookie1, resp1) = await PostOctetsAsync(host, Sec2SessionPath, cmd1, cookie, ct).ConfigureAwait(false);
-            cookie = cookie1 ?? cookie;
-            cipher = client.ProcessResp1(resp1);
-        }
-        catch (Sec2Exception ex)
-        {
-            throw new BridgeLanException(ex.Code);
-        }
-
-        // The bridge keeps the session until it restarts or times out, so close it unless the configure restarted it.
-        var needsLogout = true;
-        try
-        {
-            var plain = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(command, DoorkingJsonContext.Default.BridgeConfigureRequest));
-            try
-            {
-                var (_, encryptedReply) = await PostOctetsAsync(host, Sec2CmdPath, cipher.Encrypt(plain), cookie, ct).ConfigureAwait(false);
-                var reply = ParseConfigureReply(cipher.Decrypt(encryptedReply));
-                needsLogout = !reply.Restart;
-                return reply;
-            }
-            catch (Sec2Exception ex)
-            {
-                throw new BridgeLanException(ex.Code);
-            }
-        }
-        finally
-        {
-            if (needsLogout)
-            {
-                await TrySendLogoutAsync(host, cipher, cookie).ConfigureAwait(false);
-            }
-
-            cipher.Dispose();
-        }
-    }
-
-    /// <summary>
     /// Streams a firmware <c>.bin</c> image over LAN HTTP (<c>ota_begin</c> -> <c>POST /api/ota</c>).
     /// On linked bridges, holds a single authenticated <c>(cookie, Sec2Cipher)</c> session across
     /// <c>ota_begin</c> (&gt;= 20 s timeout) -> streaming <c>POST /api/ota</c> (120 s timeout) ->
@@ -310,35 +249,43 @@ public sealed class BridgeLanClient : IDisposable
         IProgress<BridgeLanOtaProgress>? progress = null,
         CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(bytes);
-        if (bytes.Length == 0)
+        BridgeFirmwareImage.ValidateSize(bytes.Length);
+        var host = ValidateLanTarget(hostOrIp);
+        var resolvedInfo = info ?? await GetInfoAsync(host, ct).ConfigureAwait(false);
+        if (!resolvedInfo.IsSec2Required)
         {
-            throw new BridgeLanException("invalid_size", message: "Firmware image is empty.");
+            await FlashOtaAsync(host, bytes, boardVariant, progress, null, ct).ConfigureAwait(false);
+            return;
         }
 
+        if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
+        {
+            throw new BridgeLanException("auth_required");
+        }
+
+        using var session = await OpenSec2SessionAsync(host, username, password, ct).ConfigureAwait(false);
+        try
+        {
+            await session.FlashOtaAsync(bytes, boardVariant, progress, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            await session.LogoutAsync().ConfigureAwait(false);
+        }
+    }
+
+    // Streams an image using either the authenticated session or plain provisioning on an unlinked bridge.
+    internal async Task FlashOtaAsync(
+        string host, byte[] bytes, string boardVariant, IProgress<BridgeLanOtaProgress>? progress,
+        BridgeLanSec2Session? session, CancellationToken ct)
+    {
+        BridgeFirmwareImage.ValidateSize(bytes.Length);
         if (string.IsNullOrWhiteSpace(boardVariant))
         {
             throw new BridgeLanException("invalid_variant", message: "Board variant is required.");
         }
 
-        var host = ValidateLanTarget(hostOrIp);
-        var resolvedInfo = info ?? await GetInfoAsync(host, ct).ConfigureAwait(false);
-        var sha256Hex = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
-
-        string? cookie = null;
-        Sec2Cipher? cipher = null;
-        if (resolvedInfo.IsSec2Required)
-        {
-            if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
-            {
-                throw new BridgeLanException("auth_required");
-            }
-
-            (cookie, cipher) = await OpenSec2SessionAsync(host, username, password, ct).ConfigureAwait(false);
-        }
-
         var otaBegun = false;
-        var otaFinished = false;
         try
         {
             var beginPayload = JsonSerializer.SerializeToUtf8Bytes(
@@ -346,17 +293,11 @@ public sealed class BridgeLanClient : IDisposable
                 {
                     BoardVariant = boardVariant.Trim(),
                     Size = bytes.Length,
-                    Sha256 = sha256Hex,
+                    Sha256 = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),
                 },
                 DoorkingJsonContext.Default.BridgeLanOtaBeginRequest);
 
-            var beginBytes = await SendSessionOrPlainCommandAsync(
-                host,
-                beginPayload,
-                cookie,
-                cipher,
-                OtaBeginTimeout,
-                ct).ConfigureAwait(false);
+            var beginBytes = await SendCommand(beginPayload, OtaBeginTimeout, ct).ConfigureAwait(false);
 
             var beginReply = Deserialize(beginBytes, DoorkingJsonContext.Default.BridgeLanOtaBeginReply);
             if (!beginReply.Ok)
@@ -364,12 +305,11 @@ public sealed class BridgeLanClient : IDisposable
                 throw new BridgeLanException(beginReply.Error ?? "internal_error", beginReply.Field);
             }
 
+            otaBegun = true;
             if (string.IsNullOrEmpty(beginReply.UploadToken))
             {
                 throw new BridgeLanException("invalid_json");
             }
-
-            otaBegun = true;
 
             using var request = NewRequest(HttpMethod.Post, host, LanOtaPath);
             request.Headers.TryAddWithoutValidation(OtaTokenHeader, beginReply.UploadToken);
@@ -390,111 +330,75 @@ public sealed class BridgeLanClient : IDisposable
                 throw new BridgeLanException("ota_failed", message: "The bridge did not restart after OTA upload.");
             }
 
-            otaFinished = true;
+            session?.Dispose();
         }
         catch
         {
-            if (otaBegun && !otaFinished)
+            // A lost ota_begin reply cannot be confirmed; its upload slot expires on the bridge.
+            if (otaBegun)
             {
-                await TrySendOtaAbortAsync(host, cookie, cipher).ConfigureAwait(false);
+                try
+                {
+                    await SendCommand("""{"op":"ota_abort"}"""u8.ToArray(), RequestTimeout, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is BridgeLanException or ObjectDisposedException)
+                {
+                    // Best-effort cleanup.
+                }
             }
 
             throw;
         }
-        finally
-        {
-            if (cipher is not null)
-            {
-                if (!otaFinished)
-                {
-                    await TrySendLogoutAsync(host, cipher, cookie).ConfigureAwait(false);
-                }
 
-                cipher.Dispose();
-            }
-        }
+        Task<byte[]> SendCommand(byte[] payload, TimeSpan timeout, CancellationToken token) =>
+            session is null ? SendPlainCommandAsync(host, payload, timeout, token) : session.ExchangeAsync(payload, timeout, token);
     }
 
-    private async Task<(string Cookie, Sec2Cipher Cipher)> OpenSec2SessionAsync(
-        string host,
+    // Authenticates once; the returned session owns the session cookie and cipher.
+    public async Task<BridgeLanSec2Session> OpenSec2SessionAsync(
+        string hostOrIp,
         string username,
         string password,
-        CancellationToken ct)
+        CancellationToken ct = default)
     {
-        var client = new Sec2Client(username, password);
+        var host = ValidateLanTarget(hostOrIp);
+        var client = await Task.Run(() => new Sec2Client(username, password), ct).ConfigureAwait(false);
+        BridgeLanSec2Session? opened = null;
         try
         {
             var (cookie0, resp0) = await PostOctetsAsync(host, Sec2SessionPath, client.BuildCmd0(), null, ct).ConfigureAwait(false);
             var cookie = cookie0 ?? throw new BridgeLanException("sec2_auth_failed");
-            var cmd1 = client.ProcessResp0(resp0);
-            var (cookie1, resp1) = await PostOctetsAsync(host, Sec2SessionPath, cmd1, cookie, ct).ConfigureAwait(false);
+            var cmd1 = await Task.Run(() => client.ProcessResp0(resp0), ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            // Once Cmd1 is in flight, complete the handshake so a cancelled caller can log out and free the single Sec2 slot.
+            var (cookie1, resp1) = await PostOctetsAsync(host, Sec2SessionPath, cmd1, cookie, CancellationToken.None).ConfigureAwait(false);
             cookie = cookie1 ?? cookie;
             var cipher = client.ProcessResp1(resp1);
-            return (cookie, cipher);
+            opened = new BridgeLanSec2Session(this, host, cookie, cipher);
+            ct.ThrowIfCancellationRequested();
+            return opened;
         }
         catch (Sec2Exception ex)
         {
             throw new BridgeLanException(ex.Code);
         }
+        catch (OperationCanceledException) when (opened is not null)
+        {
+            await opened.LogoutAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
-    private async Task<byte[]> SendSessionOrPlainCommandAsync(
-        string host,
-        byte[] jsonUtf8,
-        string? cookie,
-        Sec2Cipher? cipher,
-        TimeSpan timeout,
-        CancellationToken ct)
-    {
-        if (cipher is not null)
-        {
-            try
-            {
-                var (_, encryptedReply) = await PostOctetsAsync(host, Sec2CmdPath, cipher.Encrypt(jsonUtf8), cookie, timeout, ct).ConfigureAwait(false);
-                return cipher.Decrypt(encryptedReply);
-            }
-            catch (Sec2Exception ex)
-            {
-                throw new BridgeLanException(ex.Code);
-            }
-        }
+    internal async Task<byte[]> PostSec2CommandAsync(string host, string cookie, byte[] payload, TimeSpan timeout, CancellationToken ct) =>
+        (await PostOctetsAsync(host, Sec2CmdPath, payload, cookie, timeout, ct).ConfigureAwait(false)).Body;
 
+    private async Task<byte[]> SendPlainCommandAsync(string host, byte[] jsonUtf8, TimeSpan timeout, CancellationToken ct)
+    {
         using var request = NewRequest(HttpMethod.Post, host, CmdPath);
         request.Content = new ByteArrayContent(jsonUtf8);
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         var (_, body) = await SendAsync(request, timeout, ct).ConfigureAwait(false);
         return body;
-    }
-
-    private async Task TrySendOtaAbortAsync(string host, string? cookie, Sec2Cipher? cipher)
-    {
-        try
-        {
-            await SendSessionOrPlainCommandAsync(
-                host,
-                """{"op":"ota_abort"}"""u8.ToArray(),
-                cookie,
-                cipher,
-                RequestTimeout,
-                CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is BridgeLanException or Sec2Exception or ObjectDisposedException or OperationCanceledException)
-        {
-            // Best-effort cleanup on failure/cancellation.
-        }
-    }
-
-    /// <summary>Best-effort encrypted <c>{"op":"logout"}</c>; failures are ignored because the session also expires by itself.</summary>
-    private async Task TrySendLogoutAsync(string host, Sec2Cipher cipher, string? cookie)
-    {
-        try
-        {
-            await PostOctetsAsync(host, Sec2CmdPath, cipher.Encrypt("""{"op":"logout"}"""u8), cookie, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is BridgeLanException or Sec2Exception or ObjectDisposedException)
-        {
-            // Nothing more to do.
-        }
     }
 
     public void Dispose() => _http.Dispose();
@@ -615,9 +519,10 @@ public sealed class BridgeLanClient : IDisposable
             }
 
             throw new BridgeLanException(
-                error?.Error ?? "internal_error",
+                error?.Error ?? (status == HttpStatusCode.Conflict ? "busy" : "internal_error"),
                 error?.Field,
-                error?.Error is null ? $"The bridge refused the request (HTTP {(int)status})." : null);
+                error?.Error is null && status != HttpStatusCode.Conflict
+                    ? $"The bridge refused the request (HTTP {(int)status})." : null);
         }
 
         return (ReadSessionCookie(response), body);
@@ -647,7 +552,7 @@ public sealed class BridgeLanClient : IDisposable
         return null;
     }
 
-    private static T Deserialize<T>(byte[] bytes, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
+    internal static T Deserialize<T>(byte[] bytes, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
     {
         try
         {

@@ -361,7 +361,7 @@ public sealed partial class SystemSettingsControl
         {
             var panel = new BridgeProvisionDialog(_vm, _shellVm.Session?.Transports?.BridgeUrl);
             await App.CurrentApp.Services.GetRequiredService<OverlayHostService>()
-                .ShowAsync("Provision bridge", panel, "BridgeProvisionOverlay");
+                .ShowAsync("Provision bridge", panel, "BridgeProvisionOverlay", panel.ConfirmDismissAsync, panel.TransportsClosed);
             await _vm.LoadBridgesAsync();
         }, msg => BridgeErrorText = msg, "SystemSettingsControl.OnBridgeProvisionLanClick");
 }

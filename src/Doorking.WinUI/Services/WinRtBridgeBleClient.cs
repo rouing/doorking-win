@@ -24,7 +24,7 @@ public sealed class WinRtBridgeBleClient
     /// Starts an active scan for <c>DKS-Bridge-*</c> advertisers. <paramref name="onFound"/> runs on a background
     /// thread for every matching advertisement (callers de-duplicate by address). Dispose the result to stop.
     /// </summary>
-    public IDisposable StartScan(Action<BridgeBleAdvertisement> onFound)
+    public IDisposable StartScan(Action<BridgeBleAdvertisement> onFound, Action<string> onError)
     {
         ArgumentNullException.ThrowIfNull(onFound);
         var watcher = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
@@ -34,6 +34,13 @@ public sealed class WinRtBridgeBleClient
             if (name.StartsWith(BridgeBleProtocol.BridgeBleNamePrefix, StringComparison.Ordinal))
             {
                 onFound(new BridgeBleAdvertisement(args.BluetoothAddress, name, args.RawSignalStrengthInDBm));
+            }
+        };
+        watcher.Stopped += (_, args) =>
+        {
+            if (args.Error != BluetoothError.Success)
+            {
+                onError("Bluetooth scanning stopped. Turn on Bluetooth and allow this app to use it in Windows Settings.");
             }
         };
         watcher.Start();
@@ -50,7 +57,7 @@ public sealed class WinRtBridgeBleClient
 
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _stopped, 1) == 0)
+            if (Interlocked.Exchange(ref _stopped, 1) == 0 && watcher.Status == BluetoothLEAdvertisementWatcherStatus.Started)
             {
                 watcher.Stop();
             }
@@ -59,7 +66,7 @@ public sealed class WinRtBridgeBleClient
 }
 
 /// <summary>One connected BLE GATT provisioning / OTA session. Not thread-safe for concurrent OTA; control ops are serialized.</summary>
-public sealed class WinRtBridgeBleSession : IDisposable
+public sealed class WinRtBridgeBleSession : IAsyncDisposable
 {
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(12);
 
@@ -76,7 +83,8 @@ public sealed class WinRtBridgeBleSession : IDisposable
     private readonly Channel<BleOtaAck> _otaAcks = Channel.CreateUnbounded<BleOtaAck>();
     private TaskCompletionSource<string>? _plainWaiter;
     private (byte Channel, TaskCompletionSource<byte[]> Tcs)? _sec2Waiter;
-    private Sec2Cipher? _cipher;
+    private readonly BridgeBleSec2Channel _secureChannel = new();
+    private int _disposed;
     private volatile int _mtu;
     private volatile bool _closed;
 
@@ -111,7 +119,7 @@ public sealed class WinRtBridgeBleSession : IDisposable
 
     public bool HasOtaCharacteristic => _otaChar is not null;
 
-    public bool IsSec2Authenticated => _cipher is not null;
+    public bool IsSec2Authenticated => _secureChannel.IsAuthenticated;
 
     public bool IsClosed => _closed;
 
@@ -162,21 +170,26 @@ public sealed class WinRtBridgeBleSession : IDisposable
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            Cleanup();
+            await CleanupAsync();
             throw new BridgeBleException("timeout", "The Bluetooth bridge did not answer in time.");
         }
         catch
         {
-            Cleanup();
+            await CleanupAsync();
             throw;
         }
 
-        void Cleanup()
+        async Task CleanupAsync()
         {
             if (result is not null)
             {
-                result.Dispose();
+                await result.DisposeAsync();
                 return;
+            }
+
+            if (session is not null)
+            {
+                session.MaintainConnection = false;
             }
 
             service?.Dispose();
@@ -192,18 +205,18 @@ public sealed class WinRtBridgeBleSession : IDisposable
         try
         {
             EnsureOpen();
-            var client = new Sec2Client(username, password);
+            _secureChannel.Dispose();
             try
             {
+                var client = await Task.Run(() => new Sec2Client(username, password), ct);
                 var resp0 = await SendSec2FrameLockedAsync(BridgeBleProtocol.ChanSec2Session, client.BuildCmd0(), BridgeBleProtocol.SrpTimeout, ct);
-                var cmd1 = client.ProcessResp0(resp0);
+                var cmd1 = await Task.Run(() => client.ProcessResp0(resp0), ct);
                 var resp1 = await SendSec2FrameLockedAsync(BridgeBleProtocol.ChanSec2Session, cmd1, BridgeBleProtocol.SrpTimeout, ct);
-                var cipher = client.ProcessResp1(resp1);
-                Interlocked.Exchange(ref _cipher, cipher)?.Dispose();
+                _secureChannel.SetCipher(client.ProcessResp1(resp1));
             }
             catch (Sec2Exception ex)
             {
-                throw new BridgeBleException("sec2_auth_failed", ex.Message);
+                throw new BridgeBleException(ex.Code, ex.Message);
             }
         }
         finally
@@ -215,7 +228,7 @@ public sealed class WinRtBridgeBleSession : IDisposable
     /// <summary>Reads <c>info</c>: encrypted <c>{"op":"info"}</c> when unlocked, else the Info characteristic (falls back to plain NDJSON).</summary>
     public async Task<BridgeProvisionInfo> ReadInfoAsync(CancellationToken ct = default)
     {
-        if (_cipher is null && _infoChar is not null)
+        if (!IsSec2Authenticated && _infoChar is not null)
         {
             var read = await _infoChar.ReadValueAsync(BluetoothCacheMode.Uncached).AsTask(ct);
             if (read.Status == GattCommunicationStatus.Success && read.Value is { Length: > 0 } value)
@@ -253,7 +266,13 @@ public sealed class WinRtBridgeBleSession : IDisposable
             JsonSerializer.SerializeToUtf8Bytes(command, DoorkingJsonContext.Default.BridgeConfigureRequest),
             BridgeBleProtocol.CommandTimeout,
             ct);
-        return Deserialize(reply, DoorkingJsonContext.Default.BridgeConfigureReply);
+        var result = Deserialize(reply, DoorkingJsonContext.Default.BridgeConfigureReply);
+        if (result.Restart)
+        {
+            _secureChannel.Dispose();
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -271,12 +290,9 @@ public sealed class WinRtBridgeBleSession : IDisposable
         EnsureOpen();
         var otaChar = _otaChar ?? throw new BridgeBleException("unknown_op", "This bridge firmware does not support Bluetooth OTA.");
         BridgeBleProtocol.RequireOtaMtu(_mtu);
-        if (bytes.Length == 0)
-        {
-            throw new BridgeBleException("invalid_size", "Firmware image is empty.");
-        }
+        BridgeFirmwareImage.ValidateSize(bytes.Length);
 
-        if (Info.IsSec2Required && _cipher is null)
+        if (Info.IsSec2Required && !IsSec2Authenticated)
         {
             throw new BridgeBleException("auth_required", "Unlock Security 2 before starting Bluetooth OTA.");
         }
@@ -358,6 +374,7 @@ public sealed class WinRtBridgeBleSession : IDisposable
 
             await SendControlJsonAsync("""{"op":"ota_finish"}"""u8.ToArray(), BridgeBleProtocol.CommandTimeout, ct);
             otaFinished = true;
+            _secureChannel.Dispose();
         }
         catch
         {
@@ -365,9 +382,10 @@ public sealed class WinRtBridgeBleSession : IDisposable
             {
                 try
                 {
-                    await SendControlJsonAsync("""{"op":"ota_abort"}"""u8.ToArray(), BridgeBleProtocol.CommandTimeout, CancellationToken.None);
+                    using var abortTimeout = new CancellationTokenSource(BridgeBleProtocol.CommandTimeout);
+                    await SendControlJsonAsync("""{"op":"ota_abort"}"""u8.ToArray(), BridgeBleProtocol.CommandTimeout, abortTimeout.Token);
                 }
-                catch (Exception ex) when (ex is BridgeBleException or Sec2Exception or ObjectDisposedException or OperationCanceledException)
+                catch (Exception ex) when (ex is BridgeBleException or ObjectDisposedException or OperationCanceledException or System.Runtime.InteropServices.COMException)
                 {
                     // Best-effort cleanup.
                 }
@@ -377,11 +395,24 @@ public sealed class WinRtBridgeBleSession : IDisposable
         }
     }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
-        if (_closed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
+        }
+
+        if (!_closed && IsSec2Authenticated)
+        {
+            using var logoutTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try
+            {
+                await SendControlJsonAsync("""{"op":"logout"}"""u8.ToArray(), TimeSpan.FromSeconds(2), logoutTimeout.Token);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or BridgeBleException or System.Runtime.InteropServices.COMException)
+            {
+                // A lost link also ends the session on the bridge.
+            }
         }
 
         _closed = true;
@@ -395,10 +426,44 @@ public sealed class WinRtBridgeBleSession : IDisposable
             _otaChar.ValueChanged -= OnOtaValueChanged;
         }
 
-        Interlocked.Exchange(ref _cipher, null)?.Dispose();
-        _service.Dispose();
-        _session.Dispose();
-        _device.Dispose();
+        _secureChannel.Dispose();
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await DisableNotifyAsync(_controlChar, timeout.Token);
+            if (_otaChar is not null)
+            {
+                await DisableNotifyAsync(_otaChar, timeout.Token);
+            }
+        }
+        finally
+        {
+            try
+            {
+                _session.MaintainConnection = false;
+            }
+            finally
+            {
+                _service.Dispose();
+                _session.Dispose();
+                _device.Dispose();
+                _controlLock.Dispose();
+            }
+        }
+    }
+
+    // Unsubscribe remotely before releasing the last local reference to the GATT link.
+    private static async Task DisableNotifyAsync(GattCharacteristic characteristic, CancellationToken ct)
+    {
+        try
+        {
+            await characteristic.WriteClientCharacteristicConfigurationDescriptorWithResultAsync(
+                GattClientCharacteristicConfigurationDescriptorValue.None).AsTask(ct);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or System.Runtime.InteropServices.COMException)
+        {
+            // The bridge may already have disconnected or restarted.
+        }
     }
 
     private static async Task<GattCharacteristic?> GetCharacteristicAsync(GattDeviceService service, Guid uuid, CancellationToken ct)
@@ -435,25 +500,10 @@ public sealed class WinRtBridgeBleSession : IDisposable
         {
             EnsureOpen();
             byte[] reply;
-            var cipher = _cipher;
-            if (cipher is not null)
+            if (IsSec2Authenticated)
             {
-                try
-                {
-                    var sealedReply = await SendSec2FrameLockedAsync(BridgeBleProtocol.ChanSec2Cmd, cipher.Encrypt(json), timeout, ct);
-                    reply = cipher.Decrypt(sealedReply);
-                }
-                catch (Exception ex) when (ex is Sec2Exception or BridgeBleException { Code: not "closed" })
-                {
-                    // A failed encrypted exchange leaves the nonce counters out of step; require a new sign-in.
-                    Interlocked.Exchange(ref _cipher, null)?.Dispose();
-                    if (ex is Sec2Exception)
-                    {
-                        throw new BridgeBleException("sec2_session_expired", ex.Message);
-                    }
-
-                    throw;
-                }
+                reply = await _secureChannel.ExchangeAsync(json, (payload, token) =>
+                    SendSec2FrameLockedAsync(BridgeBleProtocol.ChanSec2Cmd, payload, timeout, token), ct);
             }
             else if (requireAuth && Info.IsSec2Required)
             {
@@ -483,8 +533,18 @@ public sealed class WinRtBridgeBleSession : IDisposable
             _plainWaiter = tcs;
         }
 
-        await WriteControlChunksAsync(BridgeBleProtocol.ChunkPlainWrite(json, BridgeBleProtocol.GetAttPayloadSize(_mtu)), ct);
-        return await AwaitReplyAsync(tcs.Task, timeout, ct);
+        try
+        {
+            await WriteControlChunksAsync(BridgeBleProtocol.ChunkPlainWrite(json, BridgeBleProtocol.GetAttPayloadSize(_mtu)), ct);
+            return await AwaitReplyAsync(tcs.Task, timeout, ct);
+        }
+        finally
+        {
+            lock (_waiterLock)
+            {
+                _plainWaiter = null;
+            }
+        }
     }
 
     private async Task<byte[]> SendSec2FrameLockedAsync(byte channel, byte[] payload, TimeSpan timeout, CancellationToken ct)
@@ -497,9 +557,19 @@ public sealed class WinRtBridgeBleSession : IDisposable
             _sec2Waiter = (channel, tcs);
         }
 
-        var frame = BridgeBleProtocol.EncodeSec2Frame(channel, payload);
-        await WriteControlChunksAsync(BridgeBleProtocol.ChunkBytes(frame, BridgeBleProtocol.GetAttPayloadSize(_mtu)), ct);
-        return await AwaitReplyAsync(tcs.Task, timeout, ct);
+        try
+        {
+            var frame = BridgeBleProtocol.EncodeSec2Frame(channel, payload);
+            await WriteControlChunksAsync(BridgeBleProtocol.ChunkBytes(frame, BridgeBleProtocol.GetAttPayloadSize(_mtu)), ct);
+            return await AwaitReplyAsync(tcs.Task, timeout, ct);
+        }
+        finally
+        {
+            lock (_waiterLock)
+            {
+                _sec2Waiter = null;
+            }
+        }
     }
 
     private async Task WriteControlChunksAsync(IReadOnlyList<byte[]> chunks, CancellationToken ct)
@@ -509,7 +579,6 @@ public sealed class WinRtBridgeBleSession : IDisposable
             var result = await _controlChar.WriteValueWithResultAsync(chunk.AsBuffer(), GattWriteOption.WriteWithResponse).AsTask(ct);
             if (result.Status != GattCommunicationStatus.Success)
             {
-                FailWaiters(new BridgeBleException("gatt_write_failed"));
                 throw new BridgeBleException("gatt_write_failed", $"Bluetooth write failed ({result.Status}).");
             }
         }
@@ -523,14 +592,8 @@ public sealed class WinRtBridgeBleSession : IDisposable
         }
         catch (TimeoutException)
         {
-            FailWaiters(new BridgeBleException("timeout"));
             var seconds = (int)Math.Ceiling(timeout.TotalSeconds);
             throw new BridgeBleException("timeout", $"The bridge did not answer within {seconds} seconds.");
-        }
-        catch (OperationCanceledException)
-        {
-            FailWaiters(new OperationCanceledException(ct));
-            throw;
         }
     }
 

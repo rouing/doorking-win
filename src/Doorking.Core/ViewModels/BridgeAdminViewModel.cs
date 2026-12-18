@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Net;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Doorking.Core.Bridge;
@@ -42,11 +43,19 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
 
     private readonly DoorkingApiClient _api;
     private readonly BridgeAdminLockRegistry _lockRegistry;
+    private readonly SynchronizationContext? _uiContext = SynchronizationContext.Current;
     private readonly object _syncLock = new();
+    private static readonly TimeSpan AdminPollInterval = TimeSpan.FromSeconds(3);
     private CancellationTokenSource? _trialCts;
+    private Task? _trialPollTask;
     private CancellationTokenSource? _otaCts;
-    private CancellationTokenSource? _reconnectCts;
+    private Task? _otaPollTask;
+    private CancellationTokenSource? _credentialCts;
+    private int _credentialGeneration;
     private bool _disposed;
+
+    internal Task TrialPollingTask => _trialPollTask ?? Task.CompletedTask;
+    internal Task OtaPollingTask => _otaPollTask ?? Task.CompletedTask;
 
     public BridgeAdminViewModel(DoorkingApiClient api, BridgeAdminLockRegistry lockRegistry)
     {
@@ -54,26 +63,22 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
         _lockRegistry = lockRegistry ?? throw new ArgumentNullException(nameof(lockRegistry));
     }
 
-    /// <summary>Configurable polling interval for <c>GET .../config/trial</c> (default 3 s).</summary>
-    public TimeSpan TrialPollInterval { get; set; } = TimeSpan.FromSeconds(3);
+    // Tests can advance the polling loop without waiting in real time.
+    internal Func<TimeSpan, CancellationToken, Task> PollDelayAsync { get; set; } = Task.Delay;
 
     /// <summary>Maximum trial polls before giving up (default 120, i.e. 360 s).</summary>
-    public int MaxTrialPolls { get; set; } = 120;
+    internal int MaxTrialPolls { get; set; } = 120;
 
-    /// <summary>Configurable polling interval for OTA status and post-OTA reconnect checks (default 2 s).</summary>
-    public TimeSpan OtaPollInterval { get; set; } = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan ReconnectPollInterval = TimeSpan.FromSeconds(2);
 
-    /// <summary>Maximum OTA status polls (default 180, i.e. 360 s).</summary>
-    public int MaxOtaStatusPolls { get; set; } = 180;
+    /// <summary>Maximum OTA status polls at the normal cadence (i.e. 360 s).</summary>
+    internal int MaxOtaStatusPolls { get; set; } = 120;
 
     /// <summary>Maximum post-OTA reconnect polls (default 20, i.e. 40 s).</summary>
-    public int MaxReconnectPolls { get; set; } = 20;
+    internal int MaxReconnectPolls { get; set; } = 20;
 
     /// <summary>In-place status sync callback <c>(bridgeId, serialReady, firmware)</c>.</summary>
     public Action<string, bool?, string?>? StatusSynced { get; set; }
-
-    /// <summary>Invoked when a state-changing operation (config commit/revert, OTA complete, revoke/forget) finishes.</summary>
-    public Action? Changed { get; set; }
 
     public ObservableCollection<BridgeAuditEvent> AuditEvents { get; } = [];
 
@@ -320,8 +325,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
         LogLevelTag = "*";
         LogLevelValue = "info";
         Coredump = null;
-        LocalGrant = null;
-        BreakGlassUser = null;
+        HideCredentials();
         E220Config = null;
         E220Draft = null;
         E220KeyText = string.Empty;
@@ -342,11 +346,101 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
     {
         CancelAndDispose(ref _trialCts);
         CancelAndDispose(ref _otaCts);
-        CancelAndDispose(ref _reconnectCts);
         IsReconnectingAfterOta = false;
+        WaitingForOtaVersion = null;
     }
 
+    partial void OnSelectedTabChanged(BridgeAdminTab value) => HideCredentials();
+
+    public void HideCredentials()
+    {
+        _credentialGeneration++;
+        CancelAndDispose(ref _credentialCts);
+        LocalGrant = null;
+        BreakGlassUser = null;
+    }
+
+    private async Task HideCredentialsAfterAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), ct);
+            if (!ct.IsCancellationRequested)
+            {
+                HideCredentials();
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+    }
+
+    private void ShowCredential(int generation, BridgeLocalAuthGrant? grant, BridgeLocalUserReveal? user)
+    {
+        if (_disposed || SelectedTab != BridgeAdminTab.Device || generation != _credentialGeneration)
+        {
+            return;
+        }
+
+        HideCredentials();
+        LocalGrant = grant;
+        BreakGlassUser = user;
+        _credentialCts = new CancellationTokenSource();
+        _ = HideCredentialsAfterAsync(_credentialCts.Token);
+    }
+
+    // Runs one action per busy group; completion, bound state and feedback stay on the UI context.
+    private Task<T> RunOpAsync<T>(
+        Func<bool> isBusy, Action<bool> setBusy, string errorPrefix, Func<Task<T>> operation, CancellationToken ct,
+        bool offerStatusRefresh = false, Func<Exception, string>? formatError = null)
+    {
+        return ViewModelSyncHelper.InvokeOnContextAsync<T>(_uiContext, async () =>
+        {
+            if (_disposed)
+            {
+                return default!;
+            }
+
+            if (isBusy())
+            {
+                SetFeedback(BridgeFeedbackSeverity.Warning, "This bridge action is already running.");
+                return default!;
+            }
+
+            setBusy(true);
+            try
+            {
+                return await operation();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                SetFeedback(BridgeFeedbackSeverity.Error, errorPrefix + (formatError ?? FormatBridgeError)(ex), offerStatusRefresh);
+                return default!;
+            }
+            finally
+            {
+                setBusy(false);
+            }
+        });
+    }
+
+    private Task RunOpAsync(
+        Func<bool> isBusy, Action<bool> setBusy, string errorPrefix, Func<Task> operation, CancellationToken ct,
+        bool offerStatusRefresh = false, Func<Exception, string>? formatError = null) =>
+        RunOpAsync(isBusy, setBusy, errorPrefix, async () =>
+        {
+            await operation();
+            return true;
+        }, ct, offerStatusRefresh, formatError);
+
     public Task SelectTabAsync(BridgeAdminTab tab, CancellationToken ct = default)
+        => ViewModelSyncHelper.InvokeOnContextAsync(_uiContext, () => SelectTabOnUiAsync(tab, ct));
+
+    private Task SelectTabOnUiAsync(BridgeAdminTab tab, CancellationToken ct)
     {
         if (tab == BridgeAdminTab.Radio && Status is not null && DetectedUsbRadio is null)
         {
@@ -378,8 +472,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        StatusLoading = true;
-        try
+        return await RunOpAsync<BridgeAdminStatus?>(() => StatusLoading, busy => StatusLoading = busy, "Could not load bridge status: ", async () =>
         {
             var status = await _lockRegistry.WithLockAsync(
                 bridge.Id,
@@ -407,20 +500,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             }
 
             return status;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not load bridge status: {FormatBridgeError(ex)}");
-            return null;
-        }
-        finally
-        {
-            StatusLoading = false;
-        }
+        }, ct);
     }
 
     // --- Tab 2: Logs (WS-locked) ---
@@ -432,8 +512,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        LogsLoading = true;
-        try
+        return await RunOpAsync<BridgeLogsPage?>(() => LogsLoading, busy => LogsLoading = busy, "Could not load bridge logs: ", async () =>
         {
             var since = Math.Max(0L, sinceOverride ?? LogsSince);
             var max = Math.Clamp(LogsMax, 1, 2048);
@@ -445,20 +524,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             Logs = page;
             LogsSince = since;
             return page;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not load bridge logs: {FormatBridgeError(ex)}", offerStatusRefresh: true);
-            return null;
-        }
-        finally
-        {
-            LogsLoading = false;
-        }
+        }, ct, offerStatusRefresh: true);
     }
 
     // --- Tab 3: Network & Server (WS-locked config -> status sequentially; server-only trial polling) ---
@@ -470,35 +536,31 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return;
         }
 
-        ConfigLoading = true;
-        try
+        await RunOpAsync(() => ConfigLoading, busy => ConfigLoading = busy, "Could not load bridge config: ", async () =>
         {
+            var loadStatus = Status is null || ShowBleToggle;
             await _lockRegistry.WithLockAsync(bridge.Id, async token =>
             {
                 var cfg = await _api.GetBridgeConfigAsync(GatePhone, bridge.Id, token);
-                Config = cfg;
-                ConfigDraft = cfg with { };
+                await ViewModelSyncHelper.InvokeOnContextAsync(_uiContext, () => ApplyConfig(cfg));
 
-                if (Status is null || ShowBleToggle)
+                if (loadStatus)
                 {
                     var st = await _api.GetBridgeStatusAsync(GatePhone, bridge.Id, token);
-                    Status = st;
-                    StatusSynced?.Invoke(bridge.Id, st.Serial.Ready, st.Firmware);
+                    await ViewModelSyncHelper.InvokeOnContextAsync(_uiContext, () =>
+                    {
+                        Status = st;
+                        StatusSynced?.Invoke(bridge.Id, st.Serial.Ready, st.Firmware);
+                    });
                 }
             }, ct);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not load bridge config: {FormatBridgeError(ex)}", offerStatusRefresh: true);
-        }
-        finally
-        {
-            ConfigLoading = false;
-        }
+        }, ct, offerStatusRefresh: true);
+    }
+
+    private void ApplyConfig(BridgeAdminConfig config)
+    {
+        Config = config;
+        ConfigDraft = config with { };
     }
 
     public async Task<bool> SaveConfigAsync(BridgeAdminConfig draft, CancellationToken ct = default)
@@ -523,123 +585,87 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        ConfigSaving = true;
-        try
+        return await RunOpAsync(() => ConfigSaving, busy => ConfigSaving = busy, "Could not save config: ", async () =>
         {
             var reply = await _lockRegistry.WithLockAsync(
                 bridge.Id,
                 token => _api.UpdateBridgeConfigAsync(GatePhone, bridge.Id, diff, token),
                 ct);
 
+            ApplyConfig(draft);
             if (!string.IsNullOrEmpty(reply.TrialId) || (reply.Restarting && reply.TrialSeconds > 0))
             {
                 SetFeedback(BridgeFeedbackSeverity.Info, "Settings saved. The bridge is restarting to verify the new settings (up to 5 minutes).");
                 StartTrialPolling();
-            }
-            else if (reply.Restarting)
-            {
-                SetFeedback(BridgeFeedbackSeverity.Success, "Settings saved. The bridge is restarting.");
-                Changed?.Invoke();
-            }
-            else
-            {
-                SetFeedback(BridgeFeedbackSeverity.Success, "Settings applied immediately without restarting.");
-                Config = draft with { };
-                ConfigDraft = draft with { };
-                Changed?.Invoke();
+                return true;
             }
 
+            SetFeedback(BridgeFeedbackSeverity.Success, reply.Restarting
+                ? "Settings saved. The bridge is restarting."
+                : "Settings applied immediately without restarting.");
             return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not save config: {FormatBridgeError(ex)}", offerStatusRefresh: true);
-            return false;
-        }
-        finally
-        {
-            ConfigSaving = false;
-        }
-    }
-
-    public Task<BridgeConfigTrialStatus?> PollConfigTrialAsync(CancellationToken ct = default)
-    {
-        CancelAndDispose(ref _trialCts);
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _trialCts = linked;
-        return RunTrialPollingLoopAsync(linked.Token);
+        }, ct, offerStatusRefresh: true);
     }
 
     private void StartTrialPolling()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         CancelAndDispose(ref _trialCts);
         var cts = new CancellationTokenSource();
         _trialCts = cts;
-        _ = RunTrialPollingLoopAsync(cts.Token);
+        _trialPollTask = RunTrialPollingLoopAsync(cts.Token);
     }
 
-    private async Task<BridgeConfigTrialStatus?> RunTrialPollingLoopAsync(CancellationToken ct)
+    private Task RunTrialPollingLoopAsync(CancellationToken ct)
     {
         if (Bridge is not { } bridge || string.IsNullOrWhiteSpace(GatePhone))
         {
-            return null;
+            return Task.CompletedTask;
         }
 
-        BridgeConfigTrialStatus? last = null;
-        for (var poll = 0; poll < MaxTrialPolls; poll++)
+        return PollAsync(MaxTrialPolls, AdminPollInterval, "Could not check settings trial", "Timed out waiting for bridge trial confirmation.", async () =>
         {
-            if (ct.IsCancellationRequested)
+            var next = await _api.GetBridgeConfigTrialAsync(GatePhone, bridge.Id, ct);
+            ct.ThrowIfCancellationRequested();
+            Trial = next;
+            var status = next.Status?.ToLowerInvariant();
+            if (status == "pending")
             {
-                return last;
+                return false;
             }
 
-            try
+            if (status is "committed" or "reverted" or "timed_out")
             {
-                var next = await _api.GetBridgeConfigTrialAsync(GatePhone, bridge.Id, ct);
-                last = next;
-                Trial = next;
-                if (!string.Equals(next.Status, "pending", StringComparison.OrdinalIgnoreCase))
+                var (severity, message) = status switch
                 {
-                    if (string.Equals(next.Status, "committed", StringComparison.OrdinalIgnoreCase))
-                    {
-                        SetFeedback(BridgeFeedbackSeverity.Success, "New network/server settings committed after bridge reconnect.");
-                        Changed?.Invoke();
-                    }
-                    else if (string.Equals(next.Status, "reverted", StringComparison.OrdinalIgnoreCase)
-                             || string.Equals(next.Status, "timed_out", StringComparison.OrdinalIgnoreCase))
-                    {
-                        SetFeedback(BridgeFeedbackSeverity.Warning, "Bridge did not confirm within 5 minutes and reverted to the previous settings.");
-                        Changed?.Invoke();
-                    }
-
-                    return next;
+                    "committed" => (BridgeFeedbackSeverity.Success, "New network/server settings confirmed."),
+                    "reverted" => (BridgeFeedbackSeverity.Warning, "The bridge reverted to its previous settings."),
+                    _ => (BridgeFeedbackSeverity.Warning, "The bridge settings trial timed out. Check which settings are active."),
+                };
+                try
+                {
+                    var config = await _lockRegistry.WithLockAsync(bridge.Id, token => _api.GetBridgeConfigAsync(GatePhone, bridge.Id, token), ct);
+                    ct.ThrowIfCancellationRequested();
+                    ApplyConfig(config);
+                    SetFeedback(severity, message);
                 }
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                return last;
-            }
-            catch
-            {
-                // Bridge may be restarting; keep polling up to MaxTrialPolls.
+                catch (Exception ex) when (ex is DoorkingApiException or HttpRequestException or System.Text.Json.JsonException)
+                {
+                    Config = null;
+                    ConfigDraft = null;
+                    SetFeedback(BridgeFeedbackSeverity.Warning, $"{message} Could not reload settings: {FormatBridgeError(ex)}", offerStatusRefresh: true);
+                }
+
+                return true;
             }
 
-            try
-            {
-                await Task.Delay(TrialPollInterval, ct);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                return last;
-            }
-        }
-
-        SetFeedback(BridgeFeedbackSeverity.Warning, "Timed out waiting for bridge trial confirmation.");
-        return last;
+            SetFeedback(BridgeFeedbackSeverity.Warning, "No confirmed settings trial was found. Refresh the bridge settings.");
+            return true;
+        }, ct);
     }
 
     public async Task<bool> SetBleEnabledAsync(bool enabled, CancellationToken ct = default)
@@ -649,8 +675,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        BleBusy = true;
-        try
+        return await RunOpAsync(() => BleBusy, busy => BleBusy = busy, "Could not update BLE state: ", async () =>
         {
             var reply = await _lockRegistry.WithLockAsync(
                 bridge.Id,
@@ -665,20 +690,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
 
             SetFeedback(BridgeFeedbackSeverity.Success, active ? "Bluetooth enabled on bridge." : "Bluetooth disabled on bridge.");
             return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not update BLE state: {FormatBridgeError(ex)}", offerStatusRefresh: true);
-            return false;
-        }
-        finally
-        {
-            BleBusy = false;
-        }
+        }, ct, offerStatusRefresh: true);
     }
 
     // --- Tab 4: Device Settings (WS-locked config -> rtc -> coredump strictly sequentially) ---
@@ -690,38 +702,23 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return;
         }
 
-        ConfigLoading = true;
-        RtcLoading = true;
-        CoredumpLoading = true;
-        try
+        await RunOpAsync(() => RtcLoading, busy =>
+        {
+            RtcLoading = CoredumpLoading = busy;
+        }, "Could not load device settings: ", async () =>
         {
             await _lockRegistry.WithLockAsync(bridge.Id, async token =>
             {
                 var cfg = await _api.GetBridgeConfigAsync(GatePhone, bridge.Id, token);
-                Config = cfg;
-                ConfigDraft = cfg with { };
+                await ViewModelSyncHelper.InvokeOnContextAsync(_uiContext, () => ApplyConfig(cfg));
 
                 var rtcInfo = await _api.GetBridgeRtcAsync(GatePhone, bridge.Id, token);
-                Rtc = rtcInfo;
+                await ViewModelSyncHelper.InvokeOnContextAsync(_uiContext, () => Rtc = rtcInfo);
 
                 var dumpSummary = await _api.GetBridgeCoredumpSummaryAsync(GatePhone, bridge.Id, token);
-                Coredump = dumpSummary;
+                await ViewModelSyncHelper.InvokeOnContextAsync(_uiContext, () => Coredump = dumpSummary);
             }, ct);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not load device settings: {FormatBridgeError(ex)}", offerStatusRefresh: true);
-        }
-        finally
-        {
-            ConfigLoading = false;
-            RtcLoading = false;
-            CoredumpLoading = false;
-        }
+        }, ct, offerStatusRefresh: true);
     }
 
     public Task<bool> SyncRtcFromDeviceClockAsync(CancellationToken ct = default) =>
@@ -741,8 +738,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        RtcBusy = true;
-        try
+        return await RunOpAsync(() => RtcBusy, busy => RtcBusy = busy, "Could not set RTC clock: ", async () =>
         {
             Rtc = await _lockRegistry.WithLockAsync(
                 bridge.Id,
@@ -750,20 +746,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
                 ct);
             SetFeedback(BridgeFeedbackSeverity.Success, $"Bridge RTC set to {Rtc.Iso}.");
             return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not set RTC clock: {FormatBridgeError(ex)}", offerStatusRefresh: true);
-            return false;
-        }
-        finally
-        {
-            RtcBusy = false;
-        }
+        }, ct, offerStatusRefresh: true);
     }
 
     public async Task<bool> SetLogLevelAsync(string tag, string level, CancellationToken ct = default)
@@ -787,8 +770,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        LogLevelBusy = true;
-        try
+        return await RunOpAsync(() => LogLevelBusy, busy => LogLevelBusy = busy, "Could not set log level: ", async () =>
         {
             var info = await _lockRegistry.WithLockAsync(
                 bridge.Id,
@@ -798,20 +780,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             LogLevelValue = info.Level;
             SetFeedback(BridgeFeedbackSeverity.Success, $"Set log level for \"{info.Tag}\" to {info.Level}.");
             return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not set log level: {FormatBridgeError(ex)}", offerStatusRefresh: true);
-            return false;
-        }
-        finally
-        {
-            LogLevelBusy = false;
-        }
+        }, ct, offerStatusRefresh: true);
     }
 
     public async Task<BridgeBinaryDownload?> DownloadCoredumpAsync(CancellationToken ct = default)
@@ -821,27 +790,9 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        CoredumpBusy = true;
-        try
-        {
-            return await _lockRegistry.WithLockAsync(
-                bridge.Id,
-                token => _api.DownloadBridgeCoredumpAsync(GatePhone, bridge.Id, token),
-                ct);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not download coredump: {FormatBridgeError(ex)}", offerStatusRefresh: true);
-            return null;
-        }
-        finally
-        {
-            CoredumpBusy = false;
-        }
+        return await RunOpAsync<BridgeBinaryDownload?>(() => CoredumpBusy, busy => CoredumpBusy = busy, "Could not download coredump: ",
+            async () => await _lockRegistry.WithLockAsync(bridge.Id, token => _api.DownloadBridgeCoredumpAsync(GatePhone, bridge.Id, token), ct),
+            ct, offerStatusRefresh: true);
     }
 
     public async Task<bool> EraseCoredumpAsync(CancellationToken ct = default)
@@ -851,8 +802,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        CoredumpBusy = true;
-        try
+        return await RunOpAsync(() => CoredumpBusy, busy => CoredumpBusy = busy, "Could not erase coredump: ", async () =>
         {
             var reply = await _lockRegistry.WithLockAsync(
                 bridge.Id,
@@ -865,20 +815,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             }
 
             return reply.Erased;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not erase coredump: {FormatBridgeError(ex)}", offerStatusRefresh: true);
-            return false;
-        }
-        finally
-        {
-            CoredumpBusy = false;
-        }
+        }, ct, offerStatusRefresh: true);
     }
 
     public async Task<bool> RestartBridgeAsync(CancellationToken ct = default)
@@ -888,8 +825,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        RestartBusy = true;
-        try
+        return await RunOpAsync(() => RestartBusy, busy => RestartBusy = busy, "Could not restart bridge: ", async () =>
         {
             var reply = await _lockRegistry.WithLockAsync(
                 bridge.Id,
@@ -899,20 +835,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
                 reply.Restarting ? BridgeFeedbackSeverity.Success : BridgeFeedbackSeverity.Warning,
                 reply.Restarting ? "The bridge is restarting." : "The bridge did not restart.");
             return reply.Restarting;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not restart bridge: {FormatBridgeError(ex)}");
-            return false;
-        }
-        finally
-        {
-            RestartBusy = false;
-        }
+        }, ct);
     }
 
     public async Task<BridgeLocalAuthGrant?> IssueLocalAuthGrantAsync(int? ttlS = null, CancellationToken ct = default)
@@ -922,29 +845,17 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        LocalAuthBusy = true;
-        try
+        return await RunOpAsync<BridgeLocalAuthGrant?>(() => LocalAuthBusy, busy => LocalAuthBusy = busy, "Could not create local sign-in grant: ", async () =>
         {
+            HideCredentials();
+            var generation = _credentialGeneration;
             var grant = await _lockRegistry.WithLockAsync(
                 bridge.Id,
                 token => _api.IssueBridgeLocalAuthGrantAsync(GatePhone, bridge.Id, ttlS, token),
                 ct);
-            LocalGrant = grant;
+            ShowCredential(generation, grant, null);
             return grant;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not create local sign-in grant: {FormatBridgeError(ex)}");
-            return null;
-        }
-        finally
-        {
-            LocalAuthBusy = false;
-        }
+        }, ct);
     }
 
     public async Task<BridgeLocalUserReveal?> RevealLocalUserAsync(CancellationToken ct = default)
@@ -954,27 +865,15 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        LocalAuthBusy = true;
-        try
+        return await RunOpAsync<BridgeLocalUserReveal?>(() => LocalAuthBusy, busy => LocalAuthBusy = busy, "Could not reveal offline local user: ", async () =>
         {
+            HideCredentials();
+            var generation = _credentialGeneration;
             // Server-only when offline: bypasses BridgeAdminLockRegistry.
             var revealed = await _api.RevealBridgeLocalUserAsync(GatePhone, bridge.Id, ct);
-            BreakGlassUser = revealed;
+            ShowCredential(generation, null, revealed);
             return revealed;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not reveal offline local user: {FormatBridgeError(ex)}");
-            return null;
-        }
-        finally
-        {
-            LocalAuthBusy = false;
-        }
+        }, ct);
     }
 
     // --- Tab 5: Radio & AT ---
@@ -1001,10 +900,9 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
 
         if (kind == UsbRadioKind.ShL1a && EffectiveFeatures.Contains("e220_config"))
         {
-            E220Loading = true;
-            E220Error = null;
-            try
+            await RunOpAsync(() => E220Loading, busy => E220Loading = busy, string.Empty, async () =>
             {
+                E220Error = null;
                 var e220 = await _lockRegistry.WithLockAsync(
                     bridge.Id,
                     token => _api.GetBridgeE220Async(GatePhone, bridge.Id, token),
@@ -1012,45 +910,19 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
                 E220Config = e220;
                 E220Draft = BridgeAdminHelpers.ToWriteRequest(e220);
                 E220KeyText = string.Empty;
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                E220Error = BridgeAdminHelpers.IsE220NoReply(ex)
-                    ? BridgeAdminHelpers.E220NoReplyGuidance
-                    : FormatBridgeError(ex);
-                SetFeedback(BridgeFeedbackSeverity.Error, E220Error);
-            }
-            finally
-            {
-                E220Loading = false;
-            }
+            }, ct, formatError: SetE220Error);
+            return;
         }
-        else if (kind == UsbRadioKind.Waveshare)
+
+        if (kind == UsbRadioKind.Waveshare)
         {
-            RadioLoading = true;
-            try
+            await RunOpAsync(() => RadioLoading, busy => RadioLoading = busy, "Could not load radio settings: ", async () =>
             {
                 // GET .../radio is server-only; bypasses BridgeAdminLockRegistry.
                 var info = await _api.GetBridgeRadioAsync(GatePhone, bridge.Id, ct);
                 RadioInfo = info;
                 RadioDraft = info.Live ?? info.Cached ?? new BridgeRadioSettings();
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                SetFeedback(BridgeFeedbackSeverity.Error, $"Could not load radio settings: {FormatBridgeError(ex)}", offerStatusRefresh: true);
-            }
-            finally
-            {
-                RadioLoading = false;
-            }
+            }, ct, offerStatusRefresh: true);
         }
     }
 
@@ -1081,10 +953,9 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        E220Saving = true;
-        E220Error = null;
-        try
+        return await RunOpAsync(() => E220Saving, busy => E220Saving = busy, string.Empty, async () =>
         {
+            E220Error = null;
             var payload = BridgeAdminHelpers.BuildE220WriteRequest(draft, keyText);
             var updated = await _lockRegistry.WithLockAsync(
                 bridge.Id,
@@ -1095,59 +966,63 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             E220KeyText = string.Empty;
             SetFeedback(BridgeFeedbackSeverity.Success, "E220 LoRa radio settings saved.");
             return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            E220Error = BridgeAdminHelpers.IsE220NoReply(ex)
-                ? BridgeAdminHelpers.E220NoReplyGuidance
-                : FormatBridgeError(ex);
-            SetFeedback(BridgeFeedbackSeverity.Error, E220Error);
-            return false;
-        }
-        finally
-        {
-            E220Saving = false;
-        }
+        }, ct, formatError: SetE220Error);
     }
 
-    public async Task<BridgeAtResult?> UpdateWaveshareRadioAsync(BridgeRadioUpdateRequest request, CancellationToken ct = default)
+    private string SetE220Error(Exception ex) =>
+        E220Error = BridgeAdminHelpers.IsE220NoReply(ex) ? BridgeAdminHelpers.E220NoReplyGuidance : FormatBridgeError(ex);
+
+    public async Task<BridgeAtResult?> UpdateWaveshareRadioAsync(
+        BridgeRadioSettings draft,
+        bool farUnitAcknowledged,
+        CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(draft);
         if (Bridge is not { } bridge || string.IsNullOrWhiteSpace(GatePhone))
         {
             return null;
         }
 
-        RadioBusy = true;
-        try
+        if (!farUnitAcknowledged)
         {
-            var result = await _lockRegistry.WithLockAsync(
+            SetFeedback(BridgeFeedbackSeverity.Warning, "Confirm the far-end radio has the same change before writing.");
+            return null;
+        }
+
+        var change = BridgeAdminHelpers.BuildRadioSettingsDiff(RadioInfo?.Live ?? RadioInfo?.Cached, draft);
+        if (change.Count == 0)
+        {
+            SetFeedback(BridgeFeedbackSeverity.Info, "No radio changes to save.");
+            return null;
+        }
+
+        if (change.TooMany)
+        {
+            SetFeedback(BridgeFeedbackSeverity.Error, "Change at most 8 radio settings at a time, then save again.");
+            return null;
+        }
+
+        var request = change.Diff with { FarUnitAcknowledged = true };
+        var result = await RunOpAsync<BridgeAtResult?>(() => RadioBusy, busy => RadioBusy = busy, "Could not update radio: ", async () =>
+        {
+            var res = await _lockRegistry.WithLockAsync(
                 bridge.Id,
                 token => _api.UpdateBridgeRadioAsync(GatePhone, bridge.Id, request, token),
                 ct);
-            AtResults = result.Results;
+            AtResults = res.Results;
             SetFeedback(
-                result.Ok ? BridgeFeedbackSeverity.Success : BridgeFeedbackSeverity.Warning,
-                result.Ok ? "Radio settings updated." : "Radio update completed with warnings.");
-            return result;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                res.Ok ? BridgeFeedbackSeverity.Success : BridgeFeedbackSeverity.Warning,
+                res.Ok ? "Radio settings updated." : "Radio update completed with warnings.");
+            return res;
+        }, ct, offerStatusRefresh: true);
+
+        if (result is not null)
         {
-            throw;
+            await LoadRadioTabAsync(ct);
+            await LoadStatusAsync(ct);
         }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not update radio: {FormatBridgeError(ex)}");
-            return null;
-        }
-        finally
-        {
-            RadioBusy = false;
-        }
+
+        return result;
     }
 
     public async Task<BridgeAtResult?> RunRadioAtAsync(IReadOnlyList<string> rawCommands, bool farUnitAcknowledged, CancellationToken ct = default)
@@ -1158,34 +1033,23 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        var normalized = new List<string>(rawCommands.Count);
-        foreach (var raw in rawCommands)
+        var batch = BridgeAdminHelpers.ValidateRc9AtCommands(rawCommands);
+        if (!batch.Valid)
         {
-            switch (BridgeAdminHelpers.ValidateRc9AtCommand(raw))
-            {
-                case Rc9CommandValidation.Valid valid:
-                    normalized.Add(valid.Normalized);
-                    break;
-                case Rc9CommandValidation.Invalid invalid:
-                    SetFeedback(BridgeFeedbackSeverity.Error, invalid.Reason);
-                    return null;
-            }
-        }
-
-        if (normalized.Count == 0)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, "Enter at least one AT command.");
+            var message = batch.ListError
+                ?? batch.Errors.OrderBy(e => e.Key).Select(e => $"{batch.Commands[e.Key]}: {e.Value}").First();
+            SetFeedback(BridgeFeedbackSeverity.Error, message);
             return null;
         }
 
+        var normalized = batch.Commands;
         if (normalized.Any(c => c.Contains('=', StringComparison.Ordinal)) && !farUnitAcknowledged)
         {
             SetFeedback(BridgeFeedbackSeverity.Error, "Confirm that the radio at the gate will be updated to match.");
             return null;
         }
 
-        RadioBusy = true;
-        try
+        return await RunOpAsync<BridgeAtResult?>(() => RadioBusy, busy => RadioBusy = busy, "AT command failed: ", async () =>
         {
             var result = await _lockRegistry.WithLockAsync(
                 bridge.Id,
@@ -1197,20 +1061,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
                 ct);
             AtResults = result.Results;
             return result;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"AT command failed: {FormatBridgeError(ex)}");
-            return null;
-        }
-        finally
-        {
-            RadioBusy = false;
-        }
+        }, ct);
     }
 
     public async Task<BridgeAtResult?> RecoverRadioAsync(CancellationToken ct = default)
@@ -1220,8 +1071,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        RadioBusy = true;
-        try
+        return await RunOpAsync<BridgeAtResult?>(() => RadioBusy, busy => RadioBusy = busy, "Could not recover radio: ", async () =>
         {
             var result = await _lockRegistry.WithLockAsync(
                 bridge.Id,
@@ -1231,20 +1081,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
                 result.Ok ? BridgeFeedbackSeverity.Success : BridgeFeedbackSeverity.Warning,
                 result.Ok ? "Radio recovered." : "Radio recovery did not complete.");
             return result;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not recover radio: {FormatBridgeError(ex)}");
-            return null;
-        }
-        finally
-        {
-            RadioBusy = false;
-        }
+        }, ct);
     }
 
     // --- Tab 6: Firmware OTA (server-only loads & polling; WS-locked start/abort) ---
@@ -1256,17 +1093,20 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return;
         }
 
-        OtaReleasesLoading = true;
-        try
+        await RunOpAsync(() => OtaReleasesLoading, busy => OtaReleasesLoading = busy, "Could not load OTA releases: ", async () =>
         {
             var variant = Status?.BoardVariant ?? bridge.BoardVariant;
             var releasesTask = _api.ListBridgeOtaReleasesAsync(variant, ct);
-            var statusTask = SafeCallNullableAsync(() => _api.GetBridgeOtaStatusAsync(GatePhone, bridge.Id, ct), ct);
-            var latestTask = SafeCallAsync(() => _api.GetGithubBridgeOtaLatestAsync(false, ct), ct);
+            var latestTask = SafeCallAsync<GithubBridgeOtaLatest>(async () => await _api.GetGithubBridgeOtaLatestAsync(false, ct), ct);
+            var otaStatusTask = SafeCallAsync(() => _api.GetBridgeOtaStatusAsync(GatePhone, bridge.Id, ct), ct);
 
             var releases = await releasesTask;
-            OtaStatus = await statusTask;
             GithubLatest = await latestTask ?? GithubLatest;
+            var otaStatus = await otaStatusTask;
+            if (otaStatus is not null)
+            {
+                OtaStatus = otaStatus;
+            }
 
             ViewModelSyncHelper.SafeReplace(_syncLock, OtaReleases, releases);
             if (releases.Count > 0)
@@ -1281,23 +1121,11 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
                 }
             }
 
-            if (OtaStatus is { } st && !TerminalOtaStates.Contains(st.State))
+            if (otaStatus is not null && !TerminalOtaStates.Contains(otaStatus.State))
             {
                 StartOtaPolling();
             }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not load OTA releases: {FormatBridgeError(ex)}");
-        }
-        finally
-        {
-            OtaReleasesLoading = false;
-        }
+        }, ct);
     }
 
     public Task LoadOtaTabAsync(CancellationToken ct) => LoadOtaTabAsync(null, ct);
@@ -1309,8 +1137,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        GithubImporting = true;
-        try
+        return await RunOpAsync<GithubBridgeOtaImportResult?>(() => GithubImporting, busy => GithubImporting = busy, "Could not import GitHub release: ", async () =>
         {
             if (refreshLatest || GithubLatest is null)
             {
@@ -1320,23 +1147,14 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             var variant = Status?.BoardVariant ?? bridge.BoardVariant;
             var result = await _api.ImportGithubBridgeOtaAsync(GithubLatest?.Tag, variant, ct);
             var importedId = result.Imported.FirstOrDefault()?.Id ?? result.Skipped.FirstOrDefault()?.Id;
-            await LoadOtaTabAsync(importedId, ct);
+            if (!string.IsNullOrEmpty(importedId))
+            {
+                SelectedReleaseId = importedId;
+            }
+
             SetFeedback(BridgeFeedbackSeverity.Success, $"Imported {result.Tag} ({result.Imported.Count} new, {result.Skipped.Count} already present).");
             return result;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not import GitHub release: {FormatBridgeError(ex)}");
-            return null;
-        }
-        finally
-        {
-            GithubImporting = false;
-        }
+        }, ct);
     }
 
     public async Task<BridgeOtaStartReply?> StartOtaAsync(string releaseId, CancellationToken ct = default)
@@ -1352,8 +1170,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        OtaBusy = true;
-        try
+        return await RunOpAsync<BridgeOtaStartReply?>(() => OtaBusy, busy => OtaBusy = busy, "Could not start OTA update: ", async () =>
         {
             var reply = await _lockRegistry.WithLockAsync(
                 bridge.Id,
@@ -1361,22 +1178,9 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
                 ct);
 
             SetFeedback(BridgeFeedbackSeverity.Info, $"Update to v{NormalizeVersion(reply.Version)} started.");
-            StartOtaPolling();
+            StartOtaPolling(restart: true);
             return reply;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not start OTA update: {FormatBridgeError(ex)}");
-            return null;
-        }
-        finally
-        {
-            OtaBusy = false;
-        }
+        }, ct);
     }
 
     public async Task<BridgeOtaAbortReply?> AbortOtaAsync(CancellationToken ct = default)
@@ -1386,139 +1190,83 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        OtaBusy = true;
-        try
+        return await RunOpAsync<BridgeOtaAbortReply?>(() => OtaBusy, busy => OtaBusy = busy, "Could not abort OTA: ", async () =>
         {
             var reply = await _lockRegistry.WithLockAsync(
                 bridge.Id,
                 token => _api.AbortBridgeOtaAsync(GatePhone, bridge.Id, token),
                 ct);
             CancelAndDispose(ref _otaCts);
-            OtaStatus = await SafeCallNullableAsync(() => _api.GetBridgeOtaStatusAsync(GatePhone, bridge.Id, ct), ct);
+            var status = OtaStatus;
+            OtaStatus = reply.Aborted && status is not null ? status with { State = "aborted" } : null;
             SetFeedback(
                 reply.Aborted ? BridgeFeedbackSeverity.Warning : BridgeFeedbackSeverity.Info,
                 reply.Aborted ? "Bridge firmware update aborted." : "No firmware update was running.");
             return reply;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not abort OTA: {FormatBridgeError(ex)}");
-            return null;
-        }
-        finally
-        {
-            OtaBusy = false;
-        }
+        }, ct);
     }
 
-    public Task<BridgeOtaStatus?> PollOtaStatusAsync(CancellationToken ct = default)
+    private void StartOtaPolling(bool restart = false)
     {
-        CancelAndDispose(ref _otaCts);
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _otaCts = linked;
-        return RunOtaPollingLoopAsync(linked.Token);
-    }
+        if (_disposed || (!restart && _otaPollTask is { IsCompleted: false }))
+        {
+            return;
+        }
 
-    private void StartOtaPolling()
-    {
         CancelAndDispose(ref _otaCts);
         var cts = new CancellationTokenSource();
         _otaCts = cts;
-        _ = RunOtaPollingLoopAsync(cts.Token);
+        _otaPollTask = RunOtaPollingLoopAsync(restart, cts.Token);
     }
 
-    private async Task<BridgeOtaStatus?> RunOtaPollingLoopAsync(CancellationToken ct)
+    private Task RunOtaPollingLoopAsync(bool startedHere, CancellationToken ct)
     {
         if (Bridge is not { } bridge || string.IsNullOrWhiteSpace(GatePhone))
         {
-            return null;
+            return Task.CompletedTask;
         }
 
-        BridgeOtaStatus? last = null;
-        for (var poll = 0; poll < MaxOtaStatusPolls; poll++)
+        return PollAsync(MaxOtaStatusPolls, AdminPollInterval, "Could not check firmware update", "Stopped waiting for a firmware update result. Refresh OTA status.", async () =>
         {
-            if (ct.IsCancellationRequested)
+            var status = await _api.GetBridgeOtaStatusAsync(GatePhone, bridge.Id, ct);
+            ct.ThrowIfCancellationRequested();
+            OtaStatus = status;
+            if (status is null || !TerminalOtaStates.Contains(status.State))
             {
-                return last;
+                return status is null && !startedHere;
             }
 
-            try
+            switch (status.State.ToLowerInvariant())
             {
-                // Server-only endpoint: intentionally bypasses BridgeAdminLockRegistry.
-                var status = await _api.GetBridgeOtaStatusAsync(GatePhone, bridge.Id, ct);
-                last = status;
-                OtaStatus = status;
-
-                if (status is not null && TerminalOtaStates.Contains(status.State))
-                {
-                    if (string.Equals(status.State, "succeeded", StringComparison.OrdinalIgnoreCase))
+                case "succeeded":
+                    var target = NormalizeVersion(status.Version);
+                    if (target.Length > 0 && target != NormalizeVersion(Bridge?.Firmware))
                     {
-                        var targetVer = NormalizeVersion(status.Version);
-                        var currentVer = NormalizeVersion(Bridge?.Firmware);
-                        Changed?.Invoke();
-                        if (!string.IsNullOrEmpty(targetVer) && !string.Equals(targetVer, currentVer, StringComparison.Ordinal))
-                        {
-                            WaitingForOtaVersion = targetVer;
-                            SetFeedback(BridgeFeedbackSeverity.Info, $"Firmware v{targetVer} flashed — waiting for bridge to reboot and reconnect…");
-                            await RunPostOtaReconnectPollingAsync(targetVer, ct);
-                        }
-                        else
-                        {
-                            SetFeedback(BridgeFeedbackSeverity.Success, $"Firmware {status.Version ?? string.Empty} installed.".Trim());
-                            await LoadStatusAsync(ct);
-                        }
-                    }
-                    else if (string.Equals(status.State, "failed", StringComparison.OrdinalIgnoreCase))
-                    {
-                        SetFeedback(BridgeFeedbackSeverity.Error, $"OTA failed: {status.Error ?? "unknown error"}");
-                    }
-                    else if (string.Equals(status.State, "aborted", StringComparison.OrdinalIgnoreCase))
-                    {
-                        SetFeedback(BridgeFeedbackSeverity.Warning, "Bridge firmware update was aborted.");
+                        SetFeedback(BridgeFeedbackSeverity.Info, $"Firmware v{target} flashed — waiting for bridge to reboot and reconnect…");
+                        await RunPostOtaReconnectPollingAsync(target, ct);
+                        break;
                     }
 
-                    return status;
-                }
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                return last;
-            }
-            catch
-            {
-                // Keep polling while the bridge downloads/reboots.
+                    SetFeedback(BridgeFeedbackSeverity.Success, $"Firmware {status.Version ?? string.Empty} installed.".Trim());
+                    await LoadStatusAsync(ct);
+                    break;
+                case "failed" or "error":
+                    SetFeedback(BridgeFeedbackSeverity.Error, $"OTA failed: {status.Error ?? "unknown error"}");
+                    break;
+                case "aborted" or "cancelled":
+                    SetFeedback(BridgeFeedbackSeverity.Warning, "Bridge firmware update was cancelled.");
+                    break;
             }
 
-            try
-            {
-                await Task.Delay(OtaPollInterval, ct);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                return last;
-            }
-        }
-
-        return last;
+            return true;
+        }, ct);
     }
 
-    public Task<bool> PollPostOtaReconnectAsync(string targetVersion, CancellationToken ct = default)
-    {
-        CancelAndDispose(ref _reconnectCts);
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _reconnectCts = linked;
-        return RunPostOtaReconnectPollingAsync(targetVersion, linked.Token);
-    }
-
-    private async Task<bool> RunPostOtaReconnectPollingAsync(string targetVersion, CancellationToken ct)
+    private async Task RunPostOtaReconnectPollingAsync(string targetVersion, CancellationToken ct)
     {
         if (Bridge is not { } bridge || string.IsNullOrWhiteSpace(GatePhone))
         {
-            return false;
+            return;
         }
 
         var normalizedTarget = NormalizeVersion(targetVersion);
@@ -1526,53 +1274,81 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
         IsReconnectingAfterOta = true;
         try
         {
-            for (var poll = 0; poll < MaxReconnectPolls; poll++)
+            await PollAsync(MaxReconnectPolls, ReconnectPollInterval, "Could not check whether the bridge reconnected",
+                "Bridge has not reconnected with the new firmware yet. Refresh status in a moment.", async () =>
             {
-                if (ct.IsCancellationRequested)
+                var bridges = await _api.ListBridgesAsync(GatePhone, ct);
+                ct.ThrowIfCancellationRequested();
+                var match = bridges.FirstOrDefault(b => b.Id == bridge.Id && b.Online && NormalizeVersion(b.Firmware) == normalizedTarget);
+                if (match is null)
                 {
                     return false;
                 }
 
-                try
-                {
-                    var bridges = await _api.ListBridgesAsync(GatePhone, ct);
-                    var match = bridges.FirstOrDefault(b => string.Equals(b.Id, bridge.Id, StringComparison.Ordinal));
-                    if (match is not null && match.Online && string.Equals(NormalizeVersion(match.Firmware), normalizedTarget, StringComparison.Ordinal))
-                    {
-                        Bridge = match;
-                        StatusSynced?.Invoke(match.Id, match.SerialReady, match.Firmware);
-                        Changed?.Invoke();
-                        SetFeedback(BridgeFeedbackSeverity.Success, $"Bridge reconnected on firmware v{normalizedTarget}.");
-                        await LoadStatusAsync(ct);
-                        return true;
-                    }
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    return false;
-                }
-                catch
-                {
-                    // Keep polling up to MaxReconnectPolls.
-                }
-
-                try
-                {
-                    await Task.Delay(OtaPollInterval, ct);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    return false;
-                }
-            }
-
-            SetFeedback(BridgeFeedbackSeverity.Warning, "Bridge has not reconnected with the new firmware yet. Refresh status in a moment.");
-            return false;
+                Bridge = match with { Features = match.Features is { Count: > 0 } ? match.Features : bridge.Features };
+                StatusSynced?.Invoke(match.Id, match.SerialReady, match.Firmware);
+                SetFeedback(BridgeFeedbackSeverity.Success, $"Bridge reconnected on firmware v{normalizedTarget}.");
+                await LoadStatusAsync(ct);
+                return true;
+            }, ct);
         }
         finally
         {
             IsReconnectingAfterOta = false;
             WaitingForOtaVersion = null;
+        }
+    }
+
+    // Polls independently of the WS lock, with a bounded 3–6–12 second backoff on server throttling.
+    private async Task PollAsync(int maxPolls, TimeSpan interval, string errorPrefix, string timeoutMessage,
+        Func<Task<bool>> check, CancellationToken ct)
+    {
+        var delay = interval;
+        var started = Stopwatch.GetTimestamp();
+        var duration = interval * maxPolls;
+        string? lastError = null;
+        try
+        {
+            for (var poll = 0; poll < maxPolls && (poll == 0 || Stopwatch.GetElapsedTime(started) < duration); poll++)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    if (await check())
+                    {
+                        return;
+                    }
+
+                    delay = interval;
+                    lastError = null;
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    if (IsRateLimited(ex))
+                    {
+                        delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, interval.Ticks * 4));
+                    }
+
+                    lastError = $"{errorPrefix}: {FormatBridgeError(ex)}";
+                    SetFeedback(BridgeFeedbackSeverity.Warning, $"{lastError} Retrying…");
+                }
+
+                if (poll + 1 < maxPolls)
+                {
+                    var remaining = duration - Stopwatch.GetElapsedTime(started);
+                    if (remaining < delay)
+                    {
+                        break;
+                    }
+
+                    await PollDelayAsync(delay, ct);
+                }
+            }
+
+            SetFeedback(BridgeFeedbackSeverity.Warning, lastError is null ? timeoutMessage : $"{timeoutMessage} {lastError}");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
         }
     }
 
@@ -1591,8 +1367,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        AuditLoading = true;
-        try
+        return await RunOpAsync<BridgeAuditPage?>(() => AuditLoading, busy => AuditLoading = busy, "Could not load bridge audit log: ", async () =>
         {
             var page = await _api.GetBridgeAuditAsync(GatePhone, bridge.Id, 50, before, ct);
             if (loadMore)
@@ -1606,20 +1381,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
 
             AuditNextBefore = page.NextBefore;
             return page;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            SetFeedback(BridgeFeedbackSeverity.Error, $"Could not load bridge audit log: {FormatBridgeError(ex)}");
-            return null;
-        }
-        finally
-        {
-            AuditLoading = false;
-        }
+        }, ct);
     }
 
     public void ClearFeedback()
@@ -1629,11 +1391,12 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
     }
 
     private void SetFeedback(BridgeFeedbackSeverity severity, string message, bool offerStatusRefresh = false)
-    {
-        FeedbackSeverity = severity;
-        FeedbackMessage = message;
-        OfferStatusRefresh = offerStatusRefresh;
-    }
+        => ViewModelSyncHelper.PostToContext(_uiContext, () =>
+        {
+            FeedbackSeverity = severity;
+            FeedbackMessage = message;
+            OfferStatusRefresh = offerStatusRefresh;
+        });
 
     private static string NormalizeVersion(string? version) =>
         (version ?? string.Empty).Trim().TrimStart('v', 'V');
@@ -1641,37 +1404,29 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
     public static string FormatBridgeError(Exception ex)
     {
         ArgumentNullException.ThrowIfNull(ex);
+        if (IsRateLimited(ex))
+        {
+            return "The server is receiving too many bridge requests.";
+        }
+
         if (ex is DoorkingApiException api)
         {
             if (api.StatusCode == HttpStatusCode.ServiceUnavailable
                 || string.Equals(api.ErrorResponse?.Error, "BRIDGE_BUSY", StringComparison.OrdinalIgnoreCase)
                 || api.Message.Contains("BRIDGE_BUSY", StringComparison.OrdinalIgnoreCase))
             {
-                return "The bridge is busy with another operation (BRIDGE_BUSY). Wait a moment and retry.";
+                return "The bridge is busy with another operation. Wait a moment and retry.";
             }
         }
 
         return ex.Message;
     }
 
-    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action, CancellationToken ct)
-        where T : class
-    {
-        try
-        {
-            return await action();
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    private static bool IsRateLimited(Exception ex) => ex is DoorkingApiException api
+        && (api.StatusCode == HttpStatusCode.TooManyRequests
+            || string.Equals(api.ErrorResponse?.Error, "rate_limited", StringComparison.OrdinalIgnoreCase));
 
-    private static async Task<T?> SafeCallNullableAsync<T>(Func<Task<T?>> action, CancellationToken ct)
+    private static async Task<T?> SafeCallAsync<T>(Func<Task<T?>> action, CancellationToken ct)
         where T : class
     {
         try
@@ -1716,5 +1471,6 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
 
         _disposed = true;
         CancelPolling();
+        HideCredentials();
     }
 }

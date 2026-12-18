@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Security.Cryptography;
+using System.Text.Json;
 using Doorking.Core.Bridge;
 using Doorking.Core.Domain;
 using Doorking.Core.Models;
@@ -48,18 +50,22 @@ public sealed partial class BridgeProvisionDialog : UserControl
     private readonly WinRtBridgeBleClient _bleClient;
     private readonly BridgeLanClient _lan = new();
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly TaskCompletionSource _transportsClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ObservableCollection<LanBridgeCandidate> _lanCandidates = [];
     private readonly ObservableCollection<BleBridgeCandidate> _bleCandidates = [];
     private DeviceWatcher? _lanWatcher;
     private IDisposable? _bleScan;
+    private int _bleScanGeneration;
     private WinRtBridgeBleSession? _bleSession;
+    private BridgeLanSec2Session? _lanSession;
     private string? _lanHost;
-    private string? _sec2User;
-    private string? _sec2Pass;
     private BridgeProvisionInfo? _info;
-    private string? _lastSavedPayload;
+    private byte[]? _lastSavedPayloadHash;
     private byte[]? _localFirmware;
     private CancellationTokenSource? _otaCts;
+    private bool _busy;
+    private bool _disconnectAfterOperation;
+    private bool _deferredReleaseLoad;
     private bool _closed;
 
     public BridgeProvisionDialog(SystemSettingsViewModel settings, string? defaultServerUrl)
@@ -78,27 +84,40 @@ public sealed partial class BridgeProvisionDialog : UserControl
         OtaGithubRadio.IsEnabled = hasGate;
         OtaServerRadio.IsEnabled = hasGate;
         OtaSourceButtons.SelectedIndex = hasGate ? 0 : 2;
-        StartLanDiscovery();
     }
 
-    private bool IsConnected => _info is not null && (_lanHost is not null || _bleSession is { IsClosed: false });
-
     private bool IsUnlocked => _info is { } info
-        && (!info.IsSec2Required || (_bleSession?.IsSec2Authenticated ?? _sec2User is not null));
+        && (!info.IsSec2Required || (_bleSession?.IsSec2Authenticated ?? _lanSession?.IsOpen == true));
 
     // --- Lifecycle ---------------------------------------------------------------------------------------------
 
-    private void OnUnloaded(object sender, RoutedEventArgs e)
+    public Task TransportsClosed => _transportsClosed.Task;
+
+    private void OnLoaded(object sender, RoutedEventArgs e) => StartLanDiscovery();
+
+    private async void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        if (_closed)
+        {
+            return;
+        }
+
         _closed = true;
         _lifetime.Cancel();
-        _otaCts?.Cancel();
         StopLanDiscovery();
         StopBleScan();
-        _bleSession?.Dispose();
-        _bleSession = null;
-        _lan.Dispose();
+        if (!_busy)
+        {
+            await CloseTransportsAsync();
+        }
     }
+
+    public Task<bool> ConfirmDismissAsync() => ConfirmOtaCancellationAsync(
+        "Close provisioning?", "A firmware update is in progress. Closing cancels the update.", "Cancel update and close", "BridgeProvisionOtaCloseDialog");
+
+    private Task<bool> ConfirmOtaCancellationAsync(string title, string message, string primary, string automationId) =>
+        _otaCts is null ? Task.FromResult(true)
+            : _dialogs.ShowConfirmAsync(() => XamlRoot, title, message, primary, "Keep updating", automationId, _lifetime.Token);
 
     private void OnTransportChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -178,7 +197,8 @@ public sealed partial class BridgeProvisionDialog : UserControl
         Run(async ct =>
         {
             var host = BridgeLanClient.ValidateLanTarget(LanAddressBox.Text);
-            Disconnect();
+            await DisconnectAsync();
+            ct.ThrowIfCancellationRequested();
             var info = await _lan.GetInfoAsync(host, ct);
             _lanHost = host;
             ApplyInfo(info, prefill: true);
@@ -196,10 +216,16 @@ public sealed partial class BridgeProvisionDialog : UserControl
         }
 
         _bleCandidates.Clear();
+        var generation = ++_bleScanGeneration;
         try
         {
             _bleScan = _bleClient.StartScan(ad => OnUi(() =>
             {
+                if (generation != _bleScanGeneration)
+                {
+                    return;
+                }
+
                 var existing = _bleCandidates.FirstOrDefault(c => c.Address == ad.Address);
                 var next = new BleBridgeCandidate(ad.Address, ad.Name, ad.Rssi);
                 if (existing is null)
@@ -211,10 +237,19 @@ public sealed partial class BridgeProvisionDialog : UserControl
                 {
                     _bleCandidates[_bleCandidates.IndexOf(existing)] = next;
                 }
+            }), message => OnUi(() =>
+            {
+                if (generation == _bleScanGeneration)
+                {
+                    StopBleScan();
+                    BleScanText.Text = message;
+                    ShowFeedback(InfoBarSeverity.Warning, message);
+                }
             }));
         }
         catch (Exception ex)
         {
+            BleScanText.Text = "Bluetooth scanning could not start.";
             ShowError(ex);
             return;
         }
@@ -226,6 +261,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
 
     private void StopBleScan()
     {
+        _bleScanGeneration++;
         _bleScan?.Dispose();
         _bleScan = null;
         if (!_closed)
@@ -245,11 +281,11 @@ public sealed partial class BridgeProvisionDialog : UserControl
         StopBleScan();
         Run(async ct =>
         {
-            Disconnect();
+            await DisconnectAsync();
             var session = await _bleClient.ConnectAsync(candidate.Address, ct);
             if (_closed)
             {
-                session.Dispose();
+                await session.DisposeAsync();
                 return;
             }
 
@@ -271,6 +307,13 @@ public sealed partial class BridgeProvisionDialog : UserControl
             return await session.ReadInfoAsync(ct);
         }
 
+        if (_lanSession is { IsOpen: true } lanSession)
+        {
+            var reply = await lanSession.CommandAsync("""{"op":"info"}"""u8.ToArray(), ct);
+            return JsonSerializer.Deserialize(reply, DoorkingJsonContext.Default.BridgeProvisionInfo)
+                ?? throw new BridgeLanException("invalid_json");
+        }
+
         return await _lan.GetInfoAsync(_lanHost ?? throw new InvalidOperationException("Not connected."), ct);
     }
 
@@ -281,31 +324,93 @@ public sealed partial class BridgeProvisionDialog : UserControl
             {
                 await session.IdentifyAsync(ct);
                 ShowFeedback(InfoBarSeverity.Success, "Identify LED blink sent over Bluetooth.");
+                return;
             }
-            else if (_lanHost is { } host && _info is { } info)
+
+            if (_lanHost is { } host && _info is { } info)
             {
-                await _lan.SendCommandAsync(host, new BridgeConfigureRequest { Op = "identify" }, info, ct);
+                if (info.IsSec2Required)
+                {
+                    await (_lanSession ?? throw new BridgeLanException("auth_required")).CommandAsync("""{"op":"identify"}"""u8.ToArray(), ct);
+                }
+                else
+                {
+                    await _lan.SendCommandAsync(host, new BridgeConfigureRequest { Op = "identify" }, info, ct);
+                }
+
                 ShowFeedback(InfoBarSeverity.Success, "Identify LED blink sent over LAN.");
             }
         });
 
-    private void OnDisconnectClick(object sender, RoutedEventArgs e)
+    private async void OnDisconnectClick(object sender, RoutedEventArgs e)
     {
-        Disconnect();
-        FeedbackBar.IsOpen = false;
+        if (_otaCts is not null)
+        {
+            if (await ConfirmOtaCancellationAsync("Disconnect from bridge?",
+                "Disconnecting cancels the firmware update.", "Cancel update and disconnect", "BridgeProvisionOtaDisconnectDialog"))
+            {
+                if (_otaCts is { } ota)
+                {
+                    _disconnectAfterOperation = true;
+                    ota.Cancel();
+                    return;
+                }
+            }
+            else
+            {
+                return;
+            }
+        }
+
+        Run(async _ =>
+        {
+            await DisconnectAsync();
+            FeedbackBar.IsOpen = false;
+        });
     }
 
-    private void Disconnect()
+    private async Task DisconnectAsync()
     {
-        _otaCts?.Cancel();
-        _bleSession?.Dispose();
+        var ble = _bleSession;
         _bleSession = null;
+        var lan = _lanSession;
+        _lanSession = null;
         _lanHost = null;
-        _sec2User = null;
-        _sec2Pass = null;
         _info = null;
-        _lastSavedPayload = null;
+        _lastSavedPayloadHash = null;
+        Sec2UserBox.Text = string.Empty;
+        Sec2PassBox.Password = string.Empty;
+        WifiPassBox.Password = string.Empty;
+        OtaReleaseCombo.ItemsSource = null;
         ConnectedPanel.Visibility = Visibility.Collapsed;
+        if (lan is not null)
+        {
+            await lan.LogoutAsync();
+            await lan.DisposeAsync();
+        }
+
+        if (ble is not null)
+        {
+            await ble.DisposeAsync();
+        }
+    }
+
+    private async Task CloseTransportsAsync()
+    {
+        try
+        {
+            await DisconnectAsync();
+        }
+        catch (Exception ex)
+        {
+            UiErrorGuard.Report(ex, "BridgeProvisionDialog.CloseTransports");
+        }
+        finally
+        {
+            _lan.Dispose();
+            _lifetime.Dispose();
+            _transportsClosed.TrySetResult();
+        }
     }
 
     private void OnUseForClaimClick(object sender, RoutedEventArgs e)
@@ -372,6 +477,8 @@ public sealed partial class BridgeProvisionDialog : UserControl
                 return;
             }
 
+            Sec2PassBox.Password = string.Empty;
+            Sec2UserBox.Text = string.Empty;
             if (_bleSession is { } session)
             {
                 await session.AuthenticateSec2Async(user, pass, ct);
@@ -380,16 +487,11 @@ public sealed partial class BridgeProvisionDialog : UserControl
                 return;
             }
 
-            // LAN opens a fresh Security 2 session per command and a one-time grant is consumed on its first
-            // handshake, so do not spend it on a test read: keep the credentials for the next save or OTA.
-            if (_info is { } info)
+            if (_lanHost is { } host)
             {
-                _sec2User = user;
-                _sec2Pass = pass;
-                ApplyInfo(info, prefill: false);
-                ShowFeedback(
-                    InfoBarSeverity.Informational,
-                    "Credentials kept for the next LAN command. A one-time grant covers one save or one OTA; sign in again after it.");
+                _lanSession = await _lan.OpenSec2SessionAsync(host, user, pass, ct);
+                ApplyInfo(await ReadInfoAsync(ct), prefill: false);
+                ShowFeedback(InfoBarSeverity.Success, "Security 2 session unlocked over LAN.");
             }
         });
 
@@ -426,36 +528,10 @@ public sealed partial class BridgeProvisionDialog : UserControl
         return request;
     }
 
-    private string? ValidatePayload(BridgeConfigureRequest request)
-    {
-        if (request.ServerUrl is { } url && !BridgeAdminHelpers.IsValidBridgeServerUrl(url))
-        {
-            return "Enter a valid server WebSocket URL (wss://).";
-        }
-
-        if (request.EthUseStatic == true)
-        {
-            foreach (var (value, label) in new[] { (request.EthIp, "static IP"), (request.EthNetmask, "netmask"), (request.EthGateway, "gateway") })
-            {
-                if (!BridgeAdminHelpers.IsValidStrictIpv4(value))
-                {
-                    return $"Enter a valid IPv4 {label}.";
-                }
-            }
-
-            if (request.EthDns is { } dns && !BridgeAdminHelpers.IsValidStrictIpv4(dns))
-            {
-                return "Enter a valid IPv4 DNS server.";
-            }
-        }
-
-        return null;
-    }
-
     /// <summary>True when the form differs from both the bridge's reported state and the last payload saved here.</summary>
     private bool NeedsConfigure(BridgeConfigureRequest request, BridgeProvisionInfo info)
     {
-        if (System.Text.Json.JsonSerializer.Serialize(request, DoorkingJsonContext.Default.BridgeConfigureRequest) == _lastSavedPayload)
+        if (_lastSavedPayloadHash is not null && HashPayload(request).AsSpan().SequenceEqual(_lastSavedPayloadHash))
         {
             return false;
         }
@@ -468,6 +544,20 @@ public sealed partial class BridgeProvisionDialog : UserControl
             || request.HasWifiFields;
     }
 
+    // Compare the last saved form without keeping its serialized Wi-Fi password.
+    private static byte[] HashPayload(BridgeConfigureRequest request)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(request, DoorkingJsonContext.Default.BridgeConfigureRequest);
+        try
+        {
+            return SHA256.HashData(bytes);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
     private async Task<BridgeConfigureReply> ConfigureAsync(BridgeConfigureRequest request, CancellationToken ct)
     {
         var info = _info ?? throw new InvalidOperationException("Not connected.");
@@ -478,14 +568,14 @@ public sealed partial class BridgeProvisionDialog : UserControl
         }
         else if (info.IsSec2Required)
         {
-            reply = await _lan.SendSec2CommandAsync(_lanHost!, _sec2User!, _sec2Pass!, request, info, ct);
+            reply = await (_lanSession ?? throw new BridgeLanException("auth_required")).ConfigureAsync(request, info, ct);
         }
         else
         {
             reply = await _lan.SendCommandAsync(_lanHost!, request, info, ct);
         }
 
-        _lastSavedPayload = System.Text.Json.JsonSerializer.Serialize(request, DoorkingJsonContext.Default.BridgeConfigureRequest);
+        _lastSavedPayloadHash = HashPayload(request);
         return reply;
     }
 
@@ -493,7 +583,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
         Run(async ct =>
         {
             var request = BuildPayload();
-            if (ValidatePayload(request) is { } error)
+            if (BridgeAdminHelpers.ValidateProvisioningConfig(request) is { } error)
             {
                 ShowFeedback(InfoBarSeverity.Error, error);
                 return;
@@ -527,7 +617,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
                 var request = BuildPayload();
                 if (NeedsConfigure(request, info))
                 {
-                    if (ValidatePayload(request) is { } error)
+                    if (BridgeAdminHelpers.ValidateProvisioningConfig(request) is { } error)
                     {
                         ShowFeedback(InfoBarSeverity.Error, error);
                         return;
@@ -543,7 +633,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
             var pending = await _settings.PollPendingBridgeReadyAsync(
                 info.DeviceId,
                 TimeSpan.FromSeconds(timeoutS),
-                elapsed => OnUi(() => ClaimProgressText.Text = $"Waiting for the bridge to connect to the server… {elapsed}s"),
+                elapsed => ClaimProgressText.Text = $"Waiting for the bridge to connect to the server… {elapsed}s",
                 ct: ct);
             ClaimProgressText.Text = string.Empty;
             if (pending?.AlreadyRegistered == true)
@@ -563,6 +653,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
             var assign = ClaimAssignToggle.IsOn;
             if (await _settings.ClaimBridgeAsync(info.DeviceId, name, code, assign, ct))
             {
+                _lastSavedPayloadHash = null;
                 ShowFeedback(
                     InfoBarSeverity.Success,
                     assign ? $"Registered bridge \"{name}\" and switched gate to Serial Bridge." : $"Registered bridge \"{name}\".");
@@ -592,6 +683,12 @@ public sealed partial class BridgeProvisionDialog : UserControl
         };
         if (source == 1 && _info is not null && OtaReleaseCombo.ItemsSource is null)
         {
+            if (_busy)
+            {
+                _deferredReleaseLoad = true;
+                return;
+            }
+
             Run(async ct =>
             {
                 var releases = await _api.ListBridgeOtaReleasesAsync(variant, ct);
@@ -619,9 +716,15 @@ public sealed partial class BridgeProvisionDialog : UserControl
             }
 
             OtaStatusText.Text = "Reading local firmware file…";
-            _localFirmware = await File.ReadAllBytesAsync(file.Path, ct);
-            OtaStatusText.Text = string.Empty;
-            UpdateOtaSource();
+            try
+            {
+                _localFirmware = await BridgeFirmwareImage.ReadFileAsync(file.Path, ct);
+            }
+            finally
+            {
+                OtaStatusText.Text = string.Empty;
+                UpdateOtaSource();
+            }
         });
 
     private void OnOtaFlashClick(object sender, RoutedEventArgs e) =>
@@ -690,9 +793,13 @@ public sealed partial class BridgeProvisionDialog : UserControl
                 {
                     await session.FlashOtaAsync(bytes, info.BoardVariant, progress, otaCts.Token);
                 }
+                else if (info.IsSec2Required)
+                {
+                    await (_lanSession ?? throw new BridgeLanException("auth_required")).FlashOtaAsync(bytes, info.BoardVariant, progress, otaCts.Token);
+                }
                 else
                 {
-                    await _lan.FlashLanOtaAsync(_lanHost!, bytes, info.BoardVariant, info, _sec2User, _sec2Pass, progress, otaCts.Token);
+                    await _lan.FlashLanOtaAsync(_lanHost!, bytes, info.BoardVariant, info, progress: progress, ct: otaCts.Token);
                 }
 
                 OtaProgressBar.Value = 100;
@@ -701,6 +808,11 @@ public sealed partial class BridgeProvisionDialog : UserControl
             catch (OperationCanceledException) when (otaCts.IsCancellationRequested && !ct.IsCancellationRequested)
             {
                 OtaStatusText.Text = "Aborted.";
+            }
+            catch
+            {
+                OtaStatusText.Text = string.Empty;
+                throw;
             }
             finally
             {
@@ -719,6 +831,19 @@ public sealed partial class BridgeProvisionDialog : UserControl
 
     private async void Run(Func<CancellationToken, Task> action)
     {
+        if (_closed)
+        {
+            return;
+        }
+
+        if (_busy)
+        {
+            ShowFeedback(InfoBarSeverity.Warning, "Wait for the current bridge action to finish.");
+            return;
+        }
+
+        _busy = true;
+        var wasUnlocked = IsUnlocked;
         var ct = _lifetime.Token;
         BusyBar.Visibility = Visibility.Visible;
         try
@@ -743,7 +868,51 @@ public sealed partial class BridgeProvisionDialog : UserControl
         }
         finally
         {
-            if (!_closed)
+            if (_closed)
+            {
+                // The OTA task has now completed its best-effort abort; only then release the transport.
+                await CloseTransportsAsync();
+            }
+            else
+            {
+                await FinishOperationAsync(wasUnlocked);
+            }
+
+            _busy = false;
+            if (!_closed && _deferredReleaseLoad)
+            {
+                _deferredReleaseLoad = false;
+                UpdateOtaSource();
+            }
+        }
+    }
+
+    private async Task FinishOperationAsync(bool wasUnlocked)
+    {
+        try
+        {
+            if (_disconnectAfterOperation || _bleSession is { IsClosed: true })
+            {
+                _disconnectAfterOperation = false;
+                await DisconnectAsync();
+            }
+            else if (wasUnlocked != IsUnlocked && _info is { } info)
+            {
+                ApplyInfo(info, prefill: false);
+            }
+        }
+        catch (Exception ex)
+        {
+            UiErrorGuard.Report(ex, "BridgeProvisionDialog.FinishOperation");
+            ShowError(ex);
+        }
+        finally
+        {
+            if (_closed)
+            {
+                await CloseTransportsAsync();
+            }
+            else
             {
                 BusyBar.Visibility = Visibility.Collapsed;
             }
@@ -752,8 +921,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
 
     private void ShowError(Exception ex) => ShowFeedback(InfoBarSeverity.Error, ex switch
     {
-        BridgeLanException lan => BridgeLanClient.FormatErrorText(lan.Code, lan.Field),
-        BridgeBleException ble => BridgeLanClient.FormatErrorText(ble.Code),
+        BridgeBleException ble when ble.Message == $"Bluetooth bridge error ({ble.Code})" => BridgeLanClient.FormatErrorText(ble.Code),
         _ => ex.Message,
     });
 

@@ -38,6 +38,41 @@ public sealed class FlexibleStringConverter : JsonConverter<string?>
     }
 }
 
+// Firmware strings are hex; older servers can return numeric IDs.
+public sealed class BridgeUsbIdConverter : JsonConverter<string?>
+{
+    public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetUInt16(out var value))
+        {
+            return value.ToString("x4", CultureInfo.InvariantCulture);
+        }
+
+        if (reader.TokenType is JsonTokenType.StartArray or JsonTokenType.StartObject)
+        {
+            reader.Skip();
+        }
+
+        return reader.TokenType == JsonTokenType.String ? Normalize(reader.GetString()) : null;
+    }
+
+    public override void Write(Utf8JsonWriter writer, string? value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(Normalize(value));
+
+    private static string? Normalize(string? value)
+    {
+        var hex = value.AsSpan().Trim();
+        if (hex.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+        {
+            hex = hex[2..];
+        }
+
+        return hex.Length is >= 1 and <= 4 && ushort.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var id)
+            ? id.ToString("x4", CultureInfo.InvariantCulture)
+            : null;
+    }
+}
+
 /// <summary>
 /// Serializes <see cref="SetRelayRequest"/> to the DoorKing Fastify wire format:
 /// <c>{ "&lt;relay&gt;": true|false, "holdMinutes": ..., "releaseAt": ... }</c>.
@@ -3558,11 +3593,11 @@ public sealed record BridgeSerialStatus
     public int Baud { get; set; }
 
     [JsonPropertyName("usbVid")]
-    [JsonConverter(typeof(FlexibleStringConverter))]
+    [JsonConverter(typeof(BridgeUsbIdConverter))]
     public string? UsbVid { get; set; }
 
     [JsonPropertyName("usbPid")]
-    [JsonConverter(typeof(FlexibleStringConverter))]
+    [JsonConverter(typeof(BridgeUsbIdConverter))]
     public string? UsbPid { get; set; }
 
     [JsonPropertyName("rxBytes")]
@@ -4392,7 +4427,7 @@ public sealed record BridgeRadioUpdateRequest
     public int? Key { get; set; }
 
     [JsonPropertyName("farUnitAcknowledged")]
-    public bool FarUnitAcknowledged { get; set; } = true;
+    public bool FarUnitAcknowledged { get; set; }
 }
 
 public sealed record BridgeRadioAtRequest
@@ -4401,7 +4436,7 @@ public sealed record BridgeRadioAtRequest
     public IReadOnlyList<string> Commands { get; set; } = [];
 
     [JsonPropertyName("farUnitAcknowledged")]
-    public bool FarUnitAcknowledged { get; set; } = true;
+    public bool FarUnitAcknowledged { get; set; }
 }
 
 public sealed record BridgeE220Config
@@ -4658,71 +4693,7 @@ public sealed record BridgeOtaListReply
 }
 
 /// <summary>Downloaded bridge firmware <c>.bin</c> or coredump <c>.elf</c> payload with metadata headers.</summary>
-public sealed record BridgeBinaryDownload
-{
-    public BridgeBinaryDownload()
-    {
-    }
-
-    [JsonConstructor]
-    public BridgeBinaryDownload(byte[] bytes, string version, string variant, string sha256, string fileName)
-    {
-        Bytes = bytes ?? [];
-        Version = version ?? string.Empty;
-        Variant = variant ?? string.Empty;
-        Sha256 = sha256 ?? string.Empty;
-        FileName = fileName ?? string.Empty;
-    }
-
-    [JsonPropertyName("bytes")]
-    public byte[] Bytes { get; set; } = [];
-
-    [JsonPropertyName("version")]
-    public string Version { get; set; } = string.Empty;
-
-    [JsonPropertyName("variant")]
-    public string Variant { get; set; } = string.Empty;
-
-    [JsonPropertyName("sha256")]
-    public string Sha256 { get; set; } = string.Empty;
-
-    [JsonPropertyName("fileName")]
-    public string FileName { get; set; } = string.Empty;
-
-    public void Deconstruct(out byte[] bytes, out string version, out string variant, out string sha256, out string fileName)
-    {
-        bytes = Bytes;
-        version = Version;
-        variant = Variant;
-        sha256 = Sha256;
-        fileName = FileName;
-    }
-
-    public bool Equals(BridgeBinaryDownload? other) =>
-        other is not null
-        && Bytes.AsSpan().SequenceEqual(other.Bytes)
-        && string.Equals(Version, other.Version, StringComparison.Ordinal)
-        && string.Equals(Variant, other.Variant, StringComparison.Ordinal)
-        && string.Equals(Sha256, other.Sha256, StringComparison.Ordinal)
-        && string.Equals(FileName, other.FileName, StringComparison.Ordinal);
-
-    public override int GetHashCode()
-    {
-        var hash = new HashCode();
-        hash.Add(Bytes.Length);
-        if (Bytes.Length > 0)
-        {
-            hash.Add(Bytes[0]);
-            hash.Add(Bytes[^1]);
-        }
-
-        hash.Add(Version, StringComparer.Ordinal);
-        hash.Add(Variant, StringComparer.Ordinal);
-        hash.Add(Sha256, StringComparer.Ordinal);
-        hash.Add(FileName, StringComparer.Ordinal);
-        return hash.ToHashCode();
-    }
-}
+public sealed record BridgeBinaryDownload(byte[] Bytes, string Version, string Variant, string Sha256, string FileName);
 
 public sealed record BridgeConsoleAuthInfo
 {

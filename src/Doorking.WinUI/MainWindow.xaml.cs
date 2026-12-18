@@ -56,6 +56,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private double _windowScale = 1.0;
     private bool _trayIconScheduled;
     private bool _isClosed;
+    private bool _waitingForOverlayClose;
     private bool _isConsoleApproveOpen;
     private string _activeGateSubtitle = string.Empty;
     private bool _isLoadingScreen = true;
@@ -89,6 +90,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         _shellVm.PropertyChanged += OnShellViewModelPropertyChanged;
         _shellVm.ConsoleApproveRequested += OnConsoleApproveRequested;
         Activated += OnFirstWindowActivated;
+        AppWindow.Closing += OnAppWindowClosing;
         Closed += OnWindowClosed;
 
         ApplyTheme(_shellVm.Theme);
@@ -372,7 +374,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         {
             SyncShellStateOnUi();
 
-            // Cold start: a dks://bridge/console-approve link that arrived before the staff console was shown.
+            // Cold start: a doorking://approve link that arrived before the staff console was shown.
             TryShowPendingConsoleApprove();
         });
     }
@@ -387,7 +389,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         if (_isClosed
             || _isConsoleApproveOpen
             || IsHelloLocked
-            || string.IsNullOrWhiteSpace(code)
+            || code is null
             || _shellVm.CurrentScreen != AppScreen.StaffConsole
             || _shellVm.Session?.IsResidentOnly == true)
         {
@@ -407,7 +409,8 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
                     _services.GetRequiredService<DoorkingApiClient>(),
                     () => RootGrid.XamlRoot,
                     code,
-                    _shellVm.ActiveGate?.PhoneNumber);
+                    _shellVm.ActiveGate?.PhoneNumber,
+                    codeFromLink: !string.IsNullOrWhiteSpace(code));
                 if (message is not null)
                 {
                     _shellVm.StatusNotice = message;
@@ -617,9 +620,42 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         BringToFront();
     }
 
-    private void OnTrayExitClick(object sender, RoutedEventArgs e)
+    private async void OnTrayExitClick(object sender, RoutedEventArgs e) => await CloseAfterOverlayAsync();
+
+    private async void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        Close();
+        if (!_overlayHost.HasCloseGuard && !_waitingForOverlayClose)
+        {
+            return;
+        }
+
+        args.Cancel = true;
+        await CloseAfterOverlayAsync();
+    }
+
+    // A confirmed exit waits for provisioning to abort an active update and release its connections.
+    private async Task CloseAfterOverlayAsync()
+    {
+        if (_waitingForOverlayClose)
+        {
+            return;
+        }
+
+        _waitingForOverlayClose = true;
+        bool canClose;
+        try
+        {
+            canClose = await _overlayHost.TryCloseAsync();
+        }
+        finally
+        {
+            _waitingForOverlayClose = false;
+        }
+
+        if (canClose && !_isClosed)
+        {
+            Close();
+        }
     }
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
@@ -629,6 +665,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         _shellVm.PropertyChanged -= OnShellViewModelPropertyChanged;
         _shellVm.ConsoleApproveRequested -= OnConsoleApproveRequested;
         Activated -= OnFirstWindowActivated;
+        AppWindow.Closing -= OnAppWindowClosing;
         Closed -= OnWindowClosed;
 
         try

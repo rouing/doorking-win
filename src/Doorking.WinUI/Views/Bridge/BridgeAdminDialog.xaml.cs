@@ -27,6 +27,7 @@ public sealed partial class BridgeAdminDialog : UserControl
     private readonly BridgeAdminTab _initialTab;
     private readonly Dictionary<string, NumberBox> _radioBoxes = new(StringComparer.Ordinal);
     private bool _syncing;
+    private bool _registrationRunning;
 
     public BridgeAdminDialog(
         string gatePhone,
@@ -39,7 +40,7 @@ public sealed partial class BridgeAdminDialog : UserControl
         var services = App.CurrentApp.Services;
         _dialogs = services.GetRequiredService<DialogService>();
         _overlay = services.GetRequiredService<OverlayHostService>();
-        Vm = services.GetRequiredService<BridgeAdminViewModel>();
+        Vm = ActivatorUtilities.CreateInstance<BridgeAdminViewModel>(services);
         Vm.Initialize(gatePhone, bridge, initialTab: initialTab);
         Vm.StatusSynced = (id, serialReady, firmware) => _settings.PatchBridgeFromStatus(id, serialReady, firmware);
         _initialTab = initialTab;
@@ -132,8 +133,7 @@ public sealed partial class BridgeAdminDialog : UserControl
                 return;
             }
 
-            await _settings.IdentifyBridgeAsync(bridge);
-            ShowSettingsOutcome("Identify LED blink sent.");
+            await RunRegistrationAsync(() => _settings.IdentifyBridgeAsync(bridge, showInList: false), closeOnSuccess: false);
         }, "BridgeAdminDialog.OnIdentifyClick");
 
     private void OnRevokeClick(object sender, RoutedEventArgs e) =>
@@ -149,8 +149,7 @@ public sealed partial class BridgeAdminDialog : UserControl
                 return;
             }
 
-            await _settings.RevokeBridgeAsync(bridge);
-            _overlay.Close();
+            await RunRegistrationAsync(() => _settings.RevokeBridgeAsync(bridge, showInList: false), closeOnSuccess: true);
         }, "BridgeAdminDialog.OnRevokeClick");
 
     private void OnForgetClick(object sender, RoutedEventArgs e) =>
@@ -166,8 +165,7 @@ public sealed partial class BridgeAdminDialog : UserControl
                 return;
             }
 
-            await _settings.ForgetBridgeAsync(bridge);
-            _overlay.Close();
+            await RunRegistrationAsync(() => _settings.ForgetBridgeAsync(bridge, showInList: false), closeOnSuccess: true);
         }, "BridgeAdminDialog.OnForgetClick");
 
     // --- Logs ----------------------------------------------------------------------------------------------------
@@ -285,14 +283,14 @@ public sealed partial class BridgeAdminDialog : UserControl
     private void OnCoredumpDownloadClick(object sender, RoutedEventArgs e) =>
         RunGuarded(async () =>
         {
-            if (Vm.Bridge is not { } bridge || App.CurrentApp.MainWindow is not { } window)
+            if (App.CurrentApp.MainWindow is not { } window || await Vm.DownloadCoredumpAsync() is not { } dump || !IsLoaded)
             {
                 return;
             }
 
             var picker = new FileSavePicker(window.AppWindow.Id)
             {
-                SuggestedFileName = $"coredump-{bridge.Id}",
+                SuggestedFileName = Path.GetFileNameWithoutExtension(dump.FileName),
                 DefaultFileExtension = ".elf",
             };
             picker.FileTypeChoices.Add("ESP-IDF core dump", [".elf"]);
@@ -302,11 +300,8 @@ public sealed partial class BridgeAdminDialog : UserControl
                 return;
             }
 
-            if (await Vm.DownloadCoredumpAsync() is { } dump)
-            {
-                await File.WriteAllBytesAsync(target.Path, dump.Bytes);
-                SetFeedback(BridgeFeedbackSeverity.Success, $"Saved core dump to {target.Path}.");
-            }
+            await File.WriteAllBytesAsync(target.Path, dump.Bytes);
+            SetFeedback(BridgeFeedbackSeverity.Success, $"Saved core dump to {target.Path}.");
         }, "BridgeAdminDialog.OnCoredumpDownloadClick");
 
     private void OnCoredumpEraseClick(object sender, RoutedEventArgs e) =>
@@ -337,6 +332,8 @@ public sealed partial class BridgeAdminDialog : UserControl
 
     private void OnLocalGrantClick(object sender, RoutedEventArgs e) =>
         RunGuarded(() => Vm.IssueLocalAuthGrantAsync(), "BridgeAdminDialog.OnLocalGrantClick");
+
+    private void OnHideCredentialsClick(object sender, RoutedEventArgs e) => Vm.HideCredentials();
 
     private void OnRevealUserClick(object sender, RoutedEventArgs e) =>
         RunGuarded(async () =>
@@ -468,7 +465,7 @@ public sealed partial class BridgeAdminDialog : UserControl
         RunGuarded(async () =>
         {
             int? Read(string key) => ToInt(_radioBoxes[key].Value);
-            var request = new BridgeRadioUpdateRequest
+            var draft = new BridgeRadioSettings
             {
                 Sf = Read("sf"),
                 Bw = Read("bw"),
@@ -480,9 +477,9 @@ public sealed partial class BridgeAdminDialog : UserControl
                 Addr = Read("addr"),
                 Lbt = Read("lbt"),
                 Key = Read("key"),
-                FarUnitAcknowledged = RadioFarUnitBox.IsChecked == true,
             };
-            if (!request.FarUnitAcknowledged)
+            var farUnitAcknowledged = RadioFarUnitBox.IsChecked == true;
+            if (!farUnitAcknowledged)
             {
                 SetFeedback(BridgeFeedbackSeverity.Warning, "Confirm the far-end radio has the same change before writing.");
                 return;
@@ -494,7 +491,7 @@ public sealed partial class BridgeAdminDialog : UserControl
                 "Write",
                 "BridgeAdminRadioConfirmDialog"))
             {
-                await Vm.UpdateWaveshareRadioAsync(request);
+                await Vm.UpdateWaveshareRadioAsync(draft, farUnitAcknowledged);
             }
         }, "BridgeAdminDialog.OnRadioSaveClick");
 
@@ -596,15 +593,35 @@ public sealed partial class BridgeAdminDialog : UserControl
         Vm.FeedbackMessage = message;
     }
 
-    private void ShowSettingsOutcome(string success)
+    // Overlay actions report their own result and never close this panel on a skipped or failed request.
+    private async Task RunRegistrationAsync(Func<Task<BridgeActionOutcome>> operation, bool closeOnSuccess)
     {
-        if (!string.IsNullOrEmpty(_settings.BridgeErrorMessage))
+        if (_registrationRunning)
         {
-            SetFeedback(BridgeFeedbackSeverity.Error, _settings.BridgeErrorMessage);
+            SetFeedback(BridgeFeedbackSeverity.Warning, "Wait for the current bridge action to finish.");
+            return;
         }
-        else
+
+        _registrationRunning = true;
+        try
         {
-            SetFeedback(BridgeFeedbackSeverity.Success, string.IsNullOrEmpty(_settings.BridgeStatusMessage) ? success : _settings.BridgeStatusMessage);
+            var result = await operation();
+            if (!IsLoaded)
+            {
+                return;
+            }
+
+            if (result.Succeeded && closeOnSuccess)
+            {
+                _overlay.Close();
+                return;
+            }
+
+            SetFeedback(result.Succeeded ? BridgeFeedbackSeverity.Success : BridgeFeedbackSeverity.Error, result.Message);
+        }
+        finally
+        {
+            _registrationRunning = false;
         }
     }
 
@@ -677,7 +694,7 @@ public sealed partial class BridgeAdminDialog : UserControl
 
         sb.AppendLine(CultureInfo.InvariantCulture, $"Server:        {s.Server.State} — {s.Server.Url}");
         var serial = s.Serial;
-        var usb = serial.UsbVid is null ? "no USB radio" : $"USB {serial.UsbVid}:{serial.UsbPid}";
+        var usb = serial is { UsbVid: { } vid, UsbPid: { } pid } ? $"USB {vid}:{pid}" : "no USB radio";
         sb.AppendLine(CultureInfo.InvariantCulture, $"Serial:        {(serial.Ready ? "ready" : "not ready")} at {serial.Baud} baud, {usb}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"               rx {serial.RxBytes:N0} B, tx {serial.TxBytes:N0} B, dropped {serial.Dropped:N0}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"Radio:         {s.Radio.State}, profile {(s.Radio.ProfileVerified ? "verified" : "not verified")}{(s.Radio.LastResult is { } r ? $", last: {r}" : string.Empty)}");
@@ -700,12 +717,13 @@ public sealed partial class BridgeAdminDialog : UserControl
 
     public static string FormatTrial(BridgeConfigTrialStatus? trial) => trial?.Status switch
     {
-        null or "" or "idle" => string.Empty,
+        null or "" or "idle" or "none" => string.Empty,
         "pending" or "running" => trial.RemainingS is { } left
             ? $"Testing new network settings: the bridge reverts automatically in {left} s unless it reconnects."
             : "Testing new network settings…",
         "committed" or "succeeded" => "New network settings confirmed.",
         "reverted" or "failed" => $"The bridge reverted to its previous settings{(string.IsNullOrEmpty(trial.Error) ? "." : $": {trial.Error}")}",
+        "timed_out" => "The bridge did not confirm its new settings before the trial timed out.",
         var other => $"Settings trial: {other}{(string.IsNullOrEmpty(trial.Error) ? string.Empty : $" ({trial.Error})")}",
     };
 

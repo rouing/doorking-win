@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Doorking.Core.Bridge;
 using Doorking.Core.Models;
 using Xunit;
@@ -6,28 +7,37 @@ namespace Doorking.Core.Tests;
 
 public sealed class BridgeAdminHelpersTests
 {
-    [Fact]
-    public void DetectUsbRadioKind_NormalizesHexPrefixDecimalAndReadyState()
+    [Theory]
+    [InlineData("\"0x10C4\"", "\"0xEA60\"", UsbRadioKind.ShL1a)]
+    [InlineData("4292", "60000", UsbRadioKind.ShL1a)]
+    [InlineData("6790", "\"55D3\"", UsbRadioKind.Waveshare)]
+    public void DetectUsbRadioKind_UsesNormalizedWireIds(string vid, string pid, UsbRadioKind expected)
     {
-        Assert.Equal(UsbRadioKind.ShL1a, BridgeAdminHelpers.DetectUsbRadioKind(
-            new BridgeSerialStatus { Ready = true, UsbVid = "10c4", UsbPid = "ea60" }));
-        Assert.Equal(UsbRadioKind.ShL1a, BridgeAdminHelpers.DetectUsbRadioKind(
-            new BridgeSerialStatus { Ready = true, UsbVid = "0x10C4", UsbPid = "0xEA60" }));
-        Assert.Equal(UsbRadioKind.ShL1a, BridgeAdminHelpers.DetectUsbRadioKind(
-            new BridgeSerialStatus { Ready = true, UsbVid = "4292", UsbPid = "60000" }));
-        Assert.Equal(UsbRadioKind.ShL1a, BridgeAdminHelpers.DetectUsbRadioKind(true, 0x10c4, 0xea60));
+        var serial = JsonSerializer.Deserialize(
+            $$"""{"ready":true,"usbVid":{{vid}},"usbPid":{{pid}}}""", DoorkingJsonContext.Default.BridgeSerialStatus)!;
+        Assert.Equal(expected, BridgeAdminHelpers.DetectUsbRadioKind(serial));
+    }
 
-        Assert.Equal(UsbRadioKind.Waveshare, BridgeAdminHelpers.DetectUsbRadioKind(
-            new BridgeSerialStatus { Ready = true, UsbVid = "1a86", UsbPid = "55d3" }));
-        Assert.Equal(UsbRadioKind.Waveshare, BridgeAdminHelpers.DetectUsbRadioKind(
-            new BridgeSerialStatus { Ready = true, UsbVid = "6790", UsbPid = "21971" }));
-
+    [Fact]
+    public void DetectUsbRadioKind_RequiresReadyAndKnownIds()
+    {
         Assert.Null(BridgeAdminHelpers.DetectUsbRadioKind(
             new BridgeSerialStatus { Ready = false, UsbVid = "10c4", UsbPid = "ea60" }));
         Assert.Null(BridgeAdminHelpers.DetectUsbRadioKind(
             new BridgeSerialStatus { Ready = true, UsbVid = "1234", UsbPid = "5678" }));
         Assert.Null(BridgeAdminHelpers.DetectUsbRadioKind(null));
     }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("192.0.2.1", null)]
+    [InlineData("192.0.2.256", "Enter a valid IPv4 gateway.")]
+    public void ValidateProvisioningConfig_StaticGatewayIsOptional(string? gateway, string? expectedError) =>
+        Assert.Equal(expectedError, BridgeAdminHelpers.ValidateProvisioningConfig(new BridgeConfigureRequest
+        {
+            EthUseStatic = true, EthIp = "192.0.2.10", EthNetmask = "255.255.255.0", EthGateway = gateway,
+        }));
 
     [Fact]
     public void E220BandFrequencyAndPowerCalculations_MatchFirmware()
@@ -212,17 +222,89 @@ public sealed class BridgeAdminHelpersTests
 
         // No-op diff
         Assert.True(BridgeAdminHelpers.IsConfigDiffEmpty(BridgeAdminHelpers.BuildConfigDiff(current, current with { })));
+
+        // Clearing gw/dns while already static emits empty strings
+        var staticWithGwDns = current with { NetMode = "static", Gw = "192.168.1.1", Dns = "192.168.1.1" };
+        var clearedWhileStatic = BridgeAdminHelpers.BuildConfigDiff(
+            staticWithGwDns,
+            staticWithGwDns with { Gw = "", Dns = "" });
+        Assert.Equal("", clearedWhileStatic.Gw);
+        Assert.Equal("", clearedWhileStatic.Dns);
+
+        // Clearing previously stored gw/dns during DHCP -> static also emits empty strings
+        var dhcpWithStoredGwDns = current with { NetMode = "dhcp", Gw = "192.168.1.1", Dns = "8.8.8.8" };
+        var clearedOnSwitch = BridgeAdminHelpers.BuildConfigDiff(
+            dhcpWithStoredGwDns,
+            dhcpWithStoredGwDns with { NetMode = "static", Gw = "", Dns = "" });
+        Assert.Equal("static", clearedOnSwitch.NetMode);
+        Assert.Equal("", clearedOnSwitch.Gw);
+        Assert.Equal("", clearedOnSwitch.Dns);
     }
 
     [Theory]
     [InlineData("abcd1234", "ABCD-1234")]
     [InlineData(" ab12-cd34 ", "AB12-CD34")]
-    [InlineData("ABCD1234EF", "ABCD1234EF")]
+    [InlineData("ABCD1234EF", null)]
+    [InlineData("ABCDI234", null)]
+    [InlineData("ABCDL234", null)]
+    [InlineData("ABCDO234", null)]
+    [InlineData("ABCDU234", null)]
     [InlineData("short", null)]
     [InlineData("bad!code", null)]
     [InlineData(null, null)]
     public void NormalizeConsoleAuthCode_NormalizesOrRejects(string? input, string? expected) =>
         Assert.Equal(expected, BridgeAdminHelpers.NormalizeConsoleAuthCode(input));
+
+    [Fact]
+    public void BuildRadioSettingsDiff_OmitsUnchangedAndFlagsOverEightFields()
+    {
+        var current = new BridgeRadioSettings
+        {
+            Sf = 7, Bw = 0, Cr = 1, Pwr = 20, NetId = 1, TxCh = 10, RxCh = 10, Addr = 1, Lbt = 0, Key = 0,
+        };
+        var twoChanged = new BridgeRadioSettings
+        {
+            Sf = 9, Bw = 0, Cr = 1, Pwr = 22, NetId = 1, TxCh = 10, RxCh = 10, Addr = 1, Lbt = 0, Key = 0,
+        };
+        var diff = BridgeAdminHelpers.BuildRadioSettingsDiff(current, twoChanged);
+        Assert.Equal(2, diff.Count);
+        Assert.False(diff.TooMany);
+        Assert.Equal(9, diff.Diff.Sf);
+        Assert.Equal(22, diff.Diff.Pwr);
+        Assert.Null(diff.Diff.Bw);
+        Assert.Null(diff.Diff.Key);
+
+        var nineChanged = new BridgeRadioSettings
+        {
+            Sf = 8, Bw = 1, Cr = 2, Pwr = 21, NetId = 2, TxCh = 11, RxCh = 11, Addr = 2, Lbt = 1, Key = 0,
+        };
+        var over = BridgeAdminHelpers.BuildRadioSettingsDiff(current, nineChanged);
+        Assert.Equal(9, over.Count);
+        Assert.True(over.TooMany);
+    }
+
+    [Fact]
+    public void ValidateRc9AtCommands_EnforcesBatchSizeSlowLimitAndPerLineErrors()
+    {
+        var empty = BridgeAdminHelpers.ValidateRc9AtCommands(["  ", ""]);
+        Assert.False(empty.Valid);
+        Assert.NotNull(empty.ListError);
+
+        var nine = Enumerable.Repeat("AT+SF?", 9).ToArray();
+        var tooMany = BridgeAdminHelpers.ValidateRc9AtCommands(nine);
+        Assert.False(tooMany.Valid);
+        Assert.NotNull(tooMany.ListError);
+
+        var sevenSlow = Enumerable.Repeat("AT+VER", 7).ToArray();
+        var slowLimited = BridgeAdminHelpers.ValidateRc9AtCommands(sevenSlow);
+        Assert.False(slowLimited.Valid);
+        Assert.Null(slowLimited.ListError);
+        Assert.Equal("Send at most 6 AT+VER or AT+HELP commands at a time.", slowLimited.Errors[6]);
+
+        var ok = BridgeAdminHelpers.ValidateRc9AtCommands(["at+sf?", "AT+VER"]);
+        Assert.True(ok.Valid);
+        Assert.Equal(["AT+SF?", "AT+VER"], ok.Commands);
+    }
 
     [Fact]
     public async Task BridgeAdminLockRegistry_SerializesPerBridgeAndRespectsCancellation()

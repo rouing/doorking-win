@@ -6,6 +6,8 @@ using Doorking.Core.Models;
 
 namespace Doorking.Core.ViewModels;
 
+public sealed record BridgeActionOutcome(bool Succeeded, string Message);
+
 /// <summary>One Gate-Owned Bridge row in System Settings, with display text and the actions its capabilities allow.</summary>
 public sealed class BridgeRowItem
 {
@@ -81,17 +83,10 @@ public sealed partial class SystemSettingsViewModel
     [ObservableProperty]
     public partial GithubBridgeOtaLatest? GithubLatest { get; set; }
 
-    [ObservableProperty]
-    public partial BridgeDeviceInfo? SelectedBridge { get; set; }
-
-    [ObservableProperty]
-    public partial BridgeOtaStatus? BridgeOta { get; set; }
-
     /// <summary>Clears bridge state when the active gate changes.</summary>
     private void ResetBridgeState()
     {
         ViewModelSyncHelper.SafeReplace(_syncLock, Bridges, []);
-        SelectBridge(null);
         GithubLatest = null;
         BridgeErrorMessage = null;
         BridgeStatusMessage = null;
@@ -99,7 +94,10 @@ public sealed partial class SystemSettingsViewModel
     }
 
     /// <summary>Loads this gate's bridges and the latest GitHub OTA release (the release is best effort).</summary>
-    public async Task LoadBridgesAsync(CancellationToken ct = default)
+    public Task LoadBridgesAsync(CancellationToken ct = default) =>
+        ViewModelSyncHelper.InvokeOnContextAsync(_bridgeUiContext, () => LoadBridgesOnUiAsync(ct));
+
+    private async Task LoadBridgesOnUiAsync(CancellationToken ct)
     {
         if (!ShowBridgeSection || string.IsNullOrWhiteSpace(GatePhone))
         {
@@ -115,9 +113,13 @@ public sealed partial class SystemSettingsViewModel
         {
             var listTask = _api.ListBridgesAsync(phone, ct);
             var latestTask = SafeCallAsync(() => _api.GetGithubBridgeOtaLatestAsync(false, ct), ct);
-            var list = await listTask.ConfigureAwait(false);
-            GithubLatest = await latestTask.ConfigureAwait(false);
-            ApplyBridges(list);
+            var list = await listTask;
+            var latest = await latestTask;
+            if (phone == GatePhone)
+            {
+                GithubLatest = latest;
+                ApplyBridges(list);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -138,14 +140,6 @@ public sealed partial class SystemSettingsViewModel
     {
         var rows = list.Select(b => new BridgeRowItem(b, FindLatestVariant(b))).ToList();
         ViewModelSyncHelper.SafeReplace(_syncLock, Bridges, rows);
-        if (SelectedBridge is { } selected)
-        {
-            SelectedBridge = list.FirstOrDefault(b => b.Id == selected.Id);
-            if (SelectedBridge is null)
-            {
-                BridgeOta = null;
-            }
-        }
     }
 
     private GithubBridgeOtaVariant? FindLatestVariant(BridgeDeviceInfo bridge) =>
@@ -157,6 +151,10 @@ public sealed partial class SystemSettingsViewModel
     {
         if (!IsAdmin || BridgeBusy || string.IsNullOrWhiteSpace(GatePhone))
         {
+            BridgeStatusMessage = null;
+            BridgeErrorMessage = BridgeBusy
+                ? "Another bridge action is running. Try again when it finishes."
+                : "Select a gate you administer before managing its bridges.";
             return null;
         }
 
@@ -165,7 +163,7 @@ public sealed partial class SystemSettingsViewModel
         BridgeStatusMessage = null;
         try
         {
-            var result = await action().ConfigureAwait(false);
+            var result = await action();
             BridgeStatusMessage = success;
             return result;
         }
@@ -181,7 +179,10 @@ public sealed partial class SystemSettingsViewModel
     }
 
     /// <summary>Claims a pending bridge (<c>AC-3</c>); refused unless <c>deviceId</c>, <c>name</c> and a full code are given.</summary>
-    public async Task<bool> ClaimBridgeAsync(string? deviceId, string? name, string? claimCode, bool assign = false, CancellationToken ct = default)
+    public Task<bool> ClaimBridgeAsync(string? deviceId, string? name, string? claimCode, bool assign = false, CancellationToken ct = default) =>
+        ViewModelSyncHelper.InvokeOnContextAsync(_bridgeUiContext, () => ClaimBridgeOnUiAsync(deviceId, name, claimCode, assign, ct));
+
+    private async Task<bool> ClaimBridgeOnUiAsync(string? deviceId, string? name, string? claimCode, bool assign, CancellationToken ct)
     {
         var id = (deviceId ?? string.Empty).Trim();
         var label = (name ?? string.Empty).Trim();
@@ -192,25 +193,33 @@ public sealed partial class SystemSettingsViewModel
             return false;
         }
 
+        var phone = GatePhone;
         var reply = await RunBridgeAsync(
-            () => _api.ClaimBridgeAsync(GatePhone, new ClaimBridgeRequest { DeviceId = id, Name = label, ClaimCode = code, Assign = assign }, ct),
-            $"Claimed bridge {label}.").ConfigureAwait(false);
+            () => _api.ClaimBridgeAsync(phone, new ClaimBridgeRequest { DeviceId = id, Name = label, ClaimCode = code, Assign = assign }, ct),
+            $"Claimed bridge {label}.");
         if (reply is null)
         {
             return false;
         }
 
-        await ReloadBridgesQuietlyAsync(ct).ConfigureAwait(false);
+        await ReloadBridgesQuietlyAsync(phone, ct);
         if (assign)
         {
             // The server switched the gate to serial_bridge; refresh the saved connection shown in Gate Login.
-            GateLogin = await SafeCallAsync(() => _api.GetGateLoginAsync(GatePhone, ct), ct).ConfigureAwait(false) ?? GateLogin;
+            var saved = await SafeCallAsync(() => _api.GetGateLoginAsync(phone, ct), ct);
+            if (saved is not null && phone == GatePhone)
+            {
+                GateLogin = saved;
+            }
         }
 
         return true;
     }
 
-    public async Task RenameBridgeAsync(BridgeDeviceInfo bridge, string name, CancellationToken ct = default)
+    public Task RenameBridgeAsync(BridgeDeviceInfo bridge, string name, CancellationToken ct = default) =>
+        ViewModelSyncHelper.InvokeOnContextAsync(_bridgeUiContext, () => RenameBridgeOnUiAsync(bridge, name, ct));
+
+    private async Task RenameBridgeOnUiAsync(BridgeDeviceInfo bridge, string name, CancellationToken ct)
     {
         var label = (name ?? string.Empty).Trim();
         if (label.Length == 0)
@@ -219,90 +228,136 @@ public sealed partial class SystemSettingsViewModel
             return;
         }
 
-        if (await RunBridgeAsync(() => _api.RenameBridgeAsync(GatePhone, bridge.Id, label, ct), "Bridge renamed.").ConfigureAwait(false) is not null)
+        var phone = GatePhone;
+        if (await RunBridgeAsync(() => _api.RenameBridgeAsync(phone, bridge.Id, label, ct), "Bridge renamed.") is not null)
         {
-            await ReloadBridgesQuietlyAsync(ct).ConfigureAwait(false);
+            await ReloadBridgesQuietlyAsync(phone, ct);
         }
     }
 
-    public async Task IdentifyBridgeAsync(BridgeDeviceInfo bridge, CancellationToken ct = default)
+    public Task<BridgeActionOutcome> IdentifyBridgeAsync(BridgeDeviceInfo bridge, CancellationToken ct = default, bool showInList = true) =>
+        RunRegistrationOpAsync(bridge.Id, async (phone, token) =>
+        {
+            if (bridge.Features?.Contains("identify_led") != true)
+            {
+                return new BridgeActionOutcome(false, "This bridge has no identify LED.");
+            }
+
+            var reply = await _api.IdentifyBridgeAsync(phone, bridge.Id, null, token);
+            return reply.LedSupported
+                ? new BridgeActionOutcome(true, "The bridge LED is blinking.")
+                : new BridgeActionOutcome(false, "This bridge has no identify LED.");
+        }, showInList, ct);
+
+    public async Task<BridgeActionOutcome> RevokeBridgeAsync(BridgeDeviceInfo bridge, CancellationToken ct = default, bool showInList = true)
     {
-        if (bridge.Features?.Contains("identify_led") != true)
+        var phone = GatePhone;
+        var outcome = await RunRegistrationOpAsync(bridge.Id, async (gate, token) =>
         {
-            return;
+            await _api.RevokeBridgeAsync(gate, bridge.Id, token);
+            return new BridgeActionOutcome(true, "Bridge revoked.");
+        }, showInList, ct);
+        if (outcome.Succeeded)
+        {
+            await ViewModelSyncHelper.InvokeOnContextAsync(_bridgeUiContext, () =>
+                ReloadBridgesQuietlyAsync(phone, ct));
         }
 
-        var reply = await RunBridgeAsync(() => _api.IdentifyBridgeAsync(GatePhone, bridge.Id, null, ct)).ConfigureAwait(false);
-        if (reply is not null)
-        {
-            BridgeStatusMessage = reply.LedSupported ? "The bridge LED is blinking." : "This bridge has no identify LED.";
-        }
+        return outcome;
     }
 
-    public async Task RevokeBridgeAsync(BridgeDeviceInfo bridge, CancellationToken ct = default)
-    {
-        if (await RunBridgeAsync(() => _api.RevokeBridgeAsync(GatePhone, bridge.Id, ct), "Bridge revoked.").ConfigureAwait(false) is not null)
+    public Task<BridgeActionOutcome> ForgetBridgeAsync(BridgeDeviceInfo bridge, CancellationToken ct = default, bool showInList = true) =>
+        RunRegistrationOpAsync(bridge.Id, async (phone, token) =>
         {
-            await ReloadBridgesQuietlyAsync(ct).ConfigureAwait(false);
-        }
-    }
+            var list = await _api.ForgetBridgeAsync(phone, bridge.Id, token);
+            await ViewModelSyncHelper.InvokeOnContextAsync(_bridgeUiContext, () =>
+            {
+                if (phone == GatePhone)
+                {
+                    ApplyBridges(list);
+                }
+            });
+            return new BridgeActionOutcome(true, "Bridge forgotten.");
+        }, showInList, ct);
 
-    public async Task ForgetBridgeAsync(BridgeDeviceInfo bridge, CancellationToken ct = default)
-    {
-        var list = await RunBridgeAsync(() => _api.ForgetBridgeAsync(GatePhone, bridge.Id, ct), "Bridge forgotten.").ConfigureAwait(false);
-        if (list is not null)
+    // The overlay owns its feedback; the app-scoped lock still serializes its bridge operations.
+    private Task<BridgeActionOutcome> RunRegistrationOpAsync(
+        string bridgeId, Func<string, CancellationToken, Task<BridgeActionOutcome>> operation, bool showInList, CancellationToken ct) =>
+        ViewModelSyncHelper.InvokeOnContextAsync(_bridgeUiContext, async () =>
         {
-            ApplyBridges(list);
-        }
-    }
+            var phone = GatePhone;
+            if (!IsAdmin || string.IsNullOrWhiteSpace(phone))
+            {
+                return Report(new BridgeActionOutcome(false, "Select a gate you administer before managing its bridges."));
+            }
 
-    /// <summary>Chooses the bridge the OTA status refresh acts on.</summary>
-    public void SelectBridge(BridgeDeviceInfo? bridge)
-    {
-        SelectedBridge = bridge;
-        BridgeOta = null;
-    }
+            if (showInList && BridgeBusy)
+            {
+                return Report(new BridgeActionOutcome(false, "Another bridge action is running. Try again when it finishes."));
+            }
 
-    public void SetBridgeStatusMessage(string message)
-    {
-        BridgeErrorMessage = null;
-        BridgeStatusMessage = message;
-    }
+            if (showInList)
+            {
+                BridgeBusy = true;
+                BridgeErrorMessage = BridgeStatusMessage = null;
+            }
 
-    /// <summary>Reads the live OTA status of the selected bridge.</summary>
-    public async Task RefreshBridgeOtaStatusAsync(CancellationToken ct = default)
-    {
-        if (SelectedBridge is not { } bridge || string.IsNullOrWhiteSpace(GatePhone))
+            try
+            {
+                return Report(await _bridgeLocks.WithLockAsync(bridgeId, token => operation(phone, token), ct));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return Report(new BridgeActionOutcome(false, BridgeAdminViewModel.FormatBridgeError(ex)));
+            }
+            finally
+            {
+                if (showInList)
+                {
+                    BridgeBusy = false;
+                }
+            }
+
+            BridgeActionOutcome Report(BridgeActionOutcome outcome)
+            {
+                if (showInList)
+                {
+                    BridgeErrorMessage = outcome.Succeeded ? null : outcome.Message;
+                    BridgeStatusMessage = outcome.Succeeded ? outcome.Message : null;
+                }
+
+                return outcome;
+            }
+        });
+
+    public void SetBridgeStatusMessage(string message) =>
+        ViewModelSyncHelper.PostToContext(_bridgeUiContext, () =>
         {
-            return;
-        }
+            BridgeErrorMessage = null;
+            BridgeStatusMessage = message;
+        });
 
-        try
-        {
-            BridgeOta = await _api.GetBridgeOtaStatusAsync(GatePhone, bridge.Id, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            BridgeErrorMessage = ex.Message;
-        }
-    }
+    // Starts the latest compatible OTA without selecting or changing the gate's active bridge.
+    public Task<bool> OneClickUpdateBridgeAsync(BridgeDeviceInfo bridge, CancellationToken ct = default) =>
+        ViewModelSyncHelper.InvokeOnContextAsync(_bridgeUiContext, () => OneClickUpdateOnUiAsync(bridge, ct));
 
-    /// <summary>
-    /// 1-click GitHub OTA update for a bridge row: imports the release if <c>!AlreadyImported</c>,
-    /// starts OTA on the bridge, and refreshes live OTA status.
-    /// </summary>
-    public async Task<bool> OneClickUpdateBridgeAsync(BridgeDeviceInfo bridge, CancellationToken ct = default)
+    private async Task<bool> OneClickUpdateOnUiAsync(BridgeDeviceInfo bridge, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(bridge);
         if (!IsAdmin || BridgeBusy || string.IsNullOrWhiteSpace(GatePhone))
         {
+            BridgeStatusMessage = null;
+            BridgeErrorMessage = BridgeBusy
+                ? "Another bridge action is running. Try again when it finishes."
+                : "Select a gate you administer before managing its bridges.";
             return false;
         }
 
+        var phone = GatePhone;
         var variant = FindLatestVariant(bridge);
         if (variant is null || !ConnTypeHelper.IsNewerSemver(variant.Version, bridge.Firmware))
         {
@@ -318,10 +373,10 @@ public sealed partial class SystemSettingsViewModel
             var releaseId = variant.ReleaseId;
             if (!variant.AlreadyImported || string.IsNullOrWhiteSpace(releaseId))
             {
-                var imported = await _api.ImportGithubBridgeOtaAsync(GithubLatest?.Tag, bridge.BoardVariant, ct).ConfigureAwait(false);
+                var imported = await _api.ImportGithubBridgeOtaAsync(GithubLatest?.Tag, bridge.BoardVariant, ct);
                 releaseId = imported.Imported.FirstOrDefault(r => string.Equals(r.BoardVariant, bridge.BoardVariant, StringComparison.Ordinal))?.Id
                     ?? imported.Skipped.FirstOrDefault(r => string.Equals(r.BoardVariant, bridge.BoardVariant, StringComparison.Ordinal))?.Id;
-                GithubLatest = await SafeCallAsync(() => _api.GetGithubBridgeOtaLatestAsync(true, ct), ct).ConfigureAwait(false) ?? GithubLatest;
+                GithubLatest = await SafeCallAsync(() => _api.GetGithubBridgeOtaLatestAsync(true, ct), ct) ?? GithubLatest;
                 releaseId ??= FindLatestVariant(bridge)?.ReleaseId;
             }
 
@@ -331,10 +386,8 @@ public sealed partial class SystemSettingsViewModel
                 return false;
             }
 
-            SelectBridge(bridge);
-            var reply = await _api.StartBridgeOtaAsync(GatePhone, bridge.Id, releaseId, ct).ConfigureAwait(false);
+            var reply = await _bridgeLocks.WithLockAsync(bridge.Id, token => _api.StartBridgeOtaAsync(phone, bridge.Id, releaseId, token), ct);
             BridgeStatusMessage = $"Update to v{reply.Version.TrimStart('v', 'V')} started.";
-            await RefreshBridgeOtaStatusAsync(ct).ConfigureAwait(false);
             return true;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -343,7 +396,7 @@ public sealed partial class SystemSettingsViewModel
         }
         catch (Exception ex)
         {
-            BridgeErrorMessage = ex.Message;
+            BridgeErrorMessage = BridgeAdminViewModel.FormatBridgeError(ex);
             return false;
         }
         finally
@@ -369,15 +422,19 @@ public sealed partial class SystemSettingsViewModel
         }
 
         var interval = pollInterval ?? TimeSpan.FromSeconds(2);
+        var phone = GatePhone;
         var started = DateTimeOffset.UtcNow;
         var deadline = started + timeout;
         while (true)
         {
             ct.ThrowIfCancellationRequested();
             var elapsedS = Math.Max(0, (int)(DateTimeOffset.UtcNow - started).TotalSeconds);
-            onElapsedSeconds?.Invoke(elapsedS);
+            if (onElapsedSeconds is not null)
+            {
+                await ViewModelSyncHelper.InvokeOnContextAsync(_bridgeUiContext, () => onElapsedSeconds(elapsedS)).ConfigureAwait(false);
+            }
 
-            var status = await _api.GetPendingBridgeStatusAsync(GatePhone, deviceId.Trim(), ct).ConfigureAwait(false);
+            var status = await _api.GetPendingBridgeStatusAsync(phone, deviceId.Trim(), ct).ConfigureAwait(false);
             if (status.Ready || status.AlreadyRegistered == true)
             {
                 return status;
@@ -397,7 +454,10 @@ public sealed partial class SystemSettingsViewModel
     /// <summary>
     /// Patches <c>SerialReady</c> and <c>Firmware</c> in-place on the matching bridge row without triggering a list reload.
     /// </summary>
-    public void PatchBridgeFromStatus(string bridgeId, bool? serialReady, string? firmware)
+    public void PatchBridgeFromStatus(string bridgeId, bool? serialReady, string? firmware) =>
+        ViewModelSyncHelper.PostToContext(_bridgeUiContext, () => PatchBridgeOnUi(bridgeId, serialReady, firmware));
+
+    private void PatchBridgeOnUi(string bridgeId, bool? serialReady, string? firmware)
     {
         if (string.IsNullOrWhiteSpace(bridgeId))
         {
@@ -433,21 +493,22 @@ public sealed partial class SystemSettingsViewModel
             }
         }
 
-        if (SelectedBridge is { } selected && string.Equals(selected.Id, bridgeId, StringComparison.Ordinal))
-        {
-            SelectedBridge = selected with
-            {
-                SerialReady = serialReady ?? selected.SerialReady,
-                Firmware = !string.IsNullOrWhiteSpace(firmware) ? firmware.Trim() : selected.Firmware,
-            };
-        }
     }
 
-    private async Task ReloadBridgesQuietlyAsync(CancellationToken ct)
+    private async Task ReloadBridgesQuietlyAsync(string phone, CancellationToken ct)
     {
+        if (phone != GatePhone)
+        {
+            return;
+        }
+
         try
         {
-            ApplyBridges(await _api.ListBridgesAsync(GatePhone, ct).ConfigureAwait(false));
+            var bridges = await _api.ListBridgesAsync(phone, ct);
+            if (phone == GatePhone)
+            {
+                ApplyBridges(bridges);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

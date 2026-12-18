@@ -62,7 +62,6 @@ public static class ServiceCollectionExtensions
 
         services.TryAddSingleton<BridgeAdminLockRegistry>();
         services.TryAddSingleton<AppShellViewModel>();
-        services.TryAddTransient<BridgeAdminViewModel>();
         services.TryAddTransient<SignInViewModel>();
         services.TryAddTransient<GatePickerViewModel>();
         services.TryAddTransient<ResidentPortalViewModel>();

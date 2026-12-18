@@ -1,9 +1,11 @@
 using System.Globalization;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Doorking.Core.Auth;
+using Doorking.Core.Bridge;
 using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 
@@ -2152,39 +2154,71 @@ public sealed class DoorkingApiClient
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         await EnsureSuccessAsync(response, ct).ConfigureAwait(false);
 
-        var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-        if (bytes.Length == 0)
+        var declaredLength = response.Content.Headers.ContentLength;
+        if (declaredLength is long declared)
         {
-            throw new InvalidOperationException("Downloaded binary payload is empty.");
+            BridgeFirmwareImage.ValidateSize(declared);
         }
 
-        var version = FirstHeaderValue(response, "X-Bridge-Version", "X-Firmware-Version", "X-Version") ?? fallbackVersion;
-        var variant = FirstHeaderValue(response, "X-Bridge-Variant", "X-Board-Variant", "X-Variant") ?? fallbackVariant;
-        var sha256 = FirstHeaderValue(response, "X-Bridge-Sha256", "X-Firmware-Sha256", "X-Sha256") ?? string.Empty;
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var buffer = new MemoryStream(
+            declaredLength is > 0 and <= BridgeFirmwareImage.MaxBytes ? (int)declaredLength.Value : 64 * 1024);
+        var chunk = new byte[8192];
+        var total = 0;
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+            if (total > BridgeFirmwareImage.MaxBytes)
+            {
+                throw new BridgeLanException("invalid_size", message: "The firmware image is larger than the bridge's 4 MiB limit.");
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        BridgeFirmwareImage.ValidateSize(total);
+        if (declaredLength is long expected && total != expected)
+        {
+            throw new BridgeLanException("invalid_size", message: "Firmware download did not match its expected size.");
+        }
+
+        var bytes = buffer.ToArray();
+        var version = HeaderValue(response, "X-Bridge-Version") ?? fallbackVersion;
+        var variant = HeaderValue(response, "X-Bridge-Variant") ?? fallbackVariant;
+        var sha256 = HeaderValue(response, "X-Bridge-Sha256") ?? string.Empty;
+        if ((sha256.Length > 0 || response.Headers.Contains("X-Bridge-Sha256"))
+            && !Convert.ToHexString(SHA256.HashData(bytes)).Equals(sha256, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new BridgeLanException("sha256_mismatch", message: "The downloaded firmware did not match its checksum. Download it again.");
+        }
+
         var fileName = ExtractDownloadFileName(response) ?? fallbackFileName;
         return new BridgeBinaryDownload(bytes, version, variant, sha256, fileName);
     }
 
-    private static string? FirstHeaderValue(HttpResponseMessage response, params string[] names)
+    private static string? HeaderValue(HttpResponseMessage response, string name)
     {
-        foreach (var name in names)
+        if (response.Headers.TryGetValues(name, out var headerValues))
         {
-            if (response.Headers.TryGetValues(name, out var headerValues))
+            var first = headerValues.FirstOrDefault()?.Trim();
+            if (!string.IsNullOrEmpty(first))
             {
-                var first = headerValues.FirstOrDefault()?.Trim();
-                if (!string.IsNullOrEmpty(first))
-                {
-                    return first;
-                }
+                return first;
             }
+        }
 
-            if (response.Content.Headers.TryGetValues(name, out var contentValues))
+        if (response.Content.Headers.TryGetValues(name, out var contentValues))
+        {
+            var first = contentValues.FirstOrDefault()?.Trim();
+            if (!string.IsNullOrEmpty(first))
             {
-                var first = contentValues.FirstOrDefault()?.Trim();
-                if (!string.IsNullOrEmpty(first))
-                {
-                    return first;
-                }
+                return first;
             }
         }
 

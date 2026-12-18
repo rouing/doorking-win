@@ -6,6 +6,7 @@
     xmlns:local="using:Doorking.WinUI.Views.Bridge"
     xmlns:models="using:Doorking.Core.Models"
     AutomationProperties.AutomationId="BridgeProvisionDialogRoot"
+    Loaded="OnLoaded"
     Unloaded="OnUnloaded">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
