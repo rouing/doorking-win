@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Doorking.Core.Models;
@@ -16,22 +18,32 @@ public sealed class BridgeLanException(string code, string? field = null, string
     public string? Field { get; } = field;
 }
 
+/// <summary>Progress update emitted while streaming firmware over LAN HTTP <c>POST /api/ota</c>.</summary>
+public sealed record BridgeLanOtaProgress(long BytesSent, long TotalBytes, double Percent, double BytesPerSecond);
+
 /// <summary>
 /// Local (same-network) provisioning client for an ESP32-P4 Serial Bridge over plain HTTP on port 80:
-/// <c>GET /api/prov/info</c>, unlinked <c>POST /api/prov/cmd</c>, and Security 2 <c>/api/prov/sec2/*</c> for linked bridges.
+/// <c>GET /api/prov/info</c>, unlinked <c>POST /api/prov/cmd</c>, Security 2 <c>/api/prov/sec2/*</c> for linked bridges,
+/// and streaming local LAN OTA (<c>ota_begin</c> + <c>POST /api/ota</c>).
 /// Requests carry <c>X-DKS-Bridge: 1</c> and an explicit <c>Host</c>, never an <c>Origin</c>, never follow redirects,
-/// and time out after 5 seconds (<c>CP-9</c>). Targets are limited to private-LAN addresses.
+/// and apply per-request timeouts (5 s normal, 25 s <c>ota_begin</c>, 120 s <c>POST /api/ota</c>) (<c>CP-9</c>).
+/// Targets are limited to private-LAN addresses.
 /// </summary>
 public sealed class BridgeLanClient : IDisposable
 {
     public const string BridgeHeader = "X-DKS-Bridge";
+    public const string OtaTokenHeader = "X-DKS-OTA-Token";
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan OtaBeginTimeout = TimeSpan.FromSeconds(25);
+    public static readonly TimeSpan OtaTransferTimeout = TimeSpan.FromSeconds(120);
     private const int MaxResponseBytes = 64 * 1024;
+    private const int OtaStreamChunkBytes = 4096;
 
     private const string InfoPath = "/api/prov/info";
     private const string CmdPath = "/api/prov/cmd";
     private const string Sec2SessionPath = "/api/prov/sec2/session";
     private const string Sec2CmdPath = "/api/prov/sec2/cmd";
+    private const string LanOtaPath = "/api/ota";
 
     private readonly HttpClient _http;
 
@@ -40,7 +52,7 @@ public sealed class BridgeLanClient : IDisposable
     {
         _http = new HttpClient(handler ?? CreateHandler(), disposeHandler: true)
         {
-            Timeout = RequestTimeout,
+            Timeout = Timeout.InfiniteTimeSpan,
             MaxResponseContentBufferSize = MaxResponseBytes,
         };
     }
@@ -281,6 +293,197 @@ public sealed class BridgeLanClient : IDisposable
         }
     }
 
+    /// <summary>
+    /// Streams a firmware <c>.bin</c> image over LAN HTTP (<c>ota_begin</c> -> <c>POST /api/ota</c>).
+    /// On linked bridges, holds a single authenticated <c>(cookie, Sec2Cipher)</c> session across
+    /// <c>ota_begin</c> (&gt;= 20 s timeout) -> streaming <c>POST /api/ota</c> (120 s timeout) ->
+    /// best-effort <c>ota_abort</c> if <c>otaBegun</c> and the transfer fails or is cancelled,
+    /// sending <c>logout</c> and disposing the cipher in <c>finally</c> only when not restarting.
+    /// </summary>
+    public async Task FlashLanOtaAsync(
+        string hostOrIp,
+        byte[] bytes,
+        string boardVariant,
+        BridgeProvisionInfo? info = null,
+        string? username = null,
+        string? password = null,
+        IProgress<BridgeLanOtaProgress>? progress = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+        if (bytes.Length == 0)
+        {
+            throw new BridgeLanException("invalid_size", message: "Firmware image is empty.");
+        }
+
+        if (string.IsNullOrWhiteSpace(boardVariant))
+        {
+            throw new BridgeLanException("invalid_variant", message: "Board variant is required.");
+        }
+
+        var host = ValidateLanTarget(hostOrIp);
+        var resolvedInfo = info ?? await GetInfoAsync(host, ct).ConfigureAwait(false);
+        var sha256Hex = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+
+        string? cookie = null;
+        Sec2Cipher? cipher = null;
+        if (resolvedInfo.IsSec2Required)
+        {
+            if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
+            {
+                throw new BridgeLanException("auth_required");
+            }
+
+            (cookie, cipher) = await OpenSec2SessionAsync(host, username, password, ct).ConfigureAwait(false);
+        }
+
+        var otaBegun = false;
+        var otaFinished = false;
+        try
+        {
+            var beginPayload = JsonSerializer.SerializeToUtf8Bytes(
+                new BridgeLanOtaBeginRequest
+                {
+                    BoardVariant = boardVariant.Trim(),
+                    Size = bytes.Length,
+                    Sha256 = sha256Hex,
+                },
+                DoorkingJsonContext.Default.BridgeLanOtaBeginRequest);
+
+            var beginBytes = await SendSessionOrPlainCommandAsync(
+                host,
+                beginPayload,
+                cookie,
+                cipher,
+                OtaBeginTimeout,
+                ct).ConfigureAwait(false);
+
+            var beginReply = Deserialize(beginBytes, DoorkingJsonContext.Default.BridgeLanOtaBeginReply);
+            if (!beginReply.Ok)
+            {
+                throw new BridgeLanException(beginReply.Error ?? "internal_error", beginReply.Field);
+            }
+
+            if (string.IsNullOrEmpty(beginReply.UploadToken))
+            {
+                throw new BridgeLanException("invalid_json");
+            }
+
+            otaBegun = true;
+
+            using var request = NewRequest(HttpMethod.Post, host, LanOtaPath);
+            request.Headers.TryAddWithoutValidation(OtaTokenHeader, beginReply.UploadToken);
+            using var stream = new OtaProgressStream(bytes, progress);
+            request.Content = new StreamContent(stream, OtaStreamChunkBytes);
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            request.Content.Headers.ContentLength = bytes.Length;
+
+            var (_, replyBytes) = await SendAsync(request, OtaTransferTimeout, ct).ConfigureAwait(false);
+            var finishReply = Deserialize(replyBytes, DoorkingJsonContext.Default.BridgeLanOtaFinishReply);
+            if (!finishReply.Ok)
+            {
+                throw new BridgeLanException(finishReply.Error ?? "ota_failed", finishReply.Field);
+            }
+
+            if (!finishReply.Restarting)
+            {
+                throw new BridgeLanException("ota_failed", message: "The bridge did not restart after OTA upload.");
+            }
+
+            otaFinished = true;
+        }
+        catch
+        {
+            if (otaBegun && !otaFinished)
+            {
+                await TrySendOtaAbortAsync(host, cookie, cipher).ConfigureAwait(false);
+            }
+
+            throw;
+        }
+        finally
+        {
+            if (cipher is not null)
+            {
+                if (!otaFinished)
+                {
+                    await TrySendLogoutAsync(host, cipher, cookie).ConfigureAwait(false);
+                }
+
+                cipher.Dispose();
+            }
+        }
+    }
+
+    private async Task<(string Cookie, Sec2Cipher Cipher)> OpenSec2SessionAsync(
+        string host,
+        string username,
+        string password,
+        CancellationToken ct)
+    {
+        var client = new Sec2Client(username, password);
+        try
+        {
+            var (cookie0, resp0) = await PostOctetsAsync(host, Sec2SessionPath, client.BuildCmd0(), null, ct).ConfigureAwait(false);
+            var cookie = cookie0 ?? throw new BridgeLanException("sec2_auth_failed");
+            var cmd1 = client.ProcessResp0(resp0);
+            var (cookie1, resp1) = await PostOctetsAsync(host, Sec2SessionPath, cmd1, cookie, ct).ConfigureAwait(false);
+            cookie = cookie1 ?? cookie;
+            var cipher = client.ProcessResp1(resp1);
+            return (cookie, cipher);
+        }
+        catch (Sec2Exception ex)
+        {
+            throw new BridgeLanException(ex.Code);
+        }
+    }
+
+    private async Task<byte[]> SendSessionOrPlainCommandAsync(
+        string host,
+        byte[] jsonUtf8,
+        string? cookie,
+        Sec2Cipher? cipher,
+        TimeSpan timeout,
+        CancellationToken ct)
+    {
+        if (cipher is not null)
+        {
+            try
+            {
+                var (_, encryptedReply) = await PostOctetsAsync(host, Sec2CmdPath, cipher.Encrypt(jsonUtf8), cookie, timeout, ct).ConfigureAwait(false);
+                return cipher.Decrypt(encryptedReply);
+            }
+            catch (Sec2Exception ex)
+            {
+                throw new BridgeLanException(ex.Code);
+            }
+        }
+
+        using var request = NewRequest(HttpMethod.Post, host, CmdPath);
+        request.Content = new ByteArrayContent(jsonUtf8);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        var (_, body) = await SendAsync(request, timeout, ct).ConfigureAwait(false);
+        return body;
+    }
+
+    private async Task TrySendOtaAbortAsync(string host, string? cookie, Sec2Cipher? cipher)
+    {
+        try
+        {
+            await SendSessionOrPlainCommandAsync(
+                host,
+                """{"op":"ota_abort"}"""u8.ToArray(),
+                cookie,
+                cipher,
+                RequestTimeout,
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is BridgeLanException or Sec2Exception or ObjectDisposedException or OperationCanceledException)
+        {
+            // Best-effort cleanup on failure/cancellation.
+        }
+    }
+
     /// <summary>Best-effort encrypted <c>{"op":"logout"}</c>; failures are ignored because the session also expires by itself.</summary>
     private async Task TrySendLogoutAsync(string host, Sec2Cipher cipher, string? cookie)
     {
@@ -340,11 +543,20 @@ public sealed class BridgeLanClient : IDisposable
         return request;
     }
 
+    private Task<(string? SessionCookie, byte[] Body)> PostOctetsAsync(
+        string host,
+        string path,
+        byte[] body,
+        string? cookie,
+        CancellationToken ct) =>
+        PostOctetsAsync(host, path, body, cookie, RequestTimeout, ct);
+
     private async Task<(string? SessionCookie, byte[] Body)> PostOctetsAsync(
         string host,
         string path,
         byte[] body,
         string? cookie,
+        TimeSpan timeout,
         CancellationToken ct)
     {
         using var request = NewRequest(HttpMethod.Post, host, path);
@@ -355,20 +567,26 @@ public sealed class BridgeLanClient : IDisposable
             request.Headers.TryAddWithoutValidation("Cookie", $"session={cookie}");
         }
 
-        return await SendAsync(request, ct).ConfigureAwait(false);
+        return await SendAsync(request, timeout, ct).ConfigureAwait(false);
     }
 
-    private async Task<(string? SessionCookie, byte[] Body)> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    private Task<(string? SessionCookie, byte[] Body)> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+        SendAsync(request, RequestTimeout, ct);
+
+    private async Task<(string? SessionCookie, byte[] Body)> SendAsync(HttpRequestMessage request, TimeSpan timeout, CancellationToken ct)
     {
         try
         {
-            using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
-            var body = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeout);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token).ConfigureAwait(false);
+            var body = await response.Content.ReadAsByteArrayAsync(timeoutCts.Token).ConfigureAwait(false);
             return ReadResponse(response, body);
         }
-        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new BridgeLanException("timeout", message: "The bridge did not answer within 5 seconds.");
+            var seconds = Math.Max(1, (int)Math.Ceiling(timeout.TotalSeconds));
+            throw new BridgeLanException("timeout", message: $"The bridge did not answer within {seconds} seconds.");
         }
         catch (HttpRequestException ex)
         {
@@ -445,5 +663,95 @@ public sealed class BridgeLanClient : IDisposable
     {
         var reply = Deserialize(bytes, DoorkingJsonContext.Default.BridgeConfigureReply);
         return reply.Ok ? reply : throw new BridgeLanException(reply.Error ?? "internal_error", reply.Field);
+    }
+
+    /// <summary>Read-only memory stream that reports byte-level OTA upload progress as <see cref="StreamContent"/> reads chunks.</summary>
+    private sealed class OtaProgressStream(byte[] data, IProgress<BridgeLanOtaProgress>? progress) : Stream
+    {
+        private readonly long _startedTimestamp = Stopwatch.GetTimestamp();
+        private int _position;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => true;
+        public override bool CanWrite => false;
+        public override long Length => data.Length;
+
+        public override long Position
+        {
+            get => _position;
+            set
+            {
+                if (value < 0 || value > data.Length)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(value));
+                }
+
+                _position = (int)value;
+            }
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            var remaining = data.Length - _position;
+            if (remaining <= 0)
+            {
+                return 0;
+            }
+
+            var toCopy = Math.Min(remaining, buffer.Length);
+            data.AsSpan(_position, toCopy).CopyTo(buffer);
+            _position += toCopy;
+            ReportProgress();
+            return toCopy;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(Read(buffer.Span));
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(Read(buffer, offset, count));
+        }
+
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            var next = origin switch
+            {
+                SeekOrigin.Begin => offset,
+                SeekOrigin.Current => _position + offset,
+                SeekOrigin.End => data.Length + offset,
+                _ => throw new ArgumentOutOfRangeException(nameof(origin)),
+            };
+            Position = next;
+            return _position;
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        private void ReportProgress()
+        {
+            if (progress is null || data.Length == 0)
+            {
+                return;
+            }
+
+            var elapsedSec = Math.Max(0.001, Stopwatch.GetElapsedTime(_startedTimestamp).TotalSeconds);
+            var percent = Math.Min(100.0, _position * 100.0 / data.Length);
+            var bps = _position / elapsedSec;
+            progress.Report(new BridgeLanOtaProgress(_position, data.Length, percent, bps));
+        }
     }
 }

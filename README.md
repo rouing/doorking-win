@@ -32,7 +32,7 @@
 
 ### Native Windows 11 Experience & Security
 - **Fluent Design:** Mica backdrop, extended custom title bar, Light/Dark/High Contrast theme support, `Ctrl+K` Quick Jump command palette, and Windows 11 system tray quick-buzz menu.
-- **Single-Instance Protocol Handling:** Registers `doorking://` (`doorking://signin?server=...`, `doorking://invite?server=...&token=<invite-token>`, `doorking://configure?server=...`, `doorking://sso/callback`, and `doorking://social/callback`) and routes deep links directly to the running window, auto-filling the server URL with no hardcoded default server required.
+- **Single-Instance Protocol Handling:** Registers `doorking://` (`doorking://signin?server=...`, `doorking://invite?server=...&token=<invite-token>`, `doorking://configure?server=...`, `doorking://sso/callback`, `doorking://social/callback`, and `doorking://approve?code=<code>`) and routes deep links directly to the running window, auto-filling the server URL with no hardcoded default server required.
 - **Custom Per-Gate Domains, Branding & Email-First OIDC SSO:** Supports per-gate custom domains (`community.example.org`), custom community display names, logos, and accent colors across sign-in, app headers, and the Resident Portal; dynamically reveals per-gate branding and staff/admin OIDC Single Sign-On buttons as you type your email or username on the login page (`POST /api/auth/lookup`).
 - **Resident Social Login:** Residents can sign in or accept community invitations with **Google**, **Microsoft**, **Apple**, **Facebook**, and **LinkedIn** via the system browser and `doorking://social/callback` deep-link relay (`POST /api/social/start` + `POST /api/social/native-exchange`). Social sessions scope access to Resident Portal units, show a `hasHiddenStaffGates` notice on the Gate Picker and Resident Portal when the user also holds staff roles, and lock sensitive security controls (`accountSecurityLocked`) until signed in with a password, passkey, or enterprise SSO.
 - **Security & Native Passkeys:** DPAPI (`CurrentUser`) encrypted session storage, native Windows WebAuthn (`webauthn.dll`) passkey sign-in, passkey registration, and step-up verification, optional Windows Hello app unlock, and password step-up confirmation.
@@ -60,6 +60,10 @@
     - **Remote Administration & Local Credentials:** Load live bridge status (`GET /api/gates/:phone/bridges/:id/status`: firmware/ESP-IDF version, board variant, key source, uptime, last reset reason, network link/IPv4, WebSocket server state, USB serial readiness/baud, and LoRa radio state; Wi-Fi SSID and RSSI are shown only on `p4-wifi6` and hidden on `p4-eth`), run **Recover radio** (`POST /api/gates/:phone/bridges/:id/radio/recover`) and **Restart bridge** (`POST /api/gates/:phone/bridges/:id/restart`, step-up), issue a **one-time Security 2 local sign-in grant** (`POST /api/gates/:phone/bridges/:id/local-auth-grant`, step-up), and **reveal the offline break-glass local user** (`POST /api/gates/:phone/bridges/:id/local-user/reveal`, step-up, when the bridge is offline).
     - **GitHub Releases Firmware OTA:** Checks the latest bridge firmware release (`GET /api/bridge/ota-releases/github-latest`), pulls release artifacts into the server in one click (`POST /api/bridge/ota-releases/github-import`, step-up), starts board-variant-matched OTA updates (`POST /api/gates/:phone/bridges/:id/ota/start`, step-up) with 2-second live progress polling (`GET /api/gates/:phone/bridges/:id/ota/status`), and aborts running updates (`POST /api/gates/:phone/bridges/:id/ota/abort`).
     - **LAN Provisioning with Protocomm Security 2 (`BridgeLanClient` + `Sec2Client`):** Native **Provision bridge on LAN** dialog connects to private-LAN bridge addresses (`10/8`, `172.16/12`, `192.168/16`, `169.254/16`, or `<name>.local` with DNS-rebinding/cloud-metadata protection, `X-DKS-Bridge: 1`, 5 s timeout, and no redirects), reads `GET /api/prov/info` to prefill the claim form (`deviceId` + `claimCode`), and sends unlinked `POST /api/prov/cmd` or linked **Protocomm Security 2** (`/api/prov/sec2/session` + `/api/prov/sec2/cmd`, RFC 5054 3072-bit SRP6a + AES-256-GCM via `Sec2Client` and `Sec2Cipher`) configuration updates (`serverUrl`, `hostname`, and—on linked `p4-wifi6` bridges over Security 2—`wifiSsid` / `wifiPass`) using a one-time local grant or offline break-glass user.
+    - **Bridge Admin Overlay:** Each bridge opens a full-window overlay (not a `ContentDialog`) with seven tabs: **Status**, **Logs**, **Network & Server**, **Device Settings**, **Radio & AT**, **Firmware OTA**, and **Audit**. It talks to the bridge directly over the LAN with Security 2 (SRP6a) sign-in, or over Bluetooth LE.
+    - **Provision Overlay:** Finds bridges on the LAN by DNS-SD (`_dks-bridge._tcp`) or a manual IPv4/`.local` host, or over Bluetooth (GATT through WinRT). **Save & Claim** applies the settings and claims the bridge in one step. Firmware can be pushed locally over BLE or LAN (**local OTA**) or from a server release.
+    - **GitHub OTA Update Badge:** When a newer bridge firmware release is available, the update badge offers a one-click import from GitHub Releases into the server.
+    - **Console Sign-In Approval:** An overlay approves a code-based console sign-in. Open it from a `doorking://approve` deep link (code in the path or `?code=`) or the **Approve console sign-in** button in the Gate-Owned Bridges section of System Settings.
   - **Cameras, API Keys, Webhooks & Resident Portal:** Dahua/Amcrest P2P camera configuration with live MJPEG camera streaming, **Gate Configuration** (including `serial_bridge` bridge selection, read-only guard `UnknownConnTypeNote` if a future connection type is encountered, and preservation of saved `local_serial` gates and serial baud rate without resetting to `dks_cellular`, while requiring on-site desktop Web Serial verification for `local_serial` master code changes), **Working Copy Files**, Scoped API Keys, signed outbound Webhooks, and per-gate **Allow resident social sign-in** (`allowSocialLogin`) toggle.
 
 ### Account & Security Settings
@@ -96,6 +100,8 @@ Download the latest installer or portable archive for your architecture (**ARM64
 dotnet test .\tests\Doorking.Core.Tests\Doorking.Core.Tests.csproj -c Release
 ```
 
+The WinUI project (XAML, WinRT Bluetooth, DNS-SD) is not covered by these tests. XAML compiles only on the `windows-latest` CI runner, so check the build workflow after pushing UI changes.
+
 ### Build and Launch (`winapp run`)
 
 ```powershell
@@ -124,6 +130,8 @@ winapp package .\src\Doorking.WinUI\Doorking.WinUI.csproj --arch arm64 --cert .\
 
 ## Architecture
 
+`Doorking.Core` holds everything that has no Windows dependency: API/SSE client, models, view models, deep-link parsing, and the bridge protocols (`BridgeLanClient`, `Sec2Client`, `BridgeBleProtocol`, `BridgeAdminHelpers`). `Doorking.WinUI` holds the XAML views and Windows-only services. The Bluetooth wire protocol (`BridgeBleProtocol`) lives in Core and is unit-tested on Linux; `WinRtBridgeBleClient` in WinUI only handles WinRT GATT transport. `OverlayHostService` hosts the full-window overlays.
+
 ```text
 doorking-win/
 ├── src/
@@ -134,6 +142,12 @@ doorking-win/
 └── .github/workflows/
     └── build.yml             # CI: Linux core tests + Windows ARM64 & x64 MSIX/portable builds
 ```
+
+---
+
+### Manifest Capabilities
+
+`src/Doorking.WinUI/Package.appxmanifest` declares `internetClient`, `privateNetworkClientServer` (LAN bridge access and DNS-SD discovery), `runFullTrust`, and the `bluetooth` device capability (BLE provisioning and OTA). The portable build is unpackaged and does not use the manifest.
 
 ---
 

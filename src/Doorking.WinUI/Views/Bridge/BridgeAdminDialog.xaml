@@ -1,0 +1,638 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Doorking.WinUI.Views.Bridge.BridgeAdminDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Doorking.WinUI.Views.Bridge"
+    xmlns:models="using:Doorking.Core.Models"
+    xmlns:bridge="using:Doorking.Core.Bridge"
+    xmlns:helpers="using:Doorking.WinUI.Helpers"
+    AutomationProperties.AutomationId="BridgeAdminDialogRoot"
+    Loaded="OnLoaded"
+    Unloaded="OnUnloaded">
+
+    <UserControl.Resources>
+        <Style x:Key="AdminSectionTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextBlockStyle}" />
+        <Style x:Key="AdminMonoTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}">
+            <Setter Property="FontFamily" Value="Consolas" />
+            <Setter Property="IsTextSelectionEnabled" Value="True" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid RowSpacing="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TextBlock
+            Grid.Row="0"
+            AutomationProperties.AutomationId="BridgeAdminSubtitleText"
+            Text="{x:Bind local:BridgeAdminDialog.FormatSubtitle(Vm.Bridge, Vm.Status), Mode=OneWay}"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            Foreground="{ThemeResource SubtleTextBrush}"
+            TextWrapping="Wrap" />
+
+        <InfoBar
+            Grid.Row="1"
+            AutomationProperties.AutomationId="BridgeAdminFeedbackInfoBar"
+            IsClosable="True"
+            IsOpen="{x:Bind local:BridgeAdminDialog.HasText(Vm.FeedbackMessage), Mode=OneWay}"
+            Message="{x:Bind helpers:XamlHelpers.SafeText(Vm.FeedbackMessage), Mode=OneWay}"
+            Severity="{x:Bind local:BridgeAdminDialog.ToSeverity(Vm.FeedbackSeverity), Mode=OneWay}"
+            Closed="OnFeedbackClosed">
+            <InfoBar.ActionButton>
+                <Button
+                    AutomationProperties.AutomationId="BridgeAdminFeedbackRefreshButton"
+                    Content="Refresh status"
+                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Vm.OfferStatusRefresh), Mode=OneWay}"
+                    Click="OnRefreshStatusClick" />
+            </InfoBar.ActionButton>
+        </InfoBar>
+
+        <Pivot
+            x:Name="TabsPivot"
+            Grid.Row="2"
+            AutomationProperties.AutomationId="BridgeAdminTabsPivot"
+            SelectionChanged="OnTabSelectionChanged">
+
+            <!-- 1. Status -->
+            <PivotItem Header="Status" AutomationProperties.AutomationId="BridgeAdminStatusTab">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="12" Padding="0,8,12,12">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button
+                                AutomationProperties.AutomationId="BridgeAdminStatusRefreshButton"
+                                Content="Refresh status"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.StatusLoading), Mode=OneWay}"
+                                Click="OnRefreshStatusClick" />
+                            <Button
+                                AutomationProperties.AutomationId="BridgeAdminIdentifyButton"
+                                Content="Blink / Identify"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Vm.CanIdentify), Mode=OneWay}"
+                                Click="OnIdentifyClick" />
+                            <ProgressRing
+                                AutomationProperties.AutomationId="BridgeAdminStatusProgress"
+                                IsActive="{x:Bind Vm.StatusLoading, Mode=OneWay}"
+                                Width="20"
+                                Height="20" />
+                        </StackPanel>
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <TextBlock
+                                AutomationProperties.AutomationId="BridgeAdminStatusDetailsText"
+                                Text="{x:Bind local:BridgeAdminDialog.FormatStatus(Vm.Status), Mode=OneWay}"
+                                Style="{StaticResource AdminMonoTextStyle}" />
+                        </Border>
+
+                        <!-- Registration danger zone -->
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}" BorderBrush="{ThemeResource DangerAccentBrush}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Registration" Style="{StaticResource AdminSectionTitleStyle}" Foreground="{ThemeResource DangerAccentBrush}" />
+                                <TextBlock
+                                    Text="Revoking disconnects the bridge from this gate immediately. Forgetting removes a revoked bridge from the list."
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button
+                                        AutomationProperties.AutomationId="BridgeAdminRevokeButton"
+                                        Content="Revoke bridge"
+                                        Foreground="{ThemeResource DangerAccentBrush}"
+                                        Visibility="{x:Bind local:BridgeAdminDialog.CanRevokeVisibility(Vm.Bridge), Mode=OneWay}"
+                                        Click="OnRevokeClick" />
+                                    <Button
+                                        AutomationProperties.AutomationId="BridgeAdminForgetButton"
+                                        Content="Forget bridge"
+                                        Foreground="{ThemeResource DangerAccentBrush}"
+                                        Click="OnForgetClick" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </PivotItem>
+
+            <!-- 2. Logs -->
+            <PivotItem Header="Logs" AutomationProperties.AutomationId="BridgeAdminLogsTab">
+                <Grid RowSpacing="8" Padding="0,8,12,12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button
+                            AutomationProperties.AutomationId="BridgeAdminLogsNewerButton"
+                            Content="Load newer"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.LogsLoading), Mode=OneWay}"
+                            Click="OnLogsNewerClick" />
+                        <Button
+                            AutomationProperties.AutomationId="BridgeAdminLogsReloadButton"
+                            Content="Reload from start"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.LogsLoading), Mode=OneWay}"
+                            Click="OnLogsReloadClick" />
+                        <ProgressRing
+                            AutomationProperties.AutomationId="BridgeAdminLogsProgress"
+                            IsActive="{x:Bind Vm.LogsLoading, Mode=OneWay}"
+                            Width="20"
+                            Height="20" />
+                    </StackPanel>
+                    <InfoBar
+                        Grid.Row="1"
+                        AutomationProperties.AutomationId="BridgeAdminLogsLostInfoBar"
+                        Severity="Warning"
+                        IsClosable="False"
+                        Message="Some log lines were overwritten on the bridge before they could be read."
+                        IsOpen="{x:Bind local:BridgeAdminDialog.LogsLost(Vm.Logs), Mode=OneWay}" />
+                    <TextBox
+                        Grid.Row="2"
+                        AutomationProperties.AutomationId="BridgeAdminLogsTextBox"
+                        AutomationProperties.Name="Bridge log lines"
+                        Text="{x:Bind local:BridgeAdminDialog.FormatLogs(Vm.Logs), Mode=OneWay}"
+                        IsReadOnly="True"
+                        AcceptsReturn="True"
+                        TextWrapping="NoWrap"
+                        FontFamily="Consolas"
+                        MinHeight="320"
+                        ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                        ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                </Grid>
+            </PivotItem>
+
+            <!-- 3. Network & Server -->
+            <PivotItem Header="Network &amp; Server" AutomationProperties.AutomationId="BridgeAdminNetworkTab">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="12" Padding="0,8,12,12">
+                        <ProgressRing
+                            AutomationProperties.AutomationId="BridgeAdminConfigProgress"
+                            IsActive="{x:Bind Vm.ConfigLoading, Mode=OneWay}"
+                            HorizontalAlignment="Left"
+                            Width="20"
+                            Height="20" />
+                        <InfoBar
+                            AutomationProperties.AutomationId="BridgeAdminTrialInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="{x:Bind local:BridgeAdminDialog.HasTrial(Vm.Trial), Mode=OneWay}"
+                            Message="{x:Bind local:BridgeAdminDialog.FormatTrial(Vm.Trial), Mode=OneWay}" />
+
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Ethernet / IPv4" Style="{StaticResource AdminSectionTitleStyle}" />
+                                <TextBox x:Name="HostnameBox" AutomationProperties.AutomationId="BridgeAdminHostnameBox" Header="Hostname" MaxLength="32" />
+                                <ComboBox x:Name="NetModeCombo" AutomationProperties.AutomationId="BridgeAdminNetModeCombo" Header="IPv4 mode" SelectionChanged="OnNetModeChanged">
+                                    <ComboBoxItem Content="DHCP" Tag="dhcp" />
+                                    <ComboBoxItem Content="Static" Tag="static" />
+                                </ComboBox>
+                                <StackPanel x:Name="StaticIpPanel" Spacing="8">
+                                    <TextBox x:Name="IpBox" AutomationProperties.AutomationId="BridgeAdminIpBox" Header="IP address" PlaceholderText="192.168.1.50" />
+                                    <TextBox x:Name="MaskBox" AutomationProperties.AutomationId="BridgeAdminMaskBox" Header="Netmask" PlaceholderText="255.255.255.0" />
+                                    <TextBox x:Name="GwBox" AutomationProperties.AutomationId="BridgeAdminGatewayBox" Header="Gateway" />
+                                    <TextBox x:Name="DnsBox" AutomationProperties.AutomationId="BridgeAdminDnsBox" Header="DNS" />
+                                </StackPanel>
+                                <ComboBox x:Name="EthPhyCombo" AutomationProperties.AutomationId="BridgeAdminEthPhyCombo" Header="Ethernet link speed">
+                                    <ComboBoxItem Content="Auto" Tag="0" />
+                                    <ComboBoxItem Content="100 Mbit full duplex" Tag="1" />
+                                    <ComboBoxItem Content="100 Mbit half duplex" Tag="2" />
+                                    <ComboBoxItem Content="10 Mbit full duplex" Tag="3" />
+                                    <ComboBoxItem Content="10 Mbit half duplex" Tag="4" />
+                                </ComboBox>
+                                <TextBox x:Name="DnsPrimaryBox" AutomationProperties.AutomationId="BridgeAdminDnsPrimaryBox" Header="Primary DNS override (optional)" />
+                                <TextBox x:Name="DnsBackupBox" AutomationProperties.AutomationId="BridgeAdminDnsBackupBox" Header="Backup DNS override (optional)" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Server and discovery" Style="{StaticResource AdminSectionTitleStyle}" />
+                                <TextBox x:Name="ServerUrlBox" AutomationProperties.AutomationId="BridgeAdminServerUrlBox" Header="Server WebSocket URL (wss://)" MaxLength="191" />
+                                <ToggleSwitch x:Name="MdnsToggle" AutomationProperties.AutomationId="BridgeAdminMdnsToggle" Header="mDNS (.local) announcement" />
+                                <TextBox x:Name="MdnsHostnameBox" AutomationProperties.AutomationId="BridgeAdminMdnsHostnameBox" Header="mDNS hostname override (optional)" MaxLength="32" />
+                                <TextBlock
+                                    AutomationProperties.AutomationId="BridgeAdminWifiText"
+                                    Text="{x:Bind local:BridgeAdminDialog.FormatWifi(Vm.Config), Mode=OneWay}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    TextWrapping="Wrap"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Vm.ShowWifi), Mode=OneWay}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Time, watchdog and syslog" Style="{StaticResource AdminSectionTitleStyle}" />
+                                <ToggleSwitch x:Name="NtpToggle" AutomationProperties.AutomationId="BridgeAdminNtpToggle" Header="Network time (SNTP)" />
+                                <TextBox x:Name="NtpServerBox" AutomationProperties.AutomationId="BridgeAdminNtpServerBox" Header="NTP server" MaxLength="64" />
+                                <TextBox x:Name="TimezoneBox" AutomationProperties.AutomationId="BridgeAdminTimezoneBox" Header="Timezone (POSIX TZ)" MaxLength="63" />
+                                <ToggleSwitch x:Name="WatchdogToggle" AutomationProperties.AutomationId="BridgeAdminWatchdogToggle" Header="Server-link watchdog" />
+                                <NumberBox x:Name="WatchdogTimeoutBox" AutomationProperties.AutomationId="BridgeAdminWatchdogTimeoutBox" Header="Watchdog timeout (seconds, 120-3600)" Minimum="120" Maximum="3600" SpinButtonPlacementMode="Compact" />
+                                <ToggleSwitch x:Name="SyslogToggle" AutomationProperties.AutomationId="BridgeAdminSyslogToggle" Header="Remote syslog" />
+                                <TextBox x:Name="SyslogHostBox" AutomationProperties.AutomationId="BridgeAdminSyslogHostBox" Header="Syslog host" MaxLength="64" />
+                                <NumberBox x:Name="SyslogPortBox" AutomationProperties.AutomationId="BridgeAdminSyslogPortBox" Header="Syslog port" Minimum="1" Maximum="65535" SpinButtonPlacementMode="Compact" />
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button
+                                AutomationProperties.AutomationId="BridgeAdminConfigSaveButton"
+                                Content="Save settings"
+                                Style="{StaticResource AccentButtonStyle}"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.ConfigSaving), Mode=OneWay}"
+                                Click="OnSaveConfigClick" />
+                            <Button
+                                AutomationProperties.AutomationId="BridgeAdminConfigRevertButton"
+                                Content="Revert changes"
+                                Click="OnRevertConfigClick" />
+                        </StackPanel>
+
+                        <Border
+                            Style="{StaticResource DoorkingCardBorderStyle}"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Vm.ShowBleToggle), Mode=OneWay}">
+                            <ToggleSwitch
+                                x:Name="BleToggle"
+                                AutomationProperties.AutomationId="BridgeAdminBleToggle"
+                                Header="Bluetooth provisioning radio"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.BleBusy), Mode=OneWay}"
+                                Toggled="OnBleToggled" />
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </PivotItem>
+
+            <!-- 4. Device Settings -->
+            <PivotItem Header="Device Settings" AutomationProperties.AutomationId="BridgeAdminDeviceTab">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="12" Padding="0,8,12,12">
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Clock (RTC)" Style="{StaticResource AdminSectionTitleStyle}" />
+                                <TextBlock
+                                    AutomationProperties.AutomationId="BridgeAdminRtcText"
+                                    Text="{x:Bind local:BridgeAdminDialog.FormatRtc(Vm.Rtc), Mode=OneWay}"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button
+                                        AutomationProperties.AutomationId="BridgeAdminRtcSyncButton"
+                                        Content="Sync from this PC's clock"
+                                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.RtcBusy), Mode=OneWay}"
+                                        Click="OnRtcSyncClick" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBox
+                                        x:Name="RtcEpochBox"
+                                        AutomationProperties.AutomationId="BridgeAdminRtcEpochBox"
+                                        Header="Set Unix time (seconds)"
+                                        Width="220" />
+                                    <Button
+                                        AutomationProperties.AutomationId="BridgeAdminRtcSetButton"
+                                        Content="Set clock"
+                                        VerticalAlignment="Bottom"
+                                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.RtcBusy), Mode=OneWay}"
+                                        Click="OnRtcSetClick" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Log level" Style="{StaticResource AdminSectionTitleStyle}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <ComboBox
+                                        x:Name="LogTagCombo"
+                                        AutomationProperties.AutomationId="BridgeAdminLogTagCombo"
+                                        Header="Tag"
+                                        IsEditable="True"
+                                        MinWidth="200"
+                                        ItemsSource="{x:Bind bridge:BridgeAdminHelpers.BridgeLogTagPresets}" />
+                                    <ComboBox
+                                        x:Name="LogLevelCombo"
+                                        AutomationProperties.AutomationId="BridgeAdminLogLevelCombo"
+                                        Header="Level"
+                                        MinWidth="140"
+                                        ItemsSource="{x:Bind bridge:BridgeAdminHelpers.BridgeLogLevels}" />
+                                    <Button
+                                        AutomationProperties.AutomationId="BridgeAdminLogLevelApplyButton"
+                                        Content="Apply"
+                                        VerticalAlignment="Bottom"
+                                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.LogLevelBusy), Mode=OneWay}"
+                                        Click="OnLogLevelApplyClick" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Crash dump" Style="{StaticResource AdminSectionTitleStyle}" />
+                                <TextBlock
+                                    AutomationProperties.AutomationId="BridgeAdminCoredumpText"
+                                    Text="{x:Bind local:BridgeAdminDialog.FormatCoredump(Vm.Coredump), Mode=OneWay}"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button
+                                        AutomationProperties.AutomationId="BridgeAdminCoredumpDownloadButton"
+                                        Content="Download coredump"
+                                        IsEnabled="{x:Bind local:BridgeAdminDialog.CoredumpPresent(Vm.Coredump, Vm.CoredumpBusy), Mode=OneWay}"
+                                        Click="OnCoredumpDownloadClick" />
+                                    <Button
+                                        AutomationProperties.AutomationId="BridgeAdminCoredumpEraseButton"
+                                        Content="Erase coredump"
+                                        Foreground="{ThemeResource DangerAccentBrush}"
+                                        IsEnabled="{x:Bind local:BridgeAdminDialog.CoredumpPresent(Vm.Coredump, Vm.CoredumpBusy), Mode=OneWay}"
+                                        Click="OnCoredumpEraseClick" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Local access (LAN / Bluetooth sign-in)" Style="{StaticResource AdminSectionTitleStyle}" />
+                                <TextBlock
+                                    Text="A one-time grant unlocks Security 2 on the bridge for one local session. The break-glass user works offline; revealing it is audited."
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button
+                                        AutomationProperties.AutomationId="BridgeAdminLocalGrantButton"
+                                        Content="Issue one-time grant"
+                                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.LocalAuthBusy), Mode=OneWay}"
+                                        Click="OnLocalGrantClick" />
+                                    <Button
+                                        AutomationProperties.AutomationId="BridgeAdminRevealUserButton"
+                                        Content="Reveal break-glass user"
+                                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.LocalAuthBusy), Mode=OneWay}"
+                                        Click="OnRevealUserClick" />
+                                </StackPanel>
+                                <TextBlock
+                                    AutomationProperties.AutomationId="BridgeAdminCredentialText"
+                                    Text="{x:Bind local:BridgeAdminDialog.FormatCredentials(Vm.LocalGrant, Vm.BreakGlassUser), Mode=OneWay}"
+                                    Style="{StaticResource AdminMonoTextStyle}"
+                                    Visibility="{x:Bind local:BridgeAdminDialog.CredentialsVisibility(Vm.LocalGrant, Vm.BreakGlassUser), Mode=OneWay}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}" BorderBrush="{ThemeResource DangerAccentBrush}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Restart" Style="{StaticResource AdminSectionTitleStyle}" />
+                                <Button
+                                    AutomationProperties.AutomationId="BridgeAdminRestartButton"
+                                    Content="Restart bridge"
+                                    Foreground="{ThemeResource DangerAccentBrush}"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.RestartBusy), Mode=OneWay}"
+                                    Click="OnRestartClick" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </PivotItem>
+
+            <!-- 5. Radio & AT (VID:PID gated) -->
+            <PivotItem Header="Radio &amp; AT" AutomationProperties.AutomationId="BridgeAdminRadioTab">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="12" Padding="0,8,12,12">
+                        <TextBlock
+                            AutomationProperties.AutomationId="BridgeAdminRadioUnavailableText"
+                            Text="No detected USB DTU Transceiver. Connect an SH-L1A (E220) or Waveshare USB radio and refresh status."
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(Vm.IsRadioTabEnabled), Mode=OneWay}" />
+
+                        <StackPanel Spacing="12" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Vm.IsRadioTabEnabled), Mode=OneWay}">
+                            <ProgressRing
+                                AutomationProperties.AutomationId="BridgeAdminRadioProgress"
+                                IsActive="{x:Bind Vm.RadioLoading, Mode=OneWay}"
+                                HorizontalAlignment="Left"
+                                Width="20"
+                                Height="20" />
+
+                            <!-- SH-L1A / E220 -->
+                            <Border
+                                Style="{StaticResource DoorkingCardBorderStyle}"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Vm.IsShL1aRadio), Mode=OneWay}">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="SH-L1A (E220) radio settings" Style="{StaticResource AdminSectionTitleStyle}" />
+                                    <TextBlock
+                                        AutomationProperties.AutomationId="BridgeAdminE220InfoText"
+                                        Text="{x:Bind local:BridgeAdminDialog.FormatE220Info(Vm.E220Config), Mode=OneWay}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                        TextWrapping="Wrap" />
+                                    <InfoBar
+                                        AutomationProperties.AutomationId="BridgeAdminE220ErrorInfoBar"
+                                        Severity="Error"
+                                        IsClosable="False"
+                                        IsOpen="{x:Bind local:BridgeAdminDialog.HasText(Vm.E220Error), Mode=OneWay}"
+                                        Message="{x:Bind helpers:XamlHelpers.SafeText(Vm.E220Error), Mode=OneWay}" />
+                                    <NumberBox x:Name="E220AddressBox" AutomationProperties.AutomationId="BridgeAdminE220AddressBox" Header="Address (0-65535)" Minimum="0" Maximum="65535" SpinButtonPlacementMode="Compact" />
+                                    <NumberBox x:Name="E220ChannelBox" AutomationProperties.AutomationId="BridgeAdminE220ChannelBox" Header="Channel" Minimum="0" SpinButtonPlacementMode="Compact" />
+                                    <ComboBox x:Name="E220BaudCombo" AutomationProperties.AutomationId="BridgeAdminE220BaudCombo" Header="UART baud" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220BaudOptions}" />
+                                    <ComboBox x:Name="E220ParityCombo" AutomationProperties.AutomationId="BridgeAdminE220ParityCombo" Header="UART parity" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220ParityOptions}" />
+                                    <ComboBox x:Name="E220AirRateCombo" AutomationProperties.AutomationId="BridgeAdminE220AirRateCombo" Header="Air data rate" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220AirRateOptions}" />
+                                    <ComboBox x:Name="E220PacketSizeCombo" AutomationProperties.AutomationId="BridgeAdminE220PacketSizeCombo" Header="Packet size (bytes)" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220PacketSizeOptions}" />
+                                    <ComboBox x:Name="E220PowerCombo" AutomationProperties.AutomationId="BridgeAdminE220PowerCombo" Header="Transmit power (dBm)" />
+                                    <ComboBox x:Name="E220WorCycleCombo" AutomationProperties.AutomationId="BridgeAdminE220WorCycleCombo" Header="WOR cycle (ms)" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220WorCycleOptions}" />
+                                    <CheckBox x:Name="E220ChannelRssiBox" AutomationProperties.AutomationId="BridgeAdminE220ChannelRssiBox" Content="Ambient noise RSSI" />
+                                    <CheckBox x:Name="E220RssiByteBox" AutomationProperties.AutomationId="BridgeAdminE220RssiByteBox" Content="Append RSSI byte" />
+                                    <CheckBox x:Name="E220FixedModeBox" AutomationProperties.AutomationId="BridgeAdminE220FixedModeBox" Content="Fixed-point transmission" />
+                                    <CheckBox x:Name="E220LbtBox" AutomationProperties.AutomationId="BridgeAdminE220LbtBox" Content="Listen before talk" />
+                                    <CheckBox x:Name="E220WorTxBox" AutomationProperties.AutomationId="BridgeAdminE220WorTxBox" Content="WOR transmitter" />
+                                    <TextBox
+                                        x:Name="E220KeyBox"
+                                        AutomationProperties.AutomationId="BridgeAdminE220KeyBox"
+                                        Header="Encryption key"
+                                        PlaceholderText="{x:Bind bridge:BridgeAdminHelpers.E220KeyHelperCopy}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button
+                                            AutomationProperties.AutomationId="BridgeAdminE220PresetButton"
+                                            Content="Apply DoorKing preset"
+                                            Click="OnE220PresetClick" />
+                                        <Button
+                                            AutomationProperties.AutomationId="BridgeAdminE220SaveButton"
+                                            Content="Write radio settings"
+                                            Style="{StaticResource AccentButtonStyle}"
+                                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.E220Saving), Mode=OneWay}"
+                                            Click="OnE220SaveClick" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Waveshare -->
+                            <Border
+                                Style="{StaticResource DoorkingCardBorderStyle}"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Vm.IsWaveshareRadio), Mode=OneWay}">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="Waveshare radio settings" Style="{StaticResource AdminSectionTitleStyle}" />
+                                    <TextBlock
+                                        AutomationProperties.AutomationId="BridgeAdminRadioInfoText"
+                                        Text="{x:Bind local:BridgeAdminDialog.FormatRadioInfo(Vm.RadioInfo), Mode=OneWay}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                        TextWrapping="Wrap" />
+                                    <StackPanel x:Name="RadioFieldsPanel" Spacing="8" />
+                                    <CheckBox
+                                        x:Name="RadioFarUnitBox"
+                                        AutomationProperties.AutomationId="BridgeAdminRadioFarUnitBox"
+                                        Content="I have made the same change on the far-end radio (it stops talking to this bridge otherwise)." />
+                                    <Button
+                                        AutomationProperties.AutomationId="BridgeAdminRadioSaveButton"
+                                        Content="Write radio settings"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.RadioBusy), Mode=OneWay}"
+                                        Click="OnRadioSaveClick" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- AT console -->
+                            <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="AT console" Style="{StaticResource AdminSectionTitleStyle}" />
+                                    <TextBox
+                                        x:Name="AtCommandsBox"
+                                        AutomationProperties.AutomationId="BridgeAdminAtCommandsBox"
+                                        Header="Commands (one per line)"
+                                        PlaceholderText="AT+VER"
+                                        AcceptsReturn="True"
+                                        FontFamily="Consolas"
+                                        MinHeight="80" />
+                                    <CheckBox
+                                        x:Name="AtFarUnitBox"
+                                        AutomationProperties.AutomationId="BridgeAdminAtFarUnitBox"
+                                        Content="Commands that set a value (=) have been mirrored on the far-end radio." />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button
+                                            AutomationProperties.AutomationId="BridgeAdminAtRunButton"
+                                            Content="Run commands"
+                                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.RadioBusy), Mode=OneWay}"
+                                            Click="OnAtRunClick" />
+                                        <Button
+                                            AutomationProperties.AutomationId="BridgeAdminRadioRecoverButton"
+                                            Content="Recover radio"
+                                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.RadioBusy), Mode=OneWay}"
+                                            Click="OnRadioRecoverClick" />
+                                    </StackPanel>
+                                    <TextBlock
+                                        AutomationProperties.AutomationId="BridgeAdminAtResultsText"
+                                        Text="{x:Bind local:BridgeAdminDialog.FormatAtResults(Vm.AtResults), Mode=OneWay}"
+                                        Style="{StaticResource AdminMonoTextStyle}" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </PivotItem>
+
+            <!-- 6. Firmware OTA -->
+            <PivotItem Header="Firmware OTA" AutomationProperties.AutomationId="BridgeAdminOtaTab">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="12" Padding="0,8,12,12">
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Update over the server" Style="{StaticResource AdminSectionTitleStyle}" />
+                                <TextBlock
+                                    AutomationProperties.AutomationId="BridgeAdminOtaGithubText"
+                                    Text="{x:Bind local:BridgeAdminDialog.FormatGithub(Vm.GithubLatest, Vm.Bridge, Vm.Status), Mode=OneWay}"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    TextWrapping="Wrap" />
+                                <Button
+                                    AutomationProperties.AutomationId="BridgeAdminOtaImportButton"
+                                    Content="Import latest GitHub release"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.GithubImporting), Mode=OneWay}"
+                                    Click="OnOtaImportClick" />
+                                <ComboBox
+                                    x:Name="OtaReleaseCombo"
+                                    AutomationProperties.AutomationId="BridgeAdminOtaReleaseCombo"
+                                    Header="Release"
+                                    MinWidth="320"
+                                    ItemsSource="{x:Bind Vm.OtaReleases, Mode=OneWay}"
+                                    SelectionChanged="OnOtaReleaseChanged">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="models:BridgeOtaRelease">
+                                            <TextBlock Text="{x:Bind local:BridgeAdminDialog.FormatRelease(Version, CreatedAt, SizeBytes)}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button
+                                        AutomationProperties.AutomationId="BridgeAdminOtaStartButton"
+                                        Content="Start update"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.OtaBusy), Mode=OneWay}"
+                                        Click="OnOtaStartClick" />
+                                    <Button
+                                        AutomationProperties.AutomationId="BridgeAdminOtaAbortButton"
+                                        Content="Abort update"
+                                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.OtaBusy), Mode=OneWay}"
+                                        Click="OnOtaAbortClick" />
+                                </StackPanel>
+                                <ProgressBar
+                                    AutomationProperties.AutomationId="BridgeAdminOtaProgressBar"
+                                    Maximum="100"
+                                    Value="{x:Bind local:BridgeAdminDialog.OtaPercent(Vm.OtaStatus), Mode=OneWay}"
+                                    IsIndeterminate="{x:Bind Vm.IsReconnectingAfterOta, Mode=OneWay}" />
+                                <TextBlock
+                                    AutomationProperties.AutomationId="BridgeAdminOtaStatusText"
+                                    Text="{x:Bind local:BridgeAdminDialog.FormatOta(Vm.OtaStatus, Vm.WaitingForOtaVersion, Vm.IsReconnectingAfterOta), Mode=OneWay}"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </PivotItem>
+
+            <!-- 7. Audit -->
+            <PivotItem Header="Audit" AutomationProperties.AutomationId="BridgeAdminAuditTab">
+                <Grid RowSpacing="8" Padding="0,8,12,12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button
+                            AutomationProperties.AutomationId="BridgeAdminAuditRefreshButton"
+                            Content="Refresh"
+                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.AuditLoading), Mode=OneWay}"
+                            Click="OnAuditRefreshClick" />
+                        <ProgressRing
+                            AutomationProperties.AutomationId="BridgeAdminAuditProgress"
+                            IsActive="{x:Bind Vm.AuditLoading, Mode=OneWay}"
+                            Width="20"
+                            Height="20" />
+                    </StackPanel>
+                    <ListView
+                        Grid.Row="1"
+                        AutomationProperties.AutomationId="BridgeAdminAuditList"
+                        SelectionMode="None"
+                        ItemsSource="{x:Bind Vm.AuditEvents, Mode=OneWay}">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="models:BridgeAuditEvent">
+                                <StackPanel Spacing="2" Padding="0,6">
+                                    <TextBlock Text="{x:Bind local:BridgeAdminDialog.FormatAuditHeadline(Action, Actor, CreatedAt)}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        Text="{x:Bind local:BridgeAdminDialog.FormatAuditDetail(Detail)}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        FontFamily="Consolas"
+                                        TextWrapping="Wrap"
+                                        IsTextSelectionEnabled="True" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                    <Button
+                        Grid.Row="2"
+                        AutomationProperties.AutomationId="BridgeAdminAuditMoreButton"
+                        Content="Load more"
+                        Visibility="{x:Bind local:BridgeAdminDialog.HasValueVisibility(Vm.AuditNextBefore), Mode=OneWay}"
+                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.AuditLoading), Mode=OneWay}"
+                        Click="OnAuditMoreClick" />
+                </Grid>
+            </PivotItem>
+        </Pivot>
+    </Grid>
+</UserControl>

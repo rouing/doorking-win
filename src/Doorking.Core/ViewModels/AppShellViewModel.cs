@@ -244,6 +244,9 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial string? PendingSocialUrl { get; set; }
 
+    [ObservableProperty]
+    public partial string? PendingConsoleApproveCode { get; set; }
+
     /// <summary>
     /// Confirmation callback invoked when a deep link targets a different server origin while signed in.
     /// Arguments are <c>(currentHost, newHost)</c>. Returning <c>true</c> signs out and switches servers;
@@ -257,6 +260,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     public event EventHandler<string>? DeepLinkFailed;
     public event EventHandler<string>? ServerConfigured;
     public event EventHandler<string>? StatusNoticeReceived;
+    public event EventHandler<string?>? ConsoleApproveRequested;
 
     /// <summary>
     /// Tracks the background session validation launched when <see cref="InitializeAsync"/>
@@ -296,6 +300,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         IsBusy = true;
         ErrorMessage = null;
         StatusNotice = null;
+        PendingConsoleApproveCode = null;
         CurrentScreen = AppScreen.Loading;
 
         try
@@ -426,10 +431,16 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
         if (!session.LoggedIn)
         {
+            PendingConsoleApproveCode = null;
             ActiveGate = null;
             CurrentScreen = AppScreen.SignIn;
             await ClearCachedSummaryAsync(ct);
             return;
+        }
+
+        if (session.IsResidentOnly)
+        {
+            PendingConsoleApproveCode = null;
         }
 
         PendingGateSlug = null;
@@ -437,6 +448,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
         if (session.MustChangePassword)
         {
+            PendingConsoleApproveCode = null;
             ActiveGate = null;
             CurrentScreen = AppScreen.ForcedPasswordChange;
             await ClearCachedSummaryAsync(ct);
@@ -568,6 +580,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         IsBusy = true;
         ErrorMessage = null;
         StatusNotice = null;
+        PendingConsoleApproveCode = null;
 
         try
         {
@@ -648,6 +661,8 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         PendingGateSlug = null;
         PendingServerUrl = null;
     }
+
+    public void ClearPendingConsoleApproveCode() => PendingConsoleApproveCode = null;
 
     public async Task<SessionResponse> CompleteFirstSetupAsync(
         string serverUrl,
@@ -906,6 +921,26 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                 }
                 break;
 
+            case DeepLinkResult.ConsoleApprove approve:
+            {
+                var isStaffSession = (Session?.LoggedIn == true || (Session is null && _sessionStore.Current.HasToken))
+                    && Session?.IsResidentOnly != true
+                    && _sessionStore.Current.CachedUserIsResidentOnly != true;
+                if (!isStaffSession)
+                {
+                    const string msg = "Sign in with a staff account to approve a bridge console sign-in.";
+                    StatusNotice = null;
+                    ErrorMessage = msg;
+                    DeepLinkFailed?.Invoke(this, msg);
+                    break;
+                }
+
+                ErrorMessage = null;
+                PendingConsoleApproveCode = approve.Code;
+                ConsoleApproveRequested?.Invoke(this, approve.Code);
+                break;
+            }
+
             case DeepLinkResult.Invalid invalid:
                 StatusNotice = null;
                 ErrorMessage = invalid.Reason;
@@ -928,6 +963,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         IsBusy = true;
         ErrorMessage = null;
         StatusNotice = null;
+        PendingConsoleApproveCode = null;
 
         try
         {
@@ -978,6 +1014,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
             if (!session.LoggedIn)
             {
+                PendingConsoleApproveCode = null;
                 Session = null;
                 ActiveGate = null;
                 CurrentScreen = AppScreen.SignIn;
@@ -987,11 +1024,17 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
             if (session.MustChangePassword)
             {
+                PendingConsoleApproveCode = null;
                 Session = session;
                 ActiveGate = null;
                 CurrentScreen = AppScreen.ForcedPasswordChange;
                 await ClearCachedSummarySafeAsync();
                 return;
+            }
+
+            if (session.IsResidentOnly)
+            {
+                PendingConsoleApproveCode = null;
             }
 
             if (session.Gate is not null
@@ -1175,6 +1218,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
         ViewModelSyncHelper.PostToContext(_syncContext, () =>
         {
+            PendingConsoleApproveCode = null;
             Session = null;
             ActiveGate = null;
             ErrorMessage = "Your session expired. Please sign in again.";

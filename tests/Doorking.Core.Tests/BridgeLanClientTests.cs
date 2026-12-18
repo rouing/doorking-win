@@ -280,6 +280,122 @@ public sealed class BridgeLanClientTests
         Assert.Null(device.LastCommandJson);
     }
 
+    [Fact]
+    public async Task FlashLanOtaAsync_UnlinkedAndLinkedSingleSessionSuccessAndAbortOnFailure()
+    {
+        Assert.True(BridgeLanClient.OtaBeginTimeout >= TimeSpan.FromSeconds(20));
+        Assert.Equal(TimeSpan.FromSeconds(120), BridgeLanClient.OtaTransferTimeout);
+
+        var fwBytes = Enumerable.Range(0, 12_000).Select(i => (byte)(i & 0xFF)).ToArray();
+        var expectedSha = Convert.ToHexString(SHA256.HashData(fwBytes)).ToLowerInvariant();
+
+        // 1. Linked Sec2 OTA success: single handshake, ota_begin -> POST /api/ota (X-DKS-OTA-Token, no Origin, no Cookie), no logout after restart.
+        var device = new FakeSec2Device("dks-local", "grant-pass")
+        {
+            OtaBeginReplyJson = """{"ok":true,"uploadToken":"tok-abc-123","maxChunk":4096}""",
+            OtaPostReplyJson = """{"ok":true,"restarting":true}""",
+        };
+        var stub = new StubHttpMessageHandler(device.Handle);
+        using var client = new BridgeLanClient(stub);
+        var linkedInfo = new BridgeProvisionInfo { BoardVariant = "p4-eth", Linked = true };
+        var progressUpdates = new List<BridgeLanOtaProgress>();
+        var progress = new SyncProgress<BridgeLanOtaProgress>(p => progressUpdates.Add(p));
+
+        await client.FlashLanOtaAsync("192.168.1.20", fwBytes, "p4-eth", linkedInfo, "dks-local", "grant-pass", progress);
+
+        Assert.Equal(
+            ["/api/prov/sec2/session", "/api/prov/sec2/session", "/api/prov/sec2/cmd", "/api/ota"],
+            stub.Requests.Select(r => r.RequestUri!.AbsolutePath));
+        Assert.Single(device.Commands);
+        Assert.Contains("\"op\":\"ota_begin\"", device.Commands[0]);
+        Assert.Contains($"\"sha256\":\"{expectedSha}\"", device.Commands[0]);
+
+        var otaReq = stub.Requests[^1];
+        var tokenHeader = Assert.Single(otaReq.Headers, h => h.Key.Equals("X-DKS-OTA-Token", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("tok-abc-123", tokenHeader.Value);
+        Assert.False(otaReq.Headers.ContainsKey("Origin"));
+        Assert.False(otaReq.Headers.ContainsKey("Cookie"));
+        Assert.NotEmpty(progressUpdates);
+        Assert.Equal(100.0, progressUpdates[^1].Percent, precision: 2);
+
+        // 2. Linked Sec2 OTA failure AFTER ota_begin: sends ota_abort on SAME session (no intermediate logout, no 2nd handshake), then logout in finally.
+        var failDevice = new FakeSec2Device("dks-local", "grant-pass")
+        {
+            OtaBeginReplyJson = """{"ok":true,"uploadToken":"tok-fail","maxChunk":4096}""",
+            FailOtaUpload = true,
+        };
+        var failStub = new StubHttpMessageHandler(failDevice.Handle);
+        using var failClient = new BridgeLanClient(failStub);
+
+        var ex = await Assert.ThrowsAsync<BridgeLanException>(() =>
+            failClient.FlashLanOtaAsync("192.168.1.20", fwBytes, "p4-eth", linkedInfo, "dks-local", "grant-pass"));
+        Assert.Equal("ota_hash_mismatch", ex.Code);
+        Assert.Equal(1, failDevice.HandshakeCount);
+        Assert.Equal(3, failDevice.Commands.Count);
+        Assert.Contains("\"op\":\"ota_begin\"", failDevice.Commands[0]);
+        Assert.Contains("\"op\":\"ota_abort\"", failDevice.Commands[1]);
+        Assert.Contains("\"op\":\"logout\"", failDevice.Commands[2]);
+
+        // 3. Cancellation after ota_begin still sends ota_abort + logout on same session.
+        using var cts = new CancellationTokenSource();
+        var cancelDevice = new FakeSec2Device("dks-local", "grant-pass")
+        {
+            OtaBeginReplyJson = """{"ok":true,"uploadToken":"tok-cancel","maxChunk":4096}""",
+            OnOtaPost = () => cts.Cancel(),
+        };
+        using var cancelClient = new BridgeLanClient(new StubHttpMessageHandler(cancelDevice.Handle));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            cancelClient.FlashLanOtaAsync("192.168.1.20", fwBytes, "p4-eth", linkedInfo, "dks-local", "grant-pass", ct: cts.Token));
+        Assert.Equal(1, cancelDevice.HandshakeCount);
+        Assert.Equal(3, cancelDevice.Commands.Count);
+        Assert.Contains("\"op\":\"ota_abort\"", cancelDevice.Commands[1]);
+        Assert.Contains("\"op\":\"logout\"", cancelDevice.Commands[2]);
+
+        // 4. Failure BEFORE ota_begin succeeds does NOT send ota_abort, only logout.
+        var preFailDevice = new FakeSec2Device("dks-local", "grant-pass")
+        {
+            OtaBeginReplyJson = """{"ok":false,"error":"ota_in_progress"}""",
+        };
+        using var preFailClient = new BridgeLanClient(new StubHttpMessageHandler(preFailDevice.Handle));
+        var preEx = await Assert.ThrowsAsync<BridgeLanException>(() =>
+            preFailClient.FlashLanOtaAsync("192.168.1.20", fwBytes, "p4-eth", linkedInfo, "dks-local", "grant-pass"));
+        Assert.Equal("ota_in_progress", preEx.Code);
+        Assert.Equal(2, preFailDevice.Commands.Count);
+        Assert.Contains("\"op\":\"ota_begin\"", preFailDevice.Commands[0]);
+        Assert.Contains("\"op\":\"logout\"", preFailDevice.Commands[1]);
+    }
+
+    [Fact]
+    public async Task FlashLanOtaAsync_UnlinkedAndValidationGuards()
+    {
+        var fwBytes = new byte[128];
+        var unlinkedInfo = new BridgeProvisionInfo { BoardVariant = "p4-eth", Linked = false };
+
+        var stub = new StubHttpMessageHandler(req => req.RequestUri!.AbsolutePath switch
+        {
+            "/api/prov/cmd" => StubHttpMessageHandler.JsonResponse("""{"ok":true,"uploadToken":"unlinked-tok"}"""),
+            "/api/ota" => StubHttpMessageHandler.JsonResponse("""{"ok":true,"restarting":true}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":false}""", HttpStatusCode.NotFound),
+        });
+        using var client = new BridgeLanClient(stub);
+
+        await client.FlashLanOtaAsync("192.168.1.20", fwBytes, "p4-eth", unlinkedInfo);
+        Assert.Equal(["/api/prov/cmd", "/api/ota"], stub.Requests.Select(r => r.RequestUri!.AbsolutePath));
+
+        var emptyEx = await Assert.ThrowsAsync<BridgeLanException>(() =>
+            client.FlashLanOtaAsync("192.168.1.20", [], "p4-eth", unlinkedInfo));
+        Assert.Equal("invalid_size", emptyEx.Code);
+
+        var authEx = await Assert.ThrowsAsync<BridgeLanException>(() =>
+            client.FlashLanOtaAsync("192.168.1.20", fwBytes, "p4-eth", new BridgeProvisionInfo { BoardVariant = "p4-eth", Linked = true }));
+        Assert.Equal("auth_required", authEx.Code);
+    }
+
+    private sealed class SyncProgress<T>(Action<T> onReport) : IProgress<T>
+    {
+        public void Report(T value) => onReport(value);
+    }
+
     /// <summary>A minimal in-process bridge: independent SRP6a server side, protobuf framing and AES-GCM session.</summary>
     private sealed class FakeSec2Device
     {
@@ -302,19 +418,42 @@ public sealed class BridgeLanClientTests
 
         public string? LastCommandJson { get; private set; }
 
+        public int HandshakeCount { get; private set; }
+
         /// <summary>Every decrypted command the device received, in order.</summary>
         public List<string> Commands { get; } = [];
 
         /// <summary>Plain JSON the device answers a <c>configure</c> with.</summary>
         public string ConfigureReplyJson { get; init; } = """{"ok":true,"op":"configure","configured":true,"restart":true}""";
 
-        public HttpResponseMessage Handle(HttpRequestMessage request)
+        public string OtaBeginReplyJson { get; init; } = """{"ok":true,"uploadToken":"tok"}""";
+
+        public string OtaPostReplyJson { get; init; } = """{"ok":true,"restarting":true}""";
+
+        public bool FailOtaUpload { get; init; }
+
+        public Action? OnOtaPost { get; init; }
+
+        public async Task<HttpResponseMessage> Handle(HttpRequestMessage request, CancellationToken ct)
         {
-            var body = request.Content!.ReadAsByteArrayAsync().Result;
+            var body = await request.Content!.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
             var path = request.RequestUri!.AbsolutePath;
             if (path.EndsWith("/session", StringComparison.Ordinal))
             {
                 return body.Length > 200 ? Cmd0(body) : Cmd1(body);
+            }
+
+            if (path == "/api/ota")
+            {
+                OnOtaPost?.Invoke();
+                // Like a real transport: a cancel during the in-flight upload aborts the request.
+                ct.ThrowIfCancellationRequested();
+                if (FailOtaUpload)
+                {
+                    return StubHttpMessageHandler.JsonResponse("""{"ok":false,"error":"ota_hash_mismatch"}""", HttpStatusCode.BadRequest);
+                }
+
+                return StubHttpMessageHandler.JsonResponse(OtaPostReplyJson);
             }
 
             var plain = _cipher!.Decrypt(body);
@@ -325,12 +464,23 @@ public sealed class BridgeLanClientTests
                 return Octets(_cipher.Encrypt("""{"ok":true,"op":"logout"}"""u8));
             }
 
+            if (json.Contains("\"op\":\"ota_begin\"", StringComparison.Ordinal))
+            {
+                return Octets(_cipher.Encrypt(Encoding.UTF8.GetBytes(OtaBeginReplyJson)));
+            }
+
+            if (json.Contains("\"op\":\"ota_abort\"", StringComparison.Ordinal))
+            {
+                return Octets(_cipher.Encrypt("""{"ok":true,"op":"ota_abort"}"""u8));
+            }
+
             LastCommandJson = json;
             return Octets(_cipher.Encrypt(Encoding.UTF8.GetBytes(ConfigureReplyJson)));
         }
 
         private HttpResponseMessage Cmd0(byte[] body)
         {
+            HandshakeCount++;
             _a = body[^Sec2Client.SrpByteLength..];
             var x = Big(SHA512.HashData([.. _salt, .. SHA512.HashData(Encoding.UTF8.GetBytes($"{_user}:{_password}"))]));
             var v = BigInteger.ModPow(G, x, N);

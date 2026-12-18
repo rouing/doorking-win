@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Doorking.Core.Bridge;
 
 namespace Doorking.Core.Domain;
 
@@ -8,6 +9,7 @@ public abstract record DeepLinkResult
     public sealed record SocialCallback(string? Code = null, string? Linked = null, string? Error = null) : DeepLinkResult;
     public sealed record Invite(string ServerUrl, string Token) : DeepLinkResult;
     public sealed record Configure(string ServerUrl, string? GateSlug = null) : DeepLinkResult;
+    public sealed record ConsoleApprove(string? Code) : DeepLinkResult;
     public sealed record Invalid(string Reason) : DeepLinkResult;
 }
 
@@ -220,6 +222,33 @@ public static partial class DeepLinkParser
             }
 
             return new DeepLinkResult.Configure(normalizedServer, gateSlug);
+        }
+
+        if (string.Equals(host, "approve", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!string.IsNullOrEmpty(path))
+            {
+                var segment = path.TrimStart('/');
+                if (segment.Contains('/', StringComparison.Ordinal))
+                {
+                    return new DeepLinkResult.Invalid("Unrecognized DoorKing deep link.");
+                }
+
+                var normalizedPathCode = BridgeAdminHelpers.NormalizeConsoleAuthCode(Uri.UnescapeDataString(segment));
+                return normalizedPathCode is null
+                    ? new DeepLinkResult.Invalid("Invalid console sign-in approval code.")
+                    : new DeepLinkResult.ConsoleApprove(normalizedPathCode);
+            }
+
+            if (query.TryGetValue("code", out var rawConsoleCode) && !string.IsNullOrWhiteSpace(rawConsoleCode))
+            {
+                var normalizedQueryCode = BridgeAdminHelpers.NormalizeConsoleAuthCode(rawConsoleCode);
+                return normalizedQueryCode is null
+                    ? new DeepLinkResult.Invalid("Invalid console sign-in approval code.")
+                    : new DeepLinkResult.ConsoleApprove(normalizedQueryCode);
+            }
+
+            return new DeepLinkResult.ConsoleApprove(null);
         }
 
         return new DeepLinkResult.Invalid("Unrecognized DoorKing deep link.");

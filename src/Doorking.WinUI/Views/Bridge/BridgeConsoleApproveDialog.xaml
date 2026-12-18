@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="Doorking.WinUI.Views.Bridge.BridgeConsoleApproveDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Style="{StaticResource DefaultContentDialogStyle}"
+    AutomationProperties.AutomationId="BridgeConsoleApproveDialog"
+    Title="Approve bridge console sign-in"
+    PrimaryButtonText="Approve"
+    SecondaryButtonText="Deny"
+    CloseButtonText="Close"
+    DefaultButton="Close"
+    IsPrimaryButtonEnabled="False"
+    IsSecondaryButtonEnabled="False">
+
+    <ScrollViewer MaxHeight="520" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="10" MinWidth="380">
+            <TextBlock
+                Text="Enter the 8-character code shown on the bridge's USB-C console to approve gate selection."
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Foreground="{ThemeResource SubtleTextBrush}"
+                TextWrapping="Wrap" />
+
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox
+                    x:Name="CodeBox"
+                    Grid.Column="0"
+                    AutomationProperties.AutomationId="BridgeConsoleApproveCodeBox"
+                    Header="Console code"
+                    PlaceholderText="XXXX-XXXX"
+                    MaxLength="14"
+                    IsSpellCheckEnabled="False"
+                    TextChanged="OnCodeTextChanged" />
+                <Button
+                    x:Name="LookupButton"
+                    Grid.Column="1"
+                    VerticalAlignment="Bottom"
+                    AutomationProperties.AutomationId="BridgeConsoleApproveLookupButton"
+                    Content="Look up"
+                    IsEnabled="False"
+                    Click="OnLookupClick" />
+            </Grid>
+
+            <ProgressRing
+                x:Name="LookupProgress"
+                AutomationProperties.AutomationId="BridgeConsoleApproveProgress"
+                IsActive="False"
+                Width="20"
+                Height="20"
+                HorizontalAlignment="Left" />
+
+            <InfoBar
+                x:Name="ErrorBar"
+                AutomationProperties.AutomationId="BridgeConsoleApproveErrorInfoBar"
+                Severity="Error"
+                IsClosable="False"
+                IsOpen="False" />
+
+            <Border
+                x:Name="InfoPanel"
+                Style="{StaticResource DoorkingCardBorderStyle}"
+                Visibility="Collapsed">
+                <StackPanel Spacing="8">
+                    <TextBlock
+                        x:Name="DeviceIdText"
+                        AutomationProperties.AutomationId="BridgeConsoleApproveDeviceIdText"
+                        FontFamily="Consolas"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        IsTextSelectionEnabled="True" />
+                    <TextBlock
+                        x:Name="DetailText"
+                        AutomationProperties.AutomationId="BridgeConsoleApproveDetailText"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="MetaText"
+                        AutomationProperties.AutomationId="BridgeConsoleApproveMetaText"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource SubtleTextBrush}"
+                        TextWrapping="Wrap" />
+                    <StackPanel x:Name="UnlinkedPanel" Spacing="8" Visibility="Collapsed">
+                        <TextBlock
+                            Text="This bridge is not yet linked to an account. Approving will claim it to your account and send your admin gates to the bridge's console menu."
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            TextWrapping="Wrap" />
+                        <TextBox
+                            x:Name="NameBox"
+                            AutomationProperties.AutomationId="BridgeConsoleApproveNameBox"
+                            Header="Bridge name (optional)"
+                            PlaceholderText="Main Gate Bridge"
+                            MaxLength="64" />
+                    </StackPanel>
+                    <ComboBox
+                        x:Name="GateCombo"
+                        AutomationProperties.AutomationId="BridgeConsoleApproveGateCombo"
+                        Header="Assign to gate (optional)"
+                        HorizontalAlignment="Stretch"
+                        Visibility="Collapsed" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

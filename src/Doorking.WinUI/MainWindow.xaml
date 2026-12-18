@@ -80,6 +80,9 @@
         <Grid Grid.Row="2">
             <Frame x:Name="RootFrame" />
 
+            <!-- Full-window modal panels (Bridge Admin / Provisioning); ContentDialogs still open above this layer -->
+            <Grid x:Name="OverlayLayer" Visibility="Collapsed" />
+
             <!-- Initial Loading Overlay -->
             <Grid
                 x:Name="LoadingOverlay"
