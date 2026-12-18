@@ -82,28 +82,10 @@ public sealed partial class SystemSettingsViewModel
     public partial GithubBridgeOtaLatest? GithubLatest { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelectedBridge))]
-    [NotifyPropertyChangedFor(nameof(ShowBridgeWifi))]
     public partial BridgeDeviceInfo? SelectedBridge { get; set; }
-
-    public bool HasSelectedBridge => SelectedBridge is not null;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowBridgeWifi))]
-    public partial BridgeAdminStatus? BridgeAdmin { get; set; }
-
-    /// <summary><c>RC-26</c>: Wi-Fi details are hidden for the <c>p4-eth</c> board.</summary>
-    public bool ShowBridgeWifi =>
-        BridgeAdmin is { } admin
-            ? admin.BoardVariant != BridgeWire.BoardP4Eth
-            : SelectedBridge is not null && SelectedBridge.BoardVariant != BridgeWire.BoardP4Eth;
 
     [ObservableProperty]
     public partial BridgeOtaStatus? BridgeOta { get; set; }
-
-    /// <summary>One-time local sign-in grant or break-glass credential, shown until dismissed.</summary>
-    [ObservableProperty]
-    public partial string? BridgeCredentialText { get; set; }
 
     /// <summary>Clears bridge state when the active gate changes.</summary>
     private void ResetBridgeState()
@@ -161,7 +143,6 @@ public sealed partial class SystemSettingsViewModel
             SelectedBridge = list.FirstOrDefault(b => b.Id == selected.Id);
             if (SelectedBridge is null)
             {
-                BridgeAdmin = null;
                 BridgeOta = null;
             }
         }
@@ -275,147 +256,17 @@ public sealed partial class SystemSettingsViewModel
         }
     }
 
-    /// <summary>Chooses the bridge the admin and OTA controls act on.</summary>
+    /// <summary>Chooses the bridge the OTA status refresh acts on.</summary>
     public void SelectBridge(BridgeDeviceInfo? bridge)
     {
         SelectedBridge = bridge;
-        BridgeAdmin = null;
         BridgeOta = null;
-        BridgeCredentialText = null;
-    }
-
-    /// <summary><c>RC-26</c>: loads the selected bridge's status.</summary>
-    public async Task LoadBridgeAdminStatusAsync(CancellationToken ct = default)
-    {
-        if (SelectedBridge is not { } bridge)
-        {
-            return;
-        }
-
-        var status = await RunBridgeAsync(() => _api.GetBridgeStatusAsync(GatePhone, bridge.Id, ct)).ConfigureAwait(false);
-        if (status is not null && SelectedBridge?.Id == bridge.Id)
-        {
-            BridgeAdmin = status;
-        }
-    }
-
-    public async Task RecoverBridgeRadioAsync(CancellationToken ct = default)
-    {
-        if (SelectedBridge is not { } bridge)
-        {
-            return;
-        }
-
-        var result = await RunBridgeAsync(() => _api.RecoverBridgeRadioAsync(GatePhone, bridge.Id, ct)).ConfigureAwait(false);
-        if (result is not null)
-        {
-            BridgeStatusMessage = result.Ok ? "Radio recovered." : "Radio recovery did not complete. Check the bridge status.";
-        }
-    }
-
-    public async Task RestartBridgeAsync(CancellationToken ct = default)
-    {
-        if (SelectedBridge is not { } bridge)
-        {
-            return;
-        }
-
-        var result = await RunBridgeAsync(() => _api.RestartBridgeAsync(GatePhone, bridge.Id, ct)).ConfigureAwait(false);
-        if (result is not null)
-        {
-            BridgeStatusMessage = result.Restarting ? "The bridge is restarting." : "The bridge did not restart.";
-        }
-    }
-
-    /// <summary><c>AC-31</c>: issues a one-time Security 2 local sign-in grant.</summary>
-    public async Task IssueBridgeLocalGrantAsync(CancellationToken ct = default)
-    {
-        if (SelectedBridge is not { } bridge)
-        {
-            return;
-        }
-
-        var grant = await RunBridgeAsync(() => _api.IssueBridgeLocalAuthGrantAsync(GatePhone, bridge.Id, null, ct)).ConfigureAwait(false);
-        if (grant is not null)
-        {
-            BridgeCredentialText = $"One-time local sign-in (valid {grant.TtlS} s)\nUser: {grant.Username}\nPassword: {grant.Password}";
-        }
-    }
-
-    /// <summary><c>AC-32</c>: reveals the offline break-glass user.</summary>
-    public async Task RevealBridgeLocalUserAsync(CancellationToken ct = default)
-    {
-        if (SelectedBridge is not { } bridge)
-        {
-            return;
-        }
-
-        var user = await RunBridgeAsync(() => _api.RevealBridgeLocalUserAsync(GatePhone, bridge.Id, ct)).ConfigureAwait(false);
-        if (user is not null)
-        {
-            BridgeCredentialText = $"Offline break-glass user (generation {user.Generation})\nUser: {user.Username}\nPassword: {user.Password}";
-        }
     }
 
     public void SetBridgeStatusMessage(string message)
     {
         BridgeErrorMessage = null;
         BridgeStatusMessage = message;
-    }
-
-    public void ClearBridgeCredential() => BridgeCredentialText = null;
-
-    /// <summary>Imports the latest GitHub firmware release into the server.</summary>
-    public async Task PullBridgeFirmwareFromGithubAsync(CancellationToken ct = default)
-    {
-        var result = await RunBridgeAsync(() => _api.ImportGithubBridgeOtaAsync(GithubLatest?.Tag, null, ct)).ConfigureAwait(false);
-        if (result is null)
-        {
-            return;
-        }
-
-        BridgeStatusMessage = $"Pulled {result.Tag}: {result.Imported.Count} imported, {result.Skipped.Count} already present.";
-        GithubLatest = await SafeCallAsync(() => _api.GetGithubBridgeOtaLatestAsync(true, ct), ct).ConfigureAwait(false) ?? GithubLatest;
-        ApplyBridges([.. Snapshot(Bridges).Select(r => r.Bridge)]);
-    }
-
-    /// <summary>Starts an OTA to the selected bridge using the pulled release for its board.</summary>
-    public async Task StartBridgeOtaAsync(CancellationToken ct = default)
-    {
-        if (SelectedBridge is not { } bridge)
-        {
-            return;
-        }
-
-        var releaseId = FindLatestVariant(bridge)?.ReleaseId;
-        if (string.IsNullOrWhiteSpace(releaseId))
-        {
-            BridgeErrorMessage = "Pull the latest release from GitHub first.";
-            return;
-        }
-
-        var reply = await RunBridgeAsync(() => _api.StartBridgeOtaAsync(GatePhone, bridge.Id, releaseId, ct)).ConfigureAwait(false);
-        if (reply is not null)
-        {
-            BridgeStatusMessage = $"Update to v{reply.Version.TrimStart('v', 'V')} started.";
-            await RefreshBridgeOtaStatusAsync(ct).ConfigureAwait(false);
-        }
-    }
-
-    /// <summary>Asks the server to abort the selected bridge's running OTA.</summary>
-    public async Task AbortBridgeOtaAsync(CancellationToken ct = default)
-    {
-        if (SelectedBridge is not { } bridge)
-        {
-            return;
-        }
-
-        var reply = await RunBridgeAsync(() => _api.AbortBridgeOtaAsync(GatePhone, bridge.Id, ct)).ConfigureAwait(false);
-        if (reply is not null)
-        {
-            BridgeStatusMessage = reply.Aborted ? "Update aborted." : "There was no update to abort.";
-            await RefreshBridgeOtaStatusAsync(ct).ConfigureAwait(false);
-        }
     }
 
     /// <summary>Reads the live OTA status of the selected bridge.</summary>
@@ -440,18 +291,157 @@ public sealed partial class SystemSettingsViewModel
         }
     }
 
-    /// <summary>True while an OTA is running, so the UI keeps polling.</summary>
-    public bool IsBridgeOtaActive =>
-        BridgeOta?.State is "starting" or "downloading" or "verifying" or "rebooting";
+    /// <summary>
+    /// 1-click GitHub OTA update for a bridge row: imports the release if <c>!AlreadyImported</c>,
+    /// starts OTA on the bridge, and refreshes live OTA status.
+    /// </summary>
+    public async Task<bool> OneClickUpdateBridgeAsync(BridgeDeviceInfo bridge, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(bridge);
+        if (!IsAdmin || BridgeBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return false;
+        }
 
-    public static string FormatBridgeOtaStatus(BridgeOtaStatus? ota) =>
-        ota is null || ota.State == "idle"
-            ? "No update in progress."
-            : ota.State is "failed" && !string.IsNullOrWhiteSpace(ota.Error)
-                ? $"Update failed: {ota.Error}"
-                : ota.Total > 0
-                    ? $"Update {ota.State}: {ota.Percent:0}% ({ota.Bytes / 1024} of {ota.Total / 1024} KB)"
-                    : $"Update {ota.State}.";
+        var variant = FindLatestVariant(bridge);
+        if (variant is null || !ConnTypeHelper.IsNewerSemver(variant.Version, bridge.Firmware))
+        {
+            BridgeErrorMessage = "This bridge is already on the latest firmware release.";
+            return false;
+        }
+
+        BridgeBusy = true;
+        BridgeErrorMessage = null;
+        BridgeStatusMessage = null;
+        try
+        {
+            var releaseId = variant.ReleaseId;
+            if (!variant.AlreadyImported || string.IsNullOrWhiteSpace(releaseId))
+            {
+                var imported = await _api.ImportGithubBridgeOtaAsync(GithubLatest?.Tag, bridge.BoardVariant, ct).ConfigureAwait(false);
+                releaseId = imported.Imported.FirstOrDefault(r => string.Equals(r.BoardVariant, bridge.BoardVariant, StringComparison.Ordinal))?.Id
+                    ?? imported.Skipped.FirstOrDefault(r => string.Equals(r.BoardVariant, bridge.BoardVariant, StringComparison.Ordinal))?.Id;
+                GithubLatest = await SafeCallAsync(() => _api.GetGithubBridgeOtaLatestAsync(true, ct), ct).ConfigureAwait(false) ?? GithubLatest;
+                releaseId ??= FindLatestVariant(bridge)?.ReleaseId;
+            }
+
+            if (string.IsNullOrWhiteSpace(releaseId))
+            {
+                BridgeErrorMessage = "Could not locate an imported firmware release for this board.";
+                return false;
+            }
+
+            SelectBridge(bridge);
+            var reply = await _api.StartBridgeOtaAsync(GatePhone, bridge.Id, releaseId, ct).ConfigureAwait(false);
+            BridgeStatusMessage = $"Update to v{reply.Version.TrimStart('v', 'V')} started.";
+            await RefreshBridgeOtaStatusAsync(ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            BridgeErrorMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            BridgeBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// Polls <c>GET .../bridges/pending/:id</c> until the bridge reports <c>ready: true</c> or
+    /// <c>alreadyRegistered: true</c>, or <paramref name="timeout"/> elapses.
+    /// </summary>
+    public async Task<PendingBridgeStatus?> PollPendingBridgeReadyAsync(
+        string deviceId,
+        TimeSpan timeout,
+        Action<int>? onElapsedSeconds = null,
+        TimeSpan? pollInterval = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(GatePhone) || string.IsNullOrWhiteSpace(deviceId))
+        {
+            return null;
+        }
+
+        var interval = pollInterval ?? TimeSpan.FromSeconds(2);
+        var started = DateTimeOffset.UtcNow;
+        var deadline = started + timeout;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var elapsedS = Math.Max(0, (int)(DateTimeOffset.UtcNow - started).TotalSeconds);
+            onElapsedSeconds?.Invoke(elapsedS);
+
+            var status = await _api.GetPendingBridgeStatusAsync(GatePhone, deviceId.Trim(), ct).ConfigureAwait(false);
+            if (status.Ready || status.AlreadyRegistered == true)
+            {
+                return status;
+            }
+
+            var remaining = deadline - DateTimeOffset.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+            {
+                return status;
+            }
+
+            var delay = remaining < interval ? remaining : interval;
+            await Task.Delay(delay, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Patches <c>SerialReady</c> and <c>Firmware</c> in-place on the matching bridge row without triggering a list reload.
+    /// </summary>
+    public void PatchBridgeFromStatus(string bridgeId, bool? serialReady, string? firmware)
+    {
+        if (string.IsNullOrWhiteSpace(bridgeId))
+        {
+            return;
+        }
+
+        var existingRows = Snapshot(Bridges);
+        if (existingRows.Count > 0)
+        {
+            var patched = false;
+            var updatedRows = new List<BridgeRowItem>(existingRows.Count);
+            foreach (var row in existingRows)
+            {
+                if (string.Equals(row.Bridge.Id, bridgeId, StringComparison.Ordinal))
+                {
+                    var updatedBridge = row.Bridge with
+                    {
+                        SerialReady = serialReady ?? row.Bridge.SerialReady,
+                        Firmware = !string.IsNullOrWhiteSpace(firmware) ? firmware.Trim() : row.Bridge.Firmware,
+                    };
+                    updatedRows.Add(new BridgeRowItem(updatedBridge, FindLatestVariant(updatedBridge)));
+                    patched = true;
+                }
+                else
+                {
+                    updatedRows.Add(row);
+                }
+            }
+
+            if (patched)
+            {
+                ViewModelSyncHelper.SafeReplace(_syncLock, Bridges, updatedRows);
+            }
+        }
+
+        if (SelectedBridge is { } selected && string.Equals(selected.Id, bridgeId, StringComparison.Ordinal))
+        {
+            SelectedBridge = selected with
+            {
+                SerialReady = serialReady ?? selected.SerialReady,
+                Firmware = !string.IsNullOrWhiteSpace(firmware) ? firmware.Trim() : selected.Firmware,
+            };
+        }
+    }
 
     private async Task ReloadBridgesQuietlyAsync(CancellationToken ct)
     {

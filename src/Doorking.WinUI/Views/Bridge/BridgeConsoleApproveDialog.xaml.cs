@@ -1,0 +1,242 @@
+using Doorking.Core.Bridge;
+using Doorking.Core.Domain;
+using Doorking.Core.Models;
+using Doorking.Core.Network;
+using Doorking.WinUI.Helpers;
+using Doorking.WinUI.Services;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace Doorking.WinUI.Views.Bridge;
+
+/// <summary>
+/// <c>AC-33</c>: approve or deny a bridge USB-C console sign-in code. The dialog only looks the code up (a read);
+/// the step-up-gated approve POST runs after it closes so <see cref="WinUiStepUpCoordinator"/> can show its own dialog.
+/// </summary>
+public sealed partial class BridgeConsoleApproveDialog : ContentDialog
+{
+    private const string ConsoleMenuTag = "";
+
+    private readonly DoorkingApiClient _api;
+    private readonly string? _defaultGatePhone;
+    private CancellationTokenSource? _lookupCts;
+    private BridgeConsoleAuthInfo? _info;
+
+    private BridgeConsoleApproveDialog(DoorkingApiClient api, string? initialCode, string? defaultGatePhone)
+    {
+        _api = api;
+        _defaultGatePhone = defaultGatePhone;
+        InitializeComponent();
+        CodeBox.Text = initialCode ?? string.Empty;
+        Opened += OnOpened;
+        Closed += OnClosed;
+    }
+
+    /// <summary>
+    /// Shows the dialog and, when the user chose Approve or Deny, posts the decision. Returns the result text to show,
+    /// or <see langword="null"/> when the user closed the dialog. API errors propagate to the caller's
+    /// <see cref="UiErrorGuard"/>.
+    /// </summary>
+    public static async Task<string?> RunAsync(
+        DialogService dialogs,
+        DoorkingApiClient api,
+        Func<XamlRoot?> getXamlRoot,
+        string? initialCode,
+        string? defaultGatePhone,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(dialogs);
+        ArgumentNullException.ThrowIfNull(api);
+        BridgeConsoleApproveDialog? dialog = null;
+        var result = await dialogs.ShowAsync(
+            getXamlRoot,
+            _ => dialog = new BridgeConsoleApproveDialog(api, initialCode, defaultGatePhone),
+            ct);
+        if (dialog?._info is not { } info || result is not (ContentDialogResult.Primary or ContentDialogResult.Secondary))
+        {
+            return null;
+        }
+
+        var approve = result == ContentDialogResult.Primary;
+        var request = new BridgeConsoleAuthApproveRequest
+        {
+            Approve = approve,
+            GatePhone = approve ? dialog.SelectedGatePhone : null,
+            Name = approve && !info.Linked ? NullIfBlank(dialog.NameBox.Text) : null,
+        };
+        var reply = await api.ApproveBridgeConsoleAuthAsync(info.Code, request, ct);
+        return FormatReply(reply);
+    }
+
+    /// <summary>Result line matching Android's <c>BridgeConsoleApproveDialog</c>.</summary>
+    internal static string FormatReply(BridgeConsoleAuthApproveReply reply) =>
+        reply.Status switch
+        {
+            "approved" when reply.Claimed == true =>
+                $"Bridge claimed and console login approved ({reply.GatesSent} gate(s) sent to the console menu).",
+            "approved" => $"Console login approved ({reply.GatesSent} gate(s) sent to the console menu).",
+            "denied" => "Console login denied.",
+            _ => $"Console login {reply.Status}.",
+        };
+
+    private string? SelectedGatePhone =>
+        GateCombo.SelectedItem is ComboBoxItem { Tag: string phone } && phone.Length > 0 ? phone : null;
+
+    private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private async void OnOpened(ContentDialog sender, ContentDialogOpenedEventArgs args) =>
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await LoadGatesAsync();
+            if (CanLookUp())
+            {
+                await LookupAsync();
+            }
+        }, ShowError, "BridgeConsoleApproveDialog.OnOpened");
+
+    private void OnClosed(ContentDialog sender, ContentDialogClosedEventArgs args)
+    {
+        Opened -= OnOpened;
+        Closed -= OnClosed;
+        _lookupCts?.Cancel();
+        _lookupCts?.Dispose();
+        _lookupCts = null;
+    }
+
+    private void OnCodeTextChanged(object sender, TextChangedEventArgs e)
+    {
+        LookupButton.IsEnabled = CanLookUp();
+        if (_info is not null && !string.Equals(_info.Code, BridgeAdminHelpers.NormalizeConsoleAuthCode(CodeBox.Text), StringComparison.Ordinal))
+        {
+            ShowInfo(null);
+        }
+    }
+
+    private async void OnLookupClick(object sender, RoutedEventArgs e) =>
+        await UiErrorGuard.RunAsync(LookupAsync, ShowError, "BridgeConsoleApproveDialog.OnLookupClick");
+
+    private bool CanLookUp() => BridgeAdminHelpers.NormalizeConsoleAuthCode(CodeBox.Text) is not null;
+
+    private async Task LoadGatesAsync()
+    {
+        GateCombo.Items.Clear();
+        GateCombo.Items.Add(new ComboBoxItem { Content = "Console menu (choose on bridge)", Tag = ConsoleMenuTag });
+        GateCombo.SelectedIndex = 0;
+        try
+        {
+            var reply = await _api.ListGatesAsync();
+            foreach (var gate in reply.Gates.Where(g => !string.Equals(g.Role, "resident", StringComparison.OrdinalIgnoreCase)))
+            {
+                var item = new ComboBoxItem
+                {
+                    Content = XamlHelpers.FormatGateDisplayName(gate.SiteName, gate.PhoneNumber),
+                    Tag = gate.PhoneNumber,
+                };
+                GateCombo.Items.Add(item);
+                if (string.Equals(gate.PhoneNumber, _defaultGatePhone, StringComparison.Ordinal))
+                {
+                    GateCombo.SelectedItem = item;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The gate list is optional: approving with no gate leaves the choice to the bridge's console menu.
+            UiErrorGuard.Report(ex, "BridgeConsoleApproveDialog.LoadGates");
+        }
+    }
+
+    private async Task LookupAsync()
+    {
+        var code = BridgeAdminHelpers.NormalizeConsoleAuthCode(CodeBox.Text);
+        if (code is null)
+        {
+            ShowError("Enter the 8-character code shown on the bridge console.");
+            return;
+        }
+
+        _lookupCts?.Cancel();
+        _lookupCts?.Dispose();
+        var cts = _lookupCts = new CancellationTokenSource();
+        ShowError(null);
+        LookupButton.IsEnabled = false;
+        LookupProgress.IsActive = true;
+        try
+        {
+            var info = await _api.GetBridgeConsoleAuthAsync(code, cts.Token);
+            if (!cts.IsCancellationRequested)
+            {
+                ShowInfo(info);
+            }
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            // Superseded or dialog closed.
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            UiErrorGuard.Report(ex, "BridgeConsoleApproveDialog.Lookup");
+            ShowInfo(null);
+            ShowError(ex.Message);
+        }
+        finally
+        {
+            if (ReferenceEquals(_lookupCts, cts))
+            {
+                LookupProgress.IsActive = false;
+                LookupButton.IsEnabled = CanLookUp();
+            }
+        }
+    }
+
+    private void ShowInfo(BridgeConsoleAuthInfo? info)
+    {
+        _info = info;
+        var pending = info is not null && string.Equals(info.Status, "pending", StringComparison.OrdinalIgnoreCase);
+        IsPrimaryButtonEnabled = pending;
+        IsSecondaryButtonEnabled = pending;
+        DefaultButton = pending ? ContentDialogButton.Primary : ContentDialogButton.Close;
+        InfoPanel.Visibility = info is null ? Visibility.Collapsed : Visibility.Visible;
+        UnlinkedPanel.Visibility = pending && info is { Linked: false } ? Visibility.Visible : Visibility.Collapsed;
+        GateCombo.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
+        if (info is null)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(info.GatePhone)
+            && GateCombo.SelectedIndex <= 0
+            && GateCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(i => string.Equals(i.Tag as string, info.GatePhone, StringComparison.Ordinal)) is { } current)
+        {
+            GateCombo.SelectedItem = current;
+        }
+
+        DeviceIdText.Text = info.DeviceId;
+        DetailText.Text = string.Join(
+            " · ",
+            new[]
+            {
+                ConnTypeHelper.FormatBoardVariant(info.BoardVariant),
+                info.Linked ? "Linked" : "Not linked",
+                $"Status: {info.Status}",
+            });
+        MetaText.Text = string.Join(
+            Environment.NewLine,
+            new[]
+            {
+                string.IsNullOrWhiteSpace(info.DeviceName) ? null : $"Name: {info.DeviceName}",
+                string.IsNullOrWhiteSpace(info.GatePhone) ? null : $"Current gate: {info.GatePhone}",
+                string.IsNullOrWhiteSpace(info.ExpiresAt) ? null : $"Expires: {XamlHelpers.FormatLocalDateTime(info.ExpiresAt)}",
+            }.Where(line => line is not null));
+        if (!pending)
+        {
+            ShowError($"This code is {info.Status}; ask for a new code on the bridge console.");
+        }
+    }
+
+    private void ShowError(string? message)
+    {
+        ErrorBar.Message = message ?? string.Empty;
+        ErrorBar.IsOpen = !string.IsNullOrEmpty(message);
+    }
+}

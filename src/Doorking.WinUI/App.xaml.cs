@@ -25,6 +25,8 @@ public partial class App : Application
         services.AddSingleton<WinUiStepUpCoordinator>();
         services.AddSingleton<IStepUpCoordinator>(sp => sp.GetRequiredService<WinUiStepUpCoordinator>());
         services.AddSingleton<MediaPreviewService>();
+        services.AddSingleton<WinRtBridgeBleClient>();
+        services.AddSingleton<OverlayHostService>();
         services.AddDoorkingCore();
 
         _serviceProvider = services.BuildServiceProvider();

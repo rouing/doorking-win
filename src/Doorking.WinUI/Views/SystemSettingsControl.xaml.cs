@@ -1684,9 +1684,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 or nameof(SystemSettingsViewModel.BridgeStatusMessage)
                 or nameof(SystemSettingsViewModel.GithubLatest)
                 or nameof(SystemSettingsViewModel.SelectedBridge)
-                or nameof(SystemSettingsViewModel.BridgeAdmin)
                 or nameof(SystemSettingsViewModel.BridgeOta)
-                or nameof(SystemSettingsViewModel.BridgeCredentialText)
                 or nameof(SystemSettingsViewModel.IsConnTypeKnown)
                 or nameof(SystemSettingsViewModel.ShowBridgeSection) => SyncFlags.Bridges,
             nameof(SystemSettingsViewModel.SsoCallbackBaseUrl)

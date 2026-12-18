@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -1790,6 +1791,242 @@ public sealed class DoorkingApiClient
             DoorkingJsonContext.Default.GithubBridgeOtaImportResult,
             ct);
 
+    public async Task<IReadOnlyList<BridgeOtaRelease>> ListBridgeOtaReleasesAsync(string? boardVariant = null, CancellationToken ct = default)
+    {
+        var path = string.IsNullOrWhiteSpace(boardVariant)
+            ? "api/admin/bridge-ota/releases"
+            : $"api/admin/bridge-ota/releases?boardVariant={Uri.EscapeDataString(boardVariant.Trim())}";
+        return (await SendJsonAsync(
+            HttpMethod.Get,
+            path,
+            DoorkingJsonContext.Default.BridgeOtaListReply,
+            ct).ConfigureAwait(false)).Releases;
+    }
+
+    public Task<PendingBridgeStatus> GetPendingBridgeStatusAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            $"api/gates/{EscapeSegment(phone)}/bridges/pending/{EscapeSegment(bridgeId)}",
+            DoorkingJsonContext.Default.PendingBridgeStatus,
+            ct);
+
+    public Task<BridgeAdminConfig> GetBridgeConfigAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            BridgePath(phone, bridgeId, "/config"),
+            DoorkingJsonContext.Default.BridgeAdminConfig,
+            ct);
+
+    public Task<BridgeConfigSetReply> UpdateBridgeConfigAsync(string phone, string bridgeId, BridgeAdminConfigUpdate update, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        return SendJsonAsync(
+            HttpMethod.Put,
+            BridgePath(phone, bridgeId, "/config"),
+            update,
+            DoorkingJsonContext.Default.BridgeAdminConfigUpdate,
+            DoorkingJsonContext.Default.BridgeConfigSetReply,
+            ct);
+    }
+
+    public Task<BridgeConfigTrialStatus> GetBridgeConfigTrialAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            BridgePath(phone, bridgeId, "/config/trial"),
+            DoorkingJsonContext.Default.BridgeConfigTrialStatus,
+            ct);
+
+    public Task<BridgeLogsPage> GetBridgeLogsAsync(string phone, string bridgeId, long? since = null, int? max = null, CancellationToken ct = default)
+    {
+        var queryParts = new List<string>(2);
+        if (since is long s)
+        {
+            queryParts.Add($"since={s.ToString(CultureInfo.InvariantCulture)}");
+        }
+
+        if (max is int m)
+        {
+            queryParts.Add($"max={m.ToString(CultureInfo.InvariantCulture)}");
+        }
+
+        var suffix = queryParts.Count > 0 ? "/logs?" + string.Join("&", queryParts) : "/logs";
+        return SendJsonAsync(
+            HttpMethod.Get,
+            BridgePath(phone, bridgeId, suffix),
+            DoorkingJsonContext.Default.BridgeLogsPage,
+            ct);
+    }
+
+    public Task<BridgeRadioInfo> GetBridgeRadioAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            BridgePath(phone, bridgeId, "/radio"),
+            DoorkingJsonContext.Default.BridgeRadioInfo,
+            ct);
+
+    public Task<BridgeAtResult> UpdateBridgeRadioAsync(string phone, string bridgeId, BridgeRadioUpdateRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return SendJsonAsync(
+            HttpMethod.Put,
+            BridgePath(phone, bridgeId, "/radio"),
+            request,
+            DoorkingJsonContext.Default.BridgeRadioUpdateRequest,
+            DoorkingJsonContext.Default.BridgeAtResult,
+            ct);
+    }
+
+    public Task<BridgeAtResult> RunBridgeRadioAtAsync(string phone, string bridgeId, BridgeRadioAtRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return SendJsonAsync(
+            HttpMethod.Post,
+            BridgePath(phone, bridgeId, "/radio/at"),
+            request,
+            DoorkingJsonContext.Default.BridgeRadioAtRequest,
+            DoorkingJsonContext.Default.BridgeAtResult,
+            ct);
+    }
+
+    public async Task<BridgeE220Config> GetBridgeE220Async(string phone, string bridgeId, CancellationToken ct = default) =>
+        (await SendJsonAsync(
+            HttpMethod.Get,
+            BridgePath(phone, bridgeId, "/admin/e220"),
+            DoorkingJsonContext.Default.BridgeE220Reply,
+            ct).ConfigureAwait(false)).E220;
+
+    public async Task<BridgeE220Config> UpdateBridgeE220Async(string phone, string bridgeId, BridgeE220WriteRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return (await SendJsonAsync(
+            HttpMethod.Put,
+            BridgePath(phone, bridgeId, "/admin/e220"),
+            request,
+            DoorkingJsonContext.Default.BridgeE220WriteRequest,
+            DoorkingJsonContext.Default.BridgeE220Reply,
+            ct).ConfigureAwait(false)).E220;
+    }
+
+    public Task<BridgeBleSetReply> SetBridgeBleAsync(string phone, string bridgeId, bool enabled, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            BridgePath(phone, bridgeId, "/admin/ble"),
+            new BridgeBleSetRequest { Enabled = enabled },
+            DoorkingJsonContext.Default.BridgeBleSetRequest,
+            DoorkingJsonContext.Default.BridgeBleSetReply,
+            ct);
+
+    public async Task<BridgeRtcInfo> GetBridgeRtcAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        (await SendJsonAsync(
+            HttpMethod.Get,
+            BridgePath(phone, bridgeId, "/admin/rtc"),
+            DoorkingJsonContext.Default.BridgeRtcReply,
+            ct).ConfigureAwait(false)).Rtc;
+
+    public async Task<BridgeRtcInfo> SetBridgeRtcAsync(string phone, string bridgeId, long epoch, CancellationToken ct = default) =>
+        (await SendJsonAsync(
+            HttpMethod.Put,
+            BridgePath(phone, bridgeId, "/admin/rtc"),
+            new BridgeRtcSetRequest { Epoch = epoch },
+            DoorkingJsonContext.Default.BridgeRtcSetRequest,
+            DoorkingJsonContext.Default.BridgeRtcReply,
+            ct).ConfigureAwait(false)).Rtc;
+
+    public async Task<BridgeLogLevelInfo> SetBridgeLogLevelAsync(string phone, string bridgeId, string tag, string level, CancellationToken ct = default) =>
+        (await SendJsonAsync(
+            HttpMethod.Post,
+            BridgePath(phone, bridgeId, "/admin/loglevel"),
+            new BridgeLogLevelRequest { Tag = tag, Level = level },
+            DoorkingJsonContext.Default.BridgeLogLevelRequest,
+            DoorkingJsonContext.Default.BridgeLogLevelReply,
+            ct).ConfigureAwait(false)).Loglevel;
+
+    public async Task<BridgeCoredumpSummary> GetBridgeCoredumpSummaryAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        (await SendJsonAsync(
+            HttpMethod.Get,
+            BridgePath(phone, bridgeId, "/admin/coredump?format=json"),
+            DoorkingJsonContext.Default.BridgeCoredumpReply,
+            ct).ConfigureAwait(false)).Coredump;
+
+    public Task<BridgeBinaryDownload> DownloadBridgeCoredumpAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        DownloadBridgeBinaryAsync(
+            BridgePath(phone, bridgeId, "/admin/coredump"),
+            fallbackVariant: string.Empty,
+            fallbackVersion: string.Empty,
+            fallbackFileName: $"coredump-{bridgeId}.elf",
+            ct);
+
+    public Task<BridgeCoredumpEraseReply> EraseBridgeCoredumpAsync(string phone, string bridgeId, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Delete,
+            BridgePath(phone, bridgeId, "/admin/coredump"),
+            DoorkingJsonContext.Default.BridgeCoredumpEraseReply,
+            ct);
+
+    public Task<BridgeAuditPage> GetBridgeAuditAsync(string phone, string bridgeId, int? limit = null, long? before = null, CancellationToken ct = default)
+    {
+        var queryParts = new List<string>(2);
+        if (limit is int l)
+        {
+            queryParts.Add($"limit={l.ToString(CultureInfo.InvariantCulture)}");
+        }
+
+        if (before is long b)
+        {
+            queryParts.Add($"before={b.ToString(CultureInfo.InvariantCulture)}");
+        }
+
+        var suffix = queryParts.Count > 0 ? "/audit?" + string.Join("&", queryParts) : "/audit";
+        return SendJsonAsync(
+            HttpMethod.Get,
+            BridgePath(phone, bridgeId, suffix),
+            DoorkingJsonContext.Default.BridgeAuditPage,
+            ct);
+    }
+
+    public Task<BridgeBinaryDownload> DownloadGithubBridgeAppBinaryAsync(string phone, string variant, string? version = null, CancellationToken ct = default)
+    {
+        var path = $"api/gates/{EscapeSegment(phone)}/bridges/github-ota/app-bin?variant={Uri.EscapeDataString(variant)}";
+        if (!string.IsNullOrWhiteSpace(version))
+        {
+            path += $"&version={Uri.EscapeDataString(version.Trim())}";
+        }
+
+        return DownloadBridgeBinaryAsync(
+            path,
+            fallbackVariant: variant,
+            fallbackVersion: version?.Trim() ?? string.Empty,
+            fallbackFileName: $"dks-bridge-{variant}.bin",
+            ct);
+    }
+
+    public Task<BridgeBinaryDownload> DownloadBridgeOtaReleaseBinaryAsync(string phone, string releaseId, CancellationToken ct = default) =>
+        DownloadBridgeBinaryAsync(
+            $"api/gates/{EscapeSegment(phone)}/bridges/ota/releases/{EscapeSegment(releaseId)}/bin",
+            fallbackVariant: string.Empty,
+            fallbackVersion: string.Empty,
+            fallbackFileName: $"dks-bridge-{releaseId}.bin",
+            ct);
+
+    public Task<BridgeConsoleAuthInfo> GetBridgeConsoleAuthAsync(string code, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            $"api/bridge/console-auth/{EscapeSegment(code)}",
+            DoorkingJsonContext.Default.BridgeConsoleAuthInfo,
+            ct);
+
+    public Task<BridgeConsoleAuthApproveReply> ApproveBridgeConsoleAuthAsync(string code, BridgeConsoleAuthApproveRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return SendJsonAsync(
+            HttpMethod.Post,
+            $"api/bridge/console-auth/{EscapeSegment(code)}/approve",
+            request,
+            DoorkingJsonContext.Default.BridgeConsoleAuthApproveRequest,
+            DoorkingJsonContext.Default.BridgeConsoleAuthApproveReply,
+            ct);
+    }
+
     // --- Helpers ---
 
     private async Task<TResponse> SendJsonAsync<TResponse>(
@@ -1902,6 +2139,68 @@ public sealed class DoorkingApiClient
         using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
         await EnsureSuccessAsync(response, ct).ConfigureAwait(false);
         return await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task<BridgeBinaryDownload> DownloadBridgeBinaryAsync(
+        string relativePath,
+        string fallbackVariant,
+        string fallbackVersion,
+        string fallbackFileName,
+        CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, ResolveUrl(relativePath));
+        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, ct).ConfigureAwait(false);
+
+        var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        if (bytes.Length == 0)
+        {
+            throw new InvalidOperationException("Downloaded binary payload is empty.");
+        }
+
+        var version = FirstHeaderValue(response, "X-Bridge-Version", "X-Firmware-Version", "X-Version") ?? fallbackVersion;
+        var variant = FirstHeaderValue(response, "X-Bridge-Variant", "X-Board-Variant", "X-Variant") ?? fallbackVariant;
+        var sha256 = FirstHeaderValue(response, "X-Bridge-Sha256", "X-Firmware-Sha256", "X-Sha256") ?? string.Empty;
+        var fileName = ExtractDownloadFileName(response) ?? fallbackFileName;
+        return new BridgeBinaryDownload(bytes, version, variant, sha256, fileName);
+    }
+
+    private static string? FirstHeaderValue(HttpResponseMessage response, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (response.Headers.TryGetValues(name, out var headerValues))
+            {
+                var first = headerValues.FirstOrDefault()?.Trim();
+                if (!string.IsNullOrEmpty(first))
+                {
+                    return first;
+                }
+            }
+
+            if (response.Content.Headers.TryGetValues(name, out var contentValues))
+            {
+                var first = contentValues.FirstOrDefault()?.Trim();
+                if (!string.IsNullOrEmpty(first))
+                {
+                    return first;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string? ExtractDownloadFileName(HttpResponseMessage response)
+    {
+        var cd = response.Content.Headers.ContentDisposition;
+        var candidate = cd?.FileNameStar ?? cd?.FileName;
+        if (!string.IsNullOrWhiteSpace(candidate))
+        {
+            return candidate.Trim().Trim('"');
+        }
+
+        return null;
     }
 
     private static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken ct)

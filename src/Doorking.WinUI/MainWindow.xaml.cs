@@ -4,10 +4,12 @@ using System.Runtime.InteropServices;
 using System.Windows.Input;
 using CommunityToolkit.Mvvm.Input;
 using Doorking.Core.Auth;
+using Doorking.Core.Network;
 using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
 using Doorking.WinUI.Services;
 using Doorking.WinUI.Views;
+using Doorking.WinUI.Views.Bridge;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
@@ -45,6 +47,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private readonly ISessionStore _sessionStore;
     private readonly WindowsHelloService _helloService;
     private readonly DialogService _dialogService;
+    private readonly OverlayHostService _overlayHost;
     private readonly List<MenuFlyoutItem> _dynamicTrayItems = [];
 
     private AppScreen? _renderedScreen;
@@ -53,6 +56,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private double _windowScale = 1.0;
     private bool _trayIconScheduled;
     private bool _isClosed;
+    private bool _isConsoleApproveOpen;
     private string _activeGateSubtitle = string.Empty;
     private bool _isLoadingScreen = true;
     private bool _isHelloLocked;
@@ -78,9 +82,12 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
         var stepUpCoordinator = _services.GetRequiredService<WinUiStepUpCoordinator>();
         stepUpCoordinator.AttachWindow(() => RootGrid.XamlRoot, () => DispatcherQueue);
+        _overlayHost = _services.GetRequiredService<OverlayHostService>();
+        _overlayHost.Attach(OverlayLayer, RootFrame);
 
         _shellVm.ConfirmServerSwitchAsync = ConfirmServerSwitchOnUiAsync;
         _shellVm.PropertyChanged += OnShellViewModelPropertyChanged;
+        _shellVm.ConsoleApproveRequested += OnConsoleApproveRequested;
         Activated += OnFirstWindowActivated;
         Closed += OnWindowClosed;
 
@@ -165,6 +172,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         SyncShellStateOnUi();
+        TryShowPendingConsoleApprove();
     }
 
     public void HandleRedirectedActivation(Uri? uri)
@@ -360,7 +368,56 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     private void OnShellViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, SyncShellStateOnUi);
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
+        {
+            SyncShellStateOnUi();
+
+            // Cold start: a dks://bridge/console-approve link that arrived before the staff console was shown.
+            TryShowPendingConsoleApprove();
+        });
+    }
+
+    private void OnConsoleApproveRequested(object? sender, string? code) =>
+        UiDispatcherHelper.RunOnUi(DispatcherQueue, TryShowPendingConsoleApprove);
+
+    /// <summary><c>AC-33</c>: shows the console sign-in approval once a signed-in, non-resident staff console is up.</summary>
+    private void TryShowPendingConsoleApprove()
+    {
+        var code = _shellVm.PendingConsoleApproveCode;
+        if (_isClosed
+            || _isConsoleApproveOpen
+            || IsHelloLocked
+            || string.IsNullOrWhiteSpace(code)
+            || _shellVm.CurrentScreen != AppScreen.StaffConsole
+            || _shellVm.Session?.IsResidentOnly == true)
+        {
+            return;
+        }
+
+        _shellVm.ClearPendingConsoleApproveCode();
+        _isConsoleApproveOpen = true;
+        _ = UiErrorGuard.RunAsync(async () =>
+        {
+            try
+            {
+                BringToFront();
+                await WaitForXamlRootAsync();
+                var message = await BridgeConsoleApproveDialog.RunAsync(
+                    _dialogService,
+                    _services.GetRequiredService<DoorkingApiClient>(),
+                    () => RootGrid.XamlRoot,
+                    code,
+                    _shellVm.ActiveGate?.PhoneNumber);
+                if (message is not null)
+                {
+                    _shellVm.StatusNotice = message;
+                }
+            }
+            finally
+            {
+                _isConsoleApproveOpen = false;
+            }
+        }, msg => _shellVm.ErrorMessage = msg, "MainWindow.TryShowPendingConsoleApprove");
     }
 
     private void SyncShellStateOnUi()
@@ -397,6 +454,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         if (_renderedScreen != targetScreen)
         {
             _renderedScreen = targetScreen;
+            _overlayHost.Close();
 
             if (targetScreen is AppScreen.SignIn or AppScreen.ForcedPasswordChange or AppScreen.GatePicker)
             {
@@ -442,6 +500,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         if (verified)
         {
             IsHelloLocked = false;
+            TryShowPendingConsoleApprove();
             return;
         }
 
@@ -568,6 +627,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         _isClosed = true;
         _shellVm.ConfirmServerSwitchAsync = null;
         _shellVm.PropertyChanged -= OnShellViewModelPropertyChanged;
+        _shellVm.ConsoleApproveRequested -= OnConsoleApproveRequested;
         Activated -= OnFirstWindowActivated;
         Closed -= OnWindowClosed;
 

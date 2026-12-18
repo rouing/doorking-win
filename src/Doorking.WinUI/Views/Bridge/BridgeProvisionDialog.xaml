@@ -1,0 +1,269 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Doorking.WinUI.Views.Bridge.BridgeProvisionDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Doorking.WinUI.Views.Bridge"
+    xmlns:models="using:Doorking.Core.Models"
+    AutomationProperties.AutomationId="BridgeProvisionDialogRoot"
+    Unloaded="OnUnloaded">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="12" Padding="0,0,12,12">
+            <InfoBar
+                x:Name="FeedbackBar"
+                AutomationProperties.AutomationId="BridgeProvisionFeedbackInfoBar"
+                IsClosable="True" />
+
+            <Pivot
+                x:Name="TransportPivot"
+                AutomationProperties.AutomationId="BridgeProvisionTransportPivot"
+                SelectionChanged="OnTransportChanged">
+                <PivotItem Header="LAN" AutomationProperties.AutomationId="BridgeProvisionLanTab">
+                    <StackPanel Spacing="8" Padding="0,8,0,0">
+                        <TextBlock
+                            Text="Connect to a bridge on your local network. Unlinked bridges never receive Wi-Fi credentials over plain LAN HTTP."
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            x:Name="LanScanText"
+                            AutomationProperties.AutomationId="BridgeProvisionLanScanText"
+                            Text="Scanning the local network for bridges…"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}" />
+                        <ListView
+                            x:Name="LanList"
+                            AutomationProperties.AutomationId="BridgeProvisionLanList"
+                            AutomationProperties.Name="Bridges found on the local network"
+                            SelectionMode="None"
+                            IsItemClickEnabled="True"
+                            MaxHeight="200"
+                            ItemClick="OnLanItemClick">
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="local:LanBridgeCandidate">
+                                    <StackPanel Padding="0,4">
+                                        <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="{x:Bind Address}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBox
+                                x:Name="LanAddressBox"
+                                AutomationProperties.AutomationId="BridgeProvisionLanAddressBox"
+                                Header="IPv4 or .local address"
+                                PlaceholderText="192.168.1.50 or dks-bridge-01.local"
+                                MinWidth="300" />
+                            <Button
+                                AutomationProperties.AutomationId="BridgeProvisionLanConnectButton"
+                                Content="Connect"
+                                VerticalAlignment="Bottom"
+                                Click="OnLanConnectClick" />
+                        </StackPanel>
+                    </StackPanel>
+                </PivotItem>
+
+                <PivotItem Header="Bluetooth" AutomationProperties.AutomationId="BridgeProvisionBleTab">
+                    <StackPanel Spacing="8" Padding="0,8,0,0">
+                        <TextBlock
+                            Text="Connect directly to an ESP32-P4 Wi-Fi 6 / Nano bridge over Bluetooth LE to set Wi-Fi, Ethernet, Server URL, or flash local OTA."
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button
+                                x:Name="BleScanButton"
+                                AutomationProperties.AutomationId="BridgeProvisionBleScanButton"
+                                Content="Scan Bluetooth"
+                                Click="OnBleScanClick" />
+                            <ProgressRing x:Name="BleScanProgress" Width="20" Height="20" IsActive="False" />
+                        </StackPanel>
+                        <TextBlock
+                            x:Name="BleScanText"
+                            AutomationProperties.AutomationId="BridgeProvisionBleScanText"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}" />
+                        <ListView
+                            x:Name="BleList"
+                            AutomationProperties.AutomationId="BridgeProvisionBleList"
+                            AutomationProperties.Name="Bridges found over Bluetooth"
+                            SelectionMode="None"
+                            IsItemClickEnabled="True"
+                            MaxHeight="200"
+                            ItemClick="OnBleItemClick">
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="local:BleBridgeCandidate">
+                                    <StackPanel Padding="0,4">
+                                        <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="{x:Bind Detail}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </StackPanel>
+                </PivotItem>
+            </Pivot>
+
+            <ProgressBar x:Name="BusyBar" AutomationProperties.AutomationId="BridgeProvisionBusyBar" IsIndeterminate="True" Visibility="Collapsed" />
+
+            <StackPanel x:Name="ConnectedPanel" Spacing="12" Visibility="Collapsed">
+                <!-- Bridge info -->
+                <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Connected bridge" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock
+                            x:Name="InfoText"
+                            AutomationProperties.AutomationId="BridgeProvisionInfoText"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            TextWrapping="Wrap"
+                            IsTextSelectionEnabled="True" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button AutomationProperties.AutomationId="BridgeProvisionRefreshInfoButton" Content="Refresh info" Click="OnRefreshInfoClick" />
+                            <Button AutomationProperties.AutomationId="BridgeProvisionBlinkButton" Content="Blink" Click="OnBlinkClick" />
+                            <Button AutomationProperties.AutomationId="BridgeProvisionDisconnectButton" Content="Disconnect" Click="OnDisconnectClick" />
+                            <Button
+                                x:Name="UseForClaimButton"
+                                AutomationProperties.AutomationId="BridgeProvisionUseForClaimButton"
+                                Content="Use for claim"
+                                Click="OnUseForClaimClick" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Security 2 unlock (linked bridges) -->
+                <Border x:Name="Sec2Panel" Style="{StaticResource DoorkingCardBorderStyle}" Visibility="Collapsed">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Local Security 2 Sign-In" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock
+                            Text="This bridge is linked. Enter a one-time local sign-in grant or offline break-glass credential to unlock settings and local OTA."
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            TextWrapping="Wrap" />
+                        <TextBox x:Name="Sec2UserBox" AutomationProperties.AutomationId="BridgeProvisionSec2UserBox" Header="Username" />
+                        <PasswordBox x:Name="Sec2PassBox" AutomationProperties.AutomationId="BridgeProvisionSec2PassBox" Header="Password" />
+                        <Button
+                            AutomationProperties.AutomationId="BridgeProvisionSec2UnlockButton"
+                            Content="Unlock with Security 2"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Click="OnSec2UnlockClick" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Bridge settings -->
+                <Border x:Name="SettingsPanel" Style="{StaticResource DoorkingCardBorderStyle}" Visibility="Collapsed">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Bridge Settings" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBox x:Name="ServerUrlBox" AutomationProperties.AutomationId="BridgeProvisionServerUrlBox" Header="Server WebSocket URL (wss://)" />
+                        <TextBox x:Name="HostnameBox" AutomationProperties.AutomationId="BridgeProvisionHostnameBox" Header="Hostname" PlaceholderText="dks-bridge-01" MaxLength="32" />
+                        <CheckBox
+                            x:Name="StaticIpBox"
+                            AutomationProperties.AutomationId="BridgeProvisionStaticIpBox"
+                            Content="Use static IPv4 on Ethernet"
+                            Click="OnStaticIpClick" />
+                        <StackPanel x:Name="StaticIpPanel" Spacing="8" Visibility="Collapsed">
+                            <TextBox x:Name="EthIpBox" AutomationProperties.AutomationId="BridgeProvisionEthIpBox" Header="Static IP" />
+                            <TextBox x:Name="EthMaskBox" AutomationProperties.AutomationId="BridgeProvisionEthMaskBox" Header="Netmask" PlaceholderText="255.255.255.0" />
+                            <TextBox x:Name="EthGatewayBox" AutomationProperties.AutomationId="BridgeProvisionEthGatewayBox" Header="Gateway" />
+                            <TextBox x:Name="EthDnsBox" AutomationProperties.AutomationId="BridgeProvisionEthDnsBox" Header="DNS" />
+                        </StackPanel>
+                        <StackPanel x:Name="WifiPanel" Spacing="8" Visibility="Collapsed">
+                            <TextBox x:Name="WifiSsidBox" AutomationProperties.AutomationId="BridgeProvisionWifiSsidBox" Header="Wi-Fi SSID" MaxLength="32" />
+                            <PasswordBox x:Name="WifiPassBox" AutomationProperties.AutomationId="BridgeProvisionWifiPassBox" Header="Wi-Fi password" MaxLength="64" />
+                            <CheckBox x:Name="WifiClearBox" AutomationProperties.AutomationId="BridgeProvisionWifiClearBox" Content="Clear saved Wi-Fi credentials" />
+                        </StackPanel>
+                        <TextBlock
+                            x:Name="WifiNoteText"
+                            AutomationProperties.AutomationId="BridgeProvisionWifiNoteText"
+                            Text="Wi-Fi credentials are never sent over plain LAN HTTP. Use the Bluetooth tab to configure Wi-Fi on an unlinked bridge."
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource SubtleTextBrush}"
+                            TextWrapping="Wrap"
+                            Visibility="Collapsed" />
+                        <Button
+                            AutomationProperties.AutomationId="BridgeProvisionSaveSettingsButton"
+                            Content="Save bridge settings"
+                            Click="OnSaveSettingsClick" />
+                    </StackPanel>
+                </Border>
+
+                <!-- One-click claim (unlinked bridges) -->
+                <Border x:Name="ClaimPanel" Style="{StaticResource DoorkingCardBorderStyle}" Visibility="Collapsed">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="One-click claim to this gate" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBox x:Name="ClaimNameBox" AutomationProperties.AutomationId="BridgeProvisionClaimNameBox" Header="Bridge name" MaxLength="64" />
+                        <TextBox x:Name="ClaimCodeBox" AutomationProperties.AutomationId="BridgeProvisionClaimCodeBox" Header="Claim code" PlaceholderText="XXXX-XXXX" MaxLength="9" />
+                        <ToggleSwitch x:Name="ClaimAssignToggle" AutomationProperties.AutomationId="BridgeProvisionClaimAssignToggle" Header="Assign to this gate" IsOn="True" />
+                        <Button
+                            AutomationProperties.AutomationId="BridgeProvisionClaimButton"
+                            Content="Save &amp; Claim"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Click="OnClaimClick" />
+                        <TextBlock
+                            x:Name="ClaimProgressText"
+                            AutomationProperties.AutomationId="BridgeProvisionClaimProgressText"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Local OTA -->
+                <Border x:Name="OtaPanel" Style="{StaticResource DoorkingCardBorderStyle}" Visibility="Collapsed">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Local Firmware Update (OTA)" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <RadioButtons
+                            x:Name="OtaSourceButtons"
+                            AutomationProperties.AutomationId="BridgeProvisionOtaSourceButtons"
+                            Header="Firmware source"
+                            SelectionChanged="OnOtaSourceChanged">
+                            <RadioButton x:Name="OtaGithubRadio" AutomationProperties.AutomationId="BridgeProvisionOtaGithubRadio" Content="GitHub" />
+                            <RadioButton x:Name="OtaServerRadio" AutomationProperties.AutomationId="BridgeProvisionOtaServerRadio" Content="Server release" />
+                            <RadioButton AutomationProperties.AutomationId="BridgeProvisionOtaLocalRadio" Content="Local .bin" />
+                        </RadioButtons>
+                        <TextBlock
+                            x:Name="OtaSourceText"
+                            AutomationProperties.AutomationId="BridgeProvisionOtaSourceText"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            TextWrapping="Wrap" />
+                        <ComboBox
+                            x:Name="OtaReleaseCombo"
+                            AutomationProperties.AutomationId="BridgeProvisionOtaReleaseCombo"
+                            Header="Server release"
+                            MinWidth="300"
+                            Visibility="Collapsed">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="models:BridgeOtaRelease">
+                                    <TextBlock Text="{x:Bind local:BridgeAdminDialog.FormatRelease(Version, CreatedAt, SizeBytes)}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <Button
+                            x:Name="OtaFileButton"
+                            AutomationProperties.AutomationId="BridgeProvisionOtaFileButton"
+                            Content="Choose .bin file"
+                            Visibility="Collapsed"
+                            Click="OnOtaFileClick" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button
+                                x:Name="OtaFlashButton"
+                                AutomationProperties.AutomationId="BridgeProvisionOtaFlashButton"
+                                Content="Flash OTA"
+                                Style="{StaticResource AccentButtonStyle}"
+                                Click="OnOtaFlashClick" />
+                            <Button
+                                x:Name="OtaAbortButton"
+                                AutomationProperties.AutomationId="BridgeProvisionOtaAbortButton"
+                                Content="Abort"
+                                IsEnabled="False"
+                                Click="OnOtaAbortClick" />
+                        </StackPanel>
+                        <ProgressBar x:Name="OtaProgressBar" AutomationProperties.AutomationId="BridgeProvisionOtaProgressBar" Maximum="100" />
+                        <TextBlock
+                            x:Name="OtaStatusText"
+                            AutomationProperties.AutomationId="BridgeProvisionOtaStatusText"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

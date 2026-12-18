@@ -1,4 +1,5 @@
 using Doorking.Core.Auth;
+using Doorking.Core.Bridge;
 using Doorking.Core.Network;
 using Doorking.Core.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
@@ -59,7 +60,9 @@ public static class ServiceCollectionExtensions
             return new GateSseClient(sseHttpClient, store);
         });
 
+        services.TryAddSingleton<BridgeAdminLockRegistry>();
         services.TryAddSingleton<AppShellViewModel>();
+        services.TryAddTransient<BridgeAdminViewModel>();
         services.TryAddTransient<SignInViewModel>();
         services.TryAddTransient<GatePickerViewModel>();
         services.TryAddTransient<ResidentPortalViewModel>();
