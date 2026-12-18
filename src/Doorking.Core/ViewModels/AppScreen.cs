@@ -90,6 +90,47 @@ internal static class ViewModelSyncHelper
 
         context.Post(static state => ((Action)state!)(), action);
     }
+
+    // Runs state changes on the captured UI context and propagates completion to the caller.
+    public static Task<T> InvokeOnContextAsync<T>(SynchronizationContext? context, Func<Task<T>> action)
+    {
+        if (context is null || ReferenceEquals(SynchronizationContext.Current, context))
+        {
+            return action();
+        }
+
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        PostToContext(context, async () =>
+        {
+            try
+            {
+                completion.TrySetResult(await action());
+            }
+            catch (OperationCanceledException ex)
+            {
+                completion.TrySetCanceled(ex.CancellationToken);
+            }
+            catch (Exception ex)
+            {
+                completion.TrySetException(ex);
+            }
+        });
+        return completion.Task;
+    }
+
+    public static Task InvokeOnContextAsync(SynchronizationContext? context, Action action) =>
+        InvokeOnContextAsync(context, () =>
+        {
+            action();
+            return Task.FromResult(true);
+        });
+
+    public static Task InvokeOnContextAsync(SynchronizationContext? context, Func<Task> action) =>
+        InvokeOnContextAsync(context, async () =>
+        {
+            await action();
+            return true;
+        });
 }
 
 internal sealed class LoadCancellationScope

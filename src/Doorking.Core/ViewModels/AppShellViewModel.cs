@@ -935,9 +935,12 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                     break;
                 }
 
-                ErrorMessage = null;
-                PendingConsoleApproveCode = approve.Code;
-                ConsoleApproveRequested?.Invoke(this, approve.Code);
+                await ViewModelSyncHelper.InvokeOnContextAsync(_syncContext, () =>
+                {
+                    ErrorMessage = null;
+                    PendingConsoleApproveCode = approve.Code ?? string.Empty;
+                    ConsoleApproveRequested?.Invoke(this, PendingConsoleApproveCode);
+                });
                 break;
             }
 

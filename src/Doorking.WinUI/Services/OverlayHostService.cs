@@ -15,8 +15,10 @@ public sealed class OverlayHostService
     private Panel? _layer;
     private Control? _underlay;
     private OpenOverlay? _current;
+    private Task? _closingCleanup;
 
     public bool IsOpen => _current is not null;
+    public bool HasCloseGuard => _current?.ConfirmClose is not null || _closingCleanup is { IsCompleted: false };
 
     /// <summary>Called once by <c>MainWindow</c>: <paramref name="layer"/> receives overlays, <paramref name="underlay"/> is disabled while one is open.</summary>
     public void Attach(Panel layer, Control underlay)
@@ -29,15 +31,19 @@ public sealed class OverlayHostService
     /// Shows <paramref name="content"/> in the overlay (closing any open one first) and completes when it is closed by
     /// the close button, Esc / Back, <see cref="Close"/> or a sign-out. The content's <c>Unloaded</c> event fires on close.
     /// </summary>
-    public Task ShowAsync(string title, FrameworkElement content, string automationId)
+    public async Task ShowAsync(string title, FrameworkElement content, string automationId,
+        Func<Task<bool>>? confirmClose = null, Task? cleanup = null)
     {
         ArgumentNullException.ThrowIfNull(content);
         if (_layer is null || _underlay is null)
         {
-            return Task.CompletedTask;
+            return;
         }
 
-        Close();
+        if (!await TryCloseAsync())
+        {
+            return;
+        }
         var returnFocus = _layer.XamlRoot is { } root ? FocusManager.GetFocusedElement(root) as Control : null;
 
         var closeButton = new Button
@@ -92,26 +98,74 @@ public sealed class OverlayHostService
         AutomationProperties.SetName(scrim, title);
         scrim.Children.Add(card);
 
-        var overlay = new OpenOverlay(scrim, returnFocus);
+        var overlay = new OpenOverlay(scrim, returnFocus, confirmClose, cleanup);
         foreach (var key in new[] { VirtualKey.Escape, VirtualKey.GoBack })
         {
             var accelerator = new KeyboardAccelerator { Key = key };
-            accelerator.Invoked += (_, args) =>
+            accelerator.Invoked += async (_, args) =>
             {
                 args.Handled = true;
-                Close(overlay);
+                await TryCloseAsync(overlay);
             };
             scrim.KeyboardAccelerators.Add(accelerator);
         }
 
-        closeButton.Click += (_, _) => Close(overlay);
+        closeButton.Click += async (_, _) => await TryCloseAsync(overlay);
         scrim.Loaded += (_, _) => closeButton.Focus(FocusState.Programmatic);
 
         _current = overlay;
         _underlay.IsEnabled = false;
         _layer.Children.Add(scrim);
         _layer.Visibility = Visibility.Visible;
-        return overlay.Closed.Task;
+        await overlay.Closed.Task;
+        if (cleanup is not null)
+        {
+            await cleanup;
+        }
+    }
+
+    public async Task<bool> TryCloseAsync()
+    {
+        if (_current is { } overlay)
+        {
+            return await TryCloseAsync(overlay);
+        }
+
+        if (_closingCleanup is { } cleanup)
+        {
+            await cleanup;
+        }
+
+        return true;
+    }
+
+    private async Task<bool> TryCloseAsync(OpenOverlay overlay)
+    {
+        if (overlay.ClosePending || !ReferenceEquals(overlay, _current))
+        {
+            return false;
+        }
+
+        overlay.ClosePending = true;
+        try
+        {
+            if (overlay.ConfirmClose is { } confirm && !await confirm())
+            {
+                return false;
+            }
+
+            Close(overlay);
+            if (overlay.Cleanup is { } cleanup)
+            {
+                await cleanup;
+            }
+
+            return true;
+        }
+        finally
+        {
+            overlay.ClosePending = false;
+        }
     }
 
     /// <summary>Closes the open overlay, if any (also used on sign-out / screen changes).</summary>
@@ -125,6 +179,7 @@ public sealed class OverlayHostService
         }
 
         _current = null;
+        _closingCleanup = overlay.Cleanup;
         _layer.Children.Remove(overlay.Root);
         _layer.Visibility = Visibility.Collapsed;
         _underlay.IsEnabled = true;
@@ -132,8 +187,9 @@ public sealed class OverlayHostService
         overlay.Closed.TrySetResult();
     }
 
-    private sealed record OpenOverlay(Grid Root, Control? ReturnFocus)
+    private sealed record OpenOverlay(Grid Root, Control? ReturnFocus, Func<Task<bool>>? ConfirmClose, Task? Cleanup)
     {
         public TaskCompletionSource Closed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool ClosePending { get; set; }
     }
 }

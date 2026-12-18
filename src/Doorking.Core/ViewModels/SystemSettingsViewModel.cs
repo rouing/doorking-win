@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Doorking.Core.Auth;
+using Doorking.Core.Bridge;
 using Doorking.Core.Domain;
 using Doorking.Core.Helpers;
 using Doorking.Core.Models;
@@ -57,15 +58,18 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     };
 
     private readonly DoorkingApiClient _api;
+    private readonly BridgeAdminLockRegistry _bridgeLocks;
+    private readonly SynchronizationContext? _bridgeUiContext = SynchronizationContext.Current;
     private readonly object _syncLock = new();
     private readonly LoadCancellationScope _loadScope = new();
     private string? _loadedGatePhone;
     private (string? ServerUrl, string? Token) _loadedSession;
     private bool _suppressEmailPortAutoAdjust;
 
-    public SystemSettingsViewModel(DoorkingApiClient api)
+    public SystemSettingsViewModel(DoorkingApiClient api, BridgeAdminLockRegistry bridgeLocks)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
+        _bridgeLocks = bridgeLocks;
         GatePhone = string.Empty;
     }
 

@@ -284,7 +284,6 @@ namespace Doorking.Core.Models;
 [JsonSerializable(typeof(BridgeAuditEvent))]
 [JsonSerializable(typeof(BridgeAuditPage))]
 [JsonSerializable(typeof(BridgeOtaListReply))]
-[JsonSerializable(typeof(BridgeBinaryDownload))]
 [JsonSerializable(typeof(BridgeConsoleAuthInfo))]
 [JsonSerializable(typeof(BridgeConsoleAuthApproveRequest))]
 [JsonSerializable(typeof(BridgeConsoleAuthApproveReply))]

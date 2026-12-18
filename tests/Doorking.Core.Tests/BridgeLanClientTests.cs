@@ -168,22 +168,22 @@ public sealed class BridgeLanClientTests
     }
 
     [Fact]
-    public async Task SendSec2CommandAsync_RunsHandshakeThenEncryptedCommandWithSessionCookie()
+    public async Task Sec2Session_RunsHandshakeThenEncryptedCommandWithSessionCookie()
     {
         var device = new FakeSec2Device("dks-local", "grant-pass");
         var stub = new StubHttpMessageHandler(device.Handle);
         using var client = new BridgeLanClient(stub);
         var info = new BridgeProvisionInfo { BoardVariant = "p4-wifi6", Features = ["wifi"], Linked = true };
 
-        var reply = await client.SendSec2CommandAsync(
-            "192.168.1.20",
-            "dks-local",
-            "grant-pass",
+        using var session = await client.OpenSec2SessionAsync("192.168.1.20", "dks-local", "grant-pass");
+        var reply = await session.ConfigureAsync(
             new BridgeConfigureRequest { WifiSsid = "Office", WifiPass = "password123" },
             info);
+        await session.LogoutAsync();
 
         Assert.True(reply.Ok);
         Assert.True(reply.Restart);
+        Assert.False(session.IsOpen);
         Assert.Contains("\"wifiSsid\":\"Office\"", device.LastCommandJson);
         Assert.Equal(
             ["/api/prov/sec2/session", "/api/prov/sec2/session", "/api/prov/sec2/cmd"],
@@ -199,19 +199,22 @@ public sealed class BridgeLanClientTests
     }
 
     [Fact]
-    public async Task SendSec2CommandAsync_RestartReply_DoesNotSendLogout()
+    public async Task Sec2Session_RestartReply_ClosesSessionAndSkipsLogout()
     {
         var device = new FakeSec2Device("dks-local", "grant-pass");
         using var client = new BridgeLanClient(new StubHttpMessageHandler(device.Handle));
         var info = new BridgeProvisionInfo { BoardVariant = "p4-eth", Linked = true };
 
-        await client.SendSec2CommandAsync("192.168.1.20", "dks-local", "grant-pass", new BridgeConfigureRequest { Hostname = "gate-1" }, info);
+        using var session = await client.OpenSec2SessionAsync("192.168.1.20", "dks-local", "grant-pass");
+        await session.ConfigureAsync(new BridgeConfigureRequest { Hostname = "gate-1" }, info);
+        await session.LogoutAsync();
 
+        Assert.False(session.IsOpen);
         Assert.Single(device.Commands);
     }
 
     [Fact]
-    public async Task SendSec2CommandAsync_NonRestartReply_SendsEncryptedLogoutWithSessionCookie()
+    public async Task Sec2Session_NonRestartReply_SendsEncryptedLogoutWithSessionCookie()
     {
         var device = new FakeSec2Device("dks-local", "grant-pass")
         {
@@ -221,7 +224,9 @@ public sealed class BridgeLanClientTests
         using var client = new BridgeLanClient(stub);
         var info = new BridgeProvisionInfo { BoardVariant = "p4-eth", Linked = true };
 
-        var reply = await client.SendSec2CommandAsync("192.168.1.20", "dks-local", "grant-pass", new BridgeConfigureRequest { Hostname = "gate-1" }, info);
+        using var session = await client.OpenSec2SessionAsync("192.168.1.20", "dks-local", "grant-pass");
+        var reply = await session.ConfigureAsync(new BridgeConfigureRequest { Hostname = "gate-1" }, info);
+        await session.LogoutAsync();
 
         Assert.False(reply.Restart);
         Assert.Equal(2, device.Commands.Count);
@@ -231,7 +236,7 @@ public sealed class BridgeLanClientTests
     }
 
     [Fact]
-    public async Task SendSec2CommandAsync_ConfigureRefused_StillSendsLogoutAndThrows()
+    public async Task Sec2Session_ConfigureRefused_StillSendsLogoutAndThrows()
     {
         var device = new FakeSec2Device("dks-local", "grant-pass")
         {
@@ -240,11 +245,123 @@ public sealed class BridgeLanClientTests
         using var client = new BridgeLanClient(new StubHttpMessageHandler(device.Handle));
         var info = new BridgeProvisionInfo { BoardVariant = "p4-eth", Linked = true };
 
-        var ex = await Assert.ThrowsAsync<BridgeLanException>(() => client.SendSec2CommandAsync(
-            "192.168.1.20", "dks-local", "grant-pass", new BridgeConfigureRequest { Hostname = "gate-1" }, info));
+        using var session = await client.OpenSec2SessionAsync("192.168.1.20", "dks-local", "grant-pass");
+        var ex = await Assert.ThrowsAsync<BridgeLanException>(() =>
+            session.ConfigureAsync(new BridgeConfigureRequest { Hostname = "gate-1" }, info));
+        await session.LogoutAsync();
 
         Assert.Equal("save_failed", ex.Code);
         Assert.Equal("""{"op":"logout"}""", device.Commands[^1]);
+    }
+
+    [Fact]
+    public async Task OpenSec2SessionAsync_CancelledDuringCmd1_LogsOutAndFreesSlot()
+    {
+        var device = new FakeSec2Device("dks-local", "grant-pass");
+        var sessionCalls = 0;
+        using var cts = new CancellationTokenSource();
+        using var client = new BridgeLanClient(new StubHttpMessageHandler((req, ct) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/prov/sec2/session" && ++sessionCalls == 2)
+            {
+                cts.Cancel();
+            }
+
+            return device.Handle(req, ct);
+        }));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.OpenSec2SessionAsync("192.168.1.20", "dks-local", "grant-pass", cts.Token));
+        Assert.Equal(["""{"op":"logout"}"""], device.Commands);
+
+        using var next = await client.OpenSec2SessionAsync("192.168.1.20", "dks-local", "grant-pass");
+        Assert.True(next.IsOpen);
+    }
+
+    [Fact]
+    public async Task Sec2Session_SerializesExchangeWithLogout()
+    {
+        var device = new FakeSec2Device("dks-local", "grant-pass");
+        var cmdEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCmd = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstCmd = true;
+        using var client = new BridgeLanClient(new StubHttpMessageHandler(async (req, ct) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/prov/sec2/cmd" && firstCmd)
+            {
+                firstCmd = false;
+                cmdEntered.TrySetResult();
+                await releaseCmd.Task.WaitAsync(ct);
+            }
+
+            return await device.Handle(req, ct);
+        }));
+
+        using var session = await client.OpenSec2SessionAsync("192.168.1.20", "dks-local", "grant-pass");
+        var cmdTask = session.CommandAsync("""{"op":"identify"}"""u8.ToArray());
+        await cmdEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var logoutTask = session.LogoutAsync();
+        await Task.Yield();
+        Assert.False(logoutTask.IsCompleted);
+
+        releaseCmd.TrySetResult();
+        await cmdTask;
+        await logoutTask;
+        Assert.Equal(["""{"op":"identify"}""", """{"op":"logout"}"""], device.Commands);
+    }
+
+    [Fact]
+    public async Task OpenSec2SessionAsync_ReusesGrantAndRefusesSecondHandshakeWhileBusy()
+    {
+        var device = new FakeSec2Device("dks-local", "grant-pass")
+        {
+            ConfigureReplyJson = """{"ok":true,"restart":false}""",
+        };
+        using var client = new BridgeLanClient(new StubHttpMessageHandler(device.Handle));
+        using var session = await client.OpenSec2SessionAsync("bridge.local", "dks-local", "grant-pass");
+        var busy = await Assert.ThrowsAsync<BridgeLanException>(() =>
+            client.OpenSec2SessionAsync("bridge.local", "dks-local", "grant-pass"));
+        Assert.Equal("busy", busy.Code);
+
+        await session.CommandAsync("""{"op":"info"}"""u8.ToArray());
+        await session.CommandAsync("""{"op":"identify"}"""u8.ToArray());
+        await session.ConfigureAsync(new BridgeConfigureRequest { Hostname = "bridge-2" }, new BridgeProvisionInfo { Linked = true });
+        Assert.True(session.IsOpen);
+        await session.LogoutAsync();
+        await session.LogoutAsync();
+        Assert.False(session.IsOpen);
+        Assert.Equal(1, device.HandshakeCount);
+        Assert.Equal(
+            ["""{"op":"info"}""", """{"op":"identify"}""", """{"op":"configure","hostname":"bridge-2"}""", """{"op":"logout"}"""],
+            device.Commands);
+    }
+
+    [Fact]
+    public async Task FirmwarePicker_RejectsOversizeFileAndAcceptsExactPartitionSize()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            using (var stream = File.OpenWrite(path))
+            {
+                stream.SetLength(0x400001);
+            }
+
+            var error = await Assert.ThrowsAsync<BridgeLanException>(() => BridgeFirmwareImage.ReadFileAsync(path));
+            Assert.Equal("invalid_size", error.Code);
+            using (var stream = File.OpenWrite(path))
+            {
+                stream.SetLength(0x400000);
+                stream.Position = stream.Length - 1;
+                stream.WriteByte(0xA5);
+            }
+
+            Assert.Equal(0xA5, (await BridgeFirmwareImage.ReadFileAsync(path))[^1]);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [Theory]
@@ -268,14 +385,13 @@ public sealed class BridgeLanClientTests
         Assert.Throws<BridgeLanException>(() => BridgeLanClient.ValidateLanTarget(host));
 
     [Fact]
-    public async Task SendSec2CommandAsync_WrongPassword_FailsAuthentication()
+    public async Task OpenSec2SessionAsync_WrongPassword_FailsAuthentication()
     {
         var device = new FakeSec2Device("dks-local", "grant-pass");
         using var client = new BridgeLanClient(new StubHttpMessageHandler(device.Handle));
-        var info = new BridgeProvisionInfo { BoardVariant = "p4-eth", Linked = true };
 
-        var ex = await Assert.ThrowsAsync<BridgeLanException>(() => client.SendSec2CommandAsync(
-            "192.168.1.20", "dks-local", "wrong", new BridgeConfigureRequest { Hostname = "gate-1" }, info));
+        var ex = await Assert.ThrowsAsync<BridgeLanException>(() => client.OpenSec2SessionAsync(
+            "192.168.1.20", "dks-local", "wrong"));
         Assert.Equal("sec2_auth_failed", ex.Code);
         Assert.Null(device.LastCommandJson);
     }
@@ -391,6 +507,110 @@ public sealed class BridgeLanClientTests
         Assert.Equal("auth_required", authEx.Code);
     }
 
+    [Fact]
+    public async Task BridgeLanSec2Session_DisposeDuringInFlightCommand_ReturnsImmediatelyInvalidatesOnCompletionAndRejectsQueuedExchange()
+    {
+        var device = new FakeSec2Device("dks-local", "grant-pass");
+        var cmdStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowCmdFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var client = new BridgeLanClient(new StubHttpMessageHandler(async (req, ct) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/prov/sec2/cmd")
+            {
+                cmdStarted.TrySetResult();
+                await allowCmdFinish.Task.WaitAsync(ct).ConfigureAwait(false);
+            }
+
+            return await device.Handle(req, ct).ConfigureAwait(false);
+        }));
+
+        var session = await client.OpenSec2SessionAsync("192.168.1.20", "dks-local", "grant-pass");
+        try
+        {
+            var inFlight = session.CommandAsync("""{"op":"identify"}"""u8.ToArray());
+            await cmdStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            // Queue a second exchange on _gate while the first is in flight.
+            var queued = session.CommandAsync("""{"op":"info"}"""u8.ToArray());
+
+            session.Dispose();
+            Assert.False(session.IsOpen);
+            Assert.False(inFlight.IsCompleted);
+
+            allowCmdFinish.TrySetResult();
+            await inFlight.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var queuedEx = await Assert.ThrowsAsync<BridgeLanException>(() => queued.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal("sec2_session_expired", queuedEx.Code);
+
+            var postEx = await Assert.ThrowsAsync<BridgeLanException>(() =>
+                session.CommandAsync("""{"op":"info"}"""u8.ToArray()).WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal("sec2_session_expired", postEx.Code);
+
+            Assert.Single(device.Commands);
+            Assert.Equal("""{"op":"identify"}""", device.Commands[0]);
+        }
+        finally
+        {
+            allowCmdFinish.TrySetResult();
+            session.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task BridgeLanSec2Session_DisposeAsync_AwaitsInFlightCommandEvenAfterDisposeAndInvalidates()
+    {
+        var device = new FakeSec2Device("dks-local", "grant-pass");
+        var cmdStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowCmdFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var client = new BridgeLanClient(new StubHttpMessageHandler(async (req, ct) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/prov/sec2/cmd")
+            {
+                cmdStarted.TrySetResult();
+                await allowCmdFinish.Task.WaitAsync(ct).ConfigureAwait(false);
+            }
+
+            return await device.Handle(req, ct).ConfigureAwait(false);
+        }));
+
+        var session = await client.OpenSec2SessionAsync("192.168.1.20", "dks-local", "grant-pass");
+        try
+        {
+            var inFlight = session.CommandAsync("""{"op":"identify"}"""u8.ToArray());
+            await cmdStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            session.Dispose();
+            var disposeAsyncTask = session.DisposeAsync().AsTask();
+            Assert.False(disposeAsyncTask.IsCompleted);
+
+            allowCmdFinish.TrySetResult();
+            await inFlight.WaitAsync(TimeSpan.FromSeconds(5));
+            await disposeAsyncTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.False(session.IsOpen);
+            var postEx = await Assert.ThrowsAsync<BridgeLanException>(() =>
+                session.CommandAsync("""{"op":"info"}"""u8.ToArray()).WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal("sec2_session_expired", postEx.Code);
+        }
+        finally
+        {
+            allowCmdFinish.TrySetResult();
+            await session.DisposeAsync();
+        }
+
+        // Idle DisposeAsync also closes the session.
+        var idleDevice = new FakeSec2Device("dks-local", "grant-pass");
+        using var idleClient = new BridgeLanClient(new StubHttpMessageHandler(idleDevice.Handle));
+        var idleSession = await idleClient.OpenSec2SessionAsync("192.168.1.20", "dks-local", "grant-pass");
+        Assert.True(idleSession.IsOpen);
+        await idleSession.DisposeAsync();
+        Assert.False(idleSession.IsOpen);
+        var idleEx = await Assert.ThrowsAsync<BridgeLanException>(() =>
+            idleSession.CommandAsync("""{"op":"info"}"""u8.ToArray()).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal("sec2_session_expired", idleEx.Code);
+    }
+
     private sealed class SyncProgress<T>(Action<T> onReport) : IProgress<T>
     {
         public void Report(T value) => onReport(value);
@@ -440,6 +660,11 @@ public sealed class BridgeLanClientTests
             var path = request.RequestUri!.AbsolutePath;
             if (path.EndsWith("/session", StringComparison.Ordinal))
             {
+                if (_cipher is not null && !request.Headers.Contains("Cookie"))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.Conflict) { Content = new StringContent("busy") };
+                }
+
                 return body.Length > 200 ? Cmd0(body) : Cmd1(body);
             }
 
@@ -461,7 +686,14 @@ public sealed class BridgeLanClientTests
             Commands.Add(json);
             if (json.Contains("\"op\":\"logout\"", StringComparison.Ordinal))
             {
-                return Octets(_cipher.Encrypt("""{"ok":true,"op":"logout"}"""u8));
+                using var cipher = _cipher;
+                _cipher = null;
+                return Octets(cipher.Encrypt("""{"ok":true,"op":"logout"}"""u8));
+            }
+
+            if (json is """{"op":"info"}""" or """{"op":"identify"}""")
+            {
+                return Octets(_cipher.Encrypt("""{"ok":true}"""u8));
             }
 
             if (json.Contains("\"op\":\"ota_begin\"", StringComparison.Ordinal))

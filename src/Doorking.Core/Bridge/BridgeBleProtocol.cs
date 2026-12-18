@@ -13,25 +13,7 @@ public sealed class BridgeBleException(string code, string? message = null)
 }
 
 /// <summary>Decoded 3-byte BLE Security 2 frame (<c>[channel: u8, len_be: u16, payload...]</c>).</summary>
-public sealed record BleSec2Frame(byte Channel, byte[] Payload)
-{
-    public bool Equals(BleSec2Frame? other) =>
-        other is not null && Channel == other.Channel && Payload.AsSpan().SequenceEqual(other.Payload);
-
-    public override int GetHashCode()
-    {
-        var hash = new HashCode();
-        hash.Add(Channel);
-        hash.Add(Payload.Length);
-        if (Payload.Length > 0)
-        {
-            hash.Add(Payload[0]);
-            hash.Add(Payload[^1]);
-        }
-
-        return hash.ToHashCode();
-    }
-}
+public sealed record BleSec2Frame(byte Channel, byte[] Payload);
 
 /// <summary>
 /// Pure-C# BLE GATT protocol constants, NDJSON &amp; Security 2 frame chunking/reassembly,
@@ -70,9 +52,6 @@ public static class BridgeBleProtocol
     /// <summary>Computes ATT write payload size: <c>max(20, min(mtu - 3, 512))</c>.</summary>
     public static int GetAttPayloadSize(int mtu) =>
         Math.Max(MinAttPayload, Math.Min(mtu - 3, MaxAttPayload));
-
-    /// <summary>True when <paramref name="mtu"/> meets the minimum 40-byte requirement for BLE OTA ACK notifications.</summary>
-    public static bool IsOtaMtuSupported(int mtu) => mtu >= MinOtaMtu;
 
     /// <summary>Throws <see cref="BridgeBleException"/> (<c>mtu_too_small</c>) when negotiated <paramref name="mtu"/> is below 40.</summary>
     public static void RequireOtaMtu(int mtu)
@@ -172,29 +151,6 @@ public static class BridgeBleProtocol
         BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(1, 2), (ushort)payload.Length);
         payload.CopyTo(frame.AsSpan(3));
         return frame;
-    }
-
-    /// <summary>Decodes a single complete 3-byte BLE Security 2 frame.</summary>
-    public static BleSec2Frame DecodeSec2Frame(ReadOnlySpan<byte> frameBytes)
-    {
-        if (frameBytes.Length < 4 || frameBytes.Length > Sec2MaxFrameBytes)
-        {
-            throw new BridgeBleException("sec2_invalid_payload");
-        }
-
-        var channel = frameBytes[0];
-        if (channel is not (ChanSec2Session or ChanSec2Cmd))
-        {
-            throw new BridgeBleException("sec2_invalid_payload");
-        }
-
-        var len = BinaryPrimitives.ReadUInt16BigEndian(frameBytes.Slice(1, 2));
-        if (len == 0 || 3 + len != frameBytes.Length)
-        {
-            throw new BridgeBleException("sec2_invalid_payload");
-        }
-
-        return new BleSec2Frame(channel, frameBytes[3..].ToArray());
     }
 
     /// <summary>Encodes a BLE GATT OTA packet: <c>[offset_le32, payload...]</c>.</summary>

@@ -36,6 +36,19 @@ public abstract record Rc9CommandValidation(string Normalized)
     public sealed record Invalid(string Normalized, string Reason) : Rc9CommandValidation(Normalized);
 }
 
+public sealed record BridgeRadioSettingsDiff(BridgeRadioUpdateRequest Diff, int Count)
+{
+    public bool TooMany => Count > BridgeAdminHelpers.MaxRadioCommands;
+}
+
+public sealed record Rc9BatchValidation(
+    IReadOnlyList<string> Commands,
+    IReadOnlyDictionary<int, string> Errors,
+    string? ListError)
+{
+    public bool Valid => ListError is null && Errors.Count == 0;
+}
+
 /// <summary>
 /// Pure helper functions, validation rules, E220 lookup tables, and per-bridge WebSocket lock registry
 /// matching <c>api/src/bridge-admin.ts</c>, <c>DKS-RS232-USB-BRIDGE/main/dks_admin_req.h</c>, and <c>admin_req.c</c>.
@@ -45,6 +58,7 @@ public static partial class BridgeAdminHelpers
     public const long RtcEpochMin = 1_700_000_000L;
     public const long RtcEpochMax = 4_102_444_800L;
     public const int LogTagMaxLength = 31;
+    public const int MaxRadioCommands = 8;
 
     public const string E220NoReplyGuidance =
         "The SH-L1A radio module did not reply. Flip the hardware M0=1 / M1=1 slide switch into Config mode, confirm USB/UART seating, and try again.";
@@ -122,9 +136,6 @@ public static partial class BridgeAdminHelpers
     [GeneratedRegex(@"^\d+$", RegexOptions.CultureInvariant)]
     private static partial Regex PlainDecRegex();
 
-    [GeneratedRegex(@"^[0-9a-f]{1,4}$", RegexOptions.CultureInvariant)]
-    private static partial Regex Hex1To4Regex();
-
     [GeneratedRegex(@"^[a-z0-9-]{1,32}$", RegexOptions.CultureInvariant)]
     private static partial Regex BridgeHostnameRegex();
 
@@ -137,7 +148,7 @@ public static partial class BridgeAdminHelpers
     [GeneratedRegex(@"^ATE[01]?$", RegexOptions.CultureInvariant)]
     private static partial Regex AteRegex();
 
-    [GeneratedRegex(@"^[A-Za-z0-9-]{8,12}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^([0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{4})-?([0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{4})$", RegexOptions.CultureInvariant)]
     private static partial Regex ConsoleAuthCodeRegex();
 
     // --- USB Radio Detection ---
@@ -146,102 +157,36 @@ public static partial class BridgeAdminHelpers
     /// Identifies the connected USB DTU transceiver from <see cref="BridgeSerialStatus"/>.
     /// Returns <see langword="null"/> when <c>!serial.Ready</c> or VID:PID is unknown.
     /// </summary>
-    public static UsbRadioKind? DetectUsbRadioKind(BridgeSerialStatus? serial) =>
-        serial is null ? null : DetectUsbRadioKind(serial.Ready, serial.UsbVid, serial.UsbPid);
-
-    /// <summary>
-    /// Identifies the connected USB DTU transceiver from raw <paramref name="ready"/>, <paramref name="usbVid"/>
-    /// (hex string, <c>0x</c>-prefixed hex, decimal string, or numeric value), and <paramref name="usbPid"/>.
-    /// </summary>
-    public static UsbRadioKind? DetectUsbRadioKind(bool ready, object? usbVid, object? usbPid)
+    public static UsbRadioKind? DetectUsbRadioKind(BridgeSerialStatus? serial) => serial switch
     {
-        if (!ready)
-        {
-            return null;
-        }
-
-        var vid = NormalizeUsbHexId(usbVid);
-        var pid = NormalizeUsbHexId(usbPid);
-        if (vid == "10c4" && pid == "ea60")
-        {
-            return UsbRadioKind.ShL1a;
-        }
-
-        if (vid == "1a86" && pid == "55d3")
-        {
-            return UsbRadioKind.Waveshare;
-        }
-
-        // FlexibleStringConverter deserializes numeric JSON VID/PID values as decimal strings
-        // (e.g. "4292"/"60000" for 0x10c4:0xea60, "6790"/"21971" for 0x1a86:0x55d3).
-        if (TryDecimalPairAsHex(usbVid, usbPid) is { } decPair)
-        {
-            if (decPair.Vid == "10c4" && decPair.Pid == "ea60")
-            {
-                return UsbRadioKind.ShL1a;
-            }
-
-            if (decPair.Vid == "1a86" && decPair.Pid == "55d3")
-            {
-                return UsbRadioKind.Waveshare;
-            }
-        }
-
-        return null;
-    }
-
-    private static string NormalizeUsbHexId(object? value)
-    {
-        switch (value)
-        {
-            case sbyte or byte or short or ushort or int or uint or long or ulong:
-            {
-                var n = Convert.ToInt64(value, CultureInfo.InvariantCulture);
-                return n is >= 0 and <= 0xFFFF
-                    ? n.ToString("x4", CultureInfo.InvariantCulture)
-                    : string.Empty;
-            }
-            case string s:
-            {
-                var trimmed = s.Trim();
-                var stripped = trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
-                    ? trimmed[2..].ToLowerInvariant()
-                    : trimmed.ToLowerInvariant();
-                return Hex1To4Regex().IsMatch(stripped)
-                    ? stripped.PadLeft(4, '0')
-                    : string.Empty;
-            }
-            default:
-                return string.Empty;
-        }
-    }
-
-    private static (string Vid, string Pid)? TryDecimalPairAsHex(object? vid, object? pid)
-    {
-        if (vid is not string vs || pid is not string ps)
-        {
-            return null;
-        }
-
-        var vTrim = vs.Trim();
-        var pTrim = ps.Trim();
-        if (!PlainDecRegex().IsMatch(vTrim) || !PlainDecRegex().IsMatch(pTrim))
-        {
-            return null;
-        }
-
-        if (!long.TryParse(vTrim, NumberStyles.None, CultureInfo.InvariantCulture, out var vNum)
-            || !long.TryParse(pTrim, NumberStyles.None, CultureInfo.InvariantCulture, out var pNum)
-            || vNum is < 0 or > 0xFFFF
-            || pNum is < 0 or > 0xFFFF)
-        {
-            return null;
-        }
-
-        return (vNum.ToString("x4", CultureInfo.InvariantCulture), pNum.ToString("x4", CultureInfo.InvariantCulture));
-    }
+        { Ready: true, UsbVid: "10c4", UsbPid: "ea60" } => UsbRadioKind.ShL1a,
+        { Ready: true, UsbVid: "1a86", UsbPid: "55d3" } => UsbRadioKind.Waveshare,
+        _ => null,
+    };
 
     // --- Network & Server Config Validation & Diff ---
+
+    // Static provisioning requires an IP and mask; the gateway and DNS are optional.
+    public static string? ValidateProvisioningConfig(BridgeConfigureRequest request)
+    {
+        if (request.ServerUrl is { } url && !IsValidBridgeServerUrl(url))
+        {
+            return "Enter a valid server WebSocket URL (wss://).";
+        }
+
+        if (request.EthUseStatic != true)
+        {
+            return null;
+        }
+
+        if (!IsValidStrictIpv4(request.EthIp)) return "Enter a valid IPv4 static IP.";
+        if (!IsValidStrictIpv4(request.EthNetmask)) return "Enter a valid IPv4 netmask.";
+        if (!string.IsNullOrEmpty(request.EthGateway) && !IsValidStrictIpv4(request.EthGateway))
+            return "Enter a valid IPv4 gateway.";
+        if (!string.IsNullOrEmpty(request.EthDns) && !IsValidStrictIpv4(request.EthDns))
+            return "Enter a valid IPv4 DNS server.";
+        return null;
+    }
 
     /// <summary>Strict dotted-quad IPv4 check rejecting leading zeros such as <c>"01"</c>.</summary>
     public static bool IsValidStrictIpv4(string? value)
@@ -477,12 +422,12 @@ public static partial class BridgeAdminHelpers
                 mask = nextMask;
             }
 
-            if (switchingToStatic ? nextGw.Length > 0 : nextGw != current.Gw)
+            if (nextGw != (current.Gw ?? string.Empty).Trim() || (switchingToStatic && nextGw.Length > 0))
             {
                 gw = nextGw;
             }
 
-            if (switchingToStatic ? nextDns.Length > 0 : nextDns != current.Dns)
+            if (nextDns != (current.Dns ?? string.Empty).Trim() || (switchingToStatic && nextDns.Length > 0))
             {
                 dns = nextDns;
             }
@@ -896,29 +841,87 @@ public static partial class BridgeAdminHelpers
         return new Rc9CommandValidation.Valid(normalized);
     }
 
+    // Omits unset and unchanged fields; each remaining field consumes one AT command.
+    public static BridgeRadioSettingsDiff BuildRadioSettingsDiff(BridgeRadioSettings? current, BridgeRadioSettings draft)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        var count = 0;
+        int? Changed(int? previous, int? next)
+        {
+            if (next is null || next == previous)
+            {
+                return null;
+            }
+
+            count++;
+            return next;
+        }
+
+        var diff = new BridgeRadioUpdateRequest
+        {
+            Sf = Changed(current?.Sf, draft.Sf),
+            Bw = Changed(current?.Bw, draft.Bw),
+            Cr = Changed(current?.Cr, draft.Cr),
+            Pwr = Changed(current?.Pwr, draft.Pwr),
+            NetId = Changed(current?.NetId, draft.NetId),
+            TxCh = Changed(current?.TxCh, draft.TxCh),
+            RxCh = Changed(current?.RxCh, draft.RxCh),
+            Addr = Changed(current?.Addr, draft.Addr),
+            Lbt = Changed(current?.Lbt, draft.Lbt),
+            Key = Changed(current?.Key, draft.Key),
+        };
+        return new BridgeRadioSettingsDiff(diff, count);
+    }
+
+    // Checks the command limit and marks invalid commands by index among nonblank lines.
+    public static Rc9BatchValidation ValidateRc9AtCommands(IReadOnlyList<string> rawLines)
+    {
+        ArgumentNullException.ThrowIfNull(rawLines);
+        var commands = new List<string>(rawLines.Count);
+        var errors = new Dictionary<int, string>();
+        var slowCount = 0;
+        foreach (var line in rawLines)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                continue;
+            }
+
+            var index = commands.Count;
+            var result = ValidateRc9AtCommand(line);
+            commands.Add(result.Normalized);
+            switch (result)
+            {
+                case Rc9CommandValidation.Invalid invalid:
+                    errors[index] = invalid.Reason;
+                    break;
+                case Rc9CommandValidation.Valid valid when valid.Normalized is "AT+VER" or "AT+HELP":
+                    if (++slowCount > 6)
+                    {
+                        errors[index] = "Send at most 6 AT+VER or AT+HELP commands at a time.";
+                    }
+                    break;
+            }
+        }
+
+        var listError = commands.Count is >= 1 and <= MaxRadioCommands
+            ? null
+            : $"Send 1 to {MaxRadioCommands} commands of at most 48 characters each.";
+        return new Rc9BatchValidation(commands, errors, listError);
+    }
+
     // --- Console Sign-In Approval Code Normalization (AC-33) ---
 
-    /// <summary>
-    /// Validates and normalizes a USB-C console sign-in code (<c>[A-Za-z0-9-]{8,12}</c>).
-    /// Returns <c>XXXX-XXXX</c> for 8-alphanumeric codes or uppercase compact form for longer valid codes, or <see langword="null"/>.
-    /// </summary>
+    // Normalizes an eight-character Crockford Base32 code to XXXX-XXXX.
     public static string? NormalizeConsoleAuthCode(string? raw)
     {
-        var trimmed = (raw ?? string.Empty).Trim();
-        if (!ConsoleAuthCodeRegex().IsMatch(trimmed))
+        var match = ConsoleAuthCodeRegex().Match((raw ?? string.Empty).Trim());
+        if (!match.Success)
         {
             return null;
         }
 
-        var compact = trimmed.Replace("-", string.Empty, StringComparison.Ordinal).ToUpperInvariant();
-        if (compact.Length < 8)
-        {
-            return null;
-        }
-
-        return compact.Length == 8
-            ? $"{compact[..4]}-{compact[4..]}"
-            : compact;
+        return $"{match.Groups[1].Value.ToUpperInvariant()}-{match.Groups[2].Value.ToUpperInvariant()}";
     }
 }
 

@@ -1683,8 +1683,6 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 or nameof(SystemSettingsViewModel.BridgeErrorMessage)
                 or nameof(SystemSettingsViewModel.BridgeStatusMessage)
                 or nameof(SystemSettingsViewModel.GithubLatest)
-                or nameof(SystemSettingsViewModel.SelectedBridge)
-                or nameof(SystemSettingsViewModel.BridgeOta)
                 or nameof(SystemSettingsViewModel.IsConnTypeKnown)
                 or nameof(SystemSettingsViewModel.ShowBridgeSection) => SyncFlags.Bridges,
             nameof(SystemSettingsViewModel.SsoCallbackBaseUrl)
@@ -3574,11 +3572,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 ConnTypes.SerialBridge => new GateLoginUpdateRequest(
                     dksUser: null,
                     masterCode: masterCodeOrNull,
-                    connType: connTypeChange,
-                    bridgeDevice: _vm.SelectedBridge is { } picked
-                        && !string.Equals(picked.State, BridgeWire.StateRevoked, StringComparison.OrdinalIgnoreCase)
-                            ? picked.Id
-                            : null),
+                    connType: connTypeChange),
                 _ => new GateLoginUpdateRequest(
                     dksUser: DksUser.Trim(),
                     dksPassword: string.IsNullOrEmpty(DksPasswordBox.Password) ? null : DksPasswordBox.Password,

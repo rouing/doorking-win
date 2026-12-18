@@ -19,13 +19,16 @@ public sealed partial class BridgeConsoleApproveDialog : ContentDialog
 
     private readonly DoorkingApiClient _api;
     private readonly string? _defaultGatePhone;
+    private readonly bool _codeFromLink;
     private CancellationTokenSource? _lookupCts;
     private BridgeConsoleAuthInfo? _info;
+    private string? _firstAdminGateLabel;
 
-    private BridgeConsoleApproveDialog(DoorkingApiClient api, string? initialCode, string? defaultGatePhone)
+    private BridgeConsoleApproveDialog(DoorkingApiClient api, string? initialCode, string? defaultGatePhone, bool codeFromLink)
     {
         _api = api;
         _defaultGatePhone = defaultGatePhone;
+        _codeFromLink = codeFromLink;
         InitializeComponent();
         CodeBox.Text = initialCode ?? string.Empty;
         Opened += OnOpened;
@@ -43,6 +46,7 @@ public sealed partial class BridgeConsoleApproveDialog : ContentDialog
         Func<XamlRoot?> getXamlRoot,
         string? initialCode,
         string? defaultGatePhone,
+        bool codeFromLink = false,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(dialogs);
@@ -50,7 +54,7 @@ public sealed partial class BridgeConsoleApproveDialog : ContentDialog
         BridgeConsoleApproveDialog? dialog = null;
         var result = await dialogs.ShowAsync(
             getXamlRoot,
-            _ => dialog = new BridgeConsoleApproveDialog(api, initialCode, defaultGatePhone),
+            _ => dialog = new BridgeConsoleApproveDialog(api, initialCode, defaultGatePhone, codeFromLink),
             ct);
         if (dialog?._info is not { } info || result is not (ContentDialogResult.Primary or ContentDialogResult.Secondary))
         {
@@ -117,19 +121,30 @@ public sealed partial class BridgeConsoleApproveDialog : ContentDialog
 
     private bool CanLookUp() => BridgeAdminHelpers.NormalizeConsoleAuthCode(CodeBox.Text) is not null;
 
+    private void OnLinkConfirmChanged(object sender, RoutedEventArgs e) => UpdatePrimaryButtonEnabled();
+
+    private void UpdatePrimaryButtonEnabled()
+    {
+        var pending = _info is not null && string.Equals(_info.Status, "pending", StringComparison.OrdinalIgnoreCase);
+        IsPrimaryButtonEnabled = pending && (!_codeFromLink || LinkConfirmCheckBox.IsChecked == true);
+    }
+
     private async Task LoadGatesAsync()
     {
         GateCombo.Items.Clear();
+        _firstAdminGateLabel = null;
         GateCombo.Items.Add(new ComboBoxItem { Content = "Console menu (choose on bridge)", Tag = ConsoleMenuTag });
         GateCombo.SelectedIndex = 0;
         try
         {
             var reply = await _api.ListGatesAsync();
-            foreach (var gate in reply.Gates.Where(g => !string.Equals(g.Role, "resident", StringComparison.OrdinalIgnoreCase)))
+            foreach (var gate in reply.Gates.Where(g => string.Equals(g.Role, "admin", StringComparison.OrdinalIgnoreCase)))
             {
+                var display = XamlHelpers.FormatGateDisplayName(gate.SiteName, gate.PhoneNumber);
+                _firstAdminGateLabel ??= string.IsNullOrWhiteSpace(gate.SiteName) ? gate.PhoneNumber : gate.SiteName;
                 var item = new ComboBoxItem
                 {
-                    Content = XamlHelpers.FormatGateDisplayName(gate.SiteName, gate.PhoneNumber),
+                    Content = display,
                     Tag = gate.PhoneNumber,
                 };
                 GateCombo.Items.Add(item);
@@ -193,15 +208,27 @@ public sealed partial class BridgeConsoleApproveDialog : ContentDialog
     {
         _info = info;
         var pending = info is not null && string.Equals(info.Status, "pending", StringComparison.OrdinalIgnoreCase);
-        IsPrimaryButtonEnabled = pending;
+        if (pending && _codeFromLink)
+        {
+            LinkConfirmCheckBox.IsChecked = false;
+        }
+
+        UpdatePrimaryButtonEnabled();
         IsSecondaryButtonEnabled = pending;
-        DefaultButton = pending ? ContentDialogButton.Primary : ContentDialogButton.Close;
         InfoPanel.Visibility = info is null ? Visibility.Collapsed : Visibility.Visible;
         UnlinkedPanel.Visibility = pending && info is { Linked: false } ? Visibility.Visible : Visibility.Collapsed;
-        GateCombo.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
+        GateCombo.Visibility = pending && GateCombo.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        LinkConfirmPanel.Visibility = pending && _codeFromLink ? Visibility.Visible : Visibility.Collapsed;
         if (info is null)
         {
             return;
+        }
+
+        if (GateCombo.Items.FirstOrDefault() is ComboBoxItem unassignedItem)
+        {
+            unassignedItem.Content = !info.Linked && _firstAdminGateLabel is not null
+                ? $"First admin gate ({_firstAdminGateLabel})"
+                : "Console menu (choose on bridge)";
         }
 
         if (!string.IsNullOrWhiteSpace(info.GatePhone)

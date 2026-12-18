@@ -26,8 +26,8 @@ public sealed class DoorkingJsonContextTests
             """,
             DoorkingJsonContext.Default.BridgeAdminStatus)!;
         Assert.True(status.BleActive);
-        Assert.Equal("4292", status.Serial.UsbVid);
-        Assert.Equal("60000", status.Serial.UsbPid);
+        Assert.Equal("10c4", status.Serial.UsbVid);
+        Assert.Equal("ea60", status.Serial.UsbPid);
 
         var pending = JsonSerializer.Deserialize(
             """{"deviceId":"0123456789abcdef","ready":true,"alreadyRegistered":false,"boardVariant":"p4-eth","firmware":"1.20.1"}""",
@@ -143,12 +143,6 @@ public sealed class DoorkingJsonContextTests
             """{"releases":[{"id":"r1","version":"1.20.1","boardVariant":"p4-eth","sha256":"ab","sizeBytes":1024,"createdAt":"t"}]}""",
             DoorkingJsonContext.Default.BridgeOtaListReply)!;
         Assert.Single(otaList.Releases);
-
-        var dl = new BridgeBinaryDownload([1, 2, 3], "1.20.1", "p4-eth", "sha", "f.bin");
-        var dlRoundTrip = JsonSerializer.Deserialize(
-            JsonSerializer.Serialize(dl, DoorkingJsonContext.Default.BridgeBinaryDownload),
-            DoorkingJsonContext.Default.BridgeBinaryDownload)!;
-        Assert.Equal(dl, dlRoundTrip);
 
         var authInfo = JsonSerializer.Deserialize(
             """{"code":"ABCD-EFGH","deviceId":"0123456789abcdef","deviceName":"Gate","boardVariant":"p4-eth","linked":true,"gatePhone":"5550100","status":"pending","expiresAt":"t"}""",

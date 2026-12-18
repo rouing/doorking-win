@@ -101,6 +101,19 @@
                         Header="Assign to gate (optional)"
                         HorizontalAlignment="Stretch"
                         Visibility="Collapsed" />
+                    <StackPanel x:Name="LinkConfirmPanel" Spacing="4" Visibility="Collapsed">
+                        <TextBlock
+                            Text="You opened this from a link. Only approve a code that is showing on the bridge's own USB-C console right now."
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource DangerAccentBrush}"
+                            TextWrapping="Wrap" />
+                        <CheckBox
+                            x:Name="LinkConfirmCheckBox"
+                            AutomationProperties.AutomationId="BridgeConsoleApproveLinkConfirmCheckBox"
+                            Content="The code on the bridge console matches"
+                            Checked="OnLinkConfirmChanged"
+                            Unchecked="OnLinkConfirmChanged" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </StackPanel>

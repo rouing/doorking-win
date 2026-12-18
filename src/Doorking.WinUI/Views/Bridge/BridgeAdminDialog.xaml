@@ -366,6 +366,11 @@
                                         Content="Reveal break-glass user"
                                         IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.LocalAuthBusy), Mode=OneWay}"
                                         Click="OnRevealUserClick" />
+                                    <Button
+                                        AutomationProperties.AutomationId="BridgeAdminHideCredentialsButton"
+                                        Content="Hide"
+                                        Visibility="{x:Bind local:BridgeAdminDialog.CredentialsVisibility(Vm.LocalGrant, Vm.BreakGlassUser), Mode=OneWay}"
+                                        Click="OnHideCredentialsClick" />
                                 </StackPanel>
                                 <TextBlock
                                     AutomationProperties.AutomationId="BridgeAdminCredentialText"
