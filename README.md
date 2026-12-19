@@ -24,7 +24,7 @@
 
 ## Overview
 
-**DoorKing Gate Manager for Windows 11** is a native desktop client for self-hosted [`doorking-api`](https://github.com/rouing/doorking-api) servers. It gives residents a one-tap gate buzz and entry-code portal with Windows 11 system tray access, and gives property managers a full desktop console for directory editing, live relay control, camera playback, board configuration, and DKS Cloud synchronization.
+**DoorKing Gate Manager for Windows 11** is a native desktop client for self-hosted [`doorking-api`](https://github.com/rouing/doorking-api) servers. It gives residents a one-tap gate buzz and entry-code portal with Windows 11 system tray access, and gives property managers a full desktop console for directory editing, live relay control, camera playback, board configuration, and DKS Cloud synchronization. It manages both Series-30 gates and DoorKing 1812 board gates (see [DoorKing 1812 Board Family Support](#doorking-1812-board-family-support)).
 
 ---
 
@@ -39,7 +39,7 @@
 
 ### Resident Self-Service Portal
 - **One-Tap Gate Buzz:** Trigger authorized gate relays with live status and cooldown tracking from the main window or the system tray menu.
-- **Entry Code & Welcome PDF:** Auto-remasking 4-digit keypad entry code with one-click copy, daily-capped code reroll, and printable resident instructions PDF export.
+- **Entry Code & Welcome PDF:** Auto-remasking 4-digit keypad entry code (5 digits on DoorKing 1812 gates) with one-click copy, daily-capped code reroll, and printable resident instructions PDF export.
 - **Unit Activity & Requests:** Personal gate activity feed with native H.265 video clip and snapshot viewer, unfamiliar-activity reporting, and self-service directory change requests.
 
 ### Staff & HOA Administration
@@ -48,7 +48,7 @@
 - **Live Relays & Controller Sync:** Recognizes all 8 gate connection types: the 7 server-initiated transports (**DKS Cellular** `dks_cellular`, **DKS Data over IP** `dks_data_ip`, **DKS VoIP Voice + Data** `dks_voip`, **IM Server Modem** `im_server_modem`, and server-enabled **Network (TCP)** `network_tcp`, **RS-232 Direct** `rs232`, and **Serial Bridge** `serial_bridge`, plus dual-panel `dksPhone` shared System IDs) alongside client-initiated **Local RS-232 (Web Serial)** (`local_serial`). Honors `capabilities.serverInitiated` (`SupportsServerInitiated`) and `capabilities.liveRelays` (`SupportsLiveRelays`) with capability-aware live relay pulse/hold/cancel controls, field-by-field diff preview before sending working-copy changes to the physical gate controller, pull/reset actions, and real-time Server-Sent Events job progress logs. On `local_serial` gates, server-initiated Pull, Send, and Live Relays controls are disabled with a clear desktop Web Serial hint while **Directory**, working-copy editing, **Transactions**, **Insights**, **History**, **Cameras**, **Board Settings**, and **Resident Portal** entry codes/activity continue working normally.
 - **Schedules:** Create, edit, toggle, run, and delete automated schedules; on `local_serial` gates, schedule actions are restricted to server-side camera `snapshots` (`pull_snapshots`) with an inline desktop Web Serial notice.
 - **History & Rollback:** Audit trail organized by **Gate users**, **Past pulls** archive, collapsible **Email Delivery Log**, and revertible **Events**.
-- **Board Settings:** Dedicated tabs for Facility Codes, Holidays, Security Levels, Hold Open schedules, Display messages, Anti-Pass Back, Elevators, Relays, and Gate Settings.
+- **Board Settings:** Dedicated tabs for Facility Codes, Holidays, Security Levels, Hold Open schedules, Display messages, Anti-Pass Back, Elevators, Relays, and Gate Settings on Series-30 gates. DoorKing 1812 gates instead get a settings view generated from the server's field metadata (see [DoorKing 1812 Board Family Support](#doorking-1812-board-family-support)).
 - **System Settings:**
   - **Gate Users:** Create User and Admin Edit User dialogs covering role, email, phone, per-user SSO mode (`off` / `optional` / `required`), force password reset, delete MFA, resend invite, and resident portal removal.
   - **Community Branding & Custom Domain:** Per-gate display name, URL slug, accent color, logo upload/removal, FQDN custom domain binding (`community.example.org`), CNAME/A/AAAA and `_doorking-verify` TXT DNS verification, one-click copy buttons, and safe removal warnings.
@@ -66,6 +66,20 @@
     - **Provision Overlay (LAN & Bluetooth LE):** Discovers bridges on the LAN via DNS-SD (`_dks-bridge._tcp`) or manual private-LAN IPv4/`.local` host, or over Bluetooth LE (WinRT GATT). Supports Protocomm Security 2 (RFC 5054 3072-bit SRP6a + AES-256-GCM) sign-in with a one-time grant or break-glass user, **Save & Claim** in one step, and local `.bin` firmware flashing over LAN or BLE (4 MiB max).
     - **Console Sign-In Approval:** Approves a code-based (`XXXX-XXXX`) USB-C console sign-in from the **Approve console sign-in** button in System Settings or a `doorking://approve` deep link. Deep-linked approvals require confirming **"The code on the bridge console matches"** before submitting.
   - **Cameras, API Keys, Webhooks & Resident Portal:** Dahua/Amcrest P2P camera configuration with live MJPEG camera streaming, **Gate Configuration** (including `serial_bridge` bridge selection, read-only guard `UnknownConnTypeNote` if a future connection type is encountered, and preservation of saved `local_serial` gates and serial baud rate without resetting to `dks_cellular`, while requiring on-site desktop Web Serial verification for `local_serial` master code changes), **Working Copy Files**, Scoped API Keys, signed outbound Webhooks, and per-gate **Allow resident social sign-in** (`allowSocialLogin`) toggle.
+
+### DoorKing 1812 Board Family Support
+A gate belongs to one of two board families, reported by the server as `systemFamily`: `series30` (the default, and what every gate added before 1812 support is) or `series1812` (the DoorKing 1812 board). The family is chosen when a gate is added in **Gate Picker** (**Series 30** or **Series 1812** selector) and cannot be changed afterwards. Gates on the 1812 family show a `1812` chip and a board summary (board ID, firmware revision, and compatibility suffix) taken from the server's `boardInfo`.
+
+- **What an 1812 gate has:** 100 directory slots (50 named residents plus 50 device-only slots), 8 relays (numbered 0 to 7), 5-digit entry codes, and per-resident time zones T0 to T6. The server syncs the board as a 6,144-byte image, so sends are much smaller than on Series-30 (about 131 KB).
+- **What an 1812 gate does not have:** Tracker expansion relays, elevators, Anti-Pass Back, area codes, directory digits, the hidden-directory option, and security levels. The app hides or blocks these controls on 1812 gates.
+- **Supported connection types:** **DKS Cellular** (`dks_cellular`), **IM Server Modem** (`im_server_modem`), **Network (TCP)** (`network_tcp`, default port **1500** on 1812 versus **1040** on Series-30), **RS-232 Direct** (`rs232`), and **Local RS-232 (Web Serial)** (`local_serial`). **DKS Data over IP** (`dks_data_ip`), **DKS VoIP Voice + Data** (`dks_voip`), and **Serial Bridge** (`serial_bridge`) are not offered for 1812 gates, and the server rejects the first two with `400`. Direct connections show a full-image note ("6 KB" instead of "131 KB") in the Gate Picker and in the Send preview.
+- **Directory editor:** An 1812 resident/device dialog with slot selection (`01` to `50` and device-only `dev-51` to `dev-100`, showing only vacant slots when adding), a 15-character name, a phone number (only on directory codes 24 to 50, up to 20 characters), device type (**Card**, **Transmitter**, **Access Code**, **Other**) with a range-checked device number, a 5-digit entry code generator that avoids collisions and weak codes, relay mode (momentary or hold), and mutually exclusive time zone toggles T0 to T6. A warning shows when a slot's stored directory code does not match its position.
+- **Board Settings:** A schema-driven view with one card per setting. The editor for each card (switch, drop-down, number, time range, day mask, relay mask, date, device, or text) is picked from the setting's `kind`, with `min`/`max`, `options`, and help text supplied by the server, and values are checked before they are saved. Secret values (for example passwords) arrive masked, are never sent back unchanged, and use a password box. Settings that only apply to certain board firmware show a plain-English notice, and a board-level notice appears for firmware revisions with known limits (for example firmware 5 or older limits the SMTP port to 25).
+- **Relays:** All 8 relays show with **Hold** and **Release** only (no timed pulse). The relay state **Unknown (comm error)** (code `"2"`) means an expansion relay is not responding. Relay names are edited inline, limited to 15 characters on 1812 (24 on Series-30), and saved as the board settings `relay0Name` to `relay7Name`. Only changed names are sent, and clearing a name sends an empty value rather than "Relay N".
+- **Network (TCP) is tap-to-act:** A direct `network_tcp` connection to an 1812 board pauses the board's own transaction emails while connected, so the app never polls relay status in the background. Relays are refreshed manually, an info bar explains why, and schedules that pull over this connection show a note that each pull briefly pauses board emails.
+- **Sending is server-gated:** The server flag `DKS_ENABLE_1812_WRITES` (config `dks.enable1812Writes`) defaults to `false`. While it is off (`capabilities.writesEnabled` is `false`), **Send** and the `send` schedule action are disabled with a notice on 1812 gates, and the server answers sends with `409`. You can still edit and save the working copy. 1812 sending has not yet been verified on live hardware, which is why the flag is off by default.
+- **Transactions:** Rows show an **Email Sent** badge when the 1812 board emailed that event.
+- **Resident Portal:** The portal shows up to 8 relays per 1812 unit (based on the gate's `maxRelays`) and 5-digit entry codes.
 
 ### Account & Security Settings
 - **Personal Preferences:** Theme switcher (System / Light / Dark), per-category Email & Push alert toggles, and Windows Hello lock toggle.
@@ -101,7 +115,9 @@ Download the latest installer or portable archive for your architecture (**ARM64
 dotnet test .\tests\Doorking.Core.Tests\Doorking.Core.Tests.csproj -c Release
 ```
 
-The WinUI project (XAML, WinRT Bluetooth, DNS-SD) is not covered by these tests. XAML compiles only on the `windows-latest` CI runner, so check the build workflow after pushing UI changes.
+The WinUI project (XAML, WinRT Bluetooth, DNS-SD) is not covered by these tests. XAML compiles only on the `windows-latest` CI runner, so check the build workflow after pushing UI changes. This applies to all of the 1812 UI (the schema settings panel, the 1812 resident editor, relay panel, and Gate Picker family selector).
+
+The suite covers the 1812 logic in `Doorking.Core`: JSON round-trips through `DoorkingJsonContext` (including Series-30 payloads without the new fields), the 1812 helpers (`Series1812Helper`, `SettingValue1812`, `Series1812ResidentHelper`, `RelayHelper`, `ConnTypeHelper`, `TransactionHelper`), and the view models (`SettingsViewModels1812Tests`, `StaffViewModels1812Tests`, plus the shared `ViewModelsAndDiTests`), including relay renames sent as changed `relayNNName` keys through the settings endpoint and the Tracker expansion guards.
 
 ### Build and Launch (`winapp run`)
 
@@ -132,6 +148,23 @@ winapp package .\src\Doorking.WinUI\Doorking.WinUI.csproj --arch arm64 --cert .\
 ## Architecture
 
 `Doorking.Core` holds everything that has no Windows dependency: API/SSE client, models, view models, deep-link parsing, and the bridge protocols (`BridgeLanClient`, `Sec2Client`, `BridgeBleProtocol`, `BridgeAdminHelpers`). `Doorking.WinUI` holds the XAML views and Windows-only services. The Bluetooth wire protocol (`BridgeBleProtocol`) lives in Core and is unit-tested on Linux; `WinRtBridgeBleClient` in WinUI only handles WinRT GATT transport. `OverlayHostService` hosts the full-window overlays.
+
+### DoorKing 1812 Support in the Code
+
+1812 behavior is capability-driven: view models read `systemFamily`, `boardInfo`, and the extended `capabilities` (`maxRelays`, `writesEnabled`, `entryCodeDigits`, `supports*`) from the API and expose them to XAML, so Series-30 gates behave exactly as before. The family-specific logic lives in `Doorking.Core` and is shared by every view:
+
+| Helper | Purpose |
+| --- | --- |
+| `SystemFamilies`, `ConnTypes.Series1812Allowed` (`Models/ApiModels.cs`) | Wire values for the board family and the connection types an 1812 gate may use |
+| `Series1812Helper` (`Domain/`) | 1812 limits (8 relays, 15-character relay names, 6,144-byte image, default port 1500), relay-name patch building (`relay0Name`..`relay7Name`), firmware notices from `boardInfo`, the `Unknown (comm error)` relay label, and the TCP email-pause note |
+| `SettingValue1812` (`Domain/`) | Parsers, formatters, and validators for schema setting kinds (booleans, time ranges, day masks, relay masks, dates, device numbers) and the secret-mask guard that stops masked values being sent back |
+| `Series1812ResidentHelper` (`ViewModels/`) | Slot keys (`01`..`50`, `dev-51`..`dev-100`), name, phone, device-number and time-zone validation, and 5-digit entry code generation |
+| `RelayHelper`, `ConnTypeHelper` (`Domain/`) | Family-aware overloads: relays 0 to 7 on 1812 and no tracker command relays, connection options per family, default network port, and full-image sync copy |
+| `TransactionHelper` (`Domain/`) | The **Email Sent** badge text |
+
+The **Board Settings** pane (`BoardSettingsControl`) switches to schema mode when an 1812 gate returns schema fields. `SchemaSettingsPanelBuilder` (`Views/SchemaSettingsPanel.cs`) builds one WinUI card per `GateSettingRowDto`, choosing the editor from its `Kind` and showing firmware and writes-disabled `InfoBar`s; the same control can be pinned to one settings group when embedded elsewhere.
+
+API JSON uses source-generated `System.Text.Json` (`DoorkingJsonContext`, `Models/DoorkingJsonContext.cs`), so every DTO and collection type that is serialized must have a `[JsonSerializable]` entry. The 1812 additions registered there are `BoardInfoDto`, `GateSettingOptionDto`, and `IReadOnlyList<GateSettingOptionDto>` (the exact collection type used by `GateSettingRowDto.Options`), next to the existing `GateSettingRowDto` and `SettingsReply` entries. Register any new DTO or collection type the same way.
 
 ```text
 doorking-win/
