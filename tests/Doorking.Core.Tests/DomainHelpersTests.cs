@@ -1188,4 +1188,106 @@ public sealed class DomainHelpersTests
     [InlineData("1.0.0", null, false)]
     public void ConnTypeHelper_IsNewerSemver(string? candidate, string? current, bool expected) =>
         Assert.Equal(expected, ConnTypeHelper.IsNewerSemver(candidate, current));
+
+    [Fact]
+    public void RelayHelper_Series1812_ReturnsEightRelaysAndNeverMarksTrackerCommandRelay()
+    {
+        var tracker = new GateTrackerDto { Enabled = true, Tracker1 = true, Tracker2 = true };
+
+        var relays1812 = RelayHelper.GetTrackerRelays(tracker, SystemFamilies.Series1812);
+        var openable1812 = RelayHelper.GetOpenableRelays(tracker, SystemFamilies.Series1812);
+        Assert.Equal([0, 1, 2, 3, 4, 5, 6, 7], relays1812);
+        Assert.Equal([0, 1, 2, 3, 4, 5, 6, 7], openable1812);
+        Assert.False(RelayHelper.IsTrackerCommandRelay(1, tracker, SystemFamilies.Series1812));
+        Assert.False(RelayHelper.IsTrackerCommandRelay(2, tracker, SystemFamilies.Series1812));
+        Assert.Equal(string.Empty, RelayHelper.GetTrackerCommandNote(1, tracker, SystemFamilies.Series1812));
+
+        // Series-30 / null remains unchanged.
+        Assert.Equal(19, RelayHelper.GetTrackerRelays(tracker).Count);
+        Assert.Equal(17, RelayHelper.GetOpenableRelays(tracker).Count);
+        Assert.True(RelayHelper.IsTrackerCommandRelay(1, tracker));
+        Assert.True(RelayHelper.IsTrackerCommandRelay(2, tracker, SystemFamilies.Series30));
+    }
+
+    [Fact]
+    public void ConnTypeHelper_Series1812_FiltersAllowedTypesAndCopy()
+    {
+        var transports = new TransportsInfo(networkEnabled: true, serialEnabled: true) { BridgeEnabled = true };
+        var options1812 = ConnTypeHelper.GetAvailableOptions(transports, systemFamily: SystemFamilies.Series1812);
+        var values1812 = options1812.Select(o => o.Value).ToArray();
+
+        Assert.Contains(ConnTypes.DksCellular, values1812);
+        Assert.Contains(ConnTypes.ImServerModem, values1812);
+        Assert.Contains(ConnTypes.NetworkTcp, values1812);
+        Assert.Contains(ConnTypes.Rs232, values1812);
+        Assert.DoesNotContain(ConnTypes.DksDataIp, values1812);
+        Assert.DoesNotContain(ConnTypes.DksVoip, values1812);
+        Assert.DoesNotContain(ConnTypes.SerialBridge, values1812);
+
+        // Saved current type stays selectable even if not normally allowed.
+        var withCurrent = ConnTypeHelper.GetAvailableOptions(transports, ConnTypes.DksDataIp, SystemFamilies.Series1812);
+        Assert.Contains(withCurrent, o => o.Value == ConnTypes.DksDataIp);
+
+        Assert.Contains("RS-232", ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnTypes.Rs232));
+        Assert.Contains("6 KB", ConnTypeHelper.GetFullImageSyncNote(SystemFamilies.Series1812));
+        Assert.Contains("131 KB", ConnTypeHelper.GetFullImageSyncNote(SystemFamilies.Series30));
+        Assert.Equal("Default port: 1500", ConnTypeHelper.FormatAllowedPortsHint(null, SystemFamilies.Series1812));
+        Assert.Equal("Default port: 1040", ConnTypeHelper.FormatAllowedPortsHint(null));
+    }
+
+    [Fact]
+    public void TransactionHelper_GetEmailSentBadgeText_ReturnsBadgeOnlyWhenTrue()
+    {
+        Assert.Equal("Email Sent", TransactionHelper.GetEmailSentBadgeText(new TransactionRowDto { EmailSent = true }));
+        Assert.Null(TransactionHelper.GetEmailSentBadgeText(new TransactionRowDto { EmailSent = false }));
+        Assert.Null(TransactionHelper.GetEmailSentBadgeText(new TransactionRowDto()));
+        Assert.Null(TransactionHelper.GetEmailSentBadgeText(null));
+    }
+
+    [Fact]
+    public void Series1812Helper_LimitsFirmwareAndRelayNamePatch()
+    {
+        Assert.Equal(15, Series1812Helper.RelayNameMaxLength(SystemFamilies.Series1812));
+        Assert.Equal(24, Series1812Helper.RelayNameMaxLength(SystemFamilies.Series30));
+        Assert.Equal(24, Series1812Helper.RelayNameMaxLength(null));
+
+        Assert.Equal(1500, Series1812Helper.DefaultNetPort(SystemFamilies.Series1812));
+        Assert.Equal(1040, Series1812Helper.DefaultNetPort(SystemFamilies.Series30));
+        Assert.Equal(1040, Series1812Helper.DefaultNetPort(null));
+
+        Assert.True(Series1812Helper.IsUnknownRelay("2"));
+        Assert.False(Series1812Helper.IsUnknownRelay("0"));
+        Assert.False(Series1812Helper.IsUnknownRelay("1"));
+        Assert.False(Series1812Helper.IsUnknownRelay(null));
+
+        var fw5 = new BoardInfoDto(1812, 5, "A");
+        Assert.Contains("SMTP port is limited to 25", Series1812Helper.BoardFirmwareNotice(fw5)!);
+        Assert.Contains("speaker during dialing", Series1812Helper.BoardFirmwareNotice(fw5)!);
+        Assert.Contains("speaker during dialing", Series1812Helper.BoardFirmwareNotice(new BoardInfoDto(1812, 11))!);
+        Assert.Null(Series1812Helper.BoardFirmwareNotice(new BoardInfoDto(1812, 15)));
+        Assert.Contains("above 20", Series1812Helper.BoardFirmwareNotice(new BoardInfoDto(1812, 21))!);
+        Assert.Null(Series1812Helper.BoardFirmwareNotice(null));
+
+        var setting = new GateSettingRowDto { Key = "smtpPort", MinFwRev = 6 };
+        Assert.Equal("Requires firmware 6 or newer (board is on 5).", Series1812Helper.SettingFirmwareNotice(setting, fw5));
+        Assert.Null(Series1812Helper.SettingFirmwareNotice(setting, new BoardInfoDto(1812, 6)));
+
+        var prev = new Dictionary<string, string>
+        {
+            ["0"] = "Main Gate",
+            ["1"] = "Side Door",
+            ["2"] = "Old Name",
+        };
+        var next = new Dictionary<string, string>
+        {
+            ["0"] = "Main Gate",
+            ["1"] = "Very Long Relay Name Here",
+            ["2"] = "Relay 2",
+        };
+        var patch = Series1812Helper.ChangedRelayNameSettings(prev, next);
+        Assert.Equal(2, patch.Count);
+        Assert.False(patch.ContainsKey("relay0Name"));
+        Assert.Equal("Very Long Relay", patch["relay1Name"]);
+        Assert.Equal(string.Empty, patch["relay2Name"]);
+    }
 }

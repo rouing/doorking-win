@@ -168,10 +168,10 @@ public static class XamlHelpers
 
         return string.Join(", ", actions.Select(static action => action switch
         {
-            "pull_residents" => "Pull Residents",
-            "pull_transactions" => "Pull Transactions",
-            "pull_snapshots" => "Pull Snapshots",
-            "send_changes" => "Send Changes",
+            "residents" or "pull_residents" => "Pull Residents",
+            "transactions" or "pull_transactions" => "Pull Transactions",
+            "snapshots" or "pull_snapshots" => "Pull Snapshots",
+            "send" or "send_changes" => "Send Changes",
             _ => action,
         }));
     }

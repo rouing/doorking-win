@@ -1,0 +1,566 @@
+using System.Net;
+using System.Text.Json;
+using Doorking.Core.Auth;
+using Doorking.Core.Bridge;
+using Doorking.Core.Domain;
+using Doorking.Core.Models;
+using Doorking.Core.Network;
+using Doorking.Core.ViewModels;
+using Xunit;
+
+namespace Doorking.Core.Tests;
+
+public sealed class SettingsViewModels1812Tests
+{
+    private static DoorkingApiClient CreateApi(Func<HttpRequestMessage, HttpResponseMessage> handler)
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "dks_test_token"));
+        var stub = new StubHttpMessageHandler(handler);
+        var httpClient = new HttpClient(stub);
+        return new DoorkingApiClient(httpClient, store);
+    }
+
+    [Fact]
+    public void GatePickerViewModel_NormalizeAddGateRequest_SetsFamilyAndDefaultNetPort()
+    {
+        var series1812 = GatePickerViewModel.NormalizeAddGateRequest(new AddGateRequest(
+            phoneNumber: "5550100",
+            masterCode: "1234",
+            dksUser: null,
+            dksPassword: null,
+            connType: ConnTypes.NetworkTcp,
+            netHost: "192.0.2.10",
+            netPort: null,
+            systemFamily: SystemFamilies.Series1812));
+
+        Assert.Equal(SystemFamilies.Series1812, series1812.SystemFamily);
+        Assert.Equal(Series1812Helper.Series1812DefaultNetPort, series1812.NetPort);
+
+        var series30 = GatePickerViewModel.NormalizeAddGateRequest(new AddGateRequest(
+            phoneNumber: "5550101",
+            masterCode: "1234",
+            dksUser: null,
+            dksPassword: null,
+            connType: ConnTypes.NetworkTcp,
+            netHost: "192.0.2.11",
+            netPort: null,
+            systemFamily: null));
+
+        Assert.Equal(SystemFamilies.Series30, series30.SystemFamily);
+        Assert.Equal(ConnTypeHelper.DefaultNetPort, series30.NetPort);
+    }
+
+    [Fact]
+    public void GatePickerViewModel_GetAddGateValidationError_RejectsDisallowedConnTypesFor1812()
+    {
+        var api = CreateApi(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        var vm = new GatePickerViewModel(api, store)
+        {
+            Transports = new TransportsInfo { NetworkEnabled = true, SerialEnabled = true, BridgeEnabled = true },
+        };
+
+        var disallowed = new AddGateRequest(
+            phoneNumber: "5550100",
+            masterCode: "1234",
+            dksUser: "user",
+            dksPassword: "secret",
+            connType: ConnTypes.DksDataIp,
+            systemFamily: SystemFamilies.Series1812);
+
+        var error = vm.GetAddGateValidationError(disallowed);
+        Assert.NotNull(error);
+        Assert.Contains("1812", error, StringComparison.OrdinalIgnoreCase);
+
+        var allowed = new AddGateRequest(
+            phoneNumber: "5550100",
+            masterCode: "1234",
+            dksUser: null,
+            dksPassword: null,
+            connType: ConnTypes.NetworkTcp,
+            netHost: "192.0.2.10",
+            netPort: 1500,
+            systemFamily: SystemFamilies.Series1812);
+
+        Assert.Null(vm.GetAddGateValidationError(allowed));
+
+        // Series-30 DKS Data over IP remains allowed.
+        var series30DataIp = disallowed with { SystemFamily = SystemFamilies.Series30 };
+        Assert.Null(vm.GetAddGateValidationError(series30DataIp));
+    }
+
+    [Fact]
+    public void GatePickerItem_ExposesFamilyBadgeAndBoardSummary()
+    {
+        var gate1812 = new GateInfoDto
+        {
+            PhoneNumber = "5550100",
+            SiteName = "North Gate",
+            Role = "admin",
+            SystemFamily = SystemFamilies.Series1812,
+            BoardInfo = new BoardInfoDto(boardId: 1812, fwRev: 12, compatSuffix: "P"),
+        };
+        var item1812 = new GatePickerItem(gate1812, "https://gate.example.com");
+        Assert.True(item1812.IsSeries1812);
+        Assert.Equal("1812", item1812.FamilyBadgeText);
+        Assert.Equal(Series1812Helper.FormatBoardSummary(gate1812.BoardInfo), item1812.BoardSummaryText);
+
+        var gate30 = new GateInfoDto
+        {
+            PhoneNumber = "5550101",
+            SiteName = "Main Gate",
+            Role = "admin",
+            SystemFamily = SystemFamilies.Series30,
+        };
+        var item30 = new GatePickerItem(gate30, "https://gate.example.com");
+        Assert.False(item30.IsSeries1812);
+        Assert.Equal(string.Empty, item30.FamilyBadgeText);
+        Assert.Equal(string.Empty, item30.BoardSummaryText);
+    }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_SaveRelayLabelsAsync_On1812_SendsOnlyChangedKeysToSaveSettingsAndReloadsPrefs()
+    {
+        var calls = new List<(HttpMethod Method, string Path, string Body)>();
+        var api = CreateApi(req =>
+        {
+            var body = req.Content is null ? string.Empty : req.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            calls.Add((req.Method, req.RequestUri!.AbsolutePath, body));
+
+            if (req.RequestUri.AbsolutePath == "/api/gates/5550100/settings" && req.Method == HttpMethod.Put)
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"changedBlocks":[1]}""");
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/gates/5550100/prefs" && req.Method == HttpMethod.Get)
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"relayLabels":{"0":"Front Gate Long"}}""");
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""", HttpStatusCode.InternalServerError);
+        });
+
+        var vm = new BoardSettingsViewModel(api)
+        {
+            GatePhone = "5550100",
+            SystemFamily = SystemFamilies.Series1812,
+            WritesEnabled = true,
+            Prefs = new GatePrefsDto
+            {
+                RelayLabels = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["0"] = "Front",
+                    ["1"] = "Side Gate",
+                    ["2"] = "Unchanged",
+                },
+            },
+        };
+
+        // Unchanged labels produce zero API calls.
+        await vm.SaveRelayLabelsAsync(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["0"] = "Front",
+            ["1"] = "Side Gate",
+            ["2"] = "Unchanged",
+        });
+        Assert.Empty(calls);
+
+        // Changed relay 0 (clamped to 15 chars) and cleared relay 1 ('') send ONLY relay0Name and relay1Name via PUT /settings.
+        await vm.SaveRelayLabelsAsync(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["0"] = "Front Gate Long Name Over Limit",
+            ["1"] = "   ",
+            ["2"] = "Unchanged",
+        });
+
+        Assert.Equal(2, calls.Count);
+        Assert.Equal(HttpMethod.Put, calls[0].Method);
+        Assert.Equal("/api/gates/5550100/settings", calls[0].Path);
+
+        using var doc = JsonDocument.Parse(calls[0].Body);
+        var values = doc.RootElement.TryGetProperty("values", out var v) ? v : doc.RootElement;
+        Assert.Equal("Front Gate Long", values.GetProperty("relay0Name").GetString());
+        Assert.Equal(string.Empty, values.GetProperty("relay1Name").GetString());
+        Assert.False(values.TryGetProperty("relay2Name", out _));
+
+        // Follow-up call is GET /prefs, never PUT /prefs.
+        Assert.Equal(HttpMethod.Get, calls[1].Method);
+        Assert.Equal("/api/gates/5550100/prefs", calls[1].Path);
+        Assert.DoesNotContain(calls, c => c.Method == HttpMethod.Put && c.Path.EndsWith("/prefs", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_SaveRelayLabelsAsync_OnSeries30_UsesUpdatePrefsAsync()
+    {
+        var calls = new List<(HttpMethod Method, string Path)>();
+        var api = CreateApi(req =>
+        {
+            calls.Add((req.Method, req.RequestUri!.AbsolutePath));
+            return StubHttpMessageHandler.JsonResponse("""{"relayLabels":{"0":"Main"}}""");
+        });
+
+        var vm = new BoardSettingsViewModel(api)
+        {
+            GatePhone = "5550101",
+            SystemFamily = SystemFamilies.Series30,
+            Prefs = new GatePrefsDto(),
+        };
+
+        await vm.SaveRelayLabelsAsync(new Dictionary<string, string>(StringComparer.Ordinal) { ["0"] = "Main" });
+
+        Assert.Single(calls);
+        Assert.Equal(HttpMethod.Put, calls[0].Method);
+        Assert.Equal("/api/gates/5550101/prefs", calls[0].Path);
+    }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_ToggleTrackerExpansionAsync_NoOpsOn1812()
+    {
+        var called = false;
+        var api = CreateApi(_ =>
+        {
+            called = true;
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        });
+
+        var vm = new BoardSettingsViewModel(api)
+        {
+            GatePhone = "5550100",
+            SystemFamily = SystemFamilies.Series1812,
+        };
+
+        await vm.ToggleTrackerExpansionAsync(1, enabled: true);
+        await vm.ToggleTrackerExpansionAsync(2, enabled: true);
+
+        Assert.False(called);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_Exposes1812PropertiesAndGuardsGateConfigAndTracker()
+    {
+        var called = false;
+        var api = CreateApi(_ =>
+        {
+            called = true;
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        });
+
+        var vm = new SystemSettingsViewModel(api, new BridgeAdminLockRegistry())
+        {
+            GatePhone = "5550100",
+            GateLogin = new GateLoginDto
+            {
+                ConnType = ConnTypes.NetworkTcp,
+                SystemFamily = SystemFamilies.Series1812,
+                BoardInfo = new BoardInfoDto(boardId: 1812, fwRev: 5),
+                Capabilities = new GateCapabilities(
+                    systemFamily: SystemFamilies.Series1812,
+                    maxRelays: 8,
+                    supportsHiddenDirectory: false),
+            },
+        };
+
+        Assert.True(vm.IsSeries1812);
+        Assert.False(vm.SupportsHiddenDirectory);
+        Assert.Equal(8, vm.MaxRelays);
+        Assert.NotEmpty(vm.BoardSummaryText);
+        Assert.NotEmpty(vm.BoardFirmwareNotices);
+
+        await vm.SaveGateConfigAsync(new GateConfigDto { SiteName = "Ignored" });
+        await vm.SaveTrackerEnabledAsync(true);
+        Assert.False(called);
+
+        // Even when Capabilities is null, SupportsHiddenDirectory stays false on 1812 (G-10).
+        vm.GateLogin = new GateLoginDto
+        {
+            ConnType = ConnTypes.NetworkTcp,
+            SystemFamily = SystemFamilies.Series1812,
+            Capabilities = null,
+        };
+        Assert.False(vm.SupportsHiddenDirectory);
+    }
+
+    [Fact]
+    public void BoardSettingsViewModel_ApplyGateCapabilities_NullResetsToSeries30Defaults()
+    {
+        var api = CreateApi(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
+        var vm = new BoardSettingsViewModel(api);
+
+        vm.ApplyGateCapabilities(new GateCapabilities(systemFamily: SystemFamilies.Series1812, writesEnabled: false));
+        vm.BoardInfo = new BoardInfoDto(boardId: 1812, fwRev: 5);
+        Assert.True(vm.IsSeries1812);
+        Assert.False(vm.WritesEnabled);
+
+        vm.ApplyGateCapabilities(null);
+        Assert.False(vm.IsSeries1812);
+        Assert.Equal(SystemFamilies.Series30, vm.SystemFamily);
+        Assert.True(vm.WritesEnabled);
+        Assert.Null(vm.BoardInfo);
+    }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_SaveDraftsAsync_On1812_RaisesPrefsUpdated()
+    {
+        var api = CreateApi(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (req.Method == HttpMethod.Put && path.EndsWith("/settings", StringComparison.Ordinal))
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"changedBlocks":[1]}""");
+            }
+
+            if (path.EndsWith("/prefs", StringComparison.Ordinal))
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"relayLabels":{"0":"East Gate"}}""");
+            }
+
+            if (path.EndsWith("/settings", StringComparison.Ordinal))
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"systemFamily":"series1812","fields":[{"key":"relay0Name","group":"Relays","name":"Relay 1 Name","kind":"text","value":"East Gate","editable":true}]}""");
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        });
+
+        var vm = new BoardSettingsViewModel(api)
+        {
+            GatePhone = "5550100",
+            SystemFamily = SystemFamilies.Series1812,
+        };
+        vm.AllFields.Add(new GateSettingRowDto
+        {
+            Key = "relay0Name",
+            Group = "Relays",
+            Name = "Relay 1 Name",
+            Kind = "text",
+            Value = "Main Gate",
+            Editable = true,
+        });
+
+        GatePrefsDto? updatedPrefs = null;
+        vm.PrefsUpdated += (_, prefs) => updatedPrefs = prefs;
+
+        vm.SetDraftValue("relay0Name", "East Gate");
+        var reply = await vm.SaveDraftsAsync();
+
+        Assert.NotNull(reply);
+        Assert.NotNull(updatedPrefs);
+        Assert.Equal("East Gate", updatedPrefs.RelayLabels["0"]);
+    }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_SaveRelayLabelsAsync_On1812_WorksWhenWritesDisabled()
+    {
+        var calls = new List<(HttpMethod Method, string Path)>();
+        var api = CreateApi(req =>
+        {
+            calls.Add((req.Method, req.RequestUri!.AbsolutePath));
+            return req.Method == HttpMethod.Put
+                ? StubHttpMessageHandler.JsonResponse("""{"changedBlocks":[1]}""")
+                : StubHttpMessageHandler.JsonResponse("""{"relayLabels":{"0":"North"}}""");
+        });
+
+        var vm = new BoardSettingsViewModel(api)
+        {
+            GatePhone = "5550100",
+            SystemFamily = SystemFamilies.Series1812,
+            WritesEnabled = false,
+            Prefs = new GatePrefsDto(),
+        };
+
+        await vm.SaveRelayLabelsAsync(new Dictionary<string, string>(StringComparer.Ordinal) { ["0"] = "North" });
+
+        Assert.Equal(2, calls.Count);
+        Assert.Equal(HttpMethod.Put, calls[0].Method);
+        Assert.Equal("/api/gates/5550100/settings", calls[0].Path);
+        Assert.Equal(HttpMethod.Get, calls[1].Method);
+        Assert.Equal("/api/gates/5550100/prefs", calls[1].Path);
+    }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_StripsMaskedSecretsAndBlocksInvalidSchemaDrafts()
+    {
+        var putCalled = false;
+        var api = CreateApi(req =>
+        {
+            if (req.Method == HttpMethod.Put)
+            {
+                putCalled = true;
+                return StubHttpMessageHandler.JsonResponse("""{"changedBlocks":[1]}""");
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        });
+
+        var vm = new BoardSettingsViewModel(api)
+        {
+            GatePhone = "5550100",
+            SystemFamily = SystemFamilies.Series1812,
+        };
+        vm.AllFields.Add(new GateSettingRowDto
+        {
+            Key = "masterCode",
+            Group = "General",
+            Name = "Master Code",
+            Value = "\u2022\u2022\u2022\u2022",
+            Editable = true,
+            Secret = true,
+        });
+        vm.AllFields.Add(new GateSettingRowDto
+        {
+            Key = "smtpPort",
+            Group = "Board Email",
+            Name = "SMTP Port",
+            Kind = "number",
+            Min = 1,
+            Max = 65535,
+            Value = "587",
+            Editable = true,
+        });
+
+        vm.SetDraftValue("masterCode", "\u2022\u2022\u2022\u2022");
+        Assert.Equal(0, vm.PendingDraftCount);
+
+        vm.SetDraftValue("smtpPort", "70000");
+        Assert.Equal(1, vm.PendingDraftCount);
+        var reply = await vm.SaveDraftsAsync();
+        Assert.Null(reply);
+        Assert.False(putCalled);
+        Assert.NotNull(vm.ErrorMessage);
+    }
+
+    [Fact]
+    public void SettingValue1812_MatchesWebUiTestVectors()
+    {
+        // bool
+        Assert.Equal("Yes", SettingValue1812.FormatBool(true));
+        Assert.Equal("No", SettingValue1812.FormatBool(false));
+        Assert.True(SettingValue1812.ParseBool("Yes"));
+        Assert.True(SettingValue1812.ParseBool("yes"));
+        Assert.False(SettingValue1812.ParseBool("No"));
+
+        // timeRange
+        Assert.Equal(("08:30", "17:45"), SettingValue1812.ParseTimeRange("08:30-17:45"));
+        Assert.Equal("08:30-17:45", SettingValue1812.FormatTimeRange("08:30", "17:45"));
+        Assert.Equal(string.Empty, SettingValue1812.FormatTimeRange("", ""));
+        Assert.Null(SettingValue1812.ValidateTimeRange(""));
+        Assert.Null(SettingValue1812.ValidateTimeRange("00:00-23:59"));
+        Assert.NotNull(SettingValue1812.ValidateTimeRange("08:30-"));
+        Assert.NotNull(SettingValue1812.ValidateTimeRange("24:00-25:00"));
+
+        // dayMask
+        Assert.Equal([false, true, true, true, true, true, false], SettingValue1812.ParseDayMask("-MTWTF-"));
+        Assert.Equal("S-----S", SettingValue1812.FormatDayMask([true, false, false, false, false, false, true]));
+        Assert.Equal("SMTWTF-", SettingValue1812.ToggleDayMask("-MTWTF-", 0));
+        Assert.Equal("SMT-TF-", SettingValue1812.ToggleDayMask("SMTWTF-", 3));
+        Assert.Null(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "dayMask", Editable = true }, "-MTWTF-"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "dayMask", Editable = true }, "XMTWTF-"));
+
+        // relayMask
+        Assert.Equal([0, 2, 5], SettingValue1812.ParseRelayMask("5,0,2"));
+        Assert.Equal("0,2,5", SettingValue1812.FormatRelayMask([5, 2, 0, 2]));
+        Assert.Equal(string.Empty, SettingValue1812.FormatRelayMask([]));
+        Assert.Equal("0,2,5", SettingValue1812.ToggleRelayMask("0,5", 2));
+        Assert.Equal("0,5", SettingValue1812.ToggleRelayMask("0,2,5", 2));
+        Assert.Null(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "relayMask", Editable = true }, "0,2,5", 8));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "relayMask", Editable = true }, "0,8", 8));
+
+        // date
+        Assert.Null(SettingValue1812.ValidateDate(""));
+        Assert.Null(SettingValue1812.ValidateDate("07-04"));
+        Assert.Null(SettingValue1812.ValidateDate("02-29"));
+        Assert.NotNull(SettingValue1812.ValidateDate("02-30"));
+        Assert.NotNull(SettingValue1812.ValidateDate("13-01"));
+        Assert.NotNull(SettingValue1812.ValidateDate("7/4"));
+
+        // device
+        Assert.Equal(("card", "12345"), SettingValue1812.ParseDevice("card:12345"));
+        Assert.Equal("access_code:00042", SettingValue1812.FormatDevice("access_code", "00042"));
+        Assert.Equal(string.Empty, SettingValue1812.FormatDevice("", ""));
+        Assert.Null(SettingValue1812.ValidateDevice("card:65535"));
+        Assert.NotNull(SettingValue1812.ValidateDevice("card:65536"));
+        Assert.Null(SettingValue1812.ValidateDevice("transmitter:0"));
+        Assert.NotNull(SettingValue1812.ValidateDevice("transmitter:70000"));
+        Assert.Null(SettingValue1812.ValidateDevice("access_code:16777214"));
+        Assert.NotNull(SettingValue1812.ValidateDevice("access_code:16777215"));
+        Assert.Null(SettingValue1812.ValidateDevice("other:16777214"));
+        Assert.NotNull(SettingValue1812.ValidateDevice("other:16777215"));
+        Assert.Equal(16_777_214L, SettingValue1812.DeviceNumberMax("other"));
+        Assert.Equal(65_535L, SettingValue1812.DeviceNumberMax("card"));
+        Assert.Equal(16_777_214, Series1812ResidentHelper.DeviceNumberMax("other"));
+        Assert.NotNull(SettingValue1812.ValidateDevice("unknown:1"));
+
+        // secret mask
+        Assert.True(SettingValue1812.IsMaskedSecret("\u2022\u2022\u2022\u2022"));
+        Assert.False(SettingValue1812.IsMaskedSecret("1234"));
+        Assert.False(SettingValue1812.IsMaskedSecret("\u2022234"));
+        Assert.False(SettingValue1812.IsMaskedSecret(""));
+
+        var secretRow = new GateSettingRowDto { Key = "masterCode", Secret = true, Value = "\u2022\u2022\u2022\u2022", Editable = true };
+        Assert.False(SettingValue1812.ShouldSubmitSecretEdit(secretRow, "\u2022\u2022\u2022\u2022"));
+        Assert.False(SettingValue1812.ShouldSubmitSecretEdit(secretRow, "\u2022\u2022\u2022\u2022\u2022"));
+        Assert.True(SettingValue1812.ShouldSubmitSecretEdit(secretRow, "1234"));
+
+        var filtered = SettingValue1812.StripMaskedSecretEdits(
+            [secretRow, new GateSettingRowDto { Key = "accountName", Secret = false }],
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["masterCode"] = "\u2022\u2022\u2022\u2022",
+                ["accountName"] = "Main Gate",
+            });
+        Assert.Single(filtered);
+        Assert.Equal("Main Gate", filtered["accountName"]);
+
+        // min/max/maxLength/enum
+        var numRow = new GateSettingRowDto { Kind = "number", Min = 1, Max = 65535, Editable = true };
+        Assert.Null(SettingValue1812.ValidateSettingValue(numRow, "25"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(numRow, "0"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(numRow, "70000"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(numRow, "abc"));
+
+        var textRow = new GateSettingRowDto { Kind = "text", MaxLength = 15, Editable = true };
+        Assert.Null(SettingValue1812.ValidateSettingValue(textRow, "North Gate"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(textRow, "1234567890123456"));
+
+        var enumRow = new GateSettingRowDto
+        {
+            Kind = "enum",
+            Editable = true,
+            Options = [new GateSettingOptionDto("0", "Off"), new GateSettingOptionDto("1", "On")],
+        };
+        Assert.Null(SettingValue1812.ValidateSettingValue(enumRow, "1"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(enumRow, "2"));
+    }
+
+    [Fact]
+    public void SchedulesViewModel_ValidatesSendActionAgainstWritesEnabled()
+    {
+        var api = CreateApi(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
+        var vm = new SchedulesViewModel(api);
+
+        vm.ApplyGateConnection(new GateInfoDto
+        {
+            PhoneNumber = "5550100",
+            ConnType = ConnTypes.NetworkTcp,
+            SystemFamily = SystemFamilies.Series1812,
+            Capabilities = new GateCapabilities(systemFamily: SystemFamilies.Series1812, writesEnabled: false),
+        });
+
+        Assert.False(vm.WritesEnabled);
+        Assert.NotNull(vm.GetScheduleValidationError(new ScheduleInputDto([1], "02:00", ["send"], true)));
+        Assert.NotNull(vm.GetScheduleValidationError(new ScheduleInputDto([1], "02:00", ["send_changes"], true)));
+        Assert.Null(vm.GetScheduleValidationError(new ScheduleInputDto([1], "02:00", ["residents", "transactions"], true)));
+
+        vm.ApplyGateConnection(new GateInfoDto
+        {
+            PhoneNumber = "5550101",
+            ConnType = ConnTypes.DksCellular,
+            SystemFamily = SystemFamilies.Series30,
+        });
+
+        Assert.True(vm.WritesEnabled);
+        Assert.Null(vm.GetScheduleValidationError(new ScheduleInputDto([1], "02:00", ["send"], true)));
+    }
+}

@@ -177,7 +177,8 @@
                 x:Name="NavBoardApbItem"
                 AutomationProperties.AutomationId="NavBoardApbItem"
                 Content="Anti-Pass Back"
-                Tag="board:apb">
+                Tag="board:apb"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsApb), Mode=OneWay}">
                 <NavigationViewItem.Icon>
                     <FontIcon Glyph="&#xE8AB;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
                 </NavigationViewItem.Icon>
@@ -539,7 +540,8 @@
                                         Grid.Column="1"
                                         AutomationProperties.AutomationId="DirectoryBulkSecurityLevelCombo"
                                         MinWidth="112"
-                                        VerticalAlignment="Center" />
+                                        VerticalAlignment="Center"
+                                        Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(IsSeries1812), Mode=OneWay}" />
 
                                     <Button
                                         x:Name="BulkSetSecurityLevelButton"
@@ -548,6 +550,7 @@
                                         Content="Set security level"
                                         Style="{StaticResource AccentButtonStyle}"
                                         VerticalAlignment="Center"
+                                        Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(IsSeries1812), Mode=OneWay}"
                                         IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
                                         Click="OnBulkSetSecurityLevelClick" />
 
@@ -640,7 +643,16 @@
                                                 Tag="{x:Bind}"
                                                 Click="OnDirectoryRowSelectClick" />
 
-                                            <TextBlock Grid.Column="1" Text="{x:Bind DirectoryCode}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                <TextBlock Text="{x:Bind DirectoryCode}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                                <TextBlock
+                                                    Text="!"
+                                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                    Foreground="{ThemeResource WarningAccentBrush}"
+                                                    VerticalAlignment="Center"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasDirCodeAnomaly)}"
+                                                    ToolTipService.ToolTip="{x:Bind DirCodeAnomalyToolTip}" />
+                                            </StackPanel>
                                             <TextBlock Grid.Column="2" Text="{x:Bind Name}" Style="{StaticResource BodyTextBlockStyle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="3" Text="{x:Bind Type}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="4" Text="{x:Bind Phone}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
@@ -1115,12 +1127,21 @@
                                         Style="{StaticResource CaptionTextBlockStyle}"
                                         VerticalAlignment="Center" />
 
-                                    <TextBlock
-                                        Grid.Column="1"
-                                        Text="{x:Bind helpers:XamlHelpers.FormatTransactionHeadline(Name, EventType, DirectoryCode, Number)}"
-                                        Style="{StaticResource BodyTextBlockStyle}"
-                                        TextTrimming="CharacterEllipsis"
-                                        VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <TextBlock
+                                            Text="{x:Bind helpers:XamlHelpers.FormatTransactionHeadline(Name, EventType, DirectoryCode, Number)}"
+                                            Style="{StaticResource BodyTextBlockStyle}"
+                                            TextTrimming="CharacterEllipsis"
+                                            VerticalAlignment="Center" />
+                                        <Border
+                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                            VerticalAlignment="Center"
+                                            Visibility="{x:Bind views:StaffShellPage.EmailSentToVisibility(EmailSent)}">
+                                            <TextBlock
+                                                Text="{x:Bind views:StaffShellPage.FormatEmailSentBadge(EmailSent)}"
+                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                        </Border>
+                                    </StackPanel>
 
                                     <TextBlock
                                         Grid.Column="2"
@@ -1163,6 +1184,14 @@
                                     IsClosable="False"
                                     IsOpen="{x:Bind helpers:XamlHelpers.Not(SupportsServerInitiated), Mode=OneWay}"
                                     Message="{x:Bind ServerInitiatedUnavailableNote, Mode=OneWay}" />
+                                <InfoBar
+                                    x:Name="WritesDisabledInfoBar"
+                                    AutomationProperties.AutomationId="WritesDisabledInfoBar"
+                                    Severity="Informational"
+                                    IsClosable="False"
+                                    IsOpen="{x:Bind helpers:XamlHelpers.Not(WritesEnabled), Mode=OneWay}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(WritesEnabled), Mode=OneWay}"
+                                    Message="{x:Bind WritesDisabledNote, Mode=OneWay}" />
                                 <TextBlock
                                     Text="Pull latest data from the DoorKing board, preview pending working-copy changes, send edits, or reset unsent edits back to the gate."
                                     Style="{StaticResource BodyTextBlockStyle}"
@@ -1342,6 +1371,15 @@
                                         TextWrapping="Wrap" />
                                 </StackPanel>
 
+                                <InfoBar
+                                    x:Name="RelayStatusModeInfoBar"
+                                    AutomationProperties.AutomationId="RelayStatusModeInfoBar"
+                                    Severity="Informational"
+                                    IsClosable="False"
+                                    IsOpen="{x:Bind IsManualRelayRefreshOnly, Mode=OneWay}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsManualRelayRefreshOnly), Mode=OneWay}"
+                                    Message="{x:Bind RelayStatusModeNote, Mode=OneWay}" />
+
                                 <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -1470,6 +1508,7 @@
                                                     <Border
                                                         Grid.Column="1"
                                                         Style="{StaticResource StatusBadgeBorderStyle}"
+                                                        ToolTipService.ToolTip="{x:Bind UnknownToolTip}"
                                                         VerticalAlignment="Center">
                                                         <TextBlock Text="{x:Bind State}" Style="{StaticResource CaptionTextBlockStyle}" />
                                                     </Border>
@@ -1491,7 +1530,8 @@
                                                         <Button
                                                             AutomationProperties.AutomationId="PulseRelayButton"
                                                             Content="Pulse"
-                                                            IsEnabled="{x:Bind CanControl}"
+                                                            IsEnabled="{x:Bind CanPulse}"
+                                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanPulse)}"
                                                             Tag="{x:Bind}"
                                                             Click="OnPulseRelayClick" />
                                                     </StackPanel>
@@ -1515,6 +1555,7 @@
                                     Header="Additional Relays For Tracker 2 (relays 3–10), commanded by relay 2"
                                     OnContent="Enabled"
                                     OffContent="Disabled"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsTracker), Mode=OneWay}"
                                     IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsRelaysBusy), Mode=OneWay}"
                                     Toggled="OnTracker2Toggled" />
                                 <ToggleSwitch
@@ -1523,6 +1564,7 @@
                                     Header="Additional Relays For Tracker 1 (relays 11–18), commanded by relay 1"
                                     OnContent="Enabled"
                                     OffContent="Disabled"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsTracker), Mode=OneWay}"
                                     IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsRelaysBusy), Mode=OneWay}"
                                     Toggled="OnTracker1Toggled" />
                             </StackPanel>

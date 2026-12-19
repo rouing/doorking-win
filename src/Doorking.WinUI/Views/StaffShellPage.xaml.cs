@@ -47,6 +47,11 @@ public sealed class DirectoryRowItem : INotifyPropertyChanged, IEquatable<Direct
     public string EntryCode => Row.EntryCode;
     public IReadOnlyList<string> Cards => Row.Cards;
     public bool IsVendor => string.Equals(Row.Type, "Vendor", StringComparison.OrdinalIgnoreCase);
+    public bool HasDirCodeAnomaly => Series1812ResidentHelper.HasDirCodeAnomaly(Row);
+    public string? DirCodeAnomalyToolTip =>
+        HasDirCodeAnomaly
+            ? $"Raw DirCode byte {Row.DirCodeByte} does not match expected {(Row.SlotIndex ?? 0) + 1}"
+            : null;
 
     public bool IsSelected
     {
@@ -98,20 +103,69 @@ public sealed class DirectoryRowItem : INotifyPropertyChanged, IEquatable<Direct
             && Row.PortalEnabled == other.Row.PortalEnabled
             && Row.PortalInvited == other.Row.PortalInvited
             && string.Equals(Row.PortalUsername, other.Row.PortalUsername, StringComparison.Ordinal)
+            && Row.SlotIndex == other.Row.SlotIndex
+            && Row.DeviceOnly == other.Row.DeviceOnly
+            && string.Equals(Row.DevType, other.Row.DevType, StringComparison.Ordinal)
+            && string.Equals(Row.DeviceNumber, other.Row.DeviceNumber, StringComparison.Ordinal)
+            && IntListsEqual(Row.TimeZones, other.Row.TimeZones)
+            && string.Equals(Row.RelayMode, other.Row.RelayMode, StringComparison.Ordinal)
+            && Row.DirCodeByte == other.Row.DirCodeByte
             && CardsEqual(Row.Cards, other.Row.Cards);
     }
 
     public override bool Equals(object? obj) => obj is DirectoryRowItem other && Equals(other);
 
-    public override int GetHashCode() =>
-        HashCode.Combine(
-            Row.DirectoryCode,
-            Row.Name,
-            Row.Type,
-            Row.Phone,
-            Row.EntryCode,
-            _isSelected,
-            Row.Cards?.Count ?? 0);
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Row.DirectoryCode, StringComparer.Ordinal);
+        hash.Add(Row.Name, StringComparer.Ordinal);
+        hash.Add(Row.Type, StringComparer.Ordinal);
+        hash.Add(Row.Phone, StringComparer.Ordinal);
+        hash.Add(Row.EntryCode, StringComparer.Ordinal);
+        hash.Add(_isSelected);
+        hash.Add(Row.Cards?.Count ?? 0);
+        hash.Add(Row.SlotIndex);
+        hash.Add(Row.DeviceOnly);
+        hash.Add(Row.DevType, StringComparer.Ordinal);
+        hash.Add(Row.DeviceNumber, StringComparer.Ordinal);
+        hash.Add(Row.RelayMode, StringComparer.Ordinal);
+        hash.Add(Row.DirCodeByte);
+        if (Row.TimeZones is { Count: > 0 } zones)
+        {
+            for (var i = 0; i < zones.Count; i++)
+            {
+                hash.Add(zones[i]);
+            }
+        }
+
+        return hash.ToHashCode();
+    }
+
+    private static bool IntListsEqual(IReadOnlyList<int>? left, IReadOnlyList<int>? right)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        var leftCount = left?.Count ?? 0;
+        var rightCount = right?.Count ?? 0;
+        if (leftCount != rightCount)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < leftCount; i++)
+        {
+            if (left![i] != right![i])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static bool CardsEqual(IReadOnlyList<string>? left, IReadOnlyList<string>? right)
     {
@@ -472,7 +526,20 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     public bool CanSwitchPortalMode => _shellVm.CanSwitchPortalMode;
     public bool ShowElevatorPages => _vm.ShowElevators;
     public bool IsTrackerEnabled => _vm.IsTrackerEnabled;
+    public bool SupportsTracker => _vm.SupportsTracker;
+    public bool IsSeries1812 => _vm.IsSeries1812;
+    public bool SupportsApb => _vm.SupportsApb;
+    public bool WritesEnabled => _vm.WritesEnabled;
+    public string WritesDisabledNote => _vm.WritesDisabledNote;
+    public bool IsManualRelayRefreshOnly => _vm.IsManualRelayRefreshOnly;
+    public string RelayStatusModeNote => _vm.RelayStatusModeNote;
     public bool HasBulkSelection => _selectedDirectoryCodes.Count > 0;
+
+    public static Visibility EmailSentToVisibility(bool? emailSent) =>
+        emailSent == true ? Visibility.Visible : Visibility.Collapsed;
+
+    public static string FormatEmailSentBadge(bool? emailSent) =>
+        emailSent == true ? TransactionHelper.EmailSentBadgeText : string.Empty;
     public string BulkSelectionLabel =>
         string.Format(CultureInfo.CurrentCulture, "{0} selected", _selectedDirectoryCodes.Count);
 
@@ -747,7 +814,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         }
     }
 
-    public bool CanConfirmSendNow => SupportsServerInitiated && _canConfirmSend;
+    public bool CanConfirmSendNow => SupportsServerInitiated && WritesEnabled && _canConfirmSend;
 
     public string LinkOfflineText
     {
@@ -915,6 +982,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             {
                 _vm.ApplyGateBranding(gate);
                 _vm.ApplyGateConnection(gate);
+                BoardSettingsPaneControl?.ApplyGateCapabilities(gate.Capabilities);
+                LiveRelaysSettingsControl?.ApplyGateCapabilities(gate.Capabilities);
+                SchedulesPaneControl?.ApplyGateConnection(gate);
                 SyncGateBranding();
                 await _vm.LoadAsync(gate.PhoneNumber);
                 _vm.StartLiveUpdates();
@@ -1015,8 +1085,16 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             nameof(StaffGateViewModel.SupportsLiveRelays)
             or nameof(StaffGateViewModel.LiveRelaysUnavailableNote)
             or nameof(StaffGateViewModel.SupportsServerInitiated)
-            or nameof(StaffGateViewModel.ServerInitiatedUnavailableNote) =>
-                VmDirtyFlags.Status | VmDirtyFlags.Relays,
+            or nameof(StaffGateViewModel.ServerInitiatedUnavailableNote)
+            or nameof(StaffGateViewModel.SystemFamily)
+            or nameof(StaffGateViewModel.Capabilities)
+            or nameof(StaffGateViewModel.SupportsTracker)
+            or nameof(StaffGateViewModel.SupportsApb)
+            or nameof(StaffGateViewModel.WritesEnabled)
+            or nameof(StaffGateViewModel.WritesDisabledNote)
+            or nameof(StaffGateViewModel.IsManualRelayRefreshOnly)
+            or nameof(StaffGateViewModel.RelayStatusModeNote) =>
+                VmDirtyFlags.Status | VmDirtyFlags.Relays | VmDirtyFlags.PrefsAndMeta | VmDirtyFlags.SendPreview,
 
             nameof(StaffGateViewModel.SendPreview)
             or nameof(StaffGateViewModel.BridgeUnsafeWarning)
@@ -1055,8 +1133,11 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         {
             if (e.PropertyName is null or nameof(AppShellViewModel.ActiveGate))
             {
-                _vm.ApplyGateConnection(_shellVm.ActiveGate);
-                SchedulesPaneControl?.ApplyGateConnection(_shellVm.ActiveGate);
+                var gate = _shellVm.ActiveGate;
+                _vm.ApplyGateConnection(gate);
+                BoardSettingsPaneControl?.ApplyGateCapabilities(gate?.Capabilities);
+                LiveRelaysSettingsControl?.ApplyGateCapabilities(gate?.Capabilities);
+                SchedulesPaneControl?.ApplyGateConnection(gate);
             }
 
             if (IsLoaded)
@@ -1206,6 +1287,14 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
             OnPropertyChanged(nameof(ShowElevatorPages));
             OnPropertyChanged(nameof(IsTrackerEnabled));
+            OnPropertyChanged(nameof(IsSeries1812));
+            OnPropertyChanged(nameof(SupportsTracker));
+            OnPropertyChanged(nameof(SupportsApb));
+            OnPropertyChanged(nameof(WritesEnabled));
+            OnPropertyChanged(nameof(WritesDisabledNote));
+            OnPropertyChanged(nameof(IsManualRelayRefreshOnly));
+            OnPropertyChanged(nameof(RelayStatusModeNote));
+            OnPropertyChanged(nameof(CanConfirmSendNow));
             UpdateTrayQuickBuzzItems();
         }
 
@@ -1434,7 +1523,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
     private void UpdateTrayQuickBuzzItems()
     {
-        IReadOnlyList<int> openable = _vm.SupportsLiveRelays ? _vm.GetOpenableRelays() : [];
+        IReadOnlyList<int> openable = _vm.SupportsLiveRelays && !_vm.IsSeries1812
+            ? _vm.GetOpenableRelays()
+            : [];
         var signature = string.Join("|", openable.Select(r => $"{r}:{_vm.GetRelayDisplayName(r)}"));
         if (string.Equals(signature, _lastTraySignature, StringComparison.Ordinal))
         {
@@ -1521,7 +1612,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
     private async void OnBulkSetSecurityLevelClick(object sender, RoutedEventArgs e)
     {
-        if (_selectedDirectoryCodes.Count == 0)
+        if (_vm.IsSeries1812 || _selectedDirectoryCodes.Count == 0)
         {
             return;
         }
@@ -1782,11 +1873,12 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
             if (LiveRelaysSettingsControl is { } liveRelaysControl)
             {
-                liveRelaysControl.SetExternalSection("relays", hideSelectorBar: true, disableInnerScroll: true);
+                liveRelaysControl.ApplyGateCapabilities(_shellVm.ActiveGate?.Capabilities);
+                liveRelaysControl.SetExternalSection("relays", hideSelectorBar: true, disableInnerScroll: true, schemaGroup: "Relays");
                 await liveRelaysControl.EnsureLoadedAsync(phone);
             }
 
-            if (_vm.SupportsLiveRelays && VisibleRelayItems.Count == 0 && !_vm.IsRelaysBusy)
+            if (_vm.ShouldAutoRefreshRelays && VisibleRelayItems.Count == 0 && !_vm.IsRelaysBusy)
             {
                 await _vm.RefreshRelaysAsync();
                 SyncFromVm(VmDirtyFlags.Status | VmDirtyFlags.Relays);
@@ -1847,6 +1939,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
                     : "facility";
             if (BoardSettingsPaneControl is { } boardSettingsControl)
             {
+                boardSettingsControl.ApplyGateCapabilities(_shellVm.ActiveGate?.Capabilities);
                 boardSettingsControl.SetExternalSection(section, hideSelectorBar: true);
                 await boardSettingsControl.EnsureLoadedAsync(phone);
             }
@@ -2840,6 +2933,12 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
     private async Task ShowResidentEditorDialogAsync(ResidentRowDto? existing)
     {
+        if (_vm.IsSeries1812)
+        {
+            await ShowResidentEditor1812DialogAsync(existing);
+            return;
+        }
+
         var isEdit = existing is not null;
 
         var dirCodeBox = new TextBox
@@ -3104,6 +3203,402 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         SyncFromVm();
     }
 
+    private async Task ShowResidentEditor1812DialogAsync(ResidentRowDto? existing)
+    {
+        var isEdit = existing is not null;
+        var emptyCodes = isEdit
+            ? Array.Empty<string>()
+            : Series1812ResidentHelper.ComputeEmptySlotKeys(_vm.Snapshot(_vm.Residents));
+        var initialSlot = existing?.DirectoryCode ?? emptyCodes.FirstOrDefault() ?? string.Empty;
+        var entryCodeDigits = _vm.EntryCodeDigits;
+
+        var slotCombo = new ComboBox
+        {
+            Header = "Slot (01..50 directory, dev-51..dev-100 device-only)",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = emptyCodes,
+            SelectedItem = string.IsNullOrEmpty(initialSlot) ? null : initialSlot,
+            Visibility = isEdit ? Visibility.Collapsed : Visibility.Visible,
+        };
+        AutomationProperties.SetAutomationId(slotCombo, "Resident1812SlotCombo");
+
+        var slotReadOnly = new TextBox
+        {
+            Header = "Slot",
+            Text = existing?.DirectoryCode ?? string.Empty,
+            IsReadOnly = true,
+            Visibility = isEdit ? Visibility.Visible : Visibility.Collapsed,
+        };
+
+        var nameBox = new TextBox
+        {
+            Header = "Name",
+            Text = existing?.Name ?? string.Empty,
+            MaxLength = Series1812ResidentHelper.NameMaxLength,
+            PlaceholderText = "Up to 15 characters",
+        };
+        AutomationProperties.SetAutomationId(nameBox, "Resident1812NameBox");
+
+        var phoneBox = new TextBox
+        {
+            Header = "Phone (DirCode 24..50 only)",
+            Text = existing?.Phone ?? string.Empty,
+            MaxLength = Series1812ResidentHelper.PhoneMaxLength,
+            PlaceholderText = "Up to 20 chars: digits and * # , - ( )",
+        };
+        AutomationProperties.SetAutomationId(phoneBox, "Resident1812PhoneBox");
+
+        var devTypeCombo = new ComboBox
+        {
+            Header = "Device type",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = new[] { "None", "Card", "Transmitter", "Access code", "Other" },
+            SelectedIndex = (existing?.DevType?.ToLowerInvariant()) switch
+            {
+                "card" => 1,
+                "transmitter" => 2,
+                "access_code" => 3,
+                "other" => 4,
+                _ => 0,
+            },
+        };
+        AutomationProperties.SetAutomationId(devTypeCombo, "Resident1812DevTypeCombo");
+
+        string SelectedDevType() => devTypeCombo.SelectedIndex switch
+        {
+            1 => "card",
+            2 => "transmitter",
+            3 => "access_code",
+            4 => "other",
+            _ => string.Empty,
+        };
+
+        var devNumberBox = new TextBox
+        {
+            Header = "Device number",
+            Text = existing?.DeviceNumber ?? string.Empty,
+            PlaceholderText = "Select a device type first",
+            IsEnabled = devTypeCombo.SelectedIndex > 0,
+        };
+        AutomationProperties.SetAutomationId(devNumberBox, "Resident1812DevNumberBox");
+
+        var validationText = new TextBlock
+        {
+            Text = string.Empty,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+        };
+        if (Application.Current.Resources.TryGetValue("DangerAccentBrush", out var brushObj)
+            && brushObj is Microsoft.UI.Xaml.Media.Brush dangerBrush)
+        {
+            validationText.Foreground = dangerBrush;
+        }
+
+        var generateCodeButton = new Button
+        {
+            Content = $"Generate ({entryCodeDigits}-digit)",
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Visibility = string.Equals(SelectedDevType(), "access_code", StringComparison.Ordinal)
+                ? Visibility.Visible
+                : Visibility.Collapsed,
+        };
+        generateCodeButton.Click += (_, _) =>
+        {
+            try
+            {
+                devTypeCombo.SelectedIndex = 3;
+                devNumberBox.Text = _vm.GenerateSafeEntryCode();
+                validationText.Visibility = Visibility.Collapsed;
+            }
+            catch (Exception ex)
+            {
+                UiErrorGuard.Report(ex, "StaffShellPage.Generate1812EntryCode");
+                validationText.Text = ex.Message;
+                validationText.Visibility = Visibility.Visible;
+            }
+        };
+
+        var devRow = new Grid { ColumnSpacing = 8 };
+        devRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        devRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(devNumberBox, 0);
+        Grid.SetColumn(generateCodeButton, 1);
+        devRow.Children.Add(devNumberBox);
+        devRow.Children.Add(generateCodeButton);
+
+        var relayModeCombo = new ComboBox
+        {
+            Header = "Relay mode",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = new[] { "Momentary", "Hold" },
+            SelectedIndex = string.Equals(existing?.RelayMode, "hold", StringComparison.OrdinalIgnoreCase) ? 1 : 0,
+        };
+        AutomationProperties.SetAutomationId(relayModeCombo, "Resident1812RelayModeCombo");
+
+        var selectedZones = new List<int>(existing?.TimeZones ?? []);
+        var tzBoxes = new CheckBox[7];
+        var isSyncingTz = false;
+        var tzPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        for (var i = 0; i < 7; i++)
+        {
+            var tz = i;
+            var box = new CheckBox
+            {
+                Content = $"T{tz}",
+                IsChecked = selectedZones.Contains(tz),
+                MinWidth = 0,
+            };
+            box.Checked += (_, _) =>
+            {
+                if (isSyncingTz)
+                {
+                    return;
+                }
+
+                var updated = Series1812ResidentHelper.ToggleTimeZone(selectedZones, tz);
+                selectedZones.Clear();
+                selectedZones.AddRange(updated);
+                isSyncingTz = true;
+                try
+                {
+                    for (var k = 0; k < 7; k++)
+                    {
+                        tzBoxes[k].IsChecked = selectedZones.Contains(k);
+                    }
+                }
+                finally
+                {
+                    isSyncingTz = false;
+                }
+            };
+            box.Unchecked += (_, _) =>
+            {
+                if (isSyncingTz)
+                {
+                    return;
+                }
+
+                selectedZones.Remove(tz);
+            };
+            tzBoxes[i] = box;
+            tzPanel.Children.Add(box);
+        }
+
+        var emailBox = new TextBox
+        {
+            Header = "Email",
+            Text = existing?.Email ?? string.Empty,
+            PlaceholderText = "Optional email",
+        };
+        var portalToggle = new ToggleSwitch
+        {
+            Header = "Enable Resident Portal",
+            IsOn = existing?.PortalEnabled == true,
+            IsEnabled = !string.IsNullOrWhiteSpace(emailBox.Text),
+        };
+        emailBox.TextChanged += (_, _) =>
+        {
+            var hasEmail = !string.IsNullOrWhiteSpace(emailBox.Text);
+            portalToggle.IsEnabled = hasEmail;
+            if (!hasEmail)
+            {
+                portalToggle.IsOn = false;
+            }
+        };
+
+        var noteBox = new TextBox
+        {
+            Header = "Note",
+            Text = existing?.Note ?? string.Empty,
+            PlaceholderText = "Optional note",
+        };
+
+        string CurrentSlotKey() => isEdit ? existing!.DirectoryCode : (slotCombo.SelectedItem as string ?? string.Empty);
+
+        void SyncSlotDependentFields()
+        {
+            var slotKey = CurrentSlotKey();
+            var deviceOnly = existing?.DeviceOnly == true || Series1812ResidentHelper.IsDeviceOnlySlot(slotKey);
+            var phoneAllowed = Series1812ResidentHelper.PhoneAllowedForSlot(slotKey);
+            nameBox.Header = deviceOnly ? "Name (optional)" : "Name";
+            phoneBox.IsEnabled = phoneAllowed;
+            if (!phoneAllowed)
+            {
+                phoneBox.Text = string.Empty;
+                phoneBox.PlaceholderText = "Unavailable on this slot (DirCode 24..50 only)";
+            }
+            else
+            {
+                phoneBox.PlaceholderText = "Up to 20 chars: digits and * # , - ( )";
+            }
+
+            emailBox.Visibility = deviceOnly ? Visibility.Collapsed : Visibility.Visible;
+            portalToggle.Visibility = deviceOnly ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        slotCombo.SelectionChanged += (_, _) => SyncSlotDependentFields();
+        devTypeCombo.SelectionChanged += (_, _) =>
+        {
+            var devType = SelectedDevType();
+            devNumberBox.IsEnabled = devType.Length > 0;
+            generateCodeButton.Visibility = string.Equals(devType, "access_code", StringComparison.Ordinal)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            if (devType.Length == 0)
+            {
+                devNumberBox.Text = string.Empty;
+                devNumberBox.PlaceholderText = "Select a device type first";
+            }
+            else
+            {
+                devNumberBox.PlaceholderText = $"0..{Series1812ResidentHelper.DeviceNumberMax(devType)}";
+            }
+        };
+        SyncSlotDependentFields();
+
+        var formStack = new StackPanel { Spacing = 12, MinWidth = 440 };
+        formStack.Children.Add(isEdit ? slotReadOnly : slotCombo);
+        formStack.Children.Add(nameBox);
+        formStack.Children.Add(phoneBox);
+        formStack.Children.Add(devTypeCombo);
+        formStack.Children.Add(devRow);
+        formStack.Children.Add(relayModeCombo);
+        var timeZonesHelp = new TextBlock { Text = "Time zones (T0 excludes T1..T6; T1/T2 excludes T3..T6)" };
+        if (Application.Current.Resources.TryGetValue("CaptionTextBlockStyle", out var tzCaptionStyleObj)
+            && tzCaptionStyleObj is Style tzCaptionStyle)
+        {
+            timeZonesHelp.Style = tzCaptionStyle;
+        }
+
+        formStack.Children.Add(timeZonesHelp);
+        formStack.Children.Add(tzPanel);
+        formStack.Children.Add(emailBox);
+        formStack.Children.Add(portalToggle);
+        formStack.Children.Add(noteBox);
+        formStack.Children.Add(validationText);
+
+        ResidentEditRequest? builtRequest = null;
+
+        var result = await _dialogService.ShowAsync(
+            () => XamlRoot,
+            root =>
+            {
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = root,
+                    Title = isEdit ? $"Edit Slot {existing!.DirectoryCode}" : "Add 1812 Resident / Device",
+                    Content = new ScrollViewer
+                    {
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        MaxHeight = 520,
+                        Content = formStack,
+                    },
+                    PrimaryButtonText = "Save",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Primary,
+                };
+
+                dialog.PrimaryButtonClick += (_, args) =>
+                {
+                    var slotKey = CurrentSlotKey();
+                    var slotIndex = Series1812ResidentHelper.ParseSlotKey(slotKey);
+                    if (slotIndex is null)
+                    {
+                        validationText.Text = "Select a vacant slot (01..50 or dev-51..dev-100).";
+                        validationText.Visibility = Visibility.Visible;
+                        args.Cancel = true;
+                        return;
+                    }
+
+                    var deviceOnly = existing?.DeviceOnly == true || Series1812ResidentHelper.IsDeviceOnlySlot(slotKey);
+                    var name = nameBox.Text;
+                    var nameErr = Series1812ResidentHelper.ValidateName(name, deviceOnly);
+                    if (nameErr is not null)
+                    {
+                        validationText.Text = nameErr;
+                        validationText.Visibility = Visibility.Visible;
+                        args.Cancel = true;
+                        return;
+                    }
+
+                    var phone = Series1812ResidentHelper.PhoneAllowedForSlot(slotKey) ? phoneBox.Text.Trim() : string.Empty;
+                    var phoneErr = Series1812ResidentHelper.ValidatePhone(phone, slotKey);
+                    if (phoneErr is not null)
+                    {
+                        validationText.Text = phoneErr;
+                        validationText.Visibility = Visibility.Visible;
+                        args.Cancel = true;
+                        return;
+                    }
+
+                    var devType = SelectedDevType();
+                    var devErr = Series1812ResidentHelper.ValidateDeviceNumber(devType, devNumberBox.Text);
+                    if (devErr is not null)
+                    {
+                        validationText.Text = devErr;
+                        validationText.Visibility = Visibility.Visible;
+                        args.Cancel = true;
+                        return;
+                    }
+
+                    if (deviceOnly && string.IsNullOrWhiteSpace(name) && (devType.Length == 0 || string.IsNullOrWhiteSpace(devNumberBox.Text)))
+                    {
+                        validationText.Text = "A device-only slot requires a device number or name.";
+                        validationText.Visibility = Visibility.Visible;
+                        args.Cancel = true;
+                        return;
+                    }
+
+                    var tzErr = Series1812ResidentHelper.ValidateTimeZones(selectedZones);
+                    if (tzErr is not null)
+                    {
+                        validationText.Text = tzErr;
+                        validationText.Visibility = Visibility.Visible;
+                        args.Cancel = true;
+                        return;
+                    }
+
+                    var formattedDevice = devType.Length > 0 && !string.IsNullOrWhiteSpace(devNumberBox.Text)
+                        ? Series1812ResidentHelper.FormatDeviceNumber(devType, devNumberBox.Text, entryCodeDigits)
+                        : string.Empty;
+                    var nextEmail = string.IsNullOrWhiteSpace(emailBox.Text) ? null : emailBox.Text.Trim();
+                    builtRequest = new ResidentEditRequest
+                    {
+                        DirectoryCode = slotKey,
+                        SlotIndex = slotIndex,
+                        DeviceOnly = deviceOnly,
+                        Name = name.Trim(),
+                        Phone = phone,
+                        DevType = formattedDevice.Length > 0 ? devType : string.Empty,
+                        DeviceNumber = formattedDevice,
+                        TimeZones = [.. selectedZones],
+                        RelayMode = relayModeCombo.SelectedIndex == 1 ? "hold" : "momentary",
+                        Email = deviceOnly ? null : nextEmail,
+                        PortalEnabled = deviceOnly ? null : (nextEmail is not null && portalToggle.IsOn),
+                        Note = string.IsNullOrWhiteSpace(noteBox.Text) ? null : noteBox.Text.Trim(),
+                    };
+                };
+
+                return dialog;
+            });
+
+        if (result != ContentDialogResult.Primary || builtRequest is null)
+        {
+            return;
+        }
+
+        if (isEdit)
+        {
+            await _vm.UpdateResidentAsync(existing!.DirectoryCode, builtRequest);
+        }
+        else
+        {
+            await _vm.AddResidentAsync(builtRequest);
+        }
+
+        SyncFromVm();
+    }
+
     private async void OnDeleteResidentClick(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: ResidentRowDto row })
@@ -3291,7 +3786,12 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
     private async void OnPulseRelayClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: RelayDisplayItem { CanControl: true } relay })
+        if (_vm.IsSeries1812)
+        {
+            return;
+        }
+
+        if (sender is Button { Tag: RelayDisplayItem { CanPulse: true } relay })
         {
             await UiErrorGuard.RunAsync(async () =>
             {
@@ -3303,6 +3803,11 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
     private async Task PulseRelayInternalAsync(int relay)
     {
+        if (_vm.IsSeries1812)
+        {
+            return;
+        }
+
         await _vm.SetRelayAsync(relay, active: true, holdMinutes: null);
         await Task.Delay(TimeSpan.FromSeconds(2));
         await _vm.SetRelayAsync(relay, active: false, holdMinutes: null);

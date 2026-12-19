@@ -39,6 +39,9 @@ public sealed class GatePickerItem : INotifyPropertyChanged, IEquatable<GatePick
     public string? CustomDomain => Gate.CustomDomain;
     public string ConnTypeLabel => ConnTypeHelper.GetLabel(Gate.ConnType);
     public bool SupportsLiveRelays => ConnTypeHelper.SupportsLiveRelays(Gate);
+    public bool IsSeries1812 => SystemFamilies.IsSeries1812(Gate.SystemFamily);
+    public string FamilyBadgeText => IsSeries1812 ? "1812" : string.Empty;
+    public string BoardSummaryText => Series1812Helper.FormatBoardSummary(Gate.BoardInfo) ?? string.Empty;
     public Uri? LogoUri { get; private set; }
     public bool IsBanner { get; private set; }
     public double LogoMaxHeight => IsBanner ? 48.0 : 32.0;
@@ -191,7 +194,12 @@ public sealed partial class GatePickerViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(AllowedPortsHint))]
     public partial TransportsInfo? Transports { get; set; }
 
-    public string AllowedPortsHint => ConnTypeHelper.FormatAllowedPortsHint(Transports);
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
+    [NotifyPropertyChangedFor(nameof(AllowedPortsHint))]
+    public partial string SelectedSystemFamily { get; set; } = SystemFamilies.Series30;
+
+    public string AllowedPortsHint => ConnTypeHelper.FormatAllowedPortsHint(Transports, SelectedSystemFamily);
 
     public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
         ViewModelSyncHelper.Snapshot(_syncLock, source);
@@ -251,7 +259,8 @@ public sealed partial class GatePickerViewModel : ObservableObject
 
     public event EventHandler<GateInfoDto>? GateOpened;
 
-    public IReadOnlyList<ConnTypeOption> ConnTypeOptions => ConnTypeHelper.GetAvailableOptions(Transports);
+    public IReadOnlyList<ConnTypeOption> ConnTypeOptions =>
+        ConnTypeHelper.GetAvailableOptions(Transports, systemFamily: SelectedSystemFamily);
 
     /// <summary>
     /// Returns the request with the fields that do not apply to its connection type removed and blanks turned
@@ -262,9 +271,11 @@ public sealed partial class GatePickerViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(request);
         static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
+        var systemFamily = SystemFamilies.Normalize(request.SystemFamily);
         var connType = ConnTypeHelper.Normalize(request.ConnType);
         var normalized = request with
         {
+            SystemFamily = systemFamily,
             ConnType = connType,
             PhoneNumber = Blank(request.PhoneNumber),
             MasterCode = request.MasterCode?.Trim() ?? string.Empty,
@@ -281,7 +292,7 @@ public sealed partial class GatePickerViewModel : ObservableObject
                 DksPassword = null,
                 DksPhone = null,
                 NetHost = Blank(request.NetHost),
-                NetPort = request.NetPort ?? ConnTypeHelper.DefaultNetPort,
+                NetPort = request.NetPort ?? Series1812Helper.DefaultNetPort(systemFamily),
                 SerialDevice = null,
                 SerialBaud = null,
             },
@@ -327,7 +338,14 @@ public sealed partial class GatePickerViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(request);
         var normalized = NormalizeAddGateRequest(request);
         var connType = normalized.ConnType;
-        if (!ConnTypeOptions.Any(option => option.Value == connType))
+        if (SystemFamilies.IsSeries1812(normalized.SystemFamily)
+            && !ConnTypes.Series1812Allowed.Contains(connType))
+        {
+            return $"{ConnTypeHelper.GetLabel(connType)} is not supported for Series 1812 gates.";
+        }
+
+        var availableOptions = ConnTypeHelper.GetAvailableOptions(Transports, systemFamily: normalized.SystemFamily);
+        if (!availableOptions.Any(option => option.Value == connType))
         {
             return $"{ConnTypeHelper.GetLabel(connType)} links are not enabled on this server.";
         }

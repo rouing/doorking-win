@@ -33,6 +33,9 @@ public static class ConnTypeHelper
     public const string LiveRelaysUnavailableNote =
         "Live relay control is not available for IM Server Modem connections.";
 
+    public const string Rs232LiveRelaysUnavailableNote =
+        "Live relay control is unavailable when the RS-232 link is not connected.";
+
     public const string LocalSerialLiveRelaysUnavailableNote =
         "Server-side live relays are not available for Local RS-232 gates. Plug in via Web Serial from a desktop browser to test relays on-site.";
 
@@ -47,6 +50,9 @@ public static class ConnTypeHelper
 
     public const string FullImageSyncNote =
         "This connection type syncs the full board image (131 KB) on send.";
+
+    public const string FullImageSyncNote1812 =
+        "This connection type syncs the full board image (6 KB) on send.";
 
     public const int DefaultNetPort = 1040;
 
@@ -107,12 +113,23 @@ public static class ConnTypeHelper
     /// <paramref name="transports"/> enables them, <c>local_serial</c> only when it is already the gate's saved type,
     /// plus <paramref name="currentConnType"/> so a gate's saved type stays selectable.
     /// </summary>
-    public static IReadOnlyList<ConnTypeOption> GetAvailableOptions(TransportsInfo? transports, string? currentConnType = null)
+    // Returns selectable connection types filtered by server transports and board family.
+    public static IReadOnlyList<ConnTypeOption> GetAvailableOptions(
+        TransportsInfo? transports,
+        string? currentConnType = null,
+        string? systemFamily = null)
     {
         var current = string.IsNullOrWhiteSpace(currentConnType) ? null : Normalize(currentConnType);
+        var is1812 = SystemFamilies.IsSeries1812(systemFamily);
         var available = new List<ConnTypeOption>(Options.Count);
         foreach (var option in Options)
         {
+            var isCurrent = option.Value == current;
+            if (is1812 && !isCurrent && !ConnTypes.Series1812Allowed.Contains(option.Value))
+            {
+                continue;
+            }
+
             var allowed = option.Value switch
             {
                 ConnTypes.NetworkTcp => transports?.NetworkEnabled == true,
@@ -121,7 +138,7 @@ public static class ConnTypeHelper
                 ConnTypes.LocalSerial => false,
                 _ => true,
             };
-            if (allowed || option.Value == current)
+            if (allowed || isCurrent)
             {
                 available.Add(option);
             }
@@ -135,8 +152,26 @@ public static class ConnTypeHelper
     public static bool IsClient(string? connType) =>
         string.Equals(Normalize(connType), ConnTypes.LocalSerial, StringComparison.Ordinal);
 
-    public static string GetLiveRelaysUnavailableNote(string? connType) =>
-        IsClient(connType) ? LocalSerialLiveRelaysUnavailableNote : LiveRelaysUnavailableNote;
+    // Returns the plain-English reason live relay control is unavailable for a connection type.
+    public static string GetLiveRelaysUnavailableNote(string? connType)
+    {
+        var normalized = Normalize(connType);
+        if (normalized == ConnTypes.LocalSerial)
+        {
+            return LocalSerialLiveRelaysUnavailableNote;
+        }
+
+        if (normalized == ConnTypes.Rs232)
+        {
+            return Rs232LiveRelaysUnavailableNote;
+        }
+
+        return LiveRelaysUnavailableNote;
+    }
+
+    // Returns the full-image sync copy for the given board family (6 KB on 1812, 131 KB on Series-30).
+    public static string GetFullImageSyncNote(string? systemFamily = null) =>
+        SystemFamilies.IsSeries1812(systemFamily) ? FullImageSyncNote1812 : FullImageSyncNote;
 
     /// <summary>Index of <paramref name="connType"/> in <paramref name="options"/>, or 0 when absent.</summary>
     public static int IndexOf(IReadOnlyList<ConnTypeOption> options, string? connType)
@@ -155,10 +190,11 @@ public static class ConnTypeHelper
     }
 
     /// <summary>Helper text listing the TCP ports the server allows, or empty when unknown.</summary>
-    public static string FormatAllowedPortsHint(TransportsInfo? transports) =>
+    // Helper text listing the TCP ports the server allows, or the family default port when unknown.
+    public static string FormatAllowedPortsHint(TransportsInfo? transports, string? systemFamily = null) =>
         transports is { AllowedPorts.Count: > 0 }
             ? "Allowed ports: " + string.Join(", ", transports.AllowedPorts)
-            : $"Default port: {DefaultNetPort}";
+            : $"Default port: {Series1812Helper.DefaultNetPort(systemFamily)}";
 
     /// <summary>
     /// Returns the known wire value, or <see cref="ConnTypes.DksCellular"/> for blank input. An unknown non-blank

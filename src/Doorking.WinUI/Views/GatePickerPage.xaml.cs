@@ -257,7 +257,18 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         AutomationProperties.SetAutomationId(siteNameBox, "AddGateSiteNameBox");
 
         _vm.ApplySession(_shellVm.Session);
-        var connTypeOptions = _vm.ConnTypeOptions;
+        string[] familyValues = [SystemFamilies.Series30, SystemFamilies.Series1812];
+        var systemFamilyBox = new ComboBox
+        {
+            Header = "Board family",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        systemFamilyBox.Items.Add("Series 30 (1833 / 1835 / 1837 / 1838)");
+        systemFamilyBox.Items.Add("Series 1812");
+        systemFamilyBox.SelectedIndex = 0;
+        AutomationProperties.SetAutomationId(systemFamilyBox, "AddGateSystemFamilyBox");
+
+        var connTypeOptions = ConnTypeHelper.GetAvailableOptions(_vm.Transports, systemFamily: familyValues[0]);
         var connTypeBox = new ComboBox
         {
             Header = "Connection type",
@@ -408,6 +419,12 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         bridgePanel.Children.Add(bridgeClaimBox);
         bridgePanel.Children.Add(bridgeNameBox);
 
+        string SelectedFamily()
+        {
+            var index = systemFamilyBox.SelectedIndex;
+            return index >= 0 && index < familyValues.Length ? familyValues[index] : SystemFamilies.Series30;
+        }
+
         string SelectedConnType()
         {
             var index = connTypeBox.SelectedIndex;
@@ -416,9 +433,13 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
         void ApplyConnTypeSelection()
         {
+            var family = SelectedFamily();
             var option = ConnTypeHelper.GetOption(SelectedConnType());
-            connTypeHelpText.Text = option.Description;
-            connTypeHelpText.Visibility = string.IsNullOrEmpty(option.Description) ? Visibility.Collapsed : Visibility.Visible;
+            var description = option.Value == ConnTypes.NetworkTcp && SystemFamilies.IsSeries1812(family)
+                ? $"Direct link from the server to the gate's network port. No DKS Cloud login. {ConnTypeHelper.GetFullImageSyncNote(family)}"
+                : option.Description;
+            connTypeHelpText.Text = description;
+            connTypeHelpText.Visibility = string.IsNullOrEmpty(description) ? Visibility.Collapsed : Visibility.Visible;
             soapPanel.Visibility = option.IsDirect ? Visibility.Collapsed : Visibility.Visible;
             tcpPanel.Visibility = option.Value == ConnTypes.NetworkTcp ? Visibility.Visible : Visibility.Collapsed;
             serialPanel.Visibility = option.Value == ConnTypes.Rs232 ? Visibility.Visible : Visibility.Collapsed;
@@ -429,9 +450,32 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
                 : "e.g. 5551234567 (optional when DKS System Phone is set)";
         }
 
+        void ApplyFamilySelection()
+        {
+            var family = SelectedFamily();
+            _vm.SelectedSystemFamily = family;
+            var prevConn = SelectedConnType();
+            connTypeOptions = ConnTypeHelper.GetAvailableOptions(_vm.Transports, systemFamily: family);
+            connTypeBox.Items.Clear();
+            foreach (var option in connTypeOptions)
+            {
+                connTypeBox.Items.Add(option.Label);
+            }
+
+            connTypeBox.SelectedIndex = ConnTypeHelper.IndexOf(connTypeOptions, prevConn);
+            netPortHintText.Text = ConnTypeHelper.FormatAllowedPortsHint(_vm.Transports, family);
+            var currentPort = double.IsNaN(netPortBox.Value) ? -1 : (int)Math.Round(netPortBox.Value);
+            if (currentPort is -1 or ConnTypeHelper.DefaultNetPort or Series1812Helper.Series1812DefaultNetPort)
+            {
+                netPortBox.Value = Series1812Helper.DefaultNetPort(family);
+            }
+
+            ApplyConnTypeSelection();
+        }
+
+        systemFamilyBox.SelectionChanged += (_, _) => ApplyFamilySelection();
         connTypeBox.SelectionChanged += (_, _) => ApplyConnTypeSelection();
-        connTypeBox.SelectedIndex = 0;
-        ApplyConnTypeSelection();
+        ApplyFamilySelection();
 
         var validationText = new TextBlock
         {
@@ -500,6 +544,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         }
 
         var formStack = new StackPanel { Spacing = 12, MinWidth = 420 };
+        formStack.Children.Add(systemFamilyBox);
         formStack.Children.Add(connTypeBox);
         formStack.Children.Add(connTypeHelpText);
         formStack.Children.Add(phoneBox);
@@ -556,6 +601,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             bridgeClaimBox.IsEnabled = enabled;
             bridgeNameBox.IsEnabled = enabled;
             siteNameBox.IsEnabled = enabled;
+            systemFamilyBox.IsEnabled = enabled;
             connTypeBox.IsEnabled = enabled;
             dialog.IsPrimaryButtonEnabled = enabled;
         }
@@ -592,7 +638,8 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
                         : null,
                     bridgeDevice: bridgeDeviceBox.Text,
                     bridgeClaimCode: bridgeClaimBox.Text,
-                    bridgeName: bridgeNameBox.Text));
+                    bridgeName: bridgeNameBox.Text,
+                    systemFamily: SelectedFamily()));
 
                 var validationError = _vm.GetAddGateValidationError(request);
                 if (validationError is not null)

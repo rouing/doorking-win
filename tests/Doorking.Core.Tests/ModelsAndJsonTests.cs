@@ -1382,4 +1382,86 @@ public sealed class ModelsAndJsonTests
         Assert.False(err.Ok);
         Assert.Equal("wifiSsid", err.Field);
     }
+
+    [Fact]
+    public void Series1812_BoardInfo_AndSettingsDtos_RoundTripViaJsonContext()
+    {
+        var board = new BoardInfoDto(1812, 14, "AB");
+        var boardJson = JsonSerializer.Serialize(board, DoorkingJsonContext.Default.BoardInfoDto);
+        var parsedBoard = JsonSerializer.Deserialize(boardJson, DoorkingJsonContext.Default.BoardInfoDto)!;
+        Assert.Equal(board, parsedBoard);
+
+        var setting = new GateSettingRowDto
+        {
+            Key = "relayMode",
+            Group = "Relays",
+            Name = "Relay Mode",
+            Value = "momentary",
+            Editable = true,
+            Kind = "enum",
+            Min = 0,
+            Max = 1,
+            Options =
+            [
+                new GateSettingOptionDto("momentary", "Momentary"),
+                new GateSettingOptionDto("hold", "Hold"),
+            ],
+            MinFwRev = 12,
+            MaxFwRev = 20,
+            Help = "Select relay activation behavior.",
+        };
+        var reply = new SettingsReply
+        {
+            Pulled = "2026-01-01T00:00:00Z",
+            SystemFamily = SystemFamilies.Series1812,
+            BoardInfo = board,
+            Fields = [setting],
+        };
+        var replyJson = JsonSerializer.Serialize(reply, DoorkingJsonContext.Default.SettingsReply);
+        var parsedReply = JsonSerializer.Deserialize(replyJson, DoorkingJsonContext.Default.SettingsReply)!;
+        Assert.Equal(SystemFamilies.Series1812, parsedReply.SystemFamily);
+        Assert.Equal(board, parsedReply.BoardInfo);
+        Assert.Single(parsedReply.Fields);
+        Assert.Equal("enum", parsedReply.Fields[0].Kind);
+        Assert.Equal(2, parsedReply.Fields[0].Options!.Count);
+        Assert.Equal("hold", parsedReply.Fields[0].Options![1].Value);
+        Assert.Equal(12, parsedReply.Fields[0].MinFwRev);
+        Assert.Equal(20, parsedReply.Fields[0].MaxFwRev);
+
+        // Legacy Series-30 row without 1812 fields defaults cleanly.
+        const string legacyJson = """{"pulled":"t","saved":"","fields":[{"key":"siteName","group":"General","name":"Site","offset":0,"size":10,"value":"Main","gate":"Main","editable":true,"secret":false}]}""";
+        var legacy = JsonSerializer.Deserialize(legacyJson, DoorkingJsonContext.Default.SettingsReply)!;
+        Assert.Equal(SystemFamilies.Series30, legacy.SystemFamily);
+        Assert.Null(legacy.BoardInfo);
+        Assert.Null(legacy.Fields[0].Kind);
+        Assert.Null(legacy.Fields[0].Options);
+    }
+
+    [Fact]
+    public void Series1812_Capabilities_Resident_AndTransactionDtos_HandleDefaultsAndOptionalFields()
+    {
+        var defaultCaps = JsonSerializer.Deserialize("{}", DoorkingJsonContext.Default.GateCapabilities)!;
+        Assert.Equal(SystemFamilies.Series30, defaultCaps.SystemFamily);
+        Assert.Equal(19, defaultCaps.MaxRelays);
+        Assert.Equal(3, defaultCaps.BuiltInRelays);
+        Assert.Equal(3000, defaultCaps.MaxDirectorySlots);
+        Assert.Equal(131072, defaultCaps.ImageSizeBytes);
+        Assert.True(defaultCaps.WritesEnabled);
+        Assert.True(defaultCaps.SupportsTracker);
+        Assert.Equal(4, defaultCaps.EntryCodeDigits);
+        Assert.Equal(ConnTypes.All.Count, defaultCaps.AllowedConnTypes.Count);
+
+        const string residentJson = """{"directoryCode":"dev-51","name":"Gate Card","slotIndex":50,"dirCodeByte":50,"deviceOnly":true,"devType":"card","deviceNumber":"12345","timeZones":[0,2,6],"relayMode":"hold"}""";
+        var resident = JsonSerializer.Deserialize(residentJson, DoorkingJsonContext.Default.ResidentRowDto)!;
+        Assert.Equal(50, resident.SlotIndex);
+        Assert.Equal(50, resident.DirCodeByte);
+        Assert.True(resident.DeviceOnly);
+        Assert.Equal("card", resident.DevType);
+        Assert.Equal("12345", resident.DeviceNumber);
+        Assert.Equal([0, 2, 6], resident.TimeZones);
+        Assert.Equal("hold", resident.RelayMode);
+
+        var tx = JsonSerializer.Deserialize("""{"eventType":"Entry Code","emailSent":true}""", DoorkingJsonContext.Default.TransactionRowDto)!;
+        Assert.True(tx.EmailSent);
+    }
 }

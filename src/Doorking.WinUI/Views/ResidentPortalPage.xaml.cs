@@ -245,6 +245,8 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
 
     public string RevealButtonText => _isCodeRevealed ? "Hide" : "Reveal";
 
+    public bool SupportsHiddenDirectory => _vm.SupportsHiddenDirectory;
+
     public bool CanRerollCode =>
         !_vm.IsRerollBusy && (_vm.Me?.Reroll.RemainingToday ?? 0) > 0;
 
@@ -398,7 +400,8 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
                     ? PortalDirtyFlags.Status
                     : PortalDirtyFlags.All,
 
-            nameof(ResidentPortalViewModel.Me) =>
+            nameof(ResidentPortalViewModel.Me)
+            or nameof(ResidentPortalViewModel.SupportsHiddenDirectory) =>
                 PortalDirtyFlags.UnitAndHeader | PortalDirtyFlags.EntryCode | PortalDirtyFlags.Collections,
 
             nameof(ResidentPortalViewModel.SelectedUnitCode) =>
@@ -596,6 +599,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
 
         if ((flags & PortalDirtyFlags.EntryCode) != 0)
         {
+            OnPropertyChanged(nameof(SupportsHiddenDirectory));
             OnPropertyChanged(nameof(HasEntryCode));
             OnPropertyChanged(nameof(DisplayedEntryCode));
             OnPropertyChanged(nameof(RevealButtonText));
@@ -826,7 +830,7 @@ public sealed partial class ResidentPortalPage : Page, INotifyPropertyChanged
                         Title = "Get a New Gate Code",
                         Content = new TextBlock
                         {
-                            Text = "Generate a new random 4-digit keypad entry code for your unit? Your previous code will stop working once synced to the gate.",
+                            Text = $"Generate a new random {_vm.EntryCodeDigits}-digit keypad entry code for your unit? Your previous code will stop working once synced to the gate.",
                             TextWrapping = TextWrapping.Wrap,
                         },
                         PrimaryButtonText = "Get a new gate code",

@@ -88,12 +88,12 @@
             </Button>
         </Grid>
 
-        <!-- Section SelectorBar (hidden when driven by left sidebar) -->
+        <!-- Section SelectorBar (hidden when driven by left sidebar or in 1812 schema mode) -->
         <SelectorBar
             x:Name="SectionSelectorBar"
             Grid.Row="1"
             AutomationProperties.AutomationId="BoardSettingsSectionSelectorBar"
-            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSelectorBarVisible), Mode=OneWay}"
+            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowSeries30SelectorBar), Mode=OneWay}"
             SelectionChanged="OnSectionSelectionChanged">
             <SelectorBarItem
                 x:Name="TabFacilityCodes"
@@ -186,11 +186,41 @@
                 </StackPanel>
             </Border>
 
-            <!-- Active Section ScrollViewer -->
+            <!-- 1812 Schema-Driven Settings Host -->
+            <Grid
+                x:Name="SchemaSettingsRoot"
+                RowSpacing="12"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSeries1812SchemaMode), Mode=OneWay}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <ScrollViewer
+                    Grid.Row="0"
+                    HorizontalScrollBarVisibility="Auto"
+                    HorizontalScrollMode="Auto"
+                    VerticalScrollBarVisibility="Disabled">
+                    <SelectorBar
+                        x:Name="SchemaGroupSelectorBar"
+                        AutomationProperties.AutomationId="BoardSchemaGroupSelectorBar"
+                        SelectionChanged="OnSchemaGroupSelectionChanged" />
+                </ScrollViewer>
+                <ScrollViewer
+                    x:Name="SchemaContentScrollViewer"
+                    Grid.Row="1"
+                    VerticalScrollBarVisibility="Auto">
+                    <StackPanel
+                        x:Name="SchemaGroupContentPanel"
+                        Spacing="12"
+                        Padding="0,0,0,24" />
+                </ScrollViewer>
+            </Grid>
+
+            <!-- Active Section ScrollViewer (Series-30) -->
             <ScrollViewer
                 x:Name="SectionScrollViewer"
                 VerticalScrollBarVisibility="Auto"
-                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasFields), Mode=OneWay}">
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowSeries30Sections), Mode=OneWay}">
                 <StackPanel Spacing="16" HorizontalAlignment="Stretch" Padding="0,0,0,24">
 
                     <!-- Section 1: Facility Codes -->

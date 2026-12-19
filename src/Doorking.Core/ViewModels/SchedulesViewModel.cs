@@ -26,19 +26,32 @@ public sealed partial class SchedulesViewModel : ObservableObject
     [ObservableProperty]
     public partial string GatePhone { get; set; }
 
+    public const string WritesDisabledSchedulesNote =
+        "Sending to this 1812 gate is currently disabled, so scheduled \"Send to gate\" actions are unavailable.";
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ServerInitiatedUnavailableNote))]
     public partial bool SupportsServerInitiated { get; set; } = true;
 
+    [ObservableProperty]
+    public partial bool WritesEnabled { get; set; } = true;
+
     public string ServerInitiatedUnavailableNote =>
         SupportsServerInitiated ? string.Empty : ConnTypeHelper.LocalSerialSchedulesNote;
 
-    public void ApplyGateConnection(GateInfoDto? gate) =>
+    public void ApplyGateConnection(GateInfoDto? gate)
+    {
         SupportsServerInitiated = ConnTypeHelper.SupportsServerInitiated(gate);
+        WritesEnabled = gate?.Capabilities?.WritesEnabled != false;
+    }
 
     public static bool IsSnapshotAction(string? action) =>
         string.Equals(action, "snapshots", StringComparison.OrdinalIgnoreCase)
         || string.Equals(action, "pull_snapshots", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsSendAction(string? action) =>
+        string.Equals(action, "send", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(action, "send_changes", StringComparison.OrdinalIgnoreCase);
 
     public string? GetScheduleValidationError(ScheduleInputDto input)
     {
@@ -46,6 +59,11 @@ public sealed partial class SchedulesViewModel : ObservableObject
         if (!SupportsServerInitiated && input.Actions.Any(static a => !IsSnapshotAction(a)))
         {
             return ConnTypeHelper.LocalSerialSchedulesNote;
+        }
+
+        if (!WritesEnabled && input.Actions.Any(IsSendAction))
+        {
+            return WritesDisabledSchedulesNote;
         }
 
         return null;

@@ -22,7 +22,10 @@ public sealed class RelayDisplayItem
         string state,
         string code,
         bool isTrackerCommandRelay,
-        string trackerNote)
+        string trackerNote,
+        bool isUnknown = false,
+        string unknownDetail = "",
+        bool canPulse = true)
     {
         Relay = relay;
         Name = name ?? string.Empty;
@@ -30,7 +33,10 @@ public sealed class RelayDisplayItem
         Code = code ?? string.Empty;
         IsTrackerCommandRelay = isTrackerCommandRelay;
         TrackerNote = trackerNote ?? string.Empty;
-        CanControl = !isTrackerCommandRelay;
+        IsUnknown = isUnknown;
+        UnknownDetail = unknownDetail ?? string.Empty;
+        CanControl = !isTrackerCommandRelay && !isUnknown;
+        CanPulse = canPulse && CanControl;
     }
 
     public int Relay { get; }
@@ -45,7 +51,15 @@ public sealed class RelayDisplayItem
 
     public string TrackerNote { get; }
 
+    public bool IsUnknown { get; }
+
+    public string UnknownDetail { get; }
+
+    public string? UnknownToolTip => IsUnknown && !string.IsNullOrWhiteSpace(UnknownDetail) ? UnknownDetail : null;
+
     public bool CanControl { get; }
+
+    public bool CanPulse { get; }
 }
 
 public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
@@ -149,18 +163,60 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSeries1812))]
+    [NotifyPropertyChangedFor(nameof(IsManualRelayRefreshOnly))]
+    [NotifyPropertyChangedFor(nameof(ShouldAutoRefreshRelays))]
+    [NotifyPropertyChangedFor(nameof(SupportsTracker))]
+    [NotifyPropertyChangedFor(nameof(SupportsElevators))]
+    [NotifyPropertyChangedFor(nameof(ShowElevators))]
+    [NotifyPropertyChangedFor(nameof(SupportsApb))]
+    [NotifyPropertyChangedFor(nameof(SupportsAreaCodes))]
+    [NotifyPropertyChangedFor(nameof(SupportsDirDigits))]
+    [NotifyPropertyChangedFor(nameof(SupportsHiddenDirectory))]
+    [NotifyPropertyChangedFor(nameof(WritesEnabled))]
+    [NotifyPropertyChangedFor(nameof(WritesDisabledNote))]
+    [NotifyPropertyChangedFor(nameof(CanConfirmSend))]
+    [NotifyPropertyChangedFor(nameof(RelayStatusModeNote))]
+    [NotifyPropertyChangedFor(nameof(MaxRelays))]
+    [NotifyPropertyChangedFor(nameof(EntryCodeDigits))]
+    public partial string SystemFamily { get; set; } = SystemFamilies.Series30;
+
+    [ObservableProperty]
+    public partial BoardInfoDto? BoardInfo { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SupportsTracker))]
+    [NotifyPropertyChangedFor(nameof(SupportsElevators))]
+    [NotifyPropertyChangedFor(nameof(ShowElevators))]
+    [NotifyPropertyChangedFor(nameof(SupportsApb))]
+    [NotifyPropertyChangedFor(nameof(SupportsAreaCodes))]
+    [NotifyPropertyChangedFor(nameof(SupportsDirDigits))]
+    [NotifyPropertyChangedFor(nameof(SupportsHiddenDirectory))]
+    [NotifyPropertyChangedFor(nameof(WritesEnabled))]
+    [NotifyPropertyChangedFor(nameof(WritesDisabledNote))]
+    [NotifyPropertyChangedFor(nameof(CanConfirmSend))]
+    [NotifyPropertyChangedFor(nameof(MaxRelays))]
+    [NotifyPropertyChangedFor(nameof(EntryCodeDigits))]
+    public partial GateCapabilities Capabilities { get; set; } = new();
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
+    [NotifyPropertyChangedFor(nameof(IsManualRelayRefreshOnly))]
+    [NotifyPropertyChangedFor(nameof(ShouldAutoRefreshRelays))]
+    [NotifyPropertyChangedFor(nameof(RelayStatusModeNote))]
     public partial string ConnType { get; set; } = ConnTypes.DksCellular;
 
     /// <summary>False for client-initiated connection types (Local RS-232 / Web Serial): server pulls, sends, and live relays are disabled.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ServerInitiatedUnavailableNote))]
     [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
+    [NotifyPropertyChangedFor(nameof(ShouldAutoRefreshRelays))]
     public partial bool SupportsServerInitiated { get; set; } = true;
 
     /// <summary>False for connection types without live relays (IM Server Modem, Local RS-232): relay reads and changes are skipped.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
+    [NotifyPropertyChangedFor(nameof(ShouldAutoRefreshRelays))]
     public partial bool SupportsLiveRelays { get; set; } = true;
 
     /// <summary>True when sends move the full board image (DKS Data over IP, DKS VoIP Voice + Data).</summary>
@@ -168,18 +224,68 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(FullImageSyncNote))]
     public partial bool UsesFullImageSync { get; set; }
 
+    public bool IsSeries1812 => SystemFamilies.IsSeries1812(SystemFamily);
+
+    public bool IsManualRelayRefreshOnly =>
+        IsSeries1812 && string.Equals(ConnType, ConnTypes.NetworkTcp, StringComparison.OrdinalIgnoreCase);
+
+    public bool ShouldAutoRefreshRelays => SupportsLiveRelays && !IsManualRelayRefreshOnly;
+
+    public bool SupportsTracker => !IsSeries1812 && Capabilities.SupportsTracker;
+
+    public bool SupportsElevators => !IsSeries1812 && Capabilities.SupportsElevators;
+
+    public bool SupportsApb => !IsSeries1812 && Capabilities.SupportsApb;
+
+    public bool SupportsAreaCodes => !IsSeries1812 && Capabilities.SupportsAreaCodes;
+
+    public bool SupportsDirDigits => !IsSeries1812 && Capabilities.SupportsDirDigits;
+
+    public bool SupportsHiddenDirectory => !IsSeries1812 && Capabilities.SupportsHiddenDirectory;
+
+    public bool WritesEnabled => !IsSeries1812 || Capabilities.WritesEnabled;
+
+    public int MaxRelays =>
+        IsSeries1812
+            ? Math.Clamp(Capabilities.MaxRelays, 1, Series1812Helper.Series1812MaxRelays)
+            : Math.Max(1, Capabilities.MaxRelays);
+
+    public int EntryCodeDigits =>
+        IsSeries1812
+            ? (Capabilities.EntryCodeDigits > 0 ? Capabilities.EntryCodeDigits : Series1812Helper.Series1812AccessCodeDigits)
+            : (Capabilities.EntryCodeDigits > 0 ? Capabilities.EntryCodeDigits : 4);
+
+    public string WritesDisabledNote =>
+        WritesEnabled ? string.Empty : "Sending to this 1812 gate is currently disabled.";
+
+    public string RelayStatusModeNote =>
+        IsManualRelayRefreshOnly ? Series1812Helper.TcpEmailPauseNote : string.Empty;
+
     public string ServerInitiatedUnavailableNote =>
         SupportsServerInitiated ? string.Empty : ConnTypeHelper.LocalSerialSyncNote;
 
     public string LiveRelaysUnavailableNote =>
         SupportsLiveRelays ? string.Empty : ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnType);
 
-    public string FullImageSyncNote => UsesFullImageSync ? ConnTypeHelper.FullImageSyncNote : string.Empty;
+    public string FullImageSyncNote => UsesFullImageSync ? ConnTypeHelper.GetFullImageSyncNote(SystemFamily) : string.Empty;
 
-    /// <summary>Applies the gate's connection type capabilities. Clears relay state when live relays are unavailable.</summary>
+    // Applies the gate's connection type and board-family capabilities, clearing stale relay state on gate, family, or connection change.
     public void ApplyGateConnection(GateInfoDto? gate)
     {
-        ConnType = ConnTypeHelper.Normalize(gate?.ConnType);
+        var previousFamily = SystemFamily;
+        var previousConnType = ConnType;
+        var nextPhone = gate?.PhoneNumber;
+        var nextFamily = SystemFamilies.Normalize(gate?.SystemFamily);
+        var nextConnType = ConnTypeHelper.Normalize(gate?.ConnType);
+        var gateChanged = (!string.IsNullOrWhiteSpace(nextPhone)
+                && !string.Equals(GatePhone, nextPhone, StringComparison.Ordinal))
+            || !string.Equals(previousFamily, nextFamily, StringComparison.Ordinal)
+            || !string.Equals(previousConnType, nextConnType, StringComparison.Ordinal);
+
+        SystemFamily = nextFamily;
+        BoardInfo = gate?.BoardInfo;
+        Capabilities = gate?.Capabilities ?? new GateCapabilities { SystemFamily = SystemFamily };
+        ConnType = nextConnType;
         SupportsServerInitiated = ConnTypeHelper.SupportsServerInitiated(gate);
         SupportsLiveRelays = SupportsServerInitiated && ConnTypeHelper.SupportsLiveRelays(gate);
         UsesFullImageSync = ConnTypeHelper.UsesFullImageSync(gate);
@@ -188,13 +294,20 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             SendPreview = null;
         }
 
-        if (!SupportsLiveRelays)
+        if (!SupportsLiveRelays || gateChanged)
         {
             RelaysCheckedAt = string.Empty;
             ViewModelSyncHelper.SafeReplace(_syncLock, Relays, Array.Empty<RelayDto>());
             ViewModelSyncHelper.SafeReplace(_syncLock, VisibleRelays, Array.Empty<RelayDisplayItem>());
             ViewModelSyncHelper.SafeReplace(_syncLock, RelayTimers, Array.Empty<RelayTimerDto>());
         }
+
+        if (!SupportsLiveRelays)
+        {
+            return;
+        }
+
+        RebuildVisibleRelays();
     }
 
     public void ApplyGateBranding(GateInfoDto? gate) =>
@@ -268,8 +381,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             ? string.Empty
             : $"The bridge cannot safely send the \"{SendPreview!.BridgeUnsafeSection!.Trim()}\" section of the board image, so this send is blocked.";
 
-    /// <summary>False when the Send preview is blocked by a Serial Bridge unsafe section.</summary>
-    public bool CanConfirmSend => SendPreview is not null && string.IsNullOrWhiteSpace(SendPreview.BridgeUnsafeSection);
+    /// <summary>False when the Send preview is blocked by a Serial Bridge unsafe section or disabled 1812 writes.</summary>
+    public bool CanConfirmSend =>
+        WritesEnabled && SendPreview is not null && string.IsNullOrWhiteSpace(SendPreview.BridgeUnsafeSection);
 
     /// <summary>True when the current job could not reach the gate because its Serial Bridge is offline.</summary>
     public bool IsLinkOffline => CurrentJob?.LinkOffline == true;
@@ -304,9 +418,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
 
-    public bool ShowElevators => Prefs?.Features?.Elevators ?? true;
+    public bool ShowElevators => SupportsElevators && (Prefs?.Features?.Elevators ?? true);
 
-    public bool IsTrackerEnabled => Prefs?.Tracker?.Enabled == true;
+    public bool IsTrackerEnabled => SupportsTracker && Prefs?.Tracker?.Enabled == true;
 
     public bool IsTracker1Enabled => Prefs?.Tracker is { Enabled: true, Tracker1: true };
 
@@ -340,6 +454,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         var hasAnyContent = !string.IsNullOrWhiteSpace(row.Name)
             || !string.IsNullOrWhiteSpace(row.Phone)
             || !string.IsNullOrWhiteSpace(row.EntryCode)
+            || !string.IsNullOrWhiteSpace(row.DevType)
+            || !string.IsNullOrWhiteSpace(row.DeviceNumber)
             || (row.Cards is { Count: > 0 });
 
         return hasAnyContent;
@@ -539,6 +655,12 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return null;
         }
 
+        if (IsSeries1812 && string.Equals(action, "setSecurityLevel", StringComparison.OrdinalIgnoreCase))
+        {
+            ErrorMessage = "Security levels are not supported on 1812 gates.";
+            return null;
+        }
+
         IsEditBusy = true;
         ErrorMessage = null;
         BannerMessage = null;
@@ -567,9 +689,10 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         }
     }
 
+    // Toggles Series-30 Tracker expansion relay groups; no-ops on 1812 boards.
     public async Task ToggleTrackerExpansionAsync(int trackerIndex, bool enabled, CancellationToken ct = default)
     {
-        if (IsRelaysBusy || string.IsNullOrWhiteSpace(GatePhone) || trackerIndex is not (1 or 2))
+        if (!SupportsTracker || IsSeries1812 || IsRelaysBusy || string.IsNullOrWhiteSpace(GatePhone) || trackerIndex is not (1 or 2))
         {
             return;
         }
@@ -700,6 +823,13 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             SendPreview = null;
             BannerMessage = null;
             ErrorMessage = ConnTypeHelper.LocalSerialSyncNote;
+            return;
+        }
+
+        if (!WritesEnabled)
+        {
+            BannerMessage = null;
+            ErrorMessage = WritesDisabledNote;
             return;
         }
 
@@ -840,7 +970,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         }
     }
 
-    public IReadOnlyList<int> GetOpenableRelays() => RelayHelper.GetOpenableRelays(Prefs?.Tracker);
+    public IReadOnlyList<int> GetOpenableRelays() => RelayHelper.GetOpenableRelays(Prefs?.Tracker, SystemFamily);
 
     public string GetRelayDisplayName(int relay)
     {
@@ -945,9 +1075,18 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             {
                 used.Add(resident.DirectoryCode);
             }
+
+            if (IsSeries1812
+                && string.Equals(resident.DevType, "access_code", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(resident.DeviceNumber))
+            {
+                used.Add(resident.DeviceNumber);
+            }
         }
 
-        return EntryCodeHelper.GenerateSafeEntryCode(used);
+        return IsSeries1812
+            ? Series1812ResidentHelper.GenerateEntryCode(used, EntryCodeDigits)
+            : EntryCodeHelper.GenerateSafeEntryCode(used);
     }
 
     public async Task DecideConflictAsync(
@@ -1382,6 +1521,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 || (row.Phone?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
                 || (row.EntryCode?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
                 || (row.Note?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
+                || (row.DevType?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
+                || (row.DeviceNumber?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
+                || (row.DeviceOnly == true && "device".Contains(query, StringComparison.OrdinalIgnoreCase))
                 || (row.Cards?.Any(c => c.Contains(query, StringComparison.OrdinalIgnoreCase)) == true))
             {
                 matched.Add(row);
@@ -1417,7 +1559,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         var tracker = Prefs?.Tracker;
         var labels = Prefs?.RelayLabels;
-        var allowedOrder = RelayHelper.GetTrackerRelays(tracker);
+        var is1812 = IsSeries1812;
+        var allowedOrder = RelayHelper.GetTrackerRelays(tracker, SystemFamily);
         var byRelay = new Dictionary<int, RelayDto>(relaysSnapshot.Count);
         foreach (var relay in relaysSnapshot)
         {
@@ -1432,14 +1575,20 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 continue;
             }
 
-            var isCommand = RelayHelper.IsTrackerCommandRelay(relayIndex, tracker);
+            var isCommand = RelayHelper.IsTrackerCommandRelay(relayIndex, tracker, SystemFamily);
+            var isUnknown = is1812 && Series1812Helper.IsUnknownRelay(dto.Code);
+            var state = isUnknown ? Series1812Helper.UnknownRelayCommErrorLabel : dto.State;
+            var unknownDetail = isUnknown ? Series1812Helper.UnknownRelayCommErrorDetail : string.Empty;
             items.Add(new RelayDisplayItem(
                 relay: dto.Relay,
                 name: RelayHelper.GetRelayLabel(dto.Relay, labels, dto.Name),
-                state: dto.State,
+                state: state,
                 code: dto.Code,
                 isTrackerCommandRelay: isCommand,
-                trackerNote: RelayHelper.GetTrackerCommandNote(relayIndex, tracker)));
+                trackerNote: RelayHelper.GetTrackerCommandNote(relayIndex, tracker, SystemFamily),
+                isUnknown: isUnknown,
+                unknownDetail: unknownDetail,
+                canPulse: !is1812));
         }
 
         ViewModelSyncHelper.SafeReplace(_syncLock, VisibleRelays, items);

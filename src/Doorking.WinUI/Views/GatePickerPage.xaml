@@ -178,11 +178,18 @@
                                                 AutomationProperties.Name="{x:Bind helpers:XamlHelpers.FormatGateDisplayName(SiteName, PhoneNumber)}"
                                                 ImageFailed="OnGateCardLogoFailed" />
                                         </Border>
-                                        <TextBlock
-                                            Text="{x:Bind helpers:XamlHelpers.FormatGateDisplayName(SiteName, PhoneNumber)}"
-                                            Style="{StaticResource BodyStrongTextBlockStyle}"
-                                            VerticalAlignment="Center"
-                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowSiteName), Mode=OneWay}" />
+                                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock
+                                                Text="{x:Bind helpers:XamlHelpers.FormatGateDisplayName(SiteName, PhoneNumber)}"
+                                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                VerticalAlignment="Center"
+                                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowSiteName), Mode=OneWay}" />
+                                            <TextBlock
+                                                Text="{x:Bind BoardSummaryText}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}"
+                                                Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(BoardSummaryText)}" />
+                                        </StackPanel>
                                     </StackPanel>
 
                                     <StackPanel
@@ -190,6 +197,14 @@
                                         Orientation="Horizontal"
                                         Spacing="8"
                                         VerticalAlignment="Center">
+                                        <Border
+                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                            VerticalAlignment="Center"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSeries1812)}">
+                                            <TextBlock
+                                                Text="{x:Bind FamilyBadgeText}"
+                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                        </Border>
                                         <Border
                                             Style="{StaticResource StatusBadgeBorderStyle}"
                                             VerticalAlignment="Center"

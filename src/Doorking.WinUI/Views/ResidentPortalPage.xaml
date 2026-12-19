@@ -330,7 +330,9 @@
                     </Border>
 
                     <!-- Directory Visibility Card -->
-                    <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                    <Border
+                        Style="{StaticResource DoorkingCardBorderStyle}"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsHiddenDirectory), Mode=OneWay}">
                         <StackPanel Spacing="8">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>

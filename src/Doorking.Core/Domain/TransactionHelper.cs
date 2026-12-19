@@ -7,7 +7,13 @@ namespace Doorking.Core.Domain;
 /// </summary>
 public static class TransactionHelper
 {
+    public const string EmailSentBadgeText = "Email Sent";
+
     private const long PortalHoldMatchWindowMs = 90_000L;
+
+    // Returns the badge text when an 1812 transaction triggered a board email, otherwise null.
+    public static string? GetEmailSentBadgeText(TransactionRowDto? row) =>
+        row?.EmailSent == true ? EmailSentBadgeText : null;
 
     /// <summary>
     /// Formats the primary headline for a transaction row.

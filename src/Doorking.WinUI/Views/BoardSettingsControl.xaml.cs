@@ -314,7 +314,13 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
     public bool IsSelectorBarVisible
     {
         get => _isSelectorBarVisible;
-        private set => SetField(ref _isSelectorBarVisible, value);
+        private set
+        {
+            if (SetField(ref _isSelectorBarVisible, value))
+            {
+                OnPropertyChanged(nameof(ShowSeries30SelectorBar));
+            }
+        }
     }
 
     public bool IsFacilitySection => string.Equals(_activeSection, "facility", StringComparison.Ordinal);
@@ -418,6 +424,9 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         }
     }
 
+    public bool IsSeries1812SchemaMode => HasFields && _vm.IsSeries1812 && _vm.HasSchemaFields;
+    public bool ShowSeries30Sections => HasFields && !IsSeries1812SchemaMode;
+    public bool ShowSeries30SelectorBar => IsSelectorBarVisible && !IsSeries1812SchemaMode;
     public bool HasPendingDrafts => PendingDraftCount > 0;
     public bool CanSaveDrafts => PendingDraftCount > 0 && !IsBusy;
 
@@ -475,10 +484,121 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         await _vm.LoadAsync(gatePhone);
         MarkAllSectionsDirty();
         SyncHeaderFromVm();
+        NotifyModeChanged();
+        SyncCurrentView();
+    }
+
+    public void ApplyGateCapabilities(GateCapabilities? capabilities)
+    {
+        _vm.ApplyGateCapabilities(capabilities);
+        NotifyModeChanged();
+        if (IsLoaded && _vm.AllFields.Count > 0)
+        {
+            SyncCurrentView();
+        }
+    }
+
+    private void NotifyModeChanged()
+    {
+        OnPropertyChanged(nameof(IsSeries1812SchemaMode));
+        OnPropertyChanged(nameof(ShowSeries30Sections));
+        OnPropertyChanged(nameof(ShowSeries30SelectorBar));
+        OnPropertyChanged(nameof(CanSaveDrafts));
+    }
+
+    private void SyncCurrentView()
+    {
+        if (IsSeries1812SchemaMode)
+        {
+            SyncSchemaGroups();
+            return;
+        }
+
         SyncActiveSection();
     }
 
-    public void SetExternalSection(string sectionTag, bool hideSelectorBar = true, bool disableInnerScroll = false)
+    private string _schemaGroupsSignature = string.Empty;
+    private bool _isSyncingSchemaGroups;
+
+    // Set only when this control is embedded for one schema group (Live Relays shows "Relays"); null on the main Board Settings pane, which needs the group bar.
+    private string? _lockedSchemaGroup;
+
+    private void SyncSchemaGroups()
+    {
+        if (SchemaGroupSelectorBar is null || SchemaGroupContentPanel is null)
+        {
+            return;
+        }
+
+        if (_lockedSchemaGroup is { } lockedGroup)
+        {
+            _vm.SelectedGroup = lockedGroup;
+        }
+
+        SchemaGroupSelectorBar.Visibility = _lockedSchemaGroup is null ? Visibility.Visible : Visibility.Collapsed;
+        var groups = _vm.Snapshot(_vm.Groups);
+        var sig = string.Join('\x1f', groups);
+        if (!string.Equals(_schemaGroupsSignature, sig, StringComparison.Ordinal))
+        {
+            _isSyncingSchemaGroups = true;
+            try
+            {
+                SchemaGroupSelectorBar.Items.Clear();
+                SelectorBarItem? toSelect = null;
+                foreach (var group in groups)
+                {
+                    var item = new SelectorBarItem { Text = group, Tag = group };
+                    SchemaGroupSelectorBar.Items.Add(item);
+                    if (string.Equals(group, _vm.SelectedGroup, StringComparison.Ordinal))
+                    {
+                        toSelect = item;
+                    }
+                }
+
+                SchemaGroupSelectorBar.SelectedItem = toSelect ?? (SchemaGroupSelectorBar.Items.Count > 0 ? SchemaGroupSelectorBar.Items[0] : null);
+                _schemaGroupsSignature = sig;
+            }
+            finally
+            {
+                _isSyncingSchemaGroups = false;
+            }
+        }
+
+        var activeGroup = _lockedSchemaGroup ?? (SchemaGroupSelectorBar.SelectedItem as SelectorBarItem)?.Tag as string ?? _vm.SelectedGroup;
+        var rows = _vm.Snapshot(_vm.AllFields)
+            .Where(f => string.IsNullOrWhiteSpace(activeGroup) || string.Equals(f.Group, activeGroup, StringComparison.Ordinal))
+            .ToList();
+
+        SchemaSettingsPanelBuilder.PopulateGroupPanel(
+            SchemaGroupContentPanel,
+            rows,
+            _vm.GetEffectiveValue,
+            (key, value) =>
+            {
+                _vm.SetDraftValue(key, value);
+                SyncHeaderFromVm();
+            },
+            _vm.BoardInfo,
+            _vm.WritesEnabled,
+            _vm.MaxRelays);
+    }
+
+    private void OnSchemaGroupSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (_isSyncingSchemaGroups)
+        {
+            return;
+        }
+
+        if (sender.SelectedItem is SelectorBarItem { Tag: string group })
+        {
+            _vm.SelectedGroup = group;
+            SyncSchemaGroups();
+        }
+    }
+
+    // `schemaGroup` pins an embedded 1812 control to one schema group and hides its group bar; leave it null for the full Board Settings pane.
+    public void SetExternalSection(string sectionTag, bool hideSelectorBar = true, bool disableInnerScroll = false, string? schemaGroup = null)
     {
         if (string.IsNullOrWhiteSpace(sectionTag))
         {
@@ -486,14 +606,27 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         }
 
         IsSelectorBarVisible = !hideSelectorBar;
-        SectionScrollViewer.VerticalScrollBarVisibility = disableInnerScroll
+        var scrollVisibility = disableInnerScroll
             ? ScrollBarVisibility.Disabled
             : ScrollBarVisibility.Auto;
-        SectionScrollViewer.VerticalScrollMode = disableInnerScroll
+        var scrollMode = disableInnerScroll
             ? ScrollMode.Disabled
             : ScrollMode.Enabled;
+        SectionScrollViewer.VerticalScrollBarVisibility = scrollVisibility;
+        SectionScrollViewer.VerticalScrollMode = scrollMode;
+        if (SchemaContentScrollViewer is not null)
+        {
+            SchemaContentScrollViewer.VerticalScrollBarVisibility = scrollVisibility;
+            SchemaContentScrollViewer.VerticalScrollMode = scrollMode;
+        }
 
+        _lockedSchemaGroup = schemaGroup;
+        _schemaGroupsSignature = string.Empty;
         ApplyActiveSection(sectionTag);
+        if (IsLoaded && IsSeries1812SchemaMode)
+        {
+            SyncCurrentView();
+        }
     }
 
     public void UpdateExternalPrefs(GatePrefsDto? prefs)
@@ -507,7 +640,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         MarkAllSectionsDirty();
         if (IsLoaded && _vm.AllFields.Count > 0)
         {
-            SyncActiveSection();
+            SyncCurrentView();
         }
     }
 
@@ -679,7 +812,8 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         if (_vm.AllFields.Count > 0)
         {
             MarkAllSectionsDirty();
-            SyncActiveSection();
+            NotifyModeChanged();
+            SyncCurrentView();
         }
     }
 
@@ -731,9 +865,10 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         if (dataChanged)
         {
             MarkAllSectionsDirty();
+            NotifyModeChanged();
             if (_vm.AllFields.Count > 0)
             {
-                SyncActiveSection();
+                SyncCurrentView();
             }
         }
     }
@@ -1454,7 +1589,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             return;
         }
 
-        var openableRelays = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker);
+        var openableRelays = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily);
         var relayLabels = _vm.Prefs?.RelayLabels;
         var sig = BuildRelaySignature(openableRelays, relayLabels);
 
@@ -1742,7 +1877,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             return;
         }
 
-        var openableRelays = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker);
+        var openableRelays = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily);
         var relayLabels = _vm.Prefs?.RelayLabels;
         var sig = BuildRelaySignature(openableRelays, relayLabels);
 
@@ -2269,7 +2404,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         var isApbEnabled = !string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase);
         ApbDetailsPanel.Visibility = isApbEnabled ? Visibility.Visible : Visibility.Collapsed;
 
-        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker);
+        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily);
         var labels = _vm.Prefs?.RelayLabels;
         var sig = BuildRelaySignature(openable, labels);
         if (!string.Equals(_apbRelaysSignature, sig, StringComparison.Ordinal))
@@ -2823,7 +2958,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
         var tracker = _vm.Prefs?.Tracker;
         var relayLabels = _vm.Prefs?.RelayLabels;
-        var visibleRelays = RelayHelper.GetTrackerRelays(tracker);
+        var visibleRelays = RelayHelper.GetTrackerRelays(tracker, _vm.SystemFamily);
         var hasPostal = _vm.HasField("relayPostalSwitch");
         var hasRotary = _vm.HasField("relayRotaryDial9");
 
@@ -2834,7 +2969,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         };
         foreach (var relayNum in visibleRelays)
         {
-            sigParts.Add($"{relayNum}:{(RelayHelper.IsTrackerCommandRelay(relayNum, tracker) ? 1 : 0)}");
+            sigParts.Add($"{relayNum}:{(RelayHelper.IsTrackerCommandRelay(relayNum, tracker, _vm.SystemFamily) ? 1 : 0)}");
         }
 
         var sig = string.Join('|', sigParts);
@@ -2922,7 +3057,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         foreach (var relayNum in visibleRelays)
         {
             var r = relayNum;
-            var isCommand = RelayHelper.IsTrackerCommandRelay(r, tracker);
+            var isCommand = RelayHelper.IsTrackerCommandRelay(r, tracker, _vm.SystemFamily);
 
             var cardBody = new StackPanel { Spacing = 10 };
 
@@ -2939,7 +3074,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             var nameBox = new TextBox
             {
                 PlaceholderText = $"Custom name for Relay {r} (e.g. Main Gate)",
-                MaxLength = 40,
+                MaxLength = _vm.RelayNameMaxLength,
             };
             AutomationProperties.SetAutomationId(nameBox, $"BoardRelayNameBox_{r}");
             Grid.SetColumn(nameBox, 1);
@@ -2953,7 +3088,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
             cardBody.Children.Add(headerGrid);
 
-            if (r > 2)
+            if (r > 2 && !_vm.IsSeries1812)
             {
                 var trackerHint = r <= 10
                     ? "Tracker relay (Tracker 2, commanded by Relay 2): strike times are configured at the hardware."
@@ -3250,7 +3385,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             await _vm.SaveRelayLabelsAsync(labels);
             MarkAllSectionsDirty();
             SyncHeaderFromVm();
-            SyncActiveSection();
+            SyncCurrentView();
         }, msg => ErrorText = msg, "BoardSettingsControl.OnSaveRelayNamesClick");
     }
 
@@ -3444,7 +3579,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             return;
         }
 
-        var visibleRelays = RelayHelper.GetTrackerRelays(_vm.Prefs?.Tracker);
+        var visibleRelays = RelayHelper.GetTrackerRelays(_vm.Prefs?.Tracker, _vm.SystemFamily);
         var activeRelays = new List<int>(visibleRelays.Count);
         foreach (var relayNum in visibleRelays)
         {
@@ -3626,7 +3761,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
     {
         await UiErrorGuard.RunAsync(async () =>
         {
-            if (IsRelaysSection)
+            if (!IsSeries1812SchemaMode && IsRelaysSection)
             {
                 var (_, clashes) = _vm.GetToneClashes();
                 if (clashes.Count > 0)
@@ -3639,7 +3774,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             await _vm.SaveDraftsAsync();
             MarkAllSectionsDirty();
             SyncHeaderFromVm();
-            SyncActiveSection();
+            SyncCurrentView();
         }, msg => ErrorText = msg, "BoardSettingsControl.OnSaveDraftsClick");
     }
 
@@ -3648,7 +3783,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         _vm.DiscardDrafts();
         PendingDraftCount = _vm.PendingDraftCount;
         MarkAllSectionsDirty();
-        SyncActiveSection();
+        SyncCurrentView();
     }
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
@@ -3659,7 +3794,8 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             await _vm.LoadAsync();
             MarkAllSectionsDirty();
             SyncHeaderFromVm();
-            SyncActiveSection();
+            NotifyModeChanged();
+            SyncCurrentView();
         }, msg => ErrorText = msg, "BoardSettingsControl.OnRefreshClick");
     }
 

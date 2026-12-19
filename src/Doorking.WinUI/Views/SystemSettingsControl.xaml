@@ -45,7 +45,8 @@
                     x:Name="SysTabGateConfig"
                     AutomationProperties.AutomationId="SysTabGateConfig"
                     Text="Gate Configuration"
-                    Tag="gateconfig" />
+                    Tag="gateconfig"
+                    Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(IsSeries1812), Mode=OneWay}" />
                 <SelectorBarItem
                     x:Name="SysTabCameras"
                     AutomationProperties.AutomationId="SysTabCameras"
@@ -111,6 +112,33 @@
                 VerticalScrollBarVisibility="Auto"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsGeneralSection), Mode=OneWay}">
                 <StackPanel Spacing="12" HorizontalAlignment="Stretch" Padding="0,0,0,24">
+                    <!-- Board Family & Firmware Info -->
+                    <Border
+                        x:Name="SystemFamilyCard"
+                        AutomationProperties.AutomationId="SysSystemFamilyCard"
+                        Style="{StaticResource DoorkingCardBorderStyle}"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowSystemFamilyCard), Mode=OneWay}">
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <TextBlock Text="System Family" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <Border Style="{StaticResource StatusBadgeBorderStyle}" VerticalAlignment="Center">
+                                    <TextBlock Text="{x:Bind SystemFamilyDisplayLabel, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                </Border>
+                            </StackPanel>
+                            <TextBlock
+                                Text="{x:Bind BoardSummaryText, Mode=OneWay}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}"
+                                Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(BoardSummaryText), Mode=OneWay}" />
+                            <InfoBar
+                                Severity="Warning"
+                                IsClosable="False"
+                                IsOpen="{x:Bind HasBoardFirmwareNotice, Mode=OneWay}"
+                                Message="{x:Bind BoardFirmwareNoticeText, Mode=OneWay}"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasBoardFirmwareNotice), Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+
                     <!-- Gate Connection (DKS Cloud or direct link) -->
                     <TextBlock Text="Gate Connection" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <controls:SettingsExpander
@@ -2526,8 +2554,10 @@
                         </controls:SettingsCard>
 
                         <controls:SettingsCard
+                            x:Name="PortalAutoSendVisibilityCard"
                             Header="Auto-send to gate when a resident hides/unhides themselves"
-                            Description="Automatically push resident directory visibility changes to the gate controller.">
+                            Description="Automatically push resident directory visibility changes to the gate controller."
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsHiddenDirectory), Mode=OneWay}">
                             <ToggleSwitch
                                 x:Name="PortalAutoSendVisibilityToggle"
                                 AutomationProperties.AutomationId="SysPortalAutoSendVisibilityToggle"
@@ -2667,8 +2697,10 @@
 
                     <!-- Tracker & Feature Visibility -->
                     <controls:SettingsCard
+                        x:Name="TrackerSettingsCard"
                         Header="Tracker Expansion Boards"
-                        Description="Enable Additional Relays switches on the Live Relays page (not for 1834).">
+                        Description="Enable Additional Relays switches on the Live Relays page (not for 1834)."
+                        Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(IsSeries1812), Mode=OneWay}">
                         <ToggleSwitch
                             x:Name="TrackerEnabledToggle"
                             AutomationProperties.AutomationId="SysTrackerEnabledToggle"
@@ -2680,7 +2712,8 @@
 
                     <controls:SettingsCard
                         Header="Show Floors"
-                        Description="Show Floor columns and fields in Directory and Security Levels.">
+                        Description="Show Floor columns and fields in Directory and Security Levels."
+                        Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(IsSeries1812), Mode=OneWay}">
                         <ToggleSwitch
                             x:Name="ShowFloorsToggle"
                             AutomationProperties.AutomationId="SysShowFloorsToggle"
@@ -2692,7 +2725,8 @@
 
                     <controls:SettingsCard
                         Header="Show Elevators"
-                        Description="Show Elevator fields and the Elevator Reference / Relay / Elevator sidebar pages.">
+                        Description="Show Elevator fields and the Elevator Reference / Relay / Elevator sidebar pages."
+                        Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(IsSeries1812), Mode=OneWay}">
                         <ToggleSwitch
                             x:Name="ShowElevatorsToggle"
                             AutomationProperties.AutomationId="SysShowElevatorsToggle"

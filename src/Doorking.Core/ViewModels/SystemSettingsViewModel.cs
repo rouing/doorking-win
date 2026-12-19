@@ -392,6 +392,15 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
     [NotifyPropertyChangedFor(nameof(IsConnTypeKnown))]
     [NotifyPropertyChangedFor(nameof(ShowBridgeSection))]
+    [NotifyPropertyChangedFor(nameof(SystemFamily))]
+    [NotifyPropertyChangedFor(nameof(IsSeries1812))]
+    [NotifyPropertyChangedFor(nameof(BoardInfo))]
+    [NotifyPropertyChangedFor(nameof(BoardSummaryText))]
+    [NotifyPropertyChangedFor(nameof(BoardFirmwareNotices))]
+    [NotifyPropertyChangedFor(nameof(BoardFirmwareNoticeText))]
+    [NotifyPropertyChangedFor(nameof(SupportsHiddenDirectory))]
+    [NotifyPropertyChangedFor(nameof(MaxRelays))]
+    [NotifyPropertyChangedFor(nameof(AllowedPortsHint))]
     public partial GateLoginDto? GateLogin { get; set; }
 
     /// <summary>Direct-link transports the server allows; null on older servers (DKS Cloud types only).</summary>
@@ -401,7 +410,23 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ShowBridgeSection))]
     public partial TransportsInfo? Transports { get; set; }
 
-    public string AllowedPortsHint => ConnTypeHelper.FormatAllowedPortsHint(Transports);
+    public string SystemFamily => SystemFamilies.Normalize(GateLogin?.SystemFamily);
+
+    public bool IsSeries1812 => SystemFamilies.IsSeries1812(GateLogin?.SystemFamily);
+
+    public BoardInfoDto? BoardInfo => GateLogin?.BoardInfo;
+
+    public string BoardSummaryText => Series1812Helper.FormatBoardSummary(GateLogin?.BoardInfo) ?? string.Empty;
+
+    public IReadOnlyList<string> BoardFirmwareNotices => Series1812Helper.BoardFirmwareNotices(GateLogin?.BoardInfo);
+
+    public string BoardFirmwareNoticeText => Series1812Helper.BoardFirmwareNotice(GateLogin?.BoardInfo) ?? string.Empty;
+
+    public bool SupportsHiddenDirectory => !IsSeries1812 && GateLogin?.Capabilities?.SupportsHiddenDirectory != false;
+
+    public int MaxRelays => GateLogin?.Capabilities?.MaxRelays ?? (IsSeries1812 ? Series1812Helper.Series1812MaxRelays : 19);
+
+    public string AllowedPortsHint => ConnTypeHelper.FormatAllowedPortsHint(Transports, SystemFamily);
 
     /// <summary>True while a residents pull checks a new master code or connection type (HTTP 202 from the login save).</summary>
     [ObservableProperty]
@@ -415,7 +440,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     /// <summary>Connection types the server offers, always including the gate's saved type.</summary>
     public IReadOnlyList<ConnTypeOption> ConnTypeOptions =>
-        ConnTypeHelper.GetAvailableOptions(Transports, GateLogin?.ConnType);
+        ConnTypeHelper.GetAvailableOptions(Transports, GateLogin?.ConnType, SystemFamily);
 
     public string GateConnTypeLabel => ConnTypeHelper.GetLabel(GateLogin?.ConnType);
 
@@ -1405,7 +1430,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     public async Task SaveGateConfigAsync(GateConfigDto gateConfig, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(gateConfig);
-        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone))
+        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone) || IsSeries1812)
         {
             return;
         }
@@ -1435,7 +1460,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     public async Task SaveTrackerEnabledAsync(bool enabled, CancellationToken ct = default)
     {
-        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone))
+        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone) || IsSeries1812)
         {
             return;
         }

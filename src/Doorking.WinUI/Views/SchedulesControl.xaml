@@ -75,6 +75,24 @@
                 Message="{x:Bind ServerInitiatedUnavailableNote, Mode=OneWay}" />
 
             <InfoBar
+                x:Name="Series1812TcpSchedulesInfoBar"
+                AutomationProperties.AutomationId="Series1812TcpSchedulesInfoBar"
+                Severity="Informational"
+                IsClosable="False"
+                IsOpen="{x:Bind IsSeries1812Tcp, Mode=OneWay}"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSeries1812Tcp), Mode=OneWay}"
+                Message="{x:Bind Series1812TcpNote, Mode=OneWay}" />
+
+            <InfoBar
+                x:Name="WritesDisabledSchedulesInfoBar"
+                AutomationProperties.AutomationId="WritesDisabledSchedulesInfoBar"
+                Severity="Informational"
+                IsClosable="False"
+                IsOpen="{x:Bind ShowWritesDisabledNote, Mode=OneWay}"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowWritesDisabledNote), Mode=OneWay}"
+                Message="{x:Bind WritesDisabledNote, Mode=OneWay}" />
+
+            <InfoBar
                 Severity="Error"
                 IsClosable="True"
                 IsOpen="{x:Bind HasError, Mode=OneWay}"

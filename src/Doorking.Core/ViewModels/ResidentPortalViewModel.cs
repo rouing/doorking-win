@@ -74,7 +74,32 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
     [NotifyPropertyChangedFor(nameof(LogoMode))]
     [NotifyPropertyChangedFor(nameof(ShowLogo))]
     [NotifyPropertyChangedFor(nameof(ShowSiteName))]
+    [NotifyPropertyChangedFor(nameof(SystemFamily))]
+    [NotifyPropertyChangedFor(nameof(IsSeries1812))]
+    [NotifyPropertyChangedFor(nameof(Capabilities))]
+    [NotifyPropertyChangedFor(nameof(SupportsHiddenDirectory))]
+    [NotifyPropertyChangedFor(nameof(MaxRelays))]
+    [NotifyPropertyChangedFor(nameof(EntryCodeDigits))]
     public partial PortalMeReply? Me { get; set; }
+
+    public string SystemFamily => SystemFamilies.Normalize(Me?.Gate?.SystemFamily);
+
+    public bool IsSeries1812 => SystemFamilies.IsSeries1812(SystemFamily);
+
+    public GateCapabilities Capabilities =>
+        Me?.Gate?.Capabilities ?? new GateCapabilities { SystemFamily = SystemFamily };
+
+    public bool SupportsHiddenDirectory => !IsSeries1812 && Capabilities.SupportsHiddenDirectory;
+
+    public int MaxRelays =>
+        IsSeries1812
+            ? Math.Clamp(Capabilities.MaxRelays, 1, Series1812Helper.Series1812MaxRelays)
+            : Math.Max(1, Capabilities.MaxRelays);
+
+    public int EntryCodeDigits =>
+        IsSeries1812
+            ? (Capabilities.EntryCodeDigits > 0 ? Capabilities.EntryCodeDigits : Series1812Helper.Series1812AccessCodeDigits)
+            : (Capabilities.EntryCodeDigits > 0 ? Capabilities.EntryCodeDigits : 4);
 
     private string? EffectiveLogoUrl =>
         !string.IsNullOrWhiteSpace(Me?.LogoUrl) ? Me!.LogoUrl : Me?.Gate?.LogoUrl;
@@ -329,7 +354,7 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
 
     public async Task SetDirectoryHiddenAsync(bool hidden, CancellationToken ct = default)
     {
-        if (IsVisibilityBusy || string.IsNullOrWhiteSpace(GatePhone))
+        if (!SupportsHiddenDirectory || IsVisibilityBusy || string.IsNullOrWhiteSpace(GatePhone))
         {
             return;
         }
@@ -587,10 +612,13 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
             Status = statusTask.Result;
 
             ViewModelSyncHelper.SafeReplace(_syncLock, Units, me.Units);
-            ViewModelSyncHelper.SafeReplace(
-                _syncLock,
-                Relays,
-                SupportsLiveRelays ? me.Portal.BuzzRelayLabels : Array.Empty<BuzzRelayLabelDto>());
+            var maxRelays = MaxRelays;
+            var boundedRelays = SupportsLiveRelays
+                ? me.Portal.BuzzRelayLabels
+                    .Where(relay => relay.Relay >= 0 && relay.Relay < maxRelays)
+                    .ToList()
+                : [];
+            ViewModelSyncHelper.SafeReplace(_syncLock, Relays, boundedRelays);
             ViewModelSyncHelper.SafeReplace(_syncLock, Cards, me.Unit.Cards);
 
             var activityReply = activityTask.Result;

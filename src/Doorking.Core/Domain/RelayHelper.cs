@@ -13,8 +13,14 @@ public static class RelayHelper
     /// Returns visible relay indices: relays 0–2, plus 3–10 when Tracker 2 is enabled,
     /// plus 11–18 when Tracker 1 is enabled (both require <see cref="GateTrackerDto.Enabled"/>).
     /// </summary>
-    public static IReadOnlyList<int> GetTrackerRelays(GateTrackerDto? tracker)
+    // Returns visible relay indices: 0-7 on 1812, or Series-30 Tracker expansion relays.
+    public static IReadOnlyList<int> GetTrackerRelays(GateTrackerDto? tracker, string? systemFamily = null)
     {
+        if (SystemFamilies.IsSeries1812(systemFamily))
+        {
+            return [0, 1, 2, 3, 4, 5, 6, 7];
+        }
+
         var relays = new List<int>(19) { 0, 1, 2 };
 
         if (tracker is { Enabled: true })
@@ -43,10 +49,13 @@ public static class RelayHelper
     /// Returns openable relay indices: <see cref="GetTrackerRelays"/> minus any active Tracker command relays
     /// (relay 2 when Tracker 2 is enabled, relay 1 when Tracker 1 is enabled).
     /// </summary>
-    public static IReadOnlyList<int> GetOpenableRelays(GateTrackerDto? tracker)
+    // Returns openable relay indices: 0-7 on 1812, or Series-30 Tracker relays minus command relays.
+    public static IReadOnlyList<int> GetOpenableRelays(GateTrackerDto? tracker, string? systemFamily = null)
     {
-        var all = GetTrackerRelays(tracker);
-        if (tracker is not { Enabled: true } || (!tracker.Tracker1 && !tracker.Tracker2))
+        var all = GetTrackerRelays(tracker, systemFamily);
+        if (SystemFamilies.IsSeries1812(systemFamily)
+            || tracker is not { Enabled: true }
+            || (!tracker.Tracker1 && !tracker.Tracker2))
         {
             return all;
         }
@@ -54,7 +63,7 @@ public static class RelayHelper
         var openable = new List<int>(all.Count);
         foreach (var relay in all)
         {
-            if (!IsTrackerCommandRelay(relay, tracker))
+            if (!IsTrackerCommandRelay(relay, tracker, systemFamily))
             {
                 openable.Add(relay);
             }
@@ -63,21 +72,16 @@ public static class RelayHelper
         return openable;
     }
 
-    /// <summary>
-    /// Returns <see langword="true"/> when <paramref name="relay"/> is acting as a Tracker command relay
-    /// (relay 2 for Tracker 2, or relay 1 for Tracker 1) and therefore cannot be held open directly.
-    /// </summary>
-    public static bool IsTrackerCommandRelay(int relay, GateTrackerDto? tracker) =>
-        tracker is { Enabled: true }
+    // Returns true when relay is a Series-30 Tracker command relay; always false on 1812.
+    public static bool IsTrackerCommandRelay(int relay, GateTrackerDto? tracker, string? systemFamily = null) =>
+        !SystemFamilies.IsSeries1812(systemFamily)
+        && tracker is { Enabled: true }
         && ((relay == 2 && tracker.Tracker2) || (relay == 1 && tracker.Tracker1));
 
-    /// <summary>
-    /// Returns a human-readable explanation when <paramref name="relay"/> is a Tracker command relay,
-    /// or an empty string otherwise.
-    /// </summary>
-    public static string GetTrackerCommandNote(int relay, GateTrackerDto? tracker)
+    // Returns a note explaining why a Series-30 Tracker command relay cannot be held open directly.
+    public static string GetTrackerCommandNote(int relay, GateTrackerDto? tracker, string? systemFamily = null)
     {
-        if (tracker is not { Enabled: true })
+        if (SystemFamilies.IsSeries1812(systemFamily) || tracker is not { Enabled: true })
         {
             return string.Empty;
         }

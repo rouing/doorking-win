@@ -35,8 +35,12 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
     private string _loadedPhone = string.Empty;
     private bool _isSyncing;
     private bool _isBusy;
+    private const string Series1812ScheduleTcpNote =
+        "Scheduled pulls on this 1812 Network (TCP) connection open one short connection ending with a disconnect (0x0C), which briefly pauses board transaction emails during the pull.";
     private bool _supportsServerInitiated = true;
     private string _serverInitiatedUnavailableNote = string.Empty;
+    private bool _isSeries1812Tcp;
+    private bool _writesEnabled = true;
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
 
@@ -73,11 +77,28 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
         private set => SetField(ref _serverInitiatedUnavailableNote, value ?? string.Empty);
     }
 
+    public bool IsSeries1812Tcp
+    {
+        get => _isSeries1812Tcp;
+        private set => SetField(ref _isSeries1812Tcp, value);
+    }
+
+    public string Series1812TcpNote => Series1812ScheduleTcpNote;
+
+    public bool ShowWritesDisabledNote => SupportsServerInitiated && !_writesEnabled;
+
+    public string WritesDisabledNote => SchedulesViewModel.WritesDisabledSchedulesNote;
+
     public void ApplyGateConnection(GateInfoDto? gate)
     {
         _vm.ApplyGateConnection(gate);
         SupportsServerInitiated = _vm.SupportsServerInitiated;
         ServerInitiatedUnavailableNote = _vm.ServerInitiatedUnavailableNote;
+        var is1812 = SystemFamilies.IsSeries1812(gate?.SystemFamily ?? gate?.Capabilities?.SystemFamily);
+        var isTcp = string.Equals(ConnTypeHelper.Normalize(gate?.ConnType), ConnTypes.NetworkTcp, StringComparison.Ordinal);
+        IsSeries1812Tcp = is1812 && isTcp;
+        _writesEnabled = gate?.Capabilities?.WritesEnabled != false;
+        OnPropertyChanged(nameof(ShowWritesDisabledNote));
     }
 
     public string ErrorText
@@ -317,17 +338,24 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
         var serverInitiated = _vm.SupportsServerInitiated;
         var selectedDays = new HashSet<int>(existing?.Days ?? (int[])[1, 2, 3, 4, 5]);
         var defaultActions = serverInitiated
-            ? (string[])["pull_residents", "pull_transactions"]
-            : (string[])["pull_snapshots"];
+            ? (string[])["residents", "transactions"]
+            : (string[])["snapshots"];
         var selectedActions = new HashSet<string>(
-            existing?.Actions ?? defaultActions,
+            (existing?.Actions ?? defaultActions).Select(static a => a switch
+            {
+                "pull_residents" => "residents",
+                "pull_transactions" => "transactions",
+                "pull_snapshots" => "snapshots",
+                "send_changes" => "send",
+                _ => a,
+            }),
             StringComparer.Ordinal);
         if (!serverInitiated)
         {
             selectedActions.RemoveWhere(static a => !SchedulesViewModel.IsSnapshotAction(a));
             if (selectedActions.Count == 0)
             {
-                selectedActions.Add("pull_snapshots");
+                selectedActions.Add("snapshots");
             }
         }
 
@@ -368,10 +396,10 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
 
         (string Action, string Label, string Id)[] actionSpecs =
         [
-            ("pull_residents", "Pull Residents", "ScheduleActionPullResidentsCheckBox"),
-            ("pull_transactions", "Pull Activity", "ScheduleActionPullTransactionsCheckBox"),
-            ("pull_snapshots", "Pull Snapshots", "ScheduleActionPullSnapshotsCheckBox"),
-            ("send_changes", "Send Working-Copy Changes", "ScheduleActionSendChangesCheckBox"),
+            ("residents", "Pull Residents", "ScheduleActionPullResidentsCheckBox"),
+            ("transactions", "Pull Activity", "ScheduleActionPullTransactionsCheckBox"),
+            ("snapshots", "Pull Snapshots", "ScheduleActionPullSnapshotsCheckBox"),
+            ("send", "Send Working-Copy Changes", "ScheduleActionSendChangesCheckBox"),
         ];
 
         var actionsStack = new StackPanel { Spacing = 4 };
@@ -384,6 +412,24 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
             });
         }
 
+        if (IsSeries1812Tcp)
+        {
+            actionsStack.Children.Add(new TextBlock
+            {
+                Text = Series1812ScheduleTcpNote,
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+
+        if (serverInitiated && !_writesEnabled)
+        {
+            actionsStack.Children.Add(new TextBlock
+            {
+                Text = SchedulesViewModel.WritesDisabledSchedulesNote,
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+
         var actionBoxes = new List<(string Action, CheckBox Box)>(4);
         foreach (var (action, label, id) in actionSpecs)
         {
@@ -392,10 +438,12 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
                 continue;
             }
 
+            var isSendDisabled = SchedulesViewModel.IsSendAction(action) && !_writesEnabled;
             var box = new CheckBox
             {
                 Content = label,
-                IsChecked = selectedActions.Contains(action),
+                IsEnabled = !isSendDisabled,
+                IsChecked = !isSendDisabled && selectedActions.Contains(action),
             };
             AutomationProperties.SetAutomationId(box, id);
             actionBoxes.Add((action, box));

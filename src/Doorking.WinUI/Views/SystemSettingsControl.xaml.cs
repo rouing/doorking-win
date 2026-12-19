@@ -1260,9 +1260,17 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     private string CurrentUsername => _shellVm.Session?.User ?? string.Empty;
 
+    public bool IsSeries1812 => _vm.IsSeries1812;
+    public bool SupportsHiddenDirectory => _vm.SupportsHiddenDirectory;
+    public string SystemFamilyDisplayLabel => _vm.IsSeries1812 ? "DoorKing 1812" : "Series 30";
+    public string BoardSummaryText => _vm.BoardSummaryText;
+    public string BoardFirmwareNoticeText => _vm.BoardFirmwareNoticeText;
+    public bool HasBoardFirmwareNotice => !string.IsNullOrWhiteSpace(_vm.BoardFirmwareNoticeText);
+    public bool ShowSystemFamilyCard => _vm.IsSeries1812 || _vm.BoardInfo is not null;
+
     public bool IsGeneralSection => string.Equals(_activeSection, "general", StringComparison.Ordinal);
     public bool IsPortalSection => string.Equals(_activeSection, "portal", StringComparison.Ordinal);
-    public bool IsGateConfigSection => string.Equals(_activeSection, "gateconfig", StringComparison.Ordinal);
+    public bool IsGateConfigSection => !IsSeries1812 && string.Equals(_activeSection, "gateconfig", StringComparison.Ordinal);
     public bool IsCamerasSection => string.Equals(_activeSection, "cameras", StringComparison.Ordinal);
     public bool IsIntegrationsSection => string.Equals(_activeSection, "integrations", StringComparison.Ordinal);
 
@@ -1799,12 +1807,24 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 : "Enter DKS password";
             GateDksPhone = login.DksPhone ?? string.Empty;
             GateNetHost = login.NetHost ?? string.Empty;
-            GateNetPort = login.NetPort ?? ConnTypeHelper.DefaultNetPort;
+            GateNetPort = login.NetPort ?? Series1812Helper.DefaultNetPort(_vm.SystemFamily);
             GateSerialDevice = login.SerialDevice ?? string.Empty;
             SelectGateSerialBaud(login.SerialBaud ?? ConnTypeHelper.DefaultSerialBaud);
             RebuildGateConnTypeItems(login.ConnType);
             LiveRelaysSupported = _vm.LiveRelaysSupported;
             OnPropertyChanged(nameof(LiveRelaysUnavailableNote));
+            OnPropertyChanged(nameof(IsSeries1812));
+            OnPropertyChanged(nameof(SupportsHiddenDirectory));
+            OnPropertyChanged(nameof(SystemFamilyDisplayLabel));
+            OnPropertyChanged(nameof(BoardSummaryText));
+            OnPropertyChanged(nameof(BoardFirmwareNoticeText));
+            OnPropertyChanged(nameof(HasBoardFirmwareNotice));
+            OnPropertyChanged(nameof(ShowSystemFamilyCard));
+            OnPropertyChanged(nameof(IsGateConfigSection));
+            if (IsSeries1812 && string.Equals(_activeSection, "gateconfig", StringComparison.Ordinal) && SysTabGeneral is not null)
+            {
+                SystemSettingsSelectorBar.SelectedItem = SysTabGeneral;
+            }
         }
 
         if ((flags & (SyncFlags.GateLogin | SyncFlags.ConnTypeOptions | SyncFlags.Bridges)) != 0)
@@ -2341,7 +2361,10 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     private string BuildPortalBuzzRelaysSignature()
     {
-        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker);
+        var maxRelays = _vm.MaxRelays;
+        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily)
+            .Where(r => r < maxRelays)
+            .ToList();
         var labels = _vm.Prefs?.RelayLabels;
         var relaysPart = string.Join(
             '|',
@@ -2351,7 +2374,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     private string BuildCameraChannelsSignature(IReadOnlyList<CameraChannelDto>? channels)
     {
-        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker);
+        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily);
         var labels = _vm.Prefs?.RelayLabels;
         var relayMeta = string.Join(',', openable.Select(r => $"{r}={RelayHelper.GetRelayLabel(r, labels)}"));
         var chPart = channels is null || channels.Count == 0
@@ -2385,7 +2408,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             return;
         }
 
-        var openableRelays = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker);
+        var openableRelays = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily);
         var relayLabels = _vm.Prefs?.RelayLabels;
 
         for (var i = 0; i < _cameraChannelDrafts.Count; i++)
@@ -2899,7 +2922,10 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         }
 
         PortalBuzzRelaysPanel.Children.Clear();
-        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker);
+        var maxRelays = _vm.MaxRelays;
+        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily)
+            .Where(r => r < maxRelays)
+            .ToList();
         var labels = _vm.Prefs?.RelayLabels;
 
         if (openable.Count == 0)
@@ -3562,7 +3588,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                     masterCode: masterCodeOrNull,
                     connType: connTypeChange,
                     netHost: GateNetHost.Trim(),
-                    netPort: double.IsNaN(GateNetPort) ? ConnTypeHelper.DefaultNetPort : (int)Math.Round(GateNetPort)),
+                    netPort: double.IsNaN(GateNetPort) ? Series1812Helper.DefaultNetPort(_vm.SystemFamily) : (int)Math.Round(GateNetPort)),
                 ConnTypes.Rs232 => new GateLoginUpdateRequest(
                     dksUser: null,
                     masterCode: masterCodeOrNull,
@@ -4338,7 +4364,9 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         await UiErrorGuard.RunAsync(async () =>
         {
             var existing = _vm.Prefs?.ResidentPortal ?? new ResidentPortalPrefsDto();
-            var openableSet = new HashSet<int>(RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker));
+            var maxRelays = _vm.MaxRelays;
+            var openableSet = new HashSet<int>(
+                RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily).Where(r => r < maxRelays));
             var buzzRelays = _selectedPortalBuzzRelays
                 .Where(openableSet.Contains)
                 .OrderBy(static r => r)

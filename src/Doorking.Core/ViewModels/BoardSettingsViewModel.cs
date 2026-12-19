@@ -38,6 +38,25 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     public bool IsEightLineDisplayPreferred => DisplayModeHelper.PreferEightLineDisplay(Snapshot(AllFields));
 
+    public bool IsSeries1812 => SystemFamilies.IsSeries1812(SystemFamily);
+    public int MaxRelays => IsSeries1812 ? Series1812Helper.Series1812MaxRelays : 19;
+    public int RelayNameMaxLength => Series1812Helper.RelayNameMaxLength(SystemFamily);
+    public IReadOnlyList<string> BoardFirmwareNotices => Series1812Helper.BoardFirmwareNotices(BoardInfo);
+    public bool HasSchemaFields => Snapshot(AllFields).Any(static f => !string.IsNullOrWhiteSpace(f.Kind));
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSeries1812))]
+    [NotifyPropertyChangedFor(nameof(MaxRelays))]
+    [NotifyPropertyChangedFor(nameof(RelayNameMaxLength))]
+    public partial string SystemFamily { get; set; } = SystemFamilies.Series30;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BoardFirmwareNotices))]
+    public partial BoardInfoDto? BoardInfo { get; set; }
+
+    [ObservableProperty]
+    public partial bool WritesEnabled { get; set; } = true;
+
     [ObservableProperty]
     public partial GatePrefsDto? Prefs { get; set; }
 
@@ -130,6 +149,8 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
             var reply = settingsTask.Result;
             Prefs = prefsTask.Result;
+            SystemFamily = SystemFamilies.Normalize(reply.SystemFamily);
+            BoardInfo = reply.BoardInfo;
             PulledAt = reply.Pulled;
             SavedAt = reply.Saved;
 
@@ -157,6 +178,8 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
             RebuildVisibleFields();
             OnPropertyChanged(nameof(IsEightLineDisplayPreferred));
+            OnPropertyChanged(nameof(HasSchemaFields));
+            OnPropertyChanged(nameof(BoardFirmwareNotices));
 
             _loadedGatePhone = targetPhone;
             _loadedSession = session;
@@ -296,7 +319,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     public void ClearRelayElevator()
     {
-        var visibleRelays = RelayHelper.GetTrackerRelays(Prefs?.Tracker);
+        var visibleRelays = RelayHelper.GetTrackerRelays(Prefs?.Tracker, SystemFamily);
         foreach (var relay in visibleRelays)
         {
             var key = $"relay{relay}Elevators";
@@ -315,7 +338,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
         for (var relay = 0; relay <= 2; relay++)
         {
-            if (RelayHelper.IsTrackerCommandRelay(relay, tracker))
+            if (RelayHelper.IsTrackerCommandRelay(relay, tracker, SystemFamily))
             {
                 continue;
             }
@@ -366,11 +389,66 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         return (clashKeys, clashMessages);
     }
 
+    // Applies gate capabilities (such as WritesEnabled on 1812); null resets to Series-30 defaults.
+    public void ApplyGateCapabilities(GateCapabilities? capabilities)
+    {
+        if (capabilities is null)
+        {
+            SystemFamily = SystemFamilies.Series30;
+            WritesEnabled = true;
+            BoardInfo = null;
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(capabilities.SystemFamily))
+        {
+            SystemFamily = SystemFamilies.Normalize(capabilities.SystemFamily);
+        }
+
+        WritesEnabled = capabilities.WritesEnabled;
+    }
+
     public async Task SaveRelayLabelsAsync(Dictionary<string, string> relayLabels, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(relayLabels);
         if (IsSaving || string.IsNullOrWhiteSpace(GatePhone))
         {
+            return;
+        }
+
+        if (IsSeries1812)
+        {
+            var patch = Series1812Helper.ChangedRelayNameSettings(Prefs?.RelayLabels, relayLabels);
+            if (patch.Count == 0)
+            {
+                return;
+            }
+
+            IsSaving = true;
+            ErrorMessage = null;
+            BannerMessage = null;
+
+            try
+            {
+                await _api.SaveSettingsAsync(GatePhone, new Dictionary<string, string>(patch), ct);
+                var refreshed = await SafeCallAsync(() => _api.GetPrefsAsync(GatePhone, ct), ct);
+                if (refreshed is not null)
+                {
+                    Prefs = refreshed;
+                    PrefsUpdated?.Invoke(this, refreshed);
+                }
+
+                BannerMessage = "Relay names saved.";
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = ex.Message;
+            }
+            finally
+            {
+                IsSaving = false;
+            }
+
             return;
         }
 
@@ -407,7 +485,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     public async Task ToggleTrackerExpansionAsync(int trackerIndex, bool enabled, CancellationToken ct = default)
     {
-        if (IsSaving || string.IsNullOrWhiteSpace(GatePhone) || trackerIndex is not (1 or 2))
+        if (IsSeries1812 || IsSaving || string.IsNullOrWhiteSpace(GatePhone) || trackerIndex is not (1 or 2))
         {
             return;
         }
@@ -466,6 +544,14 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         value ??= string.Empty;
 
         var original = GetField(key);
+        if (original is { Secret: true } && SettingValue1812.IsMaskedSecret(value))
+        {
+            _draftValues.Remove(key);
+            PendingDraftCount = _draftValues.Count;
+            OnPropertyChanged(nameof(DraftValues));
+            return;
+        }
+
         if (original is not null && string.Equals(original.Value, value, StringComparison.Ordinal))
         {
             _draftValues.Remove(key);
@@ -477,6 +563,26 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
         PendingDraftCount = _draftValues.Count;
         OnPropertyChanged(nameof(DraftValues));
+    }
+
+    // Returns the first schema validation error across pending drafts, or null when valid.
+    public string? GetFirstDraftValidationError()
+    {
+        var fields = Snapshot(AllFields);
+        var maxRelays = MaxRelays;
+        var filtered = SettingValue1812.StripMaskedSecretEdits(fields, _draftValues);
+        foreach (var (key, value) in filtered)
+        {
+            var field = fields.FirstOrDefault(f => string.Equals(f.Key, key, StringComparison.Ordinal));
+            var error = SettingValue1812.ValidateSettingValue(field, value, maxRelays);
+            if (error is not null)
+            {
+                var label = string.IsNullOrWhiteSpace(field?.Name) ? key : field.Name;
+                return $"{label}: {error}";
+            }
+        }
+
+        return null;
     }
 
     public string GetEffectiveValue(string key)
@@ -507,19 +613,40 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             return null;
         }
 
+        var changes = SettingValue1812.StripMaskedSecretEdits(Snapshot(AllFields), _draftValues);
+        if (changes.Count == 0)
+        {
+            _draftValues.Clear();
+            PendingDraftCount = 0;
+            OnPropertyChanged(nameof(DraftValues));
+            return null;
+        }
+
+        var validationError = GetFirstDraftValidationError();
+        if (validationError is not null)
+        {
+            ErrorMessage = validationError;
+            BannerMessage = null;
+            return null;
+        }
+
         IsSaving = true;
         ErrorMessage = null;
         BannerMessage = null;
 
         try
         {
-            var changes = new Dictionary<string, string>(_draftValues, StringComparer.Ordinal);
             var reply = await _api.SaveSettingsAsync(GatePhone, changes, ct);
             _draftValues.Clear();
             PendingDraftCount = 0;
             OnPropertyChanged(nameof(DraftValues));
 
             await LoadInternalAsync(GatePhone, force: true, ct);
+            if (IsSeries1812 && Prefs is not null)
+            {
+                PrefsUpdated?.Invoke(this, Prefs);
+            }
+
             BannerMessage = $"Saved changes to {reply.ChangedBlocks.Count} block(s) in working copy.";
             return reply;
         }
