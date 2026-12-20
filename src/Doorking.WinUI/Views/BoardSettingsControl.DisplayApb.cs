@@ -1,0 +1,635 @@
+using System.ComponentModel;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using Doorking.Core.Domain;
+using Doorking.Core.Models;
+using Doorking.Core.ViewModels;
+using Doorking.WinUI.Helpers;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+
+namespace Doorking.WinUI.Views;
+
+/// <summary>Display and Anti-Pass Back sections of Board Settings.</summary>
+public sealed partial class BoardSettingsControl
+{
+    // =========================================================================
+    // Section 5: Display
+    // =========================================================================
+
+    private void BuildDisplayControls()
+    {
+        if (DisplayUserLinesPanel is null
+            || DisplayInstructionLinesPanel is null
+            || DisplayUserLinesPanel.Children.Count > 0)
+        {
+            return;
+        }
+
+        for (var i = 0; i < 8; i++)
+        {
+            var lineNum = i + 1;
+            var key = $"displayLine{lineNum}";
+            var title = i < 4
+                ? $"User Message Line {lineNum}"
+                : $"Instructions Line {lineNum - 4}";
+
+            var headerGrid = new Grid { ColumnSpacing = 8 };
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var label = CreateStyledTextBlock(title, "BodyStrongTextBlockStyle");
+            label.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(label, 0);
+            headerGrid.Children.Add(label);
+
+            var modBadge = CreateModifiedBadge();
+            Grid.SetColumn(modBadge, 1);
+            headerGrid.Children.Add(modBadge);
+
+            var countText = CreateStyledTextBlock("0 / 20", "CaptionTextBlockStyle", subtle: true);
+            countText.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(countText, 2);
+            headerGrid.Children.Add(countText);
+
+            var textBox = new TextBox
+            {
+                MaxLength = 20,
+                PlaceholderText = "Up to 20 characters",
+            };
+            AutomationProperties.SetAutomationId(textBox, $"BoardDisplayLineBox_{lineNum}");
+            var capturedIdx = i;
+            textBox.TextChanged += (_, _) =>
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                var text = textBox.Text ?? string.Empty;
+                UpdateDraft(key, text);
+                _eightLineCountTexts[capturedIdx].Text = $"{text.Length} / 20";
+                _eightLineModifiedBadges[capturedIdx].Visibility = IsFieldModified(key) ? Visibility.Visible : Visibility.Collapsed;
+            };
+
+            var row = new StackPanel { Spacing = 4 };
+            row.Children.Add(headerGrid);
+            row.Children.Add(textBox);
+
+            if (i < 4)
+            {
+                DisplayUserLinesPanel.Children.Add(row);
+            }
+            else
+            {
+                DisplayInstructionLinesPanel.Children.Add(row);
+            }
+
+            _eightLineTextBoxes[i] = textBox;
+            _eightLineCountTexts[i] = countText;
+            _eightLineModifiedBadges[i] = modBadge;
+        }
+    }
+
+    private void SyncDisplaySection()
+    {
+        if (DisplayModeSelectorBar is null
+            || DisplayMode2LineItem is null
+            || DisplayMode8LineItem is null
+            || DisplayTwoLinePanel is null
+            || DisplayEightLinePanel is null
+            || SystemMessageTextBox is null
+            || SystemMessageCountText is null
+            || SystemMessageModifiedBadge is null
+            || SystemInstructionTextBox is null
+            || SystemInstructionCountText is null
+            || SystemInstructionModifiedBadge is null)
+        {
+            return;
+        }
+
+        DisplayModeSelectorBar.SelectedItem = _isEightLineDisplay
+            ? DisplayMode8LineItem
+            : DisplayMode2LineItem;
+
+        DisplayTwoLinePanel.Visibility = _isEightLineDisplay ? Visibility.Collapsed : Visibility.Visible;
+        DisplayEightLinePanel.Visibility = _isEightLineDisplay ? Visibility.Visible : Visibility.Collapsed;
+
+        var sysMsg = _vm.GetEffectiveValue("systemMessage");
+        SystemMessageTextBox.Text = sysMsg;
+        SystemMessageCountText.Text = $"{sysMsg.Length} / 27";
+        SystemMessageModifiedBadge.Visibility = IsFieldModified("systemMessage") ? Visibility.Visible : Visibility.Collapsed;
+
+        var sysInst = _vm.GetEffectiveValue("systemInstruction");
+        SystemInstructionTextBox.Text = sysInst;
+        SystemInstructionCountText.Text = $"{sysInst.Length} / 52";
+        SystemInstructionModifiedBadge.Visibility = IsFieldModified("systemInstruction") ? Visibility.Visible : Visibility.Collapsed;
+
+        for (var i = 0; i < 8; i++)
+        {
+            if (_eightLineTextBoxes[i] is null
+                || _eightLineCountTexts[i] is null
+                || _eightLineModifiedBadges[i] is null)
+            {
+                continue;
+            }
+
+            var key = $"displayLine{i + 1}";
+            var val = _vm.GetEffectiveValue(key);
+            _eightLineTextBoxes[i].Text = val;
+            _eightLineCountTexts[i].Text = $"{val.Length} / 20";
+            _eightLineModifiedBadges[i].Visibility = IsFieldModified(key) ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void OnDisplayModeSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (_isSyncingUi || DisplayTwoLinePanel is null || DisplayEightLinePanel is null)
+        {
+            return;
+        }
+
+        if (sender.SelectedItem is SelectorBarItem { Tag: string tag })
+        {
+            _isEightLineDisplay = string.Equals(tag, "8line", StringComparison.Ordinal);
+            DisplayTwoLinePanel.Visibility = _isEightLineDisplay ? Visibility.Collapsed : Visibility.Visible;
+            DisplayEightLinePanel.Visibility = _isEightLineDisplay ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void OnTwoLineDisplayTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        if (SystemMessageTextBox is not null
+            && ReferenceEquals(sender, SystemMessageTextBox)
+            && SystemMessageCountText is not null
+            && SystemMessageModifiedBadge is not null)
+        {
+            var text = SystemMessageTextBox.Text ?? string.Empty;
+            UpdateDraft("systemMessage", text);
+            SystemMessageCountText.Text = $"{text.Length} / 27";
+            SystemMessageModifiedBadge.Visibility = IsFieldModified("systemMessage") ? Visibility.Visible : Visibility.Collapsed;
+        }
+        else if (SystemInstructionTextBox is not null
+            && ReferenceEquals(sender, SystemInstructionTextBox)
+            && SystemInstructionCountText is not null
+            && SystemInstructionModifiedBadge is not null)
+        {
+            var text = SystemInstructionTextBox.Text ?? string.Empty;
+            UpdateDraft("systemInstruction", text);
+            SystemInstructionCountText.Text = $"{text.Length} / 52";
+            SystemInstructionModifiedBadge.Visibility = IsFieldModified("systemInstruction") ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    // =========================================================================
+    // Section 6: Anti-Pass Back
+    // =========================================================================
+
+    private void BuildApbStaticControls()
+    {
+        if (ApbResyncSlotsGrid is null || ApbScheduleDaysPanel is null)
+        {
+            return;
+        }
+
+        if (ApbResyncSlotsGrid.Children.Count == 0)
+        {
+            for (var i = 0; i < BoardFieldCodec.ResyncSlotCount; i++)
+            {
+                var slotNum = i + 1;
+                var box = new NumberBox
+                {
+                    Header = $"Slot {slotNum}",
+                    PlaceholderText = "Blank",
+                    Minimum = 1,
+                    Maximum = 65535,
+                    SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+                    Value = double.NaN,
+                };
+                AutomationProperties.SetAutomationId(box, $"BoardApbResyncSlot_{slotNum}");
+                box.ValueChanged += (_, _) =>
+                {
+                    if (_isSyncingUi)
+                    {
+                        return;
+                    }
+
+                    CommitApbResyncSlots();
+                };
+
+                Grid.SetColumn(box, i);
+                ApbResyncSlotsGrid.Children.Add(box);
+                _apbResyncSlotBoxes[i] = box;
+            }
+        }
+
+        if (ApbScheduleDaysPanel.Children.Count == 0)
+        {
+            for (var d = 0; d < BoardFieldCodec.DayCount; d++)
+            {
+                var btn = new ToggleButton
+                {
+                    Content = DayLabels[d],
+                    MinWidth = 52,
+                };
+                AutomationProperties.SetAutomationId(btn, $"BoardApbScheduleDay_{d}");
+                btn.Click += (_, _) =>
+                {
+                    if (_isSyncingUi)
+                    {
+                        return;
+                    }
+
+                    CommitApbScheduleDays();
+                };
+
+                ApbScheduleDaysPanel.Children.Add(btn);
+                _apbScheduleDayButtons[d] = btn;
+            }
+        }
+    }
+
+    private void SyncApbSection()
+    {
+        if (ApbModeComboBox is null
+            || ApbModeModifiedBadge is null
+            || ApbDetailsPanel is null
+            || ApbRelaysInPanel is null
+            || ApbRelaysInCountText is null
+            || ApbRelaysInModifiedBadge is null
+            || ApbRelaysOutPanel is null
+            || ApbRelaysOutCountText is null
+            || ApbRelaysOutModifiedBadge is null
+            || ApbCounterEveryComboBox is null
+            || ApbCounterResetNumberBox is null
+            || ApbCounterModifiedBadge is null
+            || ApbResyncAllToggle is null
+            || ApbResyncSlotsContainer is null
+            || ApbResyncModifiedBadge is null
+            || ApbScheduleEnabledToggle is null
+            || ApbScheduleDetailsPanel is null
+            || ApbScheduleTimePicker is null
+            || ApbScheduleModifiedBadge is null)
+        {
+            return;
+        }
+
+        var mode = _vm.GetEffectiveValue("apbMode");
+        if (string.IsNullOrWhiteSpace(mode))
+        {
+            mode = "Off";
+        }
+
+        SelectComboItemByTag(ApbModeComboBox, mode, fallbackIndex: 0);
+        ApbModeModifiedBadge.Visibility = IsFieldModified("apbMode") ? Visibility.Visible : Visibility.Collapsed;
+
+        var isApbEnabled = !string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase);
+        ApbDetailsPanel.Visibility = isApbEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+        var openable = RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily);
+        var labels = _vm.Prefs?.RelayLabels;
+        var sig = BuildRelaySignature(openable, labels);
+        if (!string.Equals(_apbRelaysSignature, sig, StringComparison.Ordinal))
+
+        {
+            BuildApbRelayCheckBoxes(
+                ApbRelaysInPanel,
+                _apbRelaysInBoxes,
+                openable,
+                labels,
+                "apbRelaysIn",
+                "BoardApbRelayIn",
+                ApbRelaysInCountText,
+                ApbRelaysInModifiedBadge);
+
+            BuildApbRelayCheckBoxes(
+                ApbRelaysOutPanel,
+                _apbRelaysOutBoxes,
+                openable,
+                labels,
+                "apbRelaysOut",
+                "BoardApbRelayOut",
+                ApbRelaysOutCountText,
+                ApbRelaysOutModifiedBadge);
+
+            _apbRelaysSignature = sig;
+        }
+
+        SyncApbRelayCheckBoxes(_apbRelaysInBoxes, "apbRelaysIn", ApbRelaysInCountText, ApbRelaysInModifiedBadge);
+        SyncApbRelayCheckBoxes(_apbRelaysOutBoxes, "apbRelaysOut", ApbRelaysOutCountText, ApbRelaysOutModifiedBadge);
+
+        // Counter Reset
+        var counterEvery = _vm.GetEffectiveValue("apbCounterEvery");
+        SelectComboItemByTag(ApbCounterEveryComboBox, string.IsNullOrWhiteSpace(counterEvery) ? "Off" : counterEvery, fallbackIndex: 0);
+
+        var counterResetRaw = _vm.GetEffectiveValue("apbCounterReset");
+        ApbCounterResetNumberBox.Value = int.TryParse(counterResetRaw, NumberStyles.None, CultureInfo.InvariantCulture, out var resetVal)
+            ? resetVal
+            : double.NaN;
+        UpdateApbCounterBadge();
+
+        // Re-Sync
+        var resyncAll = IsYes(_vm.GetEffectiveValue("apbResyncAll"));
+        ApbResyncAllToggle.IsOn = resyncAll;
+        ApbResyncSlotsContainer.Visibility = resyncAll ? Visibility.Visible : Visibility.Collapsed;
+
+        var slots = BoardFieldCodec.ParseResyncSlots(_vm.GetEffectiveValue("apbResyncList"));
+        for (var i = 0; i < BoardFieldCodec.ResyncSlotCount; i++)
+        {
+            if (_apbResyncSlotBoxes[i] is null)
+            {
+                continue;
+            }
+
+            _apbResyncSlotBoxes[i].Value = int.TryParse(slots[i], NumberStyles.None, CultureInfo.InvariantCulture, out var slotVal)
+                ? slotVal
+                : double.NaN;
+        }
+
+        UpdateApbResyncBadge();
+
+        // Scheduled Re-Sync
+        var schedEnabled = IsYes(_vm.GetEffectiveValue("apbScheduleEnabled"));
+        ApbScheduleEnabledToggle.IsOn = schedEnabled;
+        ApbScheduleDetailsPanel.Visibility = schedEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+        ApbScheduleTimePicker.SelectedTime = BoardFieldCodec.ParseHoldTime(_vm.GetEffectiveValue("apbScheduleTime"));
+
+        var schedDays = BoardFieldCodec.ParseDayMask(_vm.GetEffectiveValue("apbScheduleDays"));
+        for (var d = 0; d < BoardFieldCodec.DayCount; d++)
+        {
+            if (_apbScheduleDayButtons[d] is not null)
+            {
+                _apbScheduleDayButtons[d].IsChecked = schedDays[d];
+            }
+        }
+
+        UpdateApbScheduleBadge();
+    }
+
+    private void BuildApbRelayCheckBoxes(
+        StackPanel host,
+        List<(int Relay, CheckBox Box)> list,
+        IReadOnlyList<int> openable,
+        IReadOnlyDictionary<string, string>? labels,
+        string fieldKey,
+        string automationPrefix,
+        TextBlock countText,
+        Border modBadge)
+    {
+        host.Children.Clear();
+        list.Clear();
+
+        foreach (var relay in openable)
+        {
+            var r = relay;
+            var box = new CheckBox
+            {
+                Content = $"{RelayHelper.GetRelayLabel(r, labels)} (Relay {r})",
+            };
+            AutomationProperties.SetAutomationId(box, $"{automationPrefix}_{r}");
+
+            void OnChanged()
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                var current = list
+                    .Where(x => x.Box.IsChecked == true)
+                    .Select(x => x.Relay)
+                    .Take(BoardFieldCodec.MaxApbRelays)
+                    .ToList();
+                UpdateDraft(fieldKey, BoardFieldCodec.FormatRelayList(current));
+                RefreshApbCapAndSummary(list, fieldKey, countText, modBadge);
+            }
+
+            box.Checked += (_, _) => OnChanged();
+            box.Unchecked += (_, _) => OnChanged();
+
+            list.Add((r, box));
+            host.Children.Add(box);
+        }
+    }
+
+    private void SyncApbRelayCheckBoxes(
+        List<(int Relay, CheckBox Box)> list,
+        string fieldKey,
+        TextBlock countText,
+        Border modBadge)
+    {
+        var selected = BoardFieldCodec.ParseRelayList(_vm.GetEffectiveValue(fieldKey));
+        foreach (var (relay, box) in list)
+        {
+            box.IsChecked = selected.Contains(relay);
+        }
+
+        RefreshApbCapAndSummary(list, fieldKey, countText, modBadge);
+    }
+
+    private void RefreshApbCapAndSummary(
+        List<(int Relay, CheckBox Box)> list,
+        string fieldKey,
+        TextBlock countText,
+        Border modBadge)
+    {
+        var checkedCount = list.Count(x => x.Box.IsChecked == true);
+        countText.Text = $"{checkedCount} / {BoardFieldCodec.MaxApbRelays}";
+        modBadge.Visibility = IsFieldModified(fieldKey) ? Visibility.Visible : Visibility.Collapsed;
+
+        var atCap = checkedCount >= BoardFieldCodec.MaxApbRelays;
+        foreach (var (_, cb) in list)
+        {
+            cb.IsEnabled = cb.IsChecked == true || !atCap;
+        }
+    }
+
+    private void OnApbModeSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingUi
+            || ApbModeComboBox is null
+            || ApbModeModifiedBadge is null
+            || ApbDetailsPanel is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var mode = (ApbModeComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "Off";
+            UpdateDraft("apbMode", mode);
+            ApbModeModifiedBadge.Visibility = IsFieldModified("apbMode") ? Visibility.Visible : Visibility.Collapsed;
+            ApbDetailsPanel.Visibility = string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+        }
+        catch (Exception ex)
+        {
+            UiErrorGuard.Report(ex, "BoardSettingsControl.OnApbModeSelectionChanged");
+        }
+    }
+
+    private void OnApbCounterEverySelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingUi || ApbCounterEveryComboBox is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var value = (ApbCounterEveryComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "Off";
+            UpdateDraft("apbCounterEvery", value);
+            UpdateApbCounterBadge();
+        }
+        catch (Exception ex)
+        {
+            UiErrorGuard.Report(ex, "BoardSettingsControl.OnApbCounterEverySelectionChanged");
+        }
+    }
+
+    private void OnApbCounterResetValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        var formatted = double.IsNaN(args.NewValue)
+            ? string.Empty
+            : Math.Clamp((int)Math.Round(args.NewValue), 0, 65535).ToString(CultureInfo.InvariantCulture);
+        UpdateDraft("apbCounterReset", formatted);
+        UpdateApbCounterBadge();
+    }
+
+    private void UpdateApbCounterBadge()
+    {
+        if (ApbCounterModifiedBadge is null)
+        {
+            return;
+        }
+
+        var modified = IsFieldModified("apbCounterEvery") || IsFieldModified("apbCounterReset");
+        ApbCounterModifiedBadge.Visibility = modified ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnApbResyncAllToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingUi || ApbResyncAllToggle is null || ApbResyncSlotsContainer is null)
+        {
+            return;
+        }
+
+        var isOn = ApbResyncAllToggle.IsOn;
+        UpdateDraft("apbResyncAll", isOn ? "Yes" : "No");
+        ApbResyncSlotsContainer.Visibility = isOn ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!isOn)
+        {
+            _isSyncingUi = true;
+            try
+            {
+                foreach (var box in _apbResyncSlotBoxes)
+                {
+                    if (box is not null)
+                    {
+                        box.Value = double.NaN;
+                    }
+                }
+            }
+            finally
+            {
+                _isSyncingUi = false;
+            }
+
+            UpdateDraft("apbResyncList", string.Empty);
+        }
+
+        UpdateApbResyncBadge();
+    }
+
+    private void CommitApbResyncSlots()
+    {
+        var slots = new string[BoardFieldCodec.ResyncSlotCount];
+        for (var i = 0; i < BoardFieldCodec.ResyncSlotCount; i++)
+        {
+            var val = _apbResyncSlotBoxes[i]?.Value ?? double.NaN;
+            slots[i] = double.IsNaN(val)
+                ? string.Empty
+                : Math.Clamp((int)Math.Round(val), 1, 65535).ToString(CultureInfo.InvariantCulture);
+        }
+
+        UpdateDraft("apbResyncList", BoardFieldCodec.FormatResyncSlots(slots));
+        UpdateApbResyncBadge();
+    }
+
+    private void UpdateApbResyncBadge()
+    {
+        if (ApbResyncModifiedBadge is null)
+        {
+            return;
+        }
+
+        var modified = IsFieldModified("apbResyncAll") || IsFieldModified("apbResyncList");
+        ApbResyncModifiedBadge.Visibility = modified ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnApbScheduleEnabledToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingUi || ApbScheduleEnabledToggle is null || ApbScheduleDetailsPanel is null)
+        {
+            return;
+        }
+
+        var isOn = ApbScheduleEnabledToggle.IsOn;
+        UpdateDraft("apbScheduleEnabled", isOn ? "Yes" : "No");
+        ApbScheduleDetailsPanel.Visibility = isOn ? Visibility.Visible : Visibility.Collapsed;
+        UpdateApbScheduleBadge();
+    }
+
+    private void OnApbScheduleTimeChanged(TimePicker sender, TimePickerSelectedValueChangedEventArgs args)
+    {
+        if (_isSyncingUi)
+        {
+            return;
+        }
+
+        UpdateDraft("apbScheduleTime", BoardFieldCodec.FormatHoldTime(args.NewTime));
+        UpdateApbScheduleBadge();
+    }
+
+    private void CommitApbScheduleDays()
+    {
+        var mask = new bool[BoardFieldCodec.DayCount];
+        for (var d = 0; d < BoardFieldCodec.DayCount; d++)
+        {
+            mask[d] = _apbScheduleDayButtons[d]?.IsChecked == true;
+        }
+
+        UpdateDraft("apbScheduleDays", BoardFieldCodec.FormatDayMask(mask));
+        UpdateApbScheduleBadge();
+    }
+
+    private void UpdateApbScheduleBadge()
+    {
+        if (ApbScheduleModifiedBadge is null)
+        {
+            return;
+        }
+
+        var modified = IsFieldModified("apbScheduleEnabled")
+            || IsFieldModified("apbScheduleTime")
+            || IsFieldModified("apbScheduleDays");
+        ApbScheduleModifiedBadge.Visibility = modified ? Visibility.Visible : Visibility.Collapsed;
+    }
+}
