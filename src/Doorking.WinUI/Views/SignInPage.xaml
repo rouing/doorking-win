@@ -83,7 +83,7 @@
                             Grid.Column="0"
                             AutomationProperties.AutomationId="SignInServerUrlTextBox"
                             Header="Server URL"
-                            PlaceholderText="https://doorking.ardoin.me"
+                            PlaceholderText="https://gate.example.com"
                             Text="{x:Bind ServerUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                             IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
 

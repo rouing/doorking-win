@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using CsvHelper;
 using Doorking.Core.Models;
+using Doorking.Core.ViewModels;
 
 namespace Doorking.Core.Domain;
 
@@ -27,7 +28,46 @@ public static class CsvResidentExporter
         "Note",
     ];
 
-    public static string Export(IEnumerable<ResidentRowDto> rows)
+    private static readonly string[] HeaderColumns1812 =
+    [
+        "DirectoryCode",
+        "DeviceOnly",
+        "Name",
+        "Phone",
+        "DeviceType",
+        "DeviceNumber",
+        "EntryCode",
+        "TimeZone",
+        "RelayMode",
+        "Email",
+        "Note",
+    ];
+
+    // Neutralizes spreadsheet formula injection by prefixing cells that start with formula triggers.
+    public static string SanitizeFormulaCell(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        if (value[0] is '\t' or '\r' or '\n')
+        {
+            return $"'{value}";
+        }
+
+        var i = 0;
+        while (i < value.Length && value[i] == ' ')
+        {
+            i++;
+        }
+
+        return i < value.Length && value[i] is '=' or '+' or '-' or '@'
+            ? $"'{value}"
+            : value;
+    }
+
+    public static string Export(IEnumerable<ResidentRowDto> rows, bool isSeries1812 = false)
     {
         ArgumentNullException.ThrowIfNull(rows);
 
@@ -39,23 +79,54 @@ public static class CsvResidentExporter
         };
         using var csv = CsvWriter.Create(writer, options);
 
+        if (isSeries1812)
+        {
+            csv.WriteHeader(HeaderColumns1812);
+            var ordered = rows
+                .OrderBy(r => r.SlotIndex ?? Series1812ResidentHelper.ParseSlotKey(r.DirectoryCode) ?? int.MaxValue)
+                .ThenBy(r => r.DirectoryCode, StringComparer.Ordinal);
+
+            foreach (var row in ordered)
+            {
+                var tzText = row.TimeZones is { Count: > 0 }
+                    ? string.Join(" ", row.TimeZones.Select(tz => $"T{tz}"))
+                    : string.Empty;
+
+                csv.WriteField(SanitizeFormulaCell(row.DirectoryCode));
+                csv.WriteField(row.DeviceOnly == true ? "true" : "false");
+                csv.WriteField(SanitizeFormulaCell(row.Name));
+                csv.WriteField(SanitizeFormulaCell(row.Phone));
+                csv.WriteField(SanitizeFormulaCell(row.DevType));
+                csv.WriteField(SanitizeFormulaCell(row.DeviceNumber));
+                csv.WriteField(SanitizeFormulaCell(row.EntryCode));
+                csv.WriteField(SanitizeFormulaCell(tzText));
+                csv.WriteField(SanitizeFormulaCell(row.RelayMode));
+                csv.WriteField(SanitizeFormulaCell(row.Email));
+                csv.WriteField(SanitizeFormulaCell(row.Note));
+                csv.EndRecord();
+            }
+
+            csv.Flush();
+            return writer.ToString();
+        }
+
         csv.WriteHeader(HeaderColumns);
 
         foreach (var row in rows)
         {
-            csv.WriteField(row.DirectoryCode);
-            csv.WriteField(row.Name);
-            csv.WriteField(row.Type);
+            csv.WriteField(SanitizeFormulaCell(row.DirectoryCode));
+            csv.WriteField(SanitizeFormulaCell(row.Name));
+            csv.WriteField(SanitizeFormulaCell(row.Type));
             csv.WriteField(row.Hidden ? "true" : "false");
-            csv.WriteField(row.AreaCode);
-            csv.WriteField(row.Phone);
-            csv.WriteField(row.EntryCode);
-            csv.WriteField(row.SecurityLevel ?? string.Empty);
-            csv.WriteField(row.Floor ?? string.Empty);
-            csv.WriteField(row.ElevatorRef ?? string.Empty);
-            csv.WriteField(string.Join("; ", row.Cards));
-            csv.WriteField(row.Email ?? string.Empty);
-            csv.WriteField(row.Note ?? string.Empty);
+            csv.WriteField(SanitizeFormulaCell(row.AreaCode));
+            csv.WriteField(SanitizeFormulaCell(row.Phone));
+            csv.WriteField(SanitizeFormulaCell(row.EntryCode));
+            csv.WriteField(SanitizeFormulaCell(row.SecurityLevel));
+            csv.WriteField(SanitizeFormulaCell(row.Floor));
+            csv.WriteField(SanitizeFormulaCell(row.ElevatorRef));
+            csv.WriteField(SanitizeFormulaCell(string.Join("; ", row.Cards)));
+            csv.WriteField(SanitizeFormulaCell(row.Email));
+            csv.WriteField(SanitizeFormulaCell(row.Note));
             csv.EndRecord();
         }
 
@@ -83,7 +154,10 @@ public static partial class CsvResidentImporter
     [GeneratedRegex(@"\D", RegexOptions.CultureInvariant)]
     private static partial Regex NonDigitRegex();
 
-    public static List<ResidentEditRequest> Parse(string? csvText)
+    [GeneratedRegex(@"[\s-]+", RegexOptions.CultureInvariant)]
+    private static partial Regex DevTypeSeparatorRegex();
+
+    public static List<ResidentEditRequest> Parse(string? csvText, bool isSeries1812 = false)
     {
         if (string.IsNullOrWhiteSpace(csvText))
         {
@@ -115,7 +189,7 @@ public static partial class CsvResidentImporter
             headers[i] = NonAlphanumericRegex().Replace(rawHeaders[i].Trim().ToLowerInvariant(), string.Empty);
         }
 
-        var codeCol = FindColumn(headers, "directorycode", "dir", "code", "dc");
+        var codeCol = FindColumn(headers, "directorycode", "slot", "dir", "code", "dc");
         var nameCol = FindColumn(headers, "name", "resident", "n");
         var typeCol = FindColumn(headers, "type");
         var vendorCol = FindColumn(headers, "vendor");
@@ -128,6 +202,11 @@ public static partial class CsvResidentImporter
         var elevatorCol = FindColumn(headers, "elevatorref", "elevator", "er");
         var emailCol = FindColumn(headers, "email");
         var noteCol = FindColumn(headers, "residentnotes", "note", "notes");
+        var deviceOnlyCol = FindColumn(headers, "deviceonly");
+        var devTypeCol = FindColumn(headers, "devicetype", "devtype");
+        var deviceNumberCol = FindColumn(headers, "devicenumber", "devnumber", "devnum");
+        var timeZoneCol = FindColumn(headers, "timezone", "timezones", "tz");
+        var relayModeCol = FindColumn(headers, "relaymode", "mode");
 
         var cardCols = new List<int>();
         for (var i = 0; i < headers.Length; i++)
@@ -143,6 +222,57 @@ public static partial class CsvResidentImporter
         {
             var directoryCode = ReadCell(reader, codeCol);
             var name = ReadCell(reader, nameCol);
+            var entryCode = ReadCell(reader, entryCol);
+            var deviceNumber = ReadCell(reader, deviceNumberCol);
+
+            if (isSeries1812)
+            {
+                if (string.IsNullOrEmpty(directoryCode)
+                    && string.IsNullOrEmpty(name)
+                    && string.IsNullOrEmpty(deviceNumber)
+                    && string.IsNullOrEmpty(entryCode))
+                {
+                    continue;
+                }
+
+                var rawPhone1812 = ReadCell(reader, phoneCol);
+                var email1812 = ReadCell(reader, emailCol);
+                var note1812 = ReadCell(reader, noteCol);
+                var rawDeviceOnly = ParseOptionalBool(ReadCell(reader, deviceOnlyCol));
+                var slotIndex = Series1812ResidentHelper.ParseSlotKey(directoryCode);
+                var deviceOnly = slotIndex.HasValue
+                    ? slotIndex.Value >= Series1812ResidentHelper.DirSlots
+                    : rawDeviceOnly == true;
+
+                var devType = DevTypeSeparatorRegex().Replace(ReadCell(reader, devTypeCol).ToLowerInvariant(), "_");
+                if (string.IsNullOrEmpty(devType) && string.IsNullOrEmpty(deviceNumber) && !string.IsNullOrEmpty(entryCode))
+                {
+                    devType = "access_code";
+                    deviceNumber = entryCode;
+                }
+
+                var timeZones = ParseTimeZones(ReadCell(reader, timeZoneCol));
+                var rawRelayMode = ReadCell(reader, relayModeCol).ToLowerInvariant();
+                var relayMode = rawRelayMode is "momentary" or "hold" ? rawRelayMode : null;
+
+                rows.Add(new ResidentEditRequest
+                {
+                    DirectoryCode = directoryCode,
+                    SlotIndex = slotIndex,
+                    DeviceOnly = deviceOnly ? true : null,
+                    Name = name,
+                    Phone = string.IsNullOrEmpty(rawPhone1812) ? null : rawPhone1812,
+                    DevType = string.IsNullOrEmpty(devType) ? null : devType,
+                    DeviceNumber = string.IsNullOrEmpty(deviceNumber) ? null : deviceNumber,
+                    EntryCode = string.IsNullOrEmpty(entryCode) ? null : entryCode,
+                    TimeZones = timeZones.Count > 0 ? timeZones : null,
+                    RelayMode = relayMode,
+                    Email = string.IsNullOrEmpty(email1812) ? null : email1812,
+                    Note = string.IsNullOrEmpty(note1812) ? null : note1812,
+                });
+                continue;
+            }
+
             if (string.IsNullOrEmpty(directoryCode) && string.IsNullOrEmpty(name))
             {
                 continue;
@@ -193,7 +323,6 @@ public static partial class CsvResidentImporter
             }
 
             var hidden = ParseOptionalBool(ReadCell(reader, hiddenCol));
-            var entryCode = ReadCell(reader, entryCol);
             var securityLevel = ReadCell(reader, securityCol);
             var floor = ReadCell(reader, floorCol);
             var elevatorRef = ReadCell(reader, elevatorCol);
@@ -220,6 +349,39 @@ public static partial class CsvResidentImporter
         }
 
         return rows;
+    }
+
+    private static List<int> ParseTimeZones(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return [];
+        }
+
+        var result = new List<int>();
+        var seen = new HashSet<int>();
+        foreach (var token in CardSplitRegex().Split(raw))
+        {
+            var trimmed = token.Trim();
+            if (trimmed.Length == 0)
+            {
+                continue;
+            }
+
+            if (trimmed[0] is 'T' or 't')
+            {
+                trimmed = trimmed[1..];
+            }
+
+            if (int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out var tz)
+                && tz is >= 0 and <= 6
+                && seen.Add(tz))
+            {
+                result.Add(tz);
+            }
+        }
+
+        return result;
     }
 
     private static int FindColumn(string[] headers, params string[] candidates)

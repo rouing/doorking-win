@@ -1991,7 +1991,7 @@ public sealed class ViewModelsAndDiTests
     [Fact]
     public async Task AppShellViewModel_FreshInstallDefaultsServerUrlAndPreservesSavedUrl()
     {
-        // Fresh install: no saved ServerUrl -> pre-fills DoorkingDefaults.DefaultServerUrl
+        // Fresh install: no saved ServerUrl -> starts empty (DoorkingDefaults.DefaultServerUrl)
         var freshStore = new InMemorySessionStore(new SessionState());
         var freshStub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
         using var freshAuth = new DoorkingAuthHandler(freshStore, freshStub);

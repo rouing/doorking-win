@@ -382,6 +382,145 @@ public sealed class DomainHelpersTests
     }
 
     [Fact]
+    public void CsvResidentExporter_NeutralizesFormulaInjectionPrefixes()
+    {
+        var residents = new[]
+        {
+            new ResidentRowDto
+            {
+                DirectoryCode = "101",
+                Name = "=SUM(A1:A2)",
+                Type = "Resident",
+                Phone = "+15551234567",
+                EntryCode = "-1234",
+                Email = "@cmd",
+                Note = "\tindented",
+                Floor = "\rlead",
+                AreaCode = " =CMD(1)",
+                ElevatorRef = "\n=SUM(A1)",
+            },
+        };
+
+        var csv = CsvResidentExporter.Export(residents);
+        Assert.Contains("'=SUM(A1:A2)", csv);
+        Assert.Contains("'+15551234567", csv);
+        Assert.Contains("'-1234", csv);
+        Assert.Contains("'@cmd", csv);
+        Assert.Contains("'\tindented", csv);
+        Assert.Contains("'\rlead", csv);
+        Assert.Contains("' =CMD(1)", csv);
+        Assert.Contains("'\n=SUM(A1)", csv);
+    }
+
+    [Fact]
+    public void CsvResidentExporter_Series1812_ExportsAndRoundTripsWithoutSplittingPhone()
+    {
+        var rows = new[]
+        {
+            new ResidentRowDto
+            {
+                DirectoryCode = "dev-51",
+                SlotIndex = 50,
+                DeviceOnly = true,
+                Name = "Spare Fob",
+                DevType = "transmitter",
+                DeviceNumber = "42",
+                TimeZones = [1, 2],
+                RelayMode = "hold",
+                Note = "North gate",
+            },
+            new ResidentRowDto
+            {
+                DirectoryCode = "24",
+                SlotIndex = 23,
+                DeviceOnly = false,
+                Name = "Alice",
+                Phone = "5551234567",
+                DevType = "access_code",
+                DeviceNumber = "04829",
+                EntryCode = "04829",
+                TimeZones = [0],
+                RelayMode = "momentary",
+                Email = "alice@example.com",
+                Note = "Call box",
+            },
+        };
+
+        var csv = CsvResidentExporter.Export(rows, isSeries1812: true);
+        Assert.StartsWith("DirectoryCode,DeviceOnly,Name,Phone,DeviceType,DeviceNumber,EntryCode,TimeZone,RelayMode,Email,Note\n", csv);
+
+        var parsed = CsvResidentImporter.Parse(csv, isSeries1812: true);
+        Assert.Equal(2, parsed.Count);
+
+        var alice = parsed[0];
+        Assert.Equal("24", alice.DirectoryCode);
+        Assert.Equal(23, alice.SlotIndex);
+        Assert.Null(alice.DeviceOnly);
+        Assert.Null(alice.AreaCode);
+        Assert.Equal("5551234567", alice.Phone);
+        Assert.Equal("access_code", alice.DevType);
+        Assert.Equal("04829", alice.DeviceNumber);
+        Assert.Equal("04829", alice.EntryCode);
+        Assert.Equal([0], alice.TimeZones);
+        Assert.Equal("momentary", alice.RelayMode);
+        Assert.Equal("alice@example.com", alice.Email);
+        Assert.Equal("Call box", alice.Note);
+
+        var device = parsed[1];
+        Assert.Equal("dev-51", device.DirectoryCode);
+        Assert.Equal(50, device.SlotIndex);
+        Assert.True(device.DeviceOnly);
+        Assert.Equal("transmitter", device.DevType);
+        Assert.Equal("42", device.DeviceNumber);
+        Assert.Equal([1, 2], device.TimeZones);
+        Assert.Equal("hold", device.RelayMode);
+    }
+
+    [Fact]
+    public void CsvResidentImporter_Series1812_SlotIndexWinsOverDeviceOnlyAndNormalizesDevType()
+    {
+        const string csv = """
+            DirectoryCode,DeviceOnly,Name,DeviceType,DeviceNumber
+            dev-51,false,Spare Fob,Access code,04829
+            dev-52,false,Other Fob,access-code,01234
+            """;
+
+        var parsed = CsvResidentImporter.Parse(csv, isSeries1812: true);
+        Assert.Equal(2, parsed.Count);
+
+        Assert.Equal("dev-51", parsed[0].DirectoryCode);
+        Assert.Equal(50, parsed[0].SlotIndex);
+        Assert.True(parsed[0].DeviceOnly);
+        Assert.Equal("access_code", parsed[0].DevType);
+
+        Assert.Equal("dev-52", parsed[1].DirectoryCode);
+        Assert.Equal(51, parsed[1].SlotIndex);
+        Assert.True(parsed[1].DeviceOnly);
+        Assert.Equal("access_code", parsed[1].DevType);
+    }
+
+    [Fact]
+    public void DeepLinkParser_HandlesSigninLinksIdenticallyToConfigure()
+    {
+        var withGate = DeepLinkParser.Parse(
+            new Uri("doorking://signin?server=https%3A%2F%2Fgate.example.com%2F&gate=Main-Gate"));
+        var withGateResult = Assert.IsType<DeepLinkResult.Configure>(withGate);
+        Assert.Equal("https://gate.example.com", withGateResult.ServerUrl);
+        Assert.Equal("main-gate", withGateResult.GateSlug);
+
+        var withoutGate = DeepLinkParser.Parse(
+            new Uri("doorking://signin?server=https%3A%2F%2Fgate.example.com"));
+        var withoutGateResult = Assert.IsType<DeepLinkResult.Configure>(withoutGate);
+        Assert.Equal("https://gate.example.com", withoutGateResult.ServerUrl);
+        Assert.Null(withoutGateResult.GateSlug);
+
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://signin?server=http%3A%2F%2Fgate.example.com")));
+        Assert.IsType<DeepLinkResult.Invalid>(DeepLinkParser.Parse(
+            new Uri("doorking://signin?server=https%3A%2F%2Fgate.example.com&gate=bad%20slug")));
+    }
+
+    [Fact]
     public void TimestampFormatter_ConvertsUtcIsoToTargetTimezone()
     {
         var cst = TimeZoneInfo.CreateCustomTimeZone("CST-Test", TimeSpan.FromHours(-6), "CST", "CST");

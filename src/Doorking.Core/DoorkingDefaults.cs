@@ -2,6 +2,6 @@ namespace Doorking.Core;
 
 public static class DoorkingDefaults
 {
-    public const string DefaultServerUrl = "https://doorking.ardoin.me";
-    public const string DefaultPrivacyPolicyUrl = "https://doorking.ardoin.me/privacy";
+    public const string DefaultServerUrl = "";
+    public const string DefaultPrivacyPolicyUrl = "https://github.com/rouing/doorking-api/blob/main/docs/PRIVACY.md";
 }

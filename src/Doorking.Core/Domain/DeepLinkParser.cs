@@ -196,7 +196,8 @@ public static partial class DeepLinkParser
             return new DeepLinkResult.Invite(normalizedServer, token);
         }
 
-        if (string.Equals(host, "configure", StringComparison.OrdinalIgnoreCase)
+        if ((string.Equals(host, "configure", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(host, "signin", StringComparison.OrdinalIgnoreCase))
             && string.IsNullOrEmpty(path))
         {
             if (!query.TryGetValue("server", out var rawServer) || string.IsNullOrWhiteSpace(rawServer))

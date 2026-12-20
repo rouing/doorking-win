@@ -1147,7 +1147,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         ErrorMessage = null;
         BannerMessage = null;
 
-        var parsedRows = CsvResidentImporter.Parse(csvText);
+        var parsedRows = CsvResidentImporter.Parse(csvText, IsSeries1812);
         if (parsedRows.Count == 0)
         {
             ErrorMessage = "No valid resident rows found in CSV.";
@@ -1176,7 +1176,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         }
     }
 
-    public string ExportResidentsCsv() => CsvResidentExporter.Export(Snapshot(Residents));
+    public string ExportResidentsCsv() => CsvResidentExporter.Export(Snapshot(Residents), IsSeries1812);
 
     public string ExportTransactionsCsv(IEnumerable<TransactionRowDto> rows)
     {
@@ -1205,17 +1205,18 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         foreach (var row in rows)
         {
-            csv.WriteField(row.Date);
-            csv.WriteField(row.Time);
-            csv.WriteField(string.Equals(row.Source, "portal", StringComparison.OrdinalIgnoreCase)
-                ? "Portal Open"
-                : row.EventType);
-            csv.WriteField(row.Number ?? string.Empty);
-            csv.WriteField(row.Name);
-            csv.WriteField(row.Access);
-            csv.WriteField(row.Relay);
-            csv.WriteField(row.Apb);
-            csv.WriteField(row.DirectoryCode);
+            csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.Date));
+            csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.Time));
+            csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(
+                string.Equals(row.Source, "portal", StringComparison.OrdinalIgnoreCase)
+                    ? "Portal Open"
+                    : row.EventType));
+            csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.Number));
+            csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.Name));
+            csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.Access));
+            csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.Relay));
+            csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.Apb));
+            csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.DirectoryCode));
             csv.EndRecord();
         }
 

@@ -130,11 +130,7 @@ public sealed class BridgeLanClient : IDisposable
                 throw new BridgeLanException("invalid_ipv4");
             }
 
-            var isPrivate = octets[0] == 10
-                || (octets[0] == 172 && octets[1] is >= 16 and <= 31)
-                || (octets[0] == 192 && octets[1] == 168)
-                || (octets[0] == 169 && octets[1] == 254);
-            return isPrivate
+            return IsPrivateLanAddress(new IPAddress([(byte)octets[0], (byte)octets[1], (byte)octets[2], (byte)octets[3]]))
                 ? host
                 : throw new BridgeLanException(
                     "host_not_allowed",
@@ -142,7 +138,7 @@ public sealed class BridgeLanClient : IDisposable
         }
 
         var labels = host.Split('.');
-        if (labels.Length != 2 || host.Length > 32 || labels[^1] != "local" || labels.Any(l => !IsHostLabel(l)))
+        if (labels.Length != 2 || labels[0].Length > 32 || labels[^1] != "local" || labels.Any(l => !IsHostLabel(l)))
         {
             throw InvalidTarget();
         }

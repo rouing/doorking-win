@@ -24,11 +24,13 @@ public sealed class BridgeLanClientTests
     [InlineData("172.31.255.254", "172.31.255.254")]
     [InlineData("169.254.10.2", "169.254.10.2")]
     [InlineData(" DKS-Bridge.LOCAL ", "dks-bridge.local")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.local", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.local")]
     public void ValidateLanTarget_AcceptsPrivateTargets(string input, string expected) =>
         Assert.Equal(expected, BridgeLanClient.ValidateLanTarget(input));
 
     [Theory]
     [InlineData("8.8.8.8")]
+    [InlineData("169.254.169.254")]
     [InlineData("172.32.0.1")]
     [InlineData("172.15.0.1")]
     [InlineData("127.0.0.1")]
@@ -380,6 +382,7 @@ public sealed class BridgeLanClientTests
 
     [Theory]
     [InlineData("a.b.local")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.local")]
     [InlineData("this-name-is-far-too-long-for-a-bridge.local")]
     public void ValidateLanTarget_RejectsMultiLabelAndLongLocalNames(string host) =>
         Assert.Throws<BridgeLanException>(() => BridgeLanClient.ValidateLanTarget(host));
