@@ -170,7 +170,6 @@ internal static class SchemaSettingsPanelBuilder
         if (row.Secret)
         {
             var initiallyMasked = SettingValue1812.IsMaskedSecret(value);
-            var hasUserEdited = false;
             var passwordBox = new PasswordBox
             {
                 PlaceholderText = initiallyMasked ? "Unchanged (hidden)" : string.Empty,
@@ -188,19 +187,12 @@ internal static class SchemaSettingsPanelBuilder
             passwordBox.PasswordChanged += (_, _) =>
             {
                 var next = passwordBox.Password;
-                if (SettingValue1812.IsMaskedSecret(next))
+                if (SettingValue1812.IsMaskedSecret(next) || string.IsNullOrWhiteSpace(next))
                 {
                     onValueChanged(row.Value);
                     return;
                 }
 
-                if (next.Length == 0 && !hasUserEdited && initiallyMasked)
-                {
-                    onValueChanged(row.Value);
-                    return;
-                }
-
-                hasUserEdited = true;
                 onValueChanged(next);
             };
             return passwordBox;

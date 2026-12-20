@@ -46,6 +46,7 @@ public interface ISessionStore
     event EventHandler<SessionState>? StateChanged;
     Task<SessionState> LoadAsync(CancellationToken ct = default);
     Task SaveAsync(SessionState state, CancellationToken ct = default);
+    Task<SessionState> UpdateAsync(Func<SessionState, SessionState> updater, CancellationToken ct = default);
     Task ClearAuthAsync(CancellationToken ct = default);
 }
 
@@ -98,6 +99,24 @@ public sealed class InMemorySessionStore : ISessionStore
 
         StateChanged?.Invoke(this, state);
         return Task.CompletedTask;
+    }
+
+    public Task<SessionState> UpdateAsync(
+        Func<SessionState, SessionState> updater,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(updater);
+
+        SessionState updated;
+        lock (_gate)
+        {
+            updated = updater(_current);
+            ArgumentNullException.ThrowIfNull(updated);
+            _current = updated;
+        }
+
+        StateChanged?.Invoke(this, updated);
+        return Task.FromResult(updated);
     }
 
     public Task ClearAuthAsync(CancellationToken ct = default)

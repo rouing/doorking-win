@@ -9,15 +9,23 @@ public sealed class DoorkingAuthHandlerTests
 {
     private sealed class FakeStepUpCoordinator : IStepUpCoordinator
     {
-        private readonly bool _result;
+        private readonly Func<StepUpChallenge, CancellationToken, Task<bool>> _handler;
         public List<StepUpChallenge> Challenges { get; } = [];
 
-        public FakeStepUpCoordinator(bool result) => _result = result;
+        public FakeStepUpCoordinator(bool result)
+            : this((_, _) => Task.FromResult(result))
+        {
+        }
+
+        public FakeStepUpCoordinator(Func<StepUpChallenge, CancellationToken, Task<bool>> handler)
+        {
+            _handler = handler;
+        }
 
         public Task<bool> RequestStepUpAsync(StepUpChallenge challenge, CancellationToken ct = default)
         {
             Challenges.Add(challenge);
-            return Task.FromResult(_result);
+            return _handler(challenge, ct);
         }
     }
 
@@ -178,5 +186,259 @@ public sealed class DoorkingAuthHandlerTests
         Assert.Single(stub.Requests);
         Assert.Single(coordinator.Challenges);
         Assert.Contains("Step-up needed", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task On403StepUp_SkipsBufferingWhenBodyExceeds256KiBWithKnownLength()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "dks_valid_token"));
+        var coordinator = new FakeStepUpCoordinator(result: true);
+        var payload = new byte[DoorkingAuthHandler.MaxBufferedBodyBytes + 1];
+        for (var i = 0; i < payload.Length; i++)
+        {
+            payload[i] = (byte)(i % 251);
+        }
+
+        byte[]? received = null;
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            received = req.Content!.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+            return StubHttpMessageHandler.JsonResponse(
+                """{"error":"Step-up needed","stepUp":true,"canUsePassword":true}""",
+                HttpStatusCode.Forbidden);
+        });
+
+        using var handler = new DoorkingAuthHandler(store, stub, coordinator);
+        using var client = new HttpClient(handler);
+
+        using var content = new ByteArrayContent(payload);
+        var response = await client.PostAsync("https://gate.example.com/api/firmware", content);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Single(stub.Requests);
+        Assert.Empty(coordinator.Challenges);
+        Assert.Equal(payload, received);
+    }
+
+    [Fact]
+    public async Task On403StepUp_SkipsBufferingWhenStreamingBodyExceeds256KiBWithoutContentLength()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "dks_valid_token"));
+        var coordinator = new FakeStepUpCoordinator(result: true);
+        var payload = new byte[DoorkingAuthHandler.MaxBufferedBodyBytes + 1024];
+        for (var i = 0; i < payload.Length; i++)
+        {
+            payload[i] = (byte)((i * 7) % 251);
+        }
+
+        byte[]? received = null;
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            received = req.Content!.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+            return StubHttpMessageHandler.JsonResponse(
+                """{"error":"Step-up needed","stepUp":true,"canUsePassword":true}""",
+                HttpStatusCode.Forbidden);
+        });
+
+        using var handler = new DoorkingAuthHandler(store, stub, coordinator);
+        using var client = new HttpClient(handler);
+
+        using var nonSeekable = new NonSeekableMemoryStream(payload);
+        using var content = new StreamContent(nonSeekable);
+        Assert.Null(content.Headers.ContentLength);
+
+        var response = await client.PostAsync("https://gate.example.com/api/firmware", content);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Single(stub.Requests);
+        Assert.Empty(coordinator.Challenges);
+        Assert.Equal(payload, received);
+    }
+
+    [Fact]
+    public async Task On403StepUp_BuffersBodyAt256KiBAndRetriesWhenConfirmed()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "dks_valid_token"));
+        var coordinator = new FakeStepUpCoordinator(result: true);
+        var payload = new byte[DoorkingAuthHandler.MaxBufferedBodyBytes];
+        for (var i = 0; i < payload.Length; i++)
+        {
+            payload[i] = (byte)(i % 199);
+        }
+
+        var receivedBodies = new List<byte[]>();
+        var attempt = 0;
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            attempt++;
+            receivedBodies.Add(req.Content!.ReadAsByteArrayAsync().GetAwaiter().GetResult());
+            return attempt == 1
+                ? StubHttpMessageHandler.JsonResponse(
+                    """{"error":"Step-up needed","stepUp":true,"canUsePassword":true}""",
+                    HttpStatusCode.Forbidden)
+                : StubHttpMessageHandler.JsonResponse("""{"ok":true}""", HttpStatusCode.OK);
+        });
+
+        using var handler = new DoorkingAuthHandler(store, stub, coordinator);
+        using var client = new HttpClient(handler);
+
+        using var content = new ByteArrayContent(payload);
+        var response = await client.PostAsync("https://gate.example.com/api/gates/5550100/send", content);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(2, stub.Requests.Count);
+        Assert.Single(coordinator.Challenges);
+        Assert.Equal(payload, receivedBodies[0]);
+        Assert.Equal(payload, receivedBodies[1]);
+    }
+
+    [Fact]
+    public async Task On403StepUp_WhenRetryReturns401_ClearsAuthAndFiresSessionExpired()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "dks_valid_token",
+            LastGatePhone: "5550100"));
+        var coordinator = new FakeStepUpCoordinator(result: true);
+        var attempt = 0;
+        var stub = new StubHttpMessageHandler(_ =>
+        {
+            attempt++;
+            return attempt == 1
+                ? StubHttpMessageHandler.JsonResponse(
+                    """{"error":"Confirm identity","stepUp":true,"canUsePassword":true}""",
+                    HttpStatusCode.Forbidden)
+                : StubHttpMessageHandler.JsonResponse("""{"error":"Unauthorized"}""", HttpStatusCode.Unauthorized);
+        });
+
+        using var handler = new DoorkingAuthHandler(store, stub, coordinator);
+        using var client = new HttpClient(handler);
+
+        var expiredCount = 0;
+        handler.SessionExpired += (_, _) => expiredCount++;
+
+        var response = await client.PostAsync(
+            "https://gate.example.com/api/gates/5550100/send",
+            new StringContent("""{"confirm":true}""", Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(2, stub.Requests.Count);
+        Assert.Equal(1, expiredCount);
+        Assert.Null(store.Current.Token);
+        Assert.Null(store.Current.LastGatePhone);
+    }
+
+    [Fact]
+    public async Task On403StepUp_WhenServerSwitchedDuringStepUp_AbortsRetryAndPreservesNewSession()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://old.example.com",
+            Token: "dks_old_token",
+            LastGatePhone: "5550100"));
+        var coordinator = new FakeStepUpCoordinator(async (_, ct) =>
+        {
+            await store.SaveAsync(
+                new SessionState(
+                    ServerUrl: "https://new.example.com",
+                    Token: "dks_new_token",
+                    LastGatePhone: "5550200"),
+                ct);
+            return true;
+        });
+
+        var stub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse(
+            """{"error":"Confirm identity","stepUp":true,"canUsePassword":true}""",
+            HttpStatusCode.Forbidden));
+
+        using var handler = new DoorkingAuthHandler(store, stub, coordinator);
+        using var client = new HttpClient(handler);
+
+        var expiredCount = 0;
+        handler.SessionExpired += (_, _) => expiredCount++;
+
+        var response = await client.PostAsync(
+            "https://old.example.com/api/gates/5550100/send",
+            new StringContent("""{"confirm":true}""", Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Single(stub.Requests);
+        Assert.Equal(0, expiredCount);
+        Assert.Equal("https://new.example.com", store.Current.ServerUrl);
+        Assert.Equal("dks_new_token", store.Current.Token);
+        Assert.Equal("5550200", store.Current.LastGatePhone);
+    }
+
+    [Fact]
+    public async Task On403StepUp_WhenSignedOutDuringStepUp_AbortsRetryAndReturnsOriginal403()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "dks_old_token",
+            LastGatePhone: "5550100"));
+        var coordinator = new FakeStepUpCoordinator(async (_, ct) =>
+        {
+            await store.ClearAuthAsync(ct);
+            return true;
+        });
+
+        var stub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse(
+            """{"error":"Confirm identity","stepUp":true,"canUsePassword":true}""",
+            HttpStatusCode.Forbidden));
+
+        using var handler = new DoorkingAuthHandler(store, stub, coordinator);
+        using var client = new HttpClient(handler);
+
+        var expiredCount = 0;
+        handler.SessionExpired += (_, _) => expiredCount++;
+
+        var response = await client.PostAsync(
+            "https://gate.example.com/api/gates/5550100/send",
+            new StringContent("""{"confirm":true}""", Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Single(stub.Requests);
+        Assert.Equal(0, expiredCount);
+        Assert.Null(store.Current.Token);
+        Assert.Contains("Confirm identity", await response.Content.ReadAsStringAsync());
+    }
+
+    private sealed class NonSeekableMemoryStream(byte[] data) : Stream
+    {
+        private int _offset;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var available = data.Length - _offset;
+            if (available <= 0)
+            {
+                return 0;
+            }
+
+            var toCopy = Math.Min(count, available);
+            Buffer.BlockCopy(data, _offset, buffer, offset, toCopy);
+            _offset += toCopy;
+            return toCopy;
+        }
     }
 }

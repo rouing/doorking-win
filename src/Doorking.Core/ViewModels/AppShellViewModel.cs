@@ -316,14 +316,15 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             var hadSavedServerUrl = !string.IsNullOrWhiteSpace(state.ServerUrl);
             if (!hadSavedServerUrl)
             {
-                state = state.WithoutCachedSummary() with
-                {
-                    ServerUrl = DoorkingDefaults.DefaultServerUrl,
-                    Token = null,
-                    LastGatePhone = null,
-                    BiometricKeyId = null,
-                };
-                await _sessionStore.SaveAsync(state, ct);
+                state = await _sessionStore.UpdateAsync(
+                    static current => current.WithoutCachedSummary() with
+                    {
+                        ServerUrl = DoorkingDefaults.DefaultServerUrl,
+                        Token = null,
+                        LastGatePhone = null,
+                        BiometricKeyId = null,
+                    },
+                    ct);
                 if (!IsCurrentVersion(version))
                 {
                     return;
@@ -650,7 +651,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             PendingServerUrl = null;
         }
 
-        await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+        await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
         var probe = await _api.GetSessionAsync(PendingGateSlug, ct);
         ServerProbe = probe;
         return probe;
@@ -677,15 +678,15 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             throw new ArgumentException("Enter a valid server URL.", nameof(serverUrl));
         }
 
-        await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+        await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
         var login = await _api.FirstSetupAsync(request, ct);
         if (string.IsNullOrWhiteSpace(login.SessionToken))
         {
             throw new InvalidOperationException("Server did not issue a bearer session token.");
         }
 
-        await _sessionStore.SaveAsync(
-            _sessionStore.Current with { ServerUrl = normalized, Token = login.SessionToken },
+        await _sessionStore.UpdateAsync(
+            current => current with { ServerUrl = normalized, Token = login.SessionToken },
             ct);
 
         ServerProbe = null;
@@ -705,7 +706,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             throw new ArgumentException("Enter a valid server URL.", nameof(serverUrl));
         }
 
-        await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+        await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
         return await _api.RequestPasswordResetAsync(identifier.Trim(), ct);
     }
 
@@ -717,7 +718,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             throw new ArgumentException("Enter a valid server URL.", nameof(serverUrl));
         }
 
-        await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+        await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
         return await _api.GetPasskeyLoginOptionsAsync(ct);
     }
 
@@ -732,15 +733,15 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             throw new ArgumentException("Enter a valid server URL.", nameof(serverUrl));
         }
 
-        await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+        await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
         var login = await _api.VerifyPasskeyLoginAsync(assertionResponse, ct);
         if (string.IsNullOrWhiteSpace(login.SessionToken))
         {
             throw new InvalidOperationException("Server did not issue a bearer session token.");
         }
 
-        await _sessionStore.SaveAsync(
-            _sessionStore.Current with { ServerUrl = normalized, Token = login.SessionToken },
+        await _sessionStore.UpdateAsync(
+            current => current with { ServerUrl = normalized, Token = login.SessionToken },
             ct);
 
         ServerProbe = null;
@@ -797,7 +798,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                     var switched = await SignOutCoreAsync(
                         async () =>
                         {
-                            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = configure.ServerUrl }, ct);
+                            await _sessionStore.UpdateAsync(current => current with { ServerUrl = configure.ServerUrl }, ct);
                             PendingInviteServerUrl = null;
                             PendingInviteToken = null;
                             PendingServerUrl = configure.ServerUrl;
@@ -816,7 +817,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                 StatusNotice = null;
                 PendingInviteServerUrl = null;
                 PendingInviteToken = null;
-                await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = configure.ServerUrl }, ct);
+                await _sessionStore.UpdateAsync(current => current with { ServerUrl = configure.ServerUrl }, ct);
                 PendingServerUrl = configure.ServerUrl;
                 PendingGateSlug = configure.GateSlug;
                 CurrentScreen = AppScreen.SignIn;
@@ -838,7 +839,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                     await SignOutCoreAsync(
                         async () =>
                         {
-                            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = invite.ServerUrl }, ct);
+                            await _sessionStore.UpdateAsync(current => current with { ServerUrl = invite.ServerUrl }, ct);
                             PendingServerUrl = null;
                             PendingGateSlug = null;
                             PendingInviteServerUrl = invite.ServerUrl;
@@ -979,8 +980,8 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                 return false;
             }
 
-            await _sessionStore.SaveAsync(
-                _sessionStore.Current with { Token = exchange.SessionToken },
+            await _sessionStore.UpdateAsync(
+                current => current with { Token = exchange.SessionToken },
                 ct);
 
             PendingInviteToken = null;
@@ -1136,60 +1137,41 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task SaveCachedSummaryIfChangedAsync(
+    private Task SaveCachedSummaryIfChangedAsync(
         SessionResponse? session,
         GateInfoDto? gate,
-        CancellationToken ct)
-    {
-        var current = _sessionStore.Current;
-        var updated = current with
-        {
-            LastGatePhone = gate is not null ? gate.PhoneNumber : current.LastGatePhone,
-            CachedUserEmail = session is not null ? session.Email : current.CachedUserEmail,
-            CachedUserName = session is not null ? session.User : current.CachedUserName,
-            CachedUserIsResidentOnly = session is not null ? session.IsResidentOnly : current.CachedUserIsResidentOnly,
-            CachedUserHasPortalUnit = session is not null ? session.HasPortalUnit : current.CachedUserHasPortalUnit,
-            CachedGateName = gate is not null ? gate.SiteName : current.CachedGateName,
-            CachedGateSiteName = gate is not null ? gate.SiteName : current.CachedGateSiteName,
-            CachedGateRole = gate is not null ? gate.Role : current.CachedGateRole,
-            CachedGatePortalOnly = gate is not null
-                ? string.Equals(gate.Role, "resident", StringComparison.OrdinalIgnoreCase)
-                : current.CachedGatePortalOnly,
-        };
+        CancellationToken ct) =>
+        _sessionStore.UpdateAsync(
+            current => current with
+            {
+                LastGatePhone = gate is not null ? gate.PhoneNumber : current.LastGatePhone,
+                CachedUserEmail = session is not null ? session.Email : current.CachedUserEmail,
+                CachedUserName = session is not null ? session.User : current.CachedUserName,
+                CachedUserIsResidentOnly = session is not null ? session.IsResidentOnly : current.CachedUserIsResidentOnly,
+                CachedUserHasPortalUnit = session is not null ? session.HasPortalUnit : current.CachedUserHasPortalUnit,
+                CachedGateName = gate is not null ? gate.SiteName : current.CachedGateName,
+                CachedGateSiteName = gate is not null ? gate.SiteName : current.CachedGateSiteName,
+                CachedGateRole = gate is not null ? gate.Role : current.CachedGateRole,
+                CachedGatePortalOnly = gate is not null
+                    ? string.Equals(gate.Role, "resident", StringComparison.OrdinalIgnoreCase)
+                    : current.CachedGatePortalOnly,
+            },
+            ct);
 
-        if (updated != current)
-        {
-            await _sessionStore.SaveAsync(updated, ct);
-        }
-    }
+    private Task ClearCachedSummaryAsync(CancellationToken ct = default) =>
+        _sessionStore.UpdateAsync(static current => current.WithoutCachedSummary(), ct);
 
-    private async Task ClearCachedSummaryAsync(CancellationToken ct = default)
-    {
-        var current = _sessionStore.Current;
-        var cleared = current.WithoutCachedSummary();
-        if (cleared != current)
-        {
-            await _sessionStore.SaveAsync(cleared, ct);
-        }
-    }
-
-    private async Task ClearCachedGateSummaryAsync(CancellationToken ct = default)
-    {
-        var current = _sessionStore.Current;
-        var cleared = current with
-        {
-            LastGatePhone = null,
-            CachedGateName = null,
-            CachedGateSiteName = null,
-            CachedGateRole = null,
-            CachedGatePortalOnly = null,
-        };
-
-        if (cleared != current)
-        {
-            await _sessionStore.SaveAsync(cleared, ct);
-        }
-    }
+    private Task ClearCachedGateSummaryAsync(CancellationToken ct = default) =>
+        _sessionStore.UpdateAsync(
+            static current => current with
+            {
+                LastGatePhone = null,
+                CachedGateName = null,
+                CachedGateSiteName = null,
+                CachedGateRole = null,
+                CachedGatePortalOnly = null,
+            },
+            ct);
 
     private async Task ClearCachedSummarySafeAsync()
     {

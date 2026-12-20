@@ -509,8 +509,8 @@ public sealed partial class GatePickerViewModel : ObservableObject
         try
         {
             await _api.OpenGateAsync(gate.PhoneNumber, ct);
-            await _sessionStore.SaveAsync(
-                _sessionStore.Current with { LastGatePhone = gate.PhoneNumber },
+            await _sessionStore.UpdateAsync(
+                current => current with { LastGatePhone = gate.PhoneNumber },
                 ct);
 
             GateOpened?.Invoke(this, gate);

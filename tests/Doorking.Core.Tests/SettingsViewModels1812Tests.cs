@@ -571,4 +571,85 @@ public sealed class SettingsViewModels1812Tests
         Assert.True(vm.WritesEnabled);
         Assert.Null(vm.GetScheduleValidationError(new ScheduleInputDto([1], "02:00", ["send"], true)));
     }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_SaveDraftsAsync_OmitsBlank1812SecretsAndSubmitsNonEmptyReplacement()
+    {
+        const string masked = "\u2022\u2022\u2022\u2022";
+        var putBodies = new List<string>();
+        var api = CreateApi(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/api/gates/5550100/settings" && req.Method == HttpMethod.Get)
+            {
+                return StubHttpMessageHandler.JsonResponse("""
+                {
+                  "systemFamily": "1812",
+                  "pulled": "2026-01-01T00:00:00Z",
+                  "saved": "2026-01-01T00:00:00Z",
+                  "fields": [
+                    {"key":"masterCode","name":"Master Code","group":"System","kind":"text","value":"••••","editable":true,"secret":true,"maxLength":4},
+                    {"key":"password","name":"Password","group":"Network","kind":"text","value":"••••","editable":true,"secret":true},
+                    {"key":"dslPassword","name":"DSL Password","group":"Network","kind":"text","value":"••••","editable":true,"secret":true},
+                    {"key":"accountName","name":"Account Name","group":"System","kind":"text","value":"Old Name","editable":true,"secret":false}
+                  ]
+                }
+                """);
+            }
+
+            if (path == "/api/gates/5550100/prefs" && req.Method == HttpMethod.Get)
+            {
+                return StubHttpMessageHandler.JsonResponse("""{}""");
+            }
+
+            if (path == "/api/gates/5550100/settings" && req.Method == HttpMethod.Put)
+            {
+                putBodies.Add(req.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+                return StubHttpMessageHandler.JsonResponse("""{"changedBlocks":[1]}""");
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{}""", HttpStatusCode.NotFound);
+        });
+
+        var vm = new BoardSettingsViewModel(api);
+        await vm.LoadAsync("5550100");
+
+        Assert.False(SettingValue1812.ShouldSubmitSecretEdit(vm.GetField("masterCode"), ""));
+        Assert.False(SettingValue1812.ShouldSubmitSecretEdit(vm.GetField("password"), "   "));
+        Assert.False(SettingValue1812.ShouldSubmitSecretEdit(vm.GetField("dslPassword"), masked));
+
+        // Attempting to blank or mask secrets must not enter DraftValues.
+        vm.SetDraftValue("masterCode", "");
+        vm.SetDraftValue("password", "   ");
+        vm.SetDraftValue("dslPassword", masked);
+        Assert.Equal(0, vm.PendingDraftCount);
+        Assert.Empty(vm.DraftValues);
+
+        // Non-empty secret replacement and non-secret edit are submitted; blank secrets remain stripped.
+        vm.SetDraftValue("masterCode", "5678");
+        vm.SetDraftValue("accountName", "North Gate");
+        var stripped = SettingValue1812.StripMaskedSecretEdits(
+            vm.AllFields,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["masterCode"] = "5678",
+                ["password"] = "",
+                ["dslPassword"] = "  ",
+                ["accountName"] = "North Gate",
+            });
+        Assert.Equal(2, stripped.Count);
+        Assert.Equal("5678", stripped["masterCode"]);
+        Assert.Equal("North Gate", stripped["accountName"]);
+
+        var reply = await vm.SaveDraftsAsync();
+        Assert.NotNull(reply);
+        Assert.Single(putBodies);
+
+        using var doc = JsonDocument.Parse(putBodies[0]);
+        var values = doc.RootElement.TryGetProperty("values", out var v) ? v : doc.RootElement;
+        Assert.Equal("5678", values.GetProperty("masterCode").GetString());
+        Assert.Equal("North Gate", values.GetProperty("accountName").GetString());
+        Assert.False(values.TryGetProperty("password", out _));
+        Assert.False(values.TryGetProperty("dslPassword", out _));
+    }
 }

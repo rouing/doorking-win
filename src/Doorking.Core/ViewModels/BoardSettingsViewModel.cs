@@ -568,7 +568,8 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         value ??= string.Empty;
 
         var original = GetField(key);
-        if (original is { Secret: true } && SettingValue1812.IsMaskedSecret(value))
+        if (original is { Secret: true }
+            && (SettingValue1812.IsMaskedSecret(value) || string.IsNullOrWhiteSpace(value)))
         {
             _draftValues.Remove(key);
             PendingDraftCount = _draftValues.Count;

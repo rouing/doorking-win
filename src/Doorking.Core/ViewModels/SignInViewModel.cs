@@ -268,7 +268,7 @@ public sealed partial class SignInViewModel : ObservableObject
         try
         {
             ServerUrl = normalized;
-            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+            await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
 
             var session = await _api.GetSessionAsync(gateSlug, ct);
             ApplyServerProbe(session);
@@ -416,7 +416,7 @@ public sealed partial class SignInViewModel : ObservableObject
         try
         {
             ServerUrl = normalized;
-            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+            await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
 
             var login = await _api.SignInAsync(Username.Trim(), Password, ct);
             if (string.IsNullOrWhiteSpace(login.SessionToken))
@@ -425,8 +425,8 @@ public sealed partial class SignInViewModel : ObservableObject
                 return;
             }
 
-            await _sessionStore.SaveAsync(
-                _sessionStore.Current with { ServerUrl = normalized, Token = login.SessionToken },
+            await _sessionStore.UpdateAsync(
+                current => current with { ServerUrl = normalized, Token = login.SessionToken },
                 ct);
 
             Password = string.Empty;
@@ -464,7 +464,7 @@ public sealed partial class SignInViewModel : ObservableObject
         try
         {
             ServerUrl = normalized;
-            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+            await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
 
             var start = await _api.StartSsoAsync(providerId, native: true, ct);
             PendingSsoVerifier = start.NativeVerifier;
@@ -504,8 +504,8 @@ public sealed partial class SignInViewModel : ObservableObject
                 return;
             }
 
-            await _sessionStore.SaveAsync(
-                _sessionStore.Current with { Token = login.SessionToken },
+            await _sessionStore.UpdateAsync(
+                current => current with { Token = login.SessionToken },
                 ct);
 
             var session = await _api.GetSessionAsync(ct);
@@ -560,7 +560,7 @@ public sealed partial class SignInViewModel : ObservableObject
         try
         {
             ServerUrl = normalized;
-            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+            await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
 
             var start = await _api.StartSocialAsync(
                 providerId.Trim(),
@@ -622,8 +622,8 @@ public sealed partial class SignInViewModel : ObservableObject
                 return;
             }
 
-            await _sessionStore.SaveAsync(
-                _sessionStore.Current with { Token = exchange.SessionToken },
+            await _sessionStore.UpdateAsync(
+                current => current with { Token = exchange.SessionToken },
                 ct);
 
             InviteToken = string.Empty;
@@ -663,7 +663,7 @@ public sealed partial class SignInViewModel : ObservableObject
             {
                 try
                 {
-                    await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+                    await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
                     var probe = await _api.GetSessionAsync(_shell?.PendingGateSlug, ct);
                     ReplaceSocialProviders(probe.Social);
                 }
@@ -706,7 +706,7 @@ public sealed partial class SignInViewModel : ObservableObject
 
         try
         {
-            await _sessionStore.SaveAsync(_sessionStore.Current with { ServerUrl = normalized }, ct);
+            await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
 
             var login = await _api.AcceptInviteAsync(InviteToken, Password, ct);
             if (string.IsNullOrWhiteSpace(login.SessionToken))
@@ -715,8 +715,8 @@ public sealed partial class SignInViewModel : ObservableObject
                 return;
             }
 
-            await _sessionStore.SaveAsync(
-                _sessionStore.Current with { ServerUrl = normalized, Token = login.SessionToken },
+            await _sessionStore.UpdateAsync(
+                current => current with { ServerUrl = normalized, Token = login.SessionToken },
                 ct);
 
             Password = string.Empty;

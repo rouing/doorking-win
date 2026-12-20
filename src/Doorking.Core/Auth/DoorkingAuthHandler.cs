@@ -14,6 +14,7 @@ namespace Doorking.Core.Auth;
 public sealed class DoorkingAuthHandler : DelegatingHandler
 {
     public const string NoInteractiveStepUpHeader = "X-Doorking-No-Interactive-StepUp";
+    public const int MaxBufferedBodyBytes = 256 * 1024;
 
     private static readonly HashSet<string> UnauthenticatedPaths = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -125,9 +126,27 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
                 && request.Method != HttpMethod.Get
                 && request.Method != HttpMethod.Head)
             {
-                bufferedContent = await request.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-                contentHeaders = [.. request.Content.Headers];
-                request.Content = CreateBufferedContent(bufferedContent, contentHeaders);
+                var originalContent = request.Content;
+                var (bytes, headers, replacementContent) = await TryBufferRequestContentAsync(
+                    originalContent,
+                    cancellationToken).ConfigureAwait(false);
+                if (bytes is not null && headers is not null)
+                {
+                    bufferedContent = bytes;
+                    contentHeaders = headers;
+                    request.Content = CreateBufferedContent(bufferedContent, contentHeaders);
+                    originalContent.Dispose();
+                }
+                else
+                {
+                    // Skip replay retry when request body exceeds the 256 KiB cap.
+                    if (replacementContent is not null)
+                    {
+                        request.Content = replacementContent;
+                    }
+
+                    canRetryStepUp = false;
+                }
             }
         }
 
@@ -138,22 +157,7 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
             && originMatches
             && !string.IsNullOrWhiteSpace(state.Token))
         {
-            if (Interlocked.CompareExchange(ref _clearingSession, 1, 0) == 0)
-            {
-                try
-                {
-                    if (_sessionStore.Current.HasToken)
-                    {
-                        await _sessionStore.ClearAuthAsync(cancellationToken).ConfigureAwait(false);
-                        SessionExpired?.Invoke(this, EventArgs.Empty);
-                    }
-                }
-                finally
-                {
-                    Volatile.Write(ref _clearingSession, 0);
-                }
-            }
-
+            await HandleUnauthorizedAsync(cancellationToken).ConfigureAwait(false);
             return response;
         }
 
@@ -177,21 +181,176 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
                 var confirmed = await coordinator.RequestStepUpAsync(challenge, cancellationToken).ConfigureAwait(false);
                 if (confirmed)
                 {
-                    using var retryRequest = CloneRequest(request, bufferedContent, contentHeaders);
-                    var latestToken = _sessionStore.Current.Token;
-                    if (!string.IsNullOrWhiteSpace(latestToken)
-                        && ServerUrlHelper.OriginsMatch(retryRequest.RequestUri, _sessionStore.Current.ServerUrl))
+                    var retryState = _sessionStore.Current;
+                    var retryOriginMatches = ServerUrlHelper.OriginsMatch(request.RequestUri, retryState.ServerUrl);
+                    if (!retryOriginMatches || !retryState.HasToken)
                     {
-                        retryRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", latestToken);
+                        return response;
                     }
 
+                    using var retryRequest = CloneRequest(request, bufferedContent, contentHeaders);
+                    retryRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", retryState.Token);
+
                     response.Dispose();
-                    return await base.SendAsync(retryRequest, cancellationToken).ConfigureAwait(false);
+                    var retryResponse = await base.SendAsync(retryRequest, cancellationToken).ConfigureAwait(false);
+                    if (retryResponse.StatusCode == HttpStatusCode.Unauthorized
+                        && retryOriginMatches
+                        && !string.IsNullOrWhiteSpace(retryState.Token))
+                    {
+                        await HandleUnauthorizedAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
+                    return retryResponse;
                 }
             }
         }
 
         return response;
+    }
+
+    private async Task HandleUnauthorizedAsync(CancellationToken cancellationToken)
+    {
+        if (Interlocked.CompareExchange(ref _clearingSession, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            if (_sessionStore.Current.HasToken)
+            {
+                await _sessionStore.ClearAuthAsync(cancellationToken).ConfigureAwait(false);
+                SessionExpired?.Invoke(this, EventArgs.Empty);
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _clearingSession, 0);
+        }
+    }
+
+    private static async Task<(
+        byte[]? Bytes,
+        List<KeyValuePair<string, IEnumerable<string>>>? Headers,
+        HttpContent? ReplacementContent)> TryBufferRequestContentAsync(
+        HttpContent content,
+        CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is > MaxBufferedBodyBytes)
+        {
+            return (null, null, null);
+        }
+
+        var headers = content.Headers.ToList();
+        var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        var transferred = false;
+        try
+        {
+            using var buffer = new MemoryStream();
+            var chunk = new byte[Math.Min(16_384, MaxBufferedBodyBytes + 1)];
+
+            while (true)
+            {
+                var remainingAllowed = (MaxBufferedBodyBytes + 1) - (int)buffer.Length;
+                var toRead = Math.Min(chunk.Length, remainingAllowed);
+                var read = await stream.ReadAsync(chunk.AsMemory(0, toRead), cancellationToken).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    return (buffer.ToArray(), headers, null);
+                }
+
+                buffer.Write(chunk, 0, read);
+                if (buffer.Length > MaxBufferedBodyBytes)
+                {
+                    var replacement = new StreamContent(new PrefixedStream(buffer.ToArray(), stream));
+                    foreach (var header in headers)
+                    {
+                        replacement.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                    }
+
+                    transferred = true;
+                    return (null, null, replacement);
+                }
+            }
+        }
+        finally
+        {
+            if (!transferred)
+            {
+                await stream.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    private sealed class PrefixedStream(byte[] prefix, Stream remainder) : Stream
+    {
+        private int _prefixOffset;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_prefixOffset < prefix.Length)
+            {
+                var toCopy = Math.Min(count, prefix.Length - _prefixOffset);
+                Buffer.BlockCopy(prefix, _prefixOffset, buffer, offset, toCopy);
+                _prefixOffset += toCopy;
+                return toCopy;
+            }
+
+            return remainder.Read(buffer, offset, count);
+        }
+
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default)
+        {
+            if (_prefixOffset < prefix.Length)
+            {
+                var toCopy = Math.Min(buffer.Length, prefix.Length - _prefixOffset);
+                prefix.AsMemory(_prefixOffset, toCopy).CopyTo(buffer);
+                _prefixOffset += toCopy;
+                return toCopy;
+            }
+
+            return await remainder.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+        }
+
+        public override async Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken) =>
+            await ReadAsync(buffer.AsMemory(offset, count), cancellationToken).ConfigureAwait(false);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                remainder.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            await remainder.DisposeAsync().ConfigureAwait(false);
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     internal static bool IsUnauthenticatedRequest(HttpMethod method, string path)

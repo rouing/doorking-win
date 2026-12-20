@@ -929,12 +929,13 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
 
         try
         {
-            var updated = _sessionStore.Current with
-            {
-                Theme = SelectedTheme,
-                WindowsHelloLockEnabled = WindowsHelloLockEnabled,
-            };
-            await _sessionStore.SaveAsync(updated, ct);
+            await _sessionStore.UpdateAsync(
+                current => current with
+                {
+                    Theme = SelectedTheme,
+                    WindowsHelloLockEnabled = WindowsHelloLockEnabled,
+                },
+                ct);
             BannerMessage = "Preferences saved.";
         }
         catch (Exception ex)

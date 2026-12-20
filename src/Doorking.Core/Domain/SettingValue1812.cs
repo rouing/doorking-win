@@ -50,11 +50,11 @@ public static partial class SettingValue1812
     public static bool IsMaskedSecret(string? value) =>
         !string.IsNullOrEmpty(value) && AllBulletsRegex().IsMatch(value);
 
-    // True when an edit should be kept in the unsaved map; blocks masked secret echoes.
+    // True when an edit should be kept in the unsaved map; blocks masked or blank secret edits.
     public static bool ShouldSubmitSecretEdit(GateSettingRowDto? setting, string? nextValue)
     {
         var next = nextValue ?? string.Empty;
-        if (setting is { Secret: true } && IsMaskedSecret(next))
+        if (setting is { Secret: true } && (IsMaskedSecret(next) || string.IsNullOrWhiteSpace(next)))
         {
             return false;
         }
@@ -62,7 +62,7 @@ public static partial class SettingValue1812
         return !string.Equals(next, setting?.Value ?? string.Empty, StringComparison.Ordinal);
     }
 
-    // Returns a copy of edits with any all-bullet secret values stripped out.
+    // Returns a copy of edits with any all-bullet or blank secret values stripped out.
     public static Dictionary<string, string> StripMaskedSecretEdits(
         IEnumerable<GateSettingRowDto> fields,
         IReadOnlyDictionary<string, string> edits)
@@ -79,7 +79,7 @@ public static partial class SettingValue1812
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (key, value) in edits)
         {
-            if (secretKeys.Contains(key) && IsMaskedSecret(value))
+            if (secretKeys.Contains(key) && (IsMaskedSecret(value) || string.IsNullOrWhiteSpace(value)))
             {
                 continue;
             }

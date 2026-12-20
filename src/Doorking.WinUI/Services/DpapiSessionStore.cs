@@ -50,29 +50,11 @@ public sealed class DpapiSessionStore : ISessionStore
 
     public async Task<SessionState> LoadAsync(CancellationToken ct = default)
     {
+        SessionState? loaded;
         await _ioGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var loaded = await Task.Run(() =>
-            {
-                ct.ThrowIfCancellationRequested();
-                if (!File.Exists(_filePath))
-                {
-                    return null;
-                }
-
-                var encrypted = File.ReadAllBytes(_filePath);
-                if (encrypted.Length == 0)
-                {
-                    return null;
-                }
-
-                ct.ThrowIfCancellationRequested();
-                var decrypted = ProtectedData.Unprotect(encrypted, Entropy, DataProtectionScope.CurrentUser);
-                var json = Encoding.UTF8.GetString(decrypted);
-                return JsonSerializer.Deserialize(json, SessionJsonContext.Default.SessionState) ?? new SessionState();
-            }, ct).ConfigureAwait(false);
-
+            loaded = await LoadUnlockedAsync(ct).ConfigureAwait(false);
             if (loaded is null)
             {
                 return Current;
@@ -82,9 +64,6 @@ public sealed class DpapiSessionStore : ISessionStore
             {
                 _current = loaded;
             }
-
-            StateChanged?.Invoke(this, loaded);
-            return loaded;
         }
         catch (CryptographicException)
         {
@@ -102,6 +81,9 @@ public sealed class DpapiSessionStore : ISessionStore
         {
             _ioGate.Release();
         }
+
+        StateChanged?.Invoke(this, loaded);
+        return loaded;
     }
 
     public async Task SaveAsync(SessionState state, CancellationToken ct = default)
@@ -111,29 +93,7 @@ public sealed class DpapiSessionStore : ISessionStore
         await _ioGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await Task.Run(() =>
-            {
-                ct.ThrowIfCancellationRequested();
-                var directory = Path.GetDirectoryName(_filePath);
-                if (!string.IsNullOrWhiteSpace(directory))
-                {
-                    Directory.CreateDirectory(directory);
-                }
-
-                var json = JsonSerializer.Serialize(state, SessionJsonContext.Default.SessionState);
-                var plainBytes = Encoding.UTF8.GetBytes(json);
-                ct.ThrowIfCancellationRequested();
-                var encrypted = ProtectedData.Protect(plainBytes, Entropy, DataProtectionScope.CurrentUser);
-
-                var tempPath = $"{_filePath}.tmp";
-                File.WriteAllBytes(tempPath, encrypted);
-                File.Move(tempPath, _filePath, overwrite: true);
-            }, ct).ConfigureAwait(false);
-
-            lock (_stateGate)
-            {
-                _current = state;
-            }
+            await SaveUnlockedAsync(state, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -143,15 +103,85 @@ public sealed class DpapiSessionStore : ISessionStore
         StateChanged?.Invoke(this, state);
     }
 
-    public async Task ClearAuthAsync(CancellationToken ct = default)
+    public async Task<SessionState> UpdateAsync(
+        Func<SessionState, SessionState> updater,
+        CancellationToken ct = default)
     {
-        var updated = Current with
-        {
-            Token = null,
-            LastGatePhone = null,
-            BiometricKeyId = null,
-        };
+        ArgumentNullException.ThrowIfNull(updater);
 
-        await SaveAsync(updated, ct).ConfigureAwait(false);
+        SessionState updated;
+        await _ioGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var current = Current;
+            updated = updater(current);
+            ArgumentNullException.ThrowIfNull(updated);
+            await SaveUnlockedAsync(updated, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _ioGate.Release();
+        }
+
+        StateChanged?.Invoke(this, updated);
+        return updated;
+    }
+
+    public Task ClearAuthAsync(CancellationToken ct = default) =>
+        UpdateAsync(
+            static current => current.WithoutCachedSummary() with
+            {
+                Token = null,
+                LastGatePhone = null,
+                BiometricKeyId = null,
+            },
+            ct);
+
+    private Task<SessionState?> LoadUnlockedAsync(CancellationToken ct) =>
+        Task.Run(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!File.Exists(_filePath))
+            {
+                return null;
+            }
+
+            var encrypted = File.ReadAllBytes(_filePath);
+            if (encrypted.Length == 0)
+            {
+                return null;
+            }
+
+            ct.ThrowIfCancellationRequested();
+            var decrypted = ProtectedData.Unprotect(encrypted, Entropy, DataProtectionScope.CurrentUser);
+            var json = Encoding.UTF8.GetString(decrypted);
+            return JsonSerializer.Deserialize(json, SessionJsonContext.Default.SessionState) ?? new SessionState();
+        }, ct);
+
+    private async Task SaveUnlockedAsync(SessionState state, CancellationToken ct)
+    {
+        await Task.Run(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var directory = Path.GetDirectoryName(_filePath);
+            if (!string.IsNullOrWhiteSpace(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            var json = JsonSerializer.Serialize(state, SessionJsonContext.Default.SessionState);
+            var plainBytes = Encoding.UTF8.GetBytes(json);
+            ct.ThrowIfCancellationRequested();
+            var encrypted = ProtectedData.Protect(plainBytes, Entropy, DataProtectionScope.CurrentUser);
+
+            var tempPath = $"{_filePath}.tmp";
+            File.WriteAllBytes(tempPath, encrypted);
+            File.Move(tempPath, _filePath, overwrite: true);
+        }, ct).ConfigureAwait(false);
+
+        lock (_stateGate)
+        {
+            _current = state;
+        }
     }
 }
