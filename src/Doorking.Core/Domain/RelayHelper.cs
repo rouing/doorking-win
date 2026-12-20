@@ -49,6 +49,16 @@ public static class RelayHelper
     /// Returns openable relay indices: <see cref="GetTrackerRelays"/> minus any active Tracker command relays
     /// (relay 2 when Tracker 2 is enabled, relay 1 when Tracker 1 is enabled).
     /// </summary>
+    // Returns server-provided openable relay indices when present; otherwise computes from Tracker/family rules.
+    public static IReadOnlyList<int> GetOpenableRelays(
+        IReadOnlyList<int>? serverOpenableRelays,
+        GateTrackerDto? tracker,
+        string? systemFamily = null) =>
+        serverOpenableRelays is not null
+            ? serverOpenableRelays
+            : GetOpenableRelays(tracker, systemFamily);
+
+
     // Returns openable relay indices: 0-7 on 1812, or Series-30 Tracker relays minus command relays.
     public static IReadOnlyList<int> GetOpenableRelays(GateTrackerDto? tracker, string? systemFamily = null)
     {

@@ -9,43 +9,6 @@ namespace Doorking.Core.Tests;
 
 public sealed class DomainHelpersTests
 {
-    [Theory]
-    [InlineData("0000", true)]
-    [InlineData("1111", true)]
-    [InlineData("1234", true)]
-    [InlineData("4321", true)]
-    [InlineData("1122", true)]
-    [InlineData("1212", true)]
-    [InlineData("1221", true)]
-    [InlineData("2025", true)]
-    [InlineData("2580", true)]
-    [InlineData("0001", true)]
-    [InlineData("123", true)]
-    [InlineData("abcd", true)]
-    [InlineData("", true)]
-    [InlineData("4829", false)]
-    [InlineData("7391", false)]
-    [InlineData("5094", false)]
-    public void EntryCodeHelper_ClassifiesWeakAndStrongCodes(string code, bool expectedWeak)
-    {
-        Assert.Equal(expectedWeak, EntryCodeHelper.IsWeakEntryCode(code));
-    }
-
-    [Fact]
-    public void EntryCodeHelper_GenerateSafeEntryCode_AvoidsWeakAndExistingCodes()
-    {
-        var existing = new HashSet<string>(["4829", "7391", "101", "0102"]);
-        for (var i = 0; i < 100; i++)
-        {
-            var generated = EntryCodeHelper.GenerateSafeEntryCode(existing);
-            Assert.Equal(4, generated.Length);
-            Assert.False(EntryCodeHelper.IsWeakEntryCode(generated));
-            Assert.DoesNotContain(generated, existing);
-            Assert.NotEqual("0101", generated);
-            existing.Add(generated);
-        }
-    }
-
     [Fact]
     public void TransactionHelper_HidePortalHoldNoise_HidesMatchedPairWithin90s()
     {
@@ -1228,11 +1191,30 @@ public sealed class DomainHelpersTests
         var withCurrent = ConnTypeHelper.GetAvailableOptions(transports, ConnTypes.DksDataIp, SystemFamilies.Series1812);
         Assert.Contains(withCurrent, o => o.Value == ConnTypes.DksDataIp);
 
-        Assert.Contains("RS-232", ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnTypes.Rs232));
+        Assert.Equal(
+            ConnTypeHelper.Rs232Series1812LiveRelaysUnavailableNote,
+            ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnTypes.Rs232, SystemFamilies.Series1812));
+        Assert.Equal(
+            ConnTypeHelper.Rs232LiveRelaysUnavailableNote,
+            ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnTypes.Rs232, SystemFamilies.Series30));
+        Assert.DoesNotContain("1812", ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnTypes.Rs232), StringComparison.Ordinal);
+        Assert.Equal(
+            ConnTypeHelper.BoardRevisionLiveRelaysUnavailableNote,
+            ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnTypes.Rs232, SystemFamilies.Series30, "boardRevision"));
         Assert.Contains("6 KB", ConnTypeHelper.GetFullImageSyncNote(SystemFamilies.Series1812));
         Assert.Contains("131 KB", ConnTypeHelper.GetFullImageSyncNote(SystemFamilies.Series30));
         Assert.Equal("Default port: 1500", ConnTypeHelper.FormatAllowedPortsHint(null, SystemFamilies.Series1812));
         Assert.Equal("Default port: 1040", ConnTypeHelper.FormatAllowedPortsHint(null));
+    }
+
+    [Fact]
+    public void RelayHelper_GetOpenableRelays_PrefersServerProvidedList()
+    {
+        var tracker = new GateTrackerDto { Enabled = true, Tracker1 = true, Tracker2 = true };
+        Assert.Equal([0, 3, 4], RelayHelper.GetOpenableRelays([0, 3, 4], tracker, SystemFamilies.Series30));
+        Assert.Equal([0, 1, 2, 3, 4, 5, 6, 7], RelayHelper.GetOpenableRelays(null, tracker, SystemFamilies.Series1812));
+        Assert.Equal([], RelayHelper.GetOpenableRelays([], tracker, SystemFamilies.Series1812));
+
     }
 
     [Fact]

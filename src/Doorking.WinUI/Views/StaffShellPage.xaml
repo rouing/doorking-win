@@ -53,7 +53,8 @@
                 x:Name="NavVendorsItem"
                 AutomationProperties.AutomationId="NavVendorsItem"
                 Content="Vendors"
-                Tag="vendors">
+                Tag="vendors"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsNotSeries1812), Mode=OneWay}">
                 <NavigationViewItem.Icon>
                     <SymbolIcon Symbol="Shop" />
                 </NavigationViewItem.Icon>
@@ -95,7 +96,8 @@
                 x:Name="NavBoardDisplayItem"
                 AutomationProperties.AutomationId="NavBoardDisplayItem"
                 Content="Display"
-                Tag="board:display">
+                Tag="board:display"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsNotSeries1812), Mode=OneWay}">
                 <NavigationViewItem.Icon>
                     <FontIcon Glyph="&#xE7F4;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
                 </NavigationViewItem.Icon>
@@ -135,7 +137,8 @@
                 x:Name="NavBoardSecurityItem"
                 AutomationProperties.AutomationId="NavBoardSecurityItem"
                 Content="Security Levels"
-                Tag="board:security">
+                Tag="board:security"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsSecurityLevels), Mode=OneWay}">
                 <NavigationViewItem.Icon>
                     <FontIcon Glyph="&#xE72E;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
                 </NavigationViewItem.Icon>

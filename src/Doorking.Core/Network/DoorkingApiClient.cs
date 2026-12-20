@@ -533,6 +533,24 @@ public sealed class DoorkingApiClient
             ct).ConfigureAwait(false);
     }
 
+    public async Task<SuggestCodeReply> SuggestEntryCodeAsync(
+        string phone,
+        int? count = null,
+        CancellationToken ct = default)
+    {
+        var path = $"api/gates/{EscapeSegment(phone)}/residents/suggest-code";
+        if (count.HasValue)
+        {
+            path = $"{path}?count={count.Value.ToString(CultureInfo.InvariantCulture)}";
+        }
+
+        return await SendJsonAsync(
+            HttpMethod.Get,
+            path,
+            DoorkingJsonContext.Default.SuggestCodeReply,
+            ct).ConfigureAwait(false);
+    }
+
     public async Task<byte[]> DownloadResidentInstructionsPdfAsync(
         string phone,
         InstructionsPdfRequest request,

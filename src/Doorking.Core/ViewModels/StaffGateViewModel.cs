@@ -177,6 +177,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(WritesDisabledNote))]
     [NotifyPropertyChangedFor(nameof(CanConfirmSend))]
     [NotifyPropertyChangedFor(nameof(RelayStatusModeNote))]
+    [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
     [NotifyPropertyChangedFor(nameof(MaxRelays))]
     [NotifyPropertyChangedFor(nameof(EntryCodeDigits))]
     public partial string SystemFamily { get; set; } = SystemFamilies.Series30;
@@ -192,12 +193,18 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(SupportsAreaCodes))]
     [NotifyPropertyChangedFor(nameof(SupportsDirDigits))]
     [NotifyPropertyChangedFor(nameof(SupportsHiddenDirectory))]
+    [NotifyPropertyChangedFor(nameof(SupportsCards))]
+    [NotifyPropertyChangedFor(nameof(SupportsSecurityLevels))]
     [NotifyPropertyChangedFor(nameof(WritesEnabled))]
     [NotifyPropertyChangedFor(nameof(WritesDisabledNote))]
     [NotifyPropertyChangedFor(nameof(CanConfirmSend))]
+    [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
     [NotifyPropertyChangedFor(nameof(MaxRelays))]
     [NotifyPropertyChangedFor(nameof(EntryCodeDigits))]
     public partial GateCapabilities Capabilities { get; set; } = new();
+
+    [ObservableProperty]
+    public partial IReadOnlyList<int>? OpenableRelays { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
@@ -243,6 +250,10 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     public bool SupportsHiddenDirectory => !IsSeries1812 && Capabilities.SupportsHiddenDirectory;
 
+    public bool SupportsCards => Capabilities.SupportsCards;
+
+    public bool SupportsSecurityLevels => Capabilities.SupportsSecurityLevels;
+
     public bool WritesEnabled => !IsSeries1812 || Capabilities.WritesEnabled;
 
     public int MaxRelays =>
@@ -265,7 +276,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         SupportsServerInitiated ? string.Empty : ConnTypeHelper.LocalSerialSyncNote;
 
     public string LiveRelaysUnavailableNote =>
-        SupportsLiveRelays ? string.Empty : ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnType);
+        SupportsLiveRelays
+            ? string.Empty
+            : ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnType, SystemFamily, Capabilities.LiveRelaysReason);
 
     public string FullImageSyncNote => UsesFullImageSync ? ConnTypeHelper.GetFullImageSyncNote(SystemFamily) : string.Empty;
 
@@ -285,6 +298,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         SystemFamily = nextFamily;
         BoardInfo = gate?.BoardInfo;
         Capabilities = gate?.Capabilities ?? new GateCapabilities { SystemFamily = SystemFamily };
+        OpenableRelays = gate?.OpenableRelays;
         ConnType = nextConnType;
         SupportsServerInitiated = ConnTypeHelper.SupportsServerInitiated(gate);
         SupportsLiveRelays = SupportsServerInitiated && ConnTypeHelper.SupportsLiveRelays(gate);
@@ -970,7 +984,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         }
     }
 
-    public IReadOnlyList<int> GetOpenableRelays() => RelayHelper.GetOpenableRelays(Prefs?.Tracker, SystemFamily);
+    public IReadOnlyList<int> GetOpenableRelays() =>
+        RelayHelper.GetOpenableRelays(OpenableRelays, Prefs?.Tracker, SystemFamily);
 
     public string GetRelayDisplayName(int relay)
     {
@@ -1060,33 +1075,25 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         return result;
     }
 
-    public string GenerateSafeEntryCode()
+    public async Task<string> SuggestEntryCodeAsync(CancellationToken ct = default)
     {
-        var residentsSnapshot = Snapshot(Residents);
-        var used = new List<string>(residentsSnapshot.Count * 2);
-        foreach (var resident in residentsSnapshot)
+        if (string.IsNullOrWhiteSpace(GatePhone))
         {
-            if (!string.IsNullOrWhiteSpace(resident.EntryCode))
-            {
-                used.Add(resident.EntryCode);
-            }
-
-            if (!string.IsNullOrWhiteSpace(resident.DirectoryCode))
-            {
-                used.Add(resident.DirectoryCode);
-            }
-
-            if (IsSeries1812
-                && string.Equals(resident.DevType, "access_code", StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(resident.DeviceNumber))
-            {
-                used.Add(resident.DeviceNumber);
-            }
+            throw new InvalidOperationException("No active gate is selected.");
         }
 
-        return IsSeries1812
-            ? Series1812ResidentHelper.GenerateEntryCode(used, EntryCodeDigits)
-            : EntryCodeHelper.GenerateSafeEntryCode(used);
+        var reply = await _api.SuggestEntryCodeAsync(GatePhone, ct: ct).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(reply.Code))
+        {
+            return reply.Code;
+        }
+
+        if (reply.Codes is { Count: > 0 } && !string.IsNullOrWhiteSpace(reply.Codes[0]))
+        {
+            return reply.Codes[0];
+        }
+
+        throw new InvalidOperationException("Server did not return an entry code suggestion.");
     }
 
     public async Task DecideConflictAsync(

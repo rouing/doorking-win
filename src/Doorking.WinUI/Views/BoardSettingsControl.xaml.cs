@@ -488,9 +488,13 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         SyncCurrentView();
     }
 
-    public void ApplyGateCapabilities(GateCapabilities? capabilities)
+    public void ApplyGateCapabilities(
+        GateCapabilities? capabilities,
+        BoardInfoDto? boardInfo = null,
+        IReadOnlyList<int>? openableRelays = null,
+        string? gatePhone = null)
     {
-        _vm.ApplyGateCapabilities(capabilities);
+        _vm.ApplyGateCapabilities(capabilities, boardInfo, openableRelays, gatePhone);
         NotifyModeChanged();
         if (IsLoaded && _vm.AllFields.Count > 0)
         {
@@ -1589,7 +1593,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             return;
         }
 
-        var openableRelays = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily);
+        var openableRelays = RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily);
         var relayLabels = _vm.Prefs?.RelayLabels;
         var sig = BuildRelaySignature(openableRelays, relayLabels);
 
@@ -1877,7 +1881,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             return;
         }
 
-        var openableRelays = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily);
+        var openableRelays = RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily);
         var relayLabels = _vm.Prefs?.RelayLabels;
         var sig = BuildRelaySignature(openableRelays, relayLabels);
 
@@ -2404,10 +2408,11 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         var isApbEnabled = !string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase);
         ApbDetailsPanel.Visibility = isApbEnabled ? Visibility.Visible : Visibility.Collapsed;
 
-        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily);
+        var openable = RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily);
         var labels = _vm.Prefs?.RelayLabels;
         var sig = BuildRelaySignature(openable, labels);
         if (!string.Equals(_apbRelaysSignature, sig, StringComparison.Ordinal))
+
         {
             BuildApbRelayCheckBoxes(
                 ApbRelaysInPanel,

@@ -528,6 +528,8 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     public bool IsTrackerEnabled => _vm.IsTrackerEnabled;
     public bool SupportsTracker => _vm.SupportsTracker;
     public bool IsSeries1812 => _vm.IsSeries1812;
+    public bool IsNotSeries1812 => !_vm.IsSeries1812;
+    public bool SupportsSecurityLevels => _vm.SupportsSecurityLevels;
     public bool SupportsApb => _vm.SupportsApb;
     public bool WritesEnabled => _vm.WritesEnabled;
     public string WritesDisabledNote => _vm.WritesDisabledNote;
@@ -982,8 +984,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             {
                 _vm.ApplyGateBranding(gate);
                 _vm.ApplyGateConnection(gate);
-                BoardSettingsPaneControl?.ApplyGateCapabilities(gate.Capabilities);
-                LiveRelaysSettingsControl?.ApplyGateCapabilities(gate.Capabilities);
+                BoardSettingsPaneControl?.ApplyGateCapabilities(gate.Capabilities, gate.BoardInfo, gate.OpenableRelays, gate.PhoneNumber);
+                LiveRelaysSettingsControl?.ApplyGateCapabilities(gate.Capabilities, gate.BoardInfo, gate.OpenableRelays, gate.PhoneNumber);
+                SystemSettingsPaneControl?.ApplyGateOpenableRelays(gate.OpenableRelays);
                 SchedulesPaneControl?.ApplyGateConnection(gate);
                 SyncGateBranding();
                 await _vm.LoadAsync(gate.PhoneNumber);
@@ -1089,6 +1092,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             or nameof(StaffGateViewModel.SystemFamily)
             or nameof(StaffGateViewModel.Capabilities)
             or nameof(StaffGateViewModel.SupportsTracker)
+            or nameof(StaffGateViewModel.SupportsSecurityLevels)
             or nameof(StaffGateViewModel.SupportsApb)
             or nameof(StaffGateViewModel.WritesEnabled)
             or nameof(StaffGateViewModel.WritesDisabledNote)
@@ -1135,8 +1139,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             {
                 var gate = _shellVm.ActiveGate;
                 _vm.ApplyGateConnection(gate);
-                BoardSettingsPaneControl?.ApplyGateCapabilities(gate?.Capabilities);
-                LiveRelaysSettingsControl?.ApplyGateCapabilities(gate?.Capabilities);
+                BoardSettingsPaneControl?.ApplyGateCapabilities(gate?.Capabilities, gate?.BoardInfo, gate?.OpenableRelays, gate?.PhoneNumber);
+                LiveRelaysSettingsControl?.ApplyGateCapabilities(gate?.Capabilities, gate?.BoardInfo, gate?.OpenableRelays, gate?.PhoneNumber);
+                SystemSettingsPaneControl?.ApplyGateOpenableRelays(gate?.OpenableRelays);
                 SchedulesPaneControl?.ApplyGateConnection(gate);
             }
 
@@ -1217,7 +1222,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             SupportsServerInitiated = _vm.SupportsServerInitiated;
             ServerInitiatedUnavailableNote = _vm.ServerInitiatedUnavailableNote;
             LiveRelaysUnavailableNote = string.IsNullOrEmpty(_vm.LiveRelaysUnavailableNote)
-                ? ConnTypeHelper.GetLiveRelaysUnavailableNote(_vm.ConnType)
+                ? ConnTypeHelper.GetLiveRelaysUnavailableNote(_vm.ConnType, _vm.SystemFamily, _vm.Capabilities.LiveRelaysReason)
                 : _vm.LiveRelaysUnavailableNote;
             if (SupportsLiveRelays != _vm.SupportsLiveRelays)
             {
@@ -1288,7 +1293,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             OnPropertyChanged(nameof(ShowElevatorPages));
             OnPropertyChanged(nameof(IsTrackerEnabled));
             OnPropertyChanged(nameof(IsSeries1812));
+            OnPropertyChanged(nameof(IsNotSeries1812));
             OnPropertyChanged(nameof(SupportsTracker));
+            OnPropertyChanged(nameof(SupportsSecurityLevels));
             OnPropertyChanged(nameof(SupportsApb));
             OnPropertyChanged(nameof(WritesEnabled));
             OnPropertyChanged(nameof(WritesDisabledNote));
@@ -1873,7 +1880,8 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
             if (LiveRelaysSettingsControl is { } liveRelaysControl)
             {
-                liveRelaysControl.ApplyGateCapabilities(_shellVm.ActiveGate?.Capabilities);
+                var activeGate = _shellVm.ActiveGate;
+                liveRelaysControl.ApplyGateCapabilities(activeGate?.Capabilities, activeGate?.BoardInfo, activeGate?.OpenableRelays, activeGate?.PhoneNumber);
                 liveRelaysControl.SetExternalSection("relays", hideSelectorBar: true, disableInnerScroll: true, schemaGroup: "Relays");
                 await liveRelaysControl.EnsureLoadedAsync(phone);
             }
@@ -1939,8 +1947,18 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
                     : "facility";
             if (BoardSettingsPaneControl is { } boardSettingsControl)
             {
-                boardSettingsControl.ApplyGateCapabilities(_shellVm.ActiveGate?.Capabilities);
-                boardSettingsControl.SetExternalSection(section, hideSelectorBar: true);
+                var activeGate = _shellVm.ActiveGate;
+                boardSettingsControl.ApplyGateCapabilities(activeGate?.Capabilities, activeGate?.BoardInfo, activeGate?.OpenableRelays, activeGate?.PhoneNumber);
+                var schemaGroup = _vm.IsSeries1812
+                    ? section switch
+                    {
+                        "facility" => "Facility Codes",
+                        "holdopen" => "Hold Open",
+                        "holidays" => "Holidays",
+                        _ => null,
+                    }
+                    : null;
+                boardSettingsControl.SetExternalSection(section, hideSelectorBar: true, schemaGroup: schemaGroup);
                 await boardSettingsControl.EnsureLoadedAsync(phone);
             }
         }
@@ -1954,6 +1972,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
             if (SystemSettingsPaneControl is { } systemSettingsControl)
             {
+                systemSettingsControl.ApplyGateOpenableRelays(_shellVm.ActiveGate?.OpenableRelays);
                 await systemSettingsControl.EnsureLoadedAsync(phone);
             }
         }
@@ -2028,24 +2047,39 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             var pages = new List<(string Tag, string Label)>
             {
                 ("residents", "Residents"),
-                ("vendors", "Vendors"),
-                ("transactions", "Activity"),
-                ("insights", "Insights"),
-                ("gatecontrol", "Gate Control"),
-                ("board:display", "Display"),
-                ("relays", "Live Relays"),
-                ("board:holdopen", "Hold Open"),
-                ("board:holidays", "Holidays"),
-                ("board:security", "Security Levels"),
-                ("board:facility", "Facility Codes"),
             };
+            if (!IsSeries1812)
+            {
+                pages.Add(("vendors", "Vendors"));
+            }
+
+            pages.Add(("transactions", "Activity"));
+            pages.Add(("insights", "Insights"));
+            pages.Add(("gatecontrol", "Gate Control"));
+            if (!IsSeries1812)
+            {
+                pages.Add(("board:display", "Display"));
+            }
+
+            pages.Add(("relays", "Live Relays"));
+            pages.Add(("board:holdopen", "Hold Open"));
+            pages.Add(("board:holidays", "Holidays"));
+            if (SupportsSecurityLevels)
+            {
+                pages.Add(("board:security", "Security Levels"));
+            }
+
+            pages.Add(("board:facility", "Facility Codes"));
             if (ShowElevatorPages)
             {
                 pages.Add(("board:elevator", "Elevator Reference"));
                 pages.Add(("board:relayelevator", "Relay / Elevator"));
             }
 
-            pages.Add(("board:apb", "Anti-Pass Back"));
+            if (SupportsApb)
+            {
+                pages.Add(("board:apb", "Anti-Pass Back"));
+            }
             pages.Add(("board_system", "Gate Settings"));
             pages.Add(("history", "History"));
             pages.Add(("schedules", "Schedules"));
@@ -2987,11 +3021,12 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         };
         AutomationProperties.SetAutomationId(phoneBox, "ResidentDialogPhoneBox");
 
+        var entryCodeDigits = _vm.EntryCodeDigits;
         var entryCodeBox = new TextBox
         {
-            Header = "Entry Code (4 digits)",
+            Header = $"Entry Code ({entryCodeDigits} digits)",
             Text = existing?.EntryCode ?? string.Empty,
-            PlaceholderText = "Optional 4-digit code",
+            PlaceholderText = $"Optional {entryCodeDigits}-digit code",
         };
         AutomationProperties.SetAutomationId(entryCodeBox, "ResidentDialogEntryCodeBox");
 
@@ -3013,18 +3048,23 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             VerticalAlignment = VerticalAlignment.Bottom,
         };
         AutomationProperties.SetAutomationId(generateCodeButton, "ResidentDialogGenerateCodeButton");
-        generateCodeButton.Click += (_, _) =>
+        generateCodeButton.Click += async (_, _) =>
         {
+            generateCodeButton.IsEnabled = false;
             try
             {
-                entryCodeBox.Text = _vm.GenerateSafeEntryCode();
+                entryCodeBox.Text = await _vm.SuggestEntryCodeAsync();
                 validationText.Visibility = Visibility.Collapsed;
             }
             catch (Exception ex)
             {
-                UiErrorGuard.Report(ex, "StaffShellPage.GenerateSafeEntryCode");
+                UiErrorGuard.Report(ex, "StaffShellPage.SuggestEntryCodeAsync");
                 validationText.Text = ex.Message;
                 validationText.Visibility = Visibility.Visible;
+            }
+            finally
+            {
+                generateCodeButton.IsEnabled = true;
             }
         };
 
@@ -3152,9 +3192,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
                         return;
                     }
 
-                    if (!string.IsNullOrWhiteSpace(entryCode) && EntryCodeHelper.IsWeakEntryCode(entryCode))
+                    if (!string.IsNullOrWhiteSpace(entryCode) && (entryCode.Length != entryCodeDigits || !entryCode.All(char.IsAsciiDigit)))
                     {
-                        validationText.Text = "Entry code is too weak or invalid. Enter a 4-digit code or click Generate Safe Code.";
+                        validationText.Text = $"Entry code must be exactly {entryCodeDigits} digits, or click Generate Safe Code.";
                         validationText.Visibility = Visibility.Visible;
                         args.Cancel = true;
                         return;
@@ -3302,19 +3342,24 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
                 ? Visibility.Visible
                 : Visibility.Collapsed,
         };
-        generateCodeButton.Click += (_, _) =>
+        generateCodeButton.Click += async (_, _) =>
         {
+            generateCodeButton.IsEnabled = false;
             try
             {
                 devTypeCombo.SelectedIndex = 3;
-                devNumberBox.Text = _vm.GenerateSafeEntryCode();
+                devNumberBox.Text = await _vm.SuggestEntryCodeAsync();
                 validationText.Visibility = Visibility.Collapsed;
             }
             catch (Exception ex)
             {
-                UiErrorGuard.Report(ex, "StaffShellPage.Generate1812EntryCode");
+                UiErrorGuard.Report(ex, "StaffShellPage.Suggest1812EntryCode");
                 validationText.Text = ex.Message;
                 validationText.Visibility = Visibility.Visible;
+            }
+            finally
+            {
+                generateCodeButton.IsEnabled = true;
             }
         };
 

@@ -453,7 +453,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         GateLogin is null || ConnTypeHelper.SupportsServerInitiated(GateLogin);
 
     [ObservableProperty]
+    public partial IReadOnlyList<int>? OpenableRelays { get; set; }
+
+    [ObservableProperty]
     public partial GatePrefsDto? Prefs { get; set; }
+
 
     [ObservableProperty]
     public partial bool PortalAllowSocialLogin { get; set; } = true;

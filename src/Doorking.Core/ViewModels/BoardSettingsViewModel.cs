@@ -58,6 +58,9 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     public partial bool WritesEnabled { get; set; } = true;
 
     [ObservableProperty]
+    public partial IReadOnlyList<int>? OpenableRelays { get; set; }
+
+    [ObservableProperty]
     public partial GatePrefsDto? Prefs { get; set; }
 
     [ObservableProperty]
@@ -389,24 +392,45 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         return (clashKeys, clashMessages);
     }
 
-    // Applies gate capabilities (such as WritesEnabled on 1812); null resets to Series-30 defaults.
-    public void ApplyGateCapabilities(GateCapabilities? capabilities)
+    // Applies gate capabilities and board info (such as WritesEnabled on 1812); null resets to Series-30 defaults.
+    // Preserves BoardInfo loaded from SettingsReply when called with boardInfo: null for the same gate.
+    public void ApplyGateCapabilities(
+        GateCapabilities? capabilities,
+        BoardInfoDto? boardInfo = null,
+        IReadOnlyList<int>? openableRelays = null,
+        string? gatePhone = null)
     {
         if (capabilities is null)
         {
             SystemFamily = SystemFamilies.Series30;
             WritesEnabled = true;
             BoardInfo = null;
+            OpenableRelays = null;
             return;
         }
 
-        if (!string.IsNullOrWhiteSpace(capabilities.SystemFamily))
+        var nextFamily = !string.IsNullOrWhiteSpace(capabilities.SystemFamily)
+            ? SystemFamilies.Normalize(capabilities.SystemFamily)
+            : SystemFamily;
+        var isGateSwitch = (gatePhone is not null
+            && !string.Equals(gatePhone, GatePhone, StringComparison.Ordinal)
+            && !string.Equals(gatePhone, _loadedGatePhone, StringComparison.Ordinal))
+            || !string.Equals(nextFamily, SystemFamily, StringComparison.Ordinal);
+
+        SystemFamily = nextFamily;
+        WritesEnabled = capabilities.WritesEnabled;
+        if (boardInfo is not null)
         {
-            SystemFamily = SystemFamilies.Normalize(capabilities.SystemFamily);
+            BoardInfo = boardInfo;
+        }
+        else if (isGateSwitch)
+        {
+            BoardInfo = null;
         }
 
-        WritesEnabled = capabilities.WritesEnabled;
+        OpenableRelays = openableRelays;
     }
+
 
     public async Task SaveRelayLabelsAsync(Dictionary<string, string> relayLabels, CancellationToken ct = default)
     {

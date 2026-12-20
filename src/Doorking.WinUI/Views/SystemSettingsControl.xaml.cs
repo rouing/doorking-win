@@ -1445,7 +1445,10 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     }
 
     public string LiveRelaysUnavailableNote =>
-        "Buzz Me In is unavailable: " + ConnTypeHelper.GetLiveRelaysUnavailableNote(_vm.GateLogin?.ConnType);
+        "Buzz Me In is unavailable: " + ConnTypeHelper.GetLiveRelaysUnavailableNote(
+            _vm.GateLogin?.ConnType,
+            _vm.SystemFamily,
+            _vm.GateLogin?.Capabilities?.LiveRelaysReason);
 
     public bool PortalBuzzEnabled
     {
@@ -1542,6 +1545,9 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     }
 
     public bool HasBanner => !string.IsNullOrWhiteSpace(BannerText);
+
+    public void ApplyGateOpenableRelays(IReadOnlyList<int>? openableRelays) =>
+        _vm.OpenableRelays = openableRelays;
 
     public async Task EnsureLoadedAsync(string gatePhone)
     {
@@ -2362,7 +2368,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private string BuildPortalBuzzRelaysSignature()
     {
         var maxRelays = _vm.MaxRelays;
-        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily)
+        var openable = RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily)
             .Where(r => r < maxRelays)
             .ToList();
         var labels = _vm.Prefs?.RelayLabels;
@@ -2374,7 +2380,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     private string BuildCameraChannelsSignature(IReadOnlyList<CameraChannelDto>? channels)
     {
-        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily);
+        var openable = RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily);
         var labels = _vm.Prefs?.RelayLabels;
         var relayMeta = string.Join(',', openable.Select(r => $"{r}={RelayHelper.GetRelayLabel(r, labels)}"));
         var chPart = channels is null || channels.Count == 0
@@ -2408,7 +2414,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             return;
         }
 
-        var openableRelays = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily);
+        var openableRelays = RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily);
         var relayLabels = _vm.Prefs?.RelayLabels;
 
         for (var i = 0; i < _cameraChannelDrafts.Count; i++)
@@ -2923,7 +2929,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
         PortalBuzzRelaysPanel.Children.Clear();
         var maxRelays = _vm.MaxRelays;
-        var openable = RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily)
+        var openable = RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily)
             .Where(r => r < maxRelays)
             .ToList();
         var labels = _vm.Prefs?.RelayLabels;
@@ -4366,7 +4372,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             var existing = _vm.Prefs?.ResidentPortal ?? new ResidentPortalPrefsDto();
             var maxRelays = _vm.MaxRelays;
             var openableSet = new HashSet<int>(
-                RelayHelper.GetOpenableRelays(_vm.Prefs?.Tracker, _vm.SystemFamily).Where(r => r < maxRelays));
+                RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily).Where(r => r < maxRelays));
+
             var buzzRelays = _selectedPortalBuzzRelays
                 .Where(openableSet.Contains)
                 .OrderBy(static r => r)

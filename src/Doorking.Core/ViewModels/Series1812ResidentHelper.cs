@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Doorking.Core.Domain;
 using Doorking.Core.Models;
@@ -20,12 +19,6 @@ public static partial class Series1812ResidentHelper
     public static readonly IReadOnlyList<string> DevTypes = ["card", "transmitter", "access_code", "other"];
     public static readonly IReadOnlyList<string> RelayModes = ["momentary", "hold"];
 
-    private static readonly HashSet<string> WeakFiveDigitCodes = new(StringComparer.Ordinal)
-    {
-        "00001", "10000", "20000", "12340", "54321",
-        "13579", "24680", "02468", "97531", "12121", "01010",
-    };
-
     [GeneratedRegex(@"^dev-(\d{1,3})$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex DevSlotRegex();
 
@@ -37,9 +30,6 @@ public static partial class Series1812ResidentHelper
 
     [GeneratedRegex(@"^\d+$", RegexOptions.CultureInvariant)]
     private static partial Regex DigitsOnlyRegex();
-
-    [GeneratedRegex(@"\D+", RegexOptions.CultureInvariant)]
-    private static partial Regex NonDigitsRegex();
 
     // Formats a canonical 1812 slot key ('01'..'50' for 0..49, 'dev-51'..'dev-100' for 50..99).
     public static string FormatSlotKey(int slotIndex)
@@ -312,109 +302,4 @@ public static partial class Series1812ResidentHelper
         return empty;
     }
 
-    // True when a generated access code of the given length is weak or predictable.
-    public static bool IsWeakEntryCode(string? code, int digits = DefaultEntryCodeDigits)
-    {
-        if (string.IsNullOrEmpty(code) || code.Length != digits || !DigitsOnlyRegex().IsMatch(code))
-        {
-            return true;
-        }
-
-        if (digits == 5 && WeakFiveDigitCodes.Contains(code))
-        {
-            return true;
-        }
-
-        if (code.Distinct().Count() == 1)
-        {
-            return true;
-        }
-
-        var reversed = new string(code.Reverse().ToArray());
-        if (string.Equals(code, reversed, StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        if (digits >= 4)
-        {
-            for (var i = 0; i <= code.Length - 4; i++)
-            {
-                if (code[i] == code[i + 1] && code[i + 1] == code[i + 2] && code[i + 2] == code[i + 3])
-                {
-                    return true;
-                }
-            }
-        }
-
-        var ascending = true;
-        var descending = true;
-        for (var i = 1; i < code.Length; i++)
-        {
-            if (code[i] != code[i - 1] + 1)
-            {
-                ascending = false;
-            }
-
-            if (code[i] != code[i - 1] - 1)
-            {
-                descending = false;
-            }
-        }
-
-        return ascending || descending;
-    }
-
-    // Generates a random non-colliding access code of the requested digit count (default 5 for 1812).
-    public static string GenerateEntryCode(IEnumerable<string> usedCodes, int digits = DefaultEntryCodeDigits)
-    {
-        ArgumentNullException.ThrowIfNull(usedCodes);
-        var width = Math.Max(1, digits);
-        var space = (int)Math.Pow(10, width);
-        var format = $"D{width}";
-
-        var taken = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var raw in usedCodes)
-        {
-            if (string.IsNullOrWhiteSpace(raw))
-            {
-                continue;
-            }
-
-            var clean = NonDigitsRegex().Replace(raw, string.Empty);
-            if (clean.Length > 0)
-            {
-                taken.Add(clean.PadLeft(width, '0'));
-            }
-        }
-
-        for (var attempt = 0; attempt < 500; attempt++)
-        {
-            var candidate = RandomNumberGenerator.GetInt32(0, space).ToString(format, CultureInfo.InvariantCulture);
-            if (!taken.Contains(candidate) && !IsWeakEntryCode(candidate, width))
-            {
-                return candidate;
-            }
-        }
-
-        for (var n = 0; n < space; n++)
-        {
-            var candidate = n.ToString(format, CultureInfo.InvariantCulture);
-            if (!taken.Contains(candidate) && !IsWeakEntryCode(candidate, width))
-            {
-                return candidate;
-            }
-        }
-
-        for (var n = 0; n < space; n++)
-        {
-            var candidate = n.ToString(format, CultureInfo.InvariantCulture);
-            if (!taken.Contains(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        throw new InvalidOperationException($"No unused {width}-digit entry codes remain.");
-    }
 }

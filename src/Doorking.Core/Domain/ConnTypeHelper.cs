@@ -34,7 +34,13 @@ public static class ConnTypeHelper
         "Live relay control is not available for IM Server Modem connections.";
 
     public const string Rs232LiveRelaysUnavailableNote =
-        "Live relay control is unavailable when the RS-232 link is not connected.";
+        "Live relay control is not supported over RS-232 Direct for this gate.";
+
+    public const string Rs232Series1812LiveRelaysUnavailableNote =
+        "Live relay control is not supported over RS-232 Direct for DoorKing 1812 gates. Use DKS Cellular or Network (TCP) for live relays.";
+
+    public const string BoardRevisionLiveRelaysUnavailableNote =
+        "Live relay control is not supported for this gate's board revision.";
 
     public const string LocalSerialLiveRelaysUnavailableNote =
         "Server-side live relays are not available for Local RS-232 gates. Plug in via Web Serial from a desktop browser to test relays on-site.";
@@ -152,9 +158,17 @@ public static class ConnTypeHelper
     public static bool IsClient(string? connType) =>
         string.Equals(Normalize(connType), ConnTypes.LocalSerial, StringComparison.Ordinal);
 
-    // Returns the plain-English reason live relay control is unavailable for a connection type.
-    public static string GetLiveRelaysUnavailableNote(string? connType)
+    // Returns the plain-English reason live relay control is unavailable for a connection type, family, or board revision.
+    public static string GetLiveRelaysUnavailableNote(
+        string? connType,
+        string? systemFamily = null,
+        string? liveRelaysReason = null)
     {
+        if (string.Equals(liveRelaysReason, "boardRevision", StringComparison.Ordinal))
+        {
+            return BoardRevisionLiveRelaysUnavailableNote;
+        }
+
         var normalized = Normalize(connType);
         if (normalized == ConnTypes.LocalSerial)
         {
@@ -163,11 +177,14 @@ public static class ConnTypeHelper
 
         if (normalized == ConnTypes.Rs232)
         {
-            return Rs232LiveRelaysUnavailableNote;
+            return SystemFamilies.IsSeries1812(systemFamily)
+                ? Rs232Series1812LiveRelaysUnavailableNote
+                : Rs232LiveRelaysUnavailableNote;
         }
 
         return LiveRelaysUnavailableNote;
     }
+
 
     // Returns the full-image sync copy for the given board family (6 KB on 1812, 131 KB on Series-30).
     public static string GetFullImageSyncNote(string? systemFamily = null) =>

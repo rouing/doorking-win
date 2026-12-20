@@ -298,6 +298,14 @@ public sealed class SettingsViewModels1812Tests
         Assert.Equal(SystemFamilies.Series30, vm.SystemFamily);
         Assert.True(vm.WritesEnabled);
         Assert.Null(vm.BoardInfo);
+
+        // Switching to a different gate with non-null capabilities and no BoardInfo clears stale BoardInfo.
+        var gate1812Caps = new GateCapabilities(systemFamily: SystemFamilies.Series1812, writesEnabled: true);
+        vm.ApplyGateCapabilities(gate1812Caps, new BoardInfoDto(boardId: 1812, fwRev: 5));
+        Assert.NotNull(vm.BoardInfo);
+
+        vm.ApplyGateCapabilities(new GateCapabilities(systemFamily: SystemFamilies.Series30, writesEnabled: true), boardInfo: null);
+        Assert.Null(vm.BoardInfo);
     }
 
     [Fact]

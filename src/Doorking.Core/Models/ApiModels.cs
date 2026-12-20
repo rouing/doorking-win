@@ -575,7 +575,10 @@ public sealed record GateCapabilities
         bool supportsDeviceTypes = false,
         bool supportsResidentTimeZones = false,
         int entryCodeDigits = 4,
-        IReadOnlyList<string>? allowedConnTypes = null)
+        IReadOnlyList<string>? allowedConnTypes = null,
+        bool supportsCards = true,
+        bool supportsSecurityLevels = true,
+        string? liveRelaysReason = null)
     {
         LiveRelays = liveRelays;
         FullImageSync = fullImageSync;
@@ -601,6 +604,9 @@ public sealed record GateCapabilities
         SupportsResidentTimeZones = supportsResidentTimeZones;
         EntryCodeDigits = entryCodeDigits;
         AllowedConnTypes = allowedConnTypes ?? ConnTypes.All;
+        SupportsCards = supportsCards;
+        SupportsSecurityLevels = supportsSecurityLevels;
+        LiveRelaysReason = liveRelaysReason;
     }
 
     public bool LiveRelays { get; set; } = true;
@@ -667,7 +673,17 @@ public sealed record GateCapabilities
 
     [JsonPropertyName("allowedConnTypes")]
     public IReadOnlyList<string> AllowedConnTypes { get; set; } = ConnTypes.All;
+
+    [JsonPropertyName("supportsCards")]
+    public bool SupportsCards { get; set; } = true;
+
+    [JsonPropertyName("supportsSecurityLevels")]
+    public bool SupportsSecurityLevels { get; set; } = true;
+
+    [JsonPropertyName("liveRelaysReason")]
+    public string? LiveRelaysReason { get; set; }
 }
+
 
 public sealed record GateInfoDto
 {
@@ -691,7 +707,8 @@ public sealed record GateInfoDto
         string connType = ConnTypes.DksCellular,
         GateCapabilities? capabilities = null,
         string systemFamily = SystemFamilies.Series30,
-        BoardInfoDto? boardInfo = null)
+        BoardInfoDto? boardInfo = null,
+        IReadOnlyList<int>? openableRelays = null)
     {
         PhoneNumber = phoneNumber;
         SiteName = siteName;
@@ -708,6 +725,7 @@ public sealed record GateInfoDto
         Capabilities = capabilities;
         SystemFamily = string.IsNullOrWhiteSpace(systemFamily) ? SystemFamilies.Series30 : systemFamily;
         BoardInfo = boardInfo;
+        OpenableRelays = openableRelays;
     }
 
     public string PhoneNumber { get; set; } = string.Empty;
@@ -747,6 +765,9 @@ public sealed record GateInfoDto
 
     [JsonPropertyName("boardInfo")]
     public BoardInfoDto? BoardInfo { get; set; }
+
+    [JsonPropertyName("openableRelays")]
+    public IReadOnlyList<int>? OpenableRelays { get; set; }
 
     [JsonIgnore]
     public bool CanLeave => !string.Equals(Role, "resident", StringComparison.OrdinalIgnoreCase);
@@ -1224,6 +1245,18 @@ public sealed record ResidentNoteRequest
     }
 
     public string Note { get; set; } = string.Empty;
+}
+
+public sealed record SuggestCodeReply
+{
+    [JsonPropertyName("code")]
+    public string Code { get; set; } = string.Empty;
+
+    [JsonPropertyName("codes")]
+    public IReadOnlyList<string> Codes { get; set; } = [];
+
+    [JsonPropertyName("digits")]
+    public int Digits { get; set; } = 4;
 }
 
 public sealed record ConflictViewDto
@@ -1721,6 +1754,13 @@ public sealed record PortalGateRelaysDto
 {
     public string Phone { get; set; } = string.Empty;
     public string SiteName { get; set; } = string.Empty;
+
+    [JsonPropertyName("systemFamily")]
+    public string SystemFamily { get; set; } = SystemFamilies.Series30;
+
+    [JsonPropertyName("connType")]
+    public string ConnType { get; set; } = ConnTypes.DksCellular;
+
     public IReadOnlyList<PortalRelayOptionDto> Relays { get; set; } = [];
 }
 

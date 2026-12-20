@@ -107,6 +107,7 @@ public sealed class ViewModelsAndDiTests
                   }
                 }
                 """),
+            "/api/gates/5550100/residents/suggest-code" => StubHttpMessageHandler.JsonResponse("""{"code":"5831","codes":["5831"],"digits":4}"""),
             "/api/gates/5550100/job" => StubHttpMessageHandler.JsonResponse("""{"state":"idle"}"""),
             _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
         });
@@ -133,9 +134,8 @@ public sealed class ViewModelsAndDiTests
         Assert.Single(vm.FilteredResidents);
         Assert.Equal("102", vm.FilteredResidents[0].DirectoryCode);
 
-        var safeCode = vm.GenerateSafeEntryCode();
-        Assert.NotEqual("4829", safeCode);
-        Assert.NotEqual("7391", safeCode);
+        var safeCode = await vm.SuggestEntryCodeAsync();
+        Assert.Equal("5831", safeCode);
 
         var csv = vm.ExportResidentsCsv();
         Assert.Contains("Alice", csv);

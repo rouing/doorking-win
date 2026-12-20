@@ -181,6 +181,8 @@ namespace Doorking.Core.Models;
 [JsonSerializable(typeof(GateSettingOptionDto))]
 [JsonSerializable(typeof(IReadOnlyList<GateSettingOptionDto>))]
 [JsonSerializable(typeof(IReadOnlyList<int>))]
+[JsonSerializable(typeof(IReadOnlyList<string>))]
+[JsonSerializable(typeof(SuggestCodeReply))]
 [JsonSerializable(typeof(GateSettingRowDto))]
 [JsonSerializable(typeof(SettingsReply))]
 [JsonSerializable(typeof(SettingsSaveReply))]

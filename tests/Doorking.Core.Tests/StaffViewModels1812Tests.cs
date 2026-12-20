@@ -43,7 +43,9 @@ public sealed class StaffViewModels1812Tests
                 supportsDeviceTypes: true,
                 supportsResidentTimeZones: true,
                 entryCodeDigits: 5,
-                allowedConnTypes: ConnTypes.Series1812Allowed));
+                allowedConnTypes: ConnTypes.Series1812Allowed,
+                supportsCards: false,
+                supportsSecurityLevels: false));
 
     private static (StaffGateViewModel Vm, IDisposable Cleanup) CreateStaffVm(
         Func<HttpRequestMessage, HttpResponseMessage> handler)
@@ -251,6 +253,8 @@ public sealed class StaffViewModels1812Tests
         vm.ApplyGateConnection(Create1812Gate(connType: ConnTypes.NetworkTcp));
 
         Assert.Equal([0, 1, 2, 3, 4, 5, 6, 7], vm.GetOpenableRelays());
+        Assert.False(vm.SupportsCards);
+        Assert.False(vm.SupportsSecurityLevels);
         Assert.True(vm.IsManualRelayRefreshOnly);
         Assert.False(vm.ShouldAutoRefreshRelays);
         Assert.Equal(Series1812Helper.TcpEmailPauseNote, vm.RelayStatusModeNote);
@@ -354,11 +358,68 @@ public sealed class StaffViewModels1812Tests
         Assert.Equal([0], Series1812ResidentHelper.ToggleTimeZone([1, 2], 0));
         Assert.Equal([3], Series1812ResidentHelper.ToggleTimeZone([1, 2], 3));
 
-        var code = Series1812ResidentHelper.GenerateEntryCode(["48291"], digits: 5);
-        Assert.Equal(5, code.Length);
-        Assert.True(code.All(char.IsDigit));
-        Assert.NotEqual("48291", code);
-        Assert.False(Series1812ResidentHelper.IsWeakEntryCode(code, 5));
+    }
+
+    [Fact]
+    public async Task StaffGateViewModel_SuggestEntryCodeAsync_CallsServerEndpointAndDeserializesReply()
+    {
+        var requestedPath = string.Empty;
+        var (vm, cleanup) = CreateStaffVm(req =>
+        {
+            requestedPath = req.RequestUri!.PathAndQuery;
+            return StubHttpMessageHandler.JsonResponse("""{"code":"84729","codes":["84729","39104"],"digits":5}""");
+        });
+        using var _ = cleanup;
+
+        vm.GatePhone = "5550112";
+        var code = await vm.SuggestEntryCodeAsync();
+        Assert.Equal("/api/gates/5550112/residents/suggest-code", requestedPath);
+        Assert.Equal("84729", code);
+    }
+
+    [Fact]
+    public void GateInfoDto_And_PortalGateRelaysDto_RoundTripNewFieldsThroughJsonContext()
+    {
+        const string gateJson = """
+            {
+              "phoneNumber": "5550112",
+              "systemFamily": "series1812",
+              "openableRelays": [0, 1, 2],
+              "capabilities": {
+                "systemFamily": "series1812",
+                "supportsCards": false,
+                "supportsSecurityLevels": false
+              }
+            }
+            """;
+        var gate = System.Text.Json.JsonSerializer.Deserialize(gateJson, DoorkingJsonContext.Default.GateInfoDto);
+        Assert.NotNull(gate);
+        Assert.Equal([0, 1, 2], gate.OpenableRelays);
+        Assert.NotNull(gate.Capabilities);
+        Assert.False(gate.Capabilities.SupportsCards);
+        Assert.False(gate.Capabilities.SupportsSecurityLevels);
+
+        const string portalJson = """
+            {
+              "phone": "5550112",
+              "siteName": "North Gate",
+              "systemFamily": "series1812",
+              "connType": "network_tcp",
+              "relays": []
+            }
+            """;
+        var portal = System.Text.Json.JsonSerializer.Deserialize(portalJson, DoorkingJsonContext.Default.PortalGateRelaysDto);
+        Assert.NotNull(portal);
+        Assert.Equal("series1812", portal.SystemFamily);
+        Assert.Equal("network_tcp", portal.ConnType);
+
+        var suggest = System.Text.Json.JsonSerializer.Deserialize(
+            """{"code":"4829","codes":["4829"],"digits":4}""",
+            DoorkingJsonContext.Default.SuggestCodeReply);
+        Assert.NotNull(suggest);
+        Assert.Equal("4829", suggest.Code);
+        Assert.Equal(["4829"], suggest.Codes);
+        Assert.Equal(4, suggest.Digits);
     }
 
     [Fact]
