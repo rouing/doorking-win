@@ -20,7 +20,7 @@ public sealed class StaffViewModels1812Tests
             siteName: "Test 1812 Gate",
             connType: connType,
             systemFamily: SystemFamilies.Series1812,
-            boardInfo: new BoardInfoDto(1974, 14, "A"),
+            boardInfo: new BoardInfoDto(1971, 14, "A"),
             capabilities: new GateCapabilities(
                 liveRelays: connType is ConnTypes.DksCellular or ConnTypes.NetworkTcp,
                 serverInitiated: connType is ConnTypes.DksCellular or ConnTypes.NetworkTcp or ConnTypes.ImServerModem,
