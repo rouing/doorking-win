@@ -59,7 +59,7 @@
     - **Inventory & Claiming:** View all bridges owned by the gate with live online/revoked status, board-variant badges (**P4 PoE Ethernet** `p4-eth` / **P4 Wi-Fi 6 + PoE** `p4-wifi6`), hardware-key source badges (**ECDSA eFuse** `ecdsa_efuse` / **Software NVS** `nvs_sw`), firmware version, and available update badges (`Update vX.Y.Z`). Claim a pending bridge with its 16-hex `deviceId`, display `name`, and 8-character Crockford Base32 `claimCode` (`XXXX-XXXX`, auto-formatted as you type, with optional immediate assignment to `serial_bridge`), switch a standby bridge to active (`PUT /api/gates/:phone/login`), rename, trigger capability-gated **Identify** (`identify_led`), **Revoke** (step-up), or **Forget** (step-up).
     - **Bridge Admin Overlay:** Each bridge opens a full-window overlay with seven tabs:
       - **Status & Logs:** Live hardware, network, USB serial, and LoRa radio status (Wi-Fi SSID/RSSI shown only on `p4-wifi6`), **Recover radio**, **Restart bridge**, and live bridge logs.
-      - **Network & Server:** Hostname, server WebSocket URL, IPv4 DHCP/static settings (empty gateway/DNS clears saved static values), Wi-Fi credentials on `p4-wifi6`, and automatic-rollback trial polling.
+      - **Network & Server:** Hostname, server host (`serverHost`, with transitional `serverUrl` support for older bridge firmware), IPv4 DHCP/static settings (empty gateway/DNS clears saved static values), Wi-Fi credentials on wireless-capable bridges, and automatic-rollback trial polling.
       - **Device Settings:** Bridge configuration and local Security 2 credentials—issue a one-time local sign-in grant or reveal the offline break-glass user, with a **Hide** button that clears them from view.
       - **Radio & AT:** Configure **SH-L1A (E220)** radio settings (with DoorKing preset), **Waveshare** LoRa radio settings (sends only changed fields, up to 8 per save), or run the **AT console** (1 to 8 commands per batch, at most 6 `AT+VER` or `AT+HELP` commands).
       - **Firmware OTA & Audit:** Check GitHub Releases (`Update vX.Y.Z` badge), import releases in one click, run or abort board-variant-matched server OTA updates with live progress polling, push local OTA images over LAN or BLE (4 MiB max), and view bridge audit events.
@@ -117,7 +117,7 @@ dotnet test .\tests\Doorking.Core.Tests\Doorking.Core.Tests.csproj -c Release
 
 The WinUI project (XAML, WinRT Bluetooth, DNS-SD) is not covered by these tests. XAML compiles only on the `windows-latest` CI runner, so check the build workflow after pushing UI changes. This applies to all of the 1812 UI (the schema settings panel, the 1812 resident editor, relay panel, and Gate Picker family selector).
 
-The suite covers the 1812 logic in `Doorking.Core`: JSON round-trips through `DoorkingJsonContext` (including Series-30 payloads without the new fields), the 1812 helpers (`Series1812Helper`, `SettingValue1812`, `Series1812ResidentHelper`, `RelayHelper`, `ConnTypeHelper`, `TransactionHelper`), and the view models (`SettingsViewModels1812Tests`, `StaffViewModels1812Tests`, plus the shared `ViewModelsAndDiTests`), including relay renames sent as changed `relayNNName` keys through the settings endpoint and the Tracker expansion guards.
+The suite covers the 1812 and capability logic in `Doorking.Core`: JSON round-trips through `DoorkingJsonContext` (including fail-closed `GateCapabilities.EmptyRestricted` defaults), the domain helpers (`Series1812Helper`, `SettingValue1812`, `Series1812ResidentHelper`, `RelayHelper`, `ConnTypeHelper`, `TransactionHelper`), and the view models (`SettingsViewModels1812Tests`, `StaffViewModels1812Tests`, plus `ViewModelsAndDiTests` and `CoreApiContractTests`), including relay renames sent as changed `relayNNName` keys through the settings endpoint and server-owned `openableRelays` / Tracker expansion guards.
 
 ### Build and Launch (`winapp run`)
 
@@ -159,7 +159,7 @@ winapp package .\src\Doorking.WinUI\Doorking.WinUI.csproj --arch arm64 --cert .\
 | `Series1812Helper` (`Domain/`) | 1812 limits (8 relays, 15-character relay names, 6,144-byte image, default port 1500), relay-name patch building (`relay0Name`..`relay7Name`), firmware notices from `boardInfo`, the `Unknown (comm error)` relay label, and the TCP email-pause note |
 | `SettingValue1812` (`Domain/`) | Parsers, formatters, and validators for schema setting kinds (booleans, time ranges, day masks, relay masks, dates, device numbers) and the secret-mask guard that stops masked values being sent back |
 | `Series1812ResidentHelper` (`ViewModels/`) | Slot keys (`01`..`50`, `dev-51`..`dev-100`), name, phone, device-number and time-zone validation, and 5-digit entry code generation |
-| `RelayHelper`, `ConnTypeHelper` (`Domain/`) | Family-aware overloads: relays 0 to 7 on 1812 and no tracker command relays, connection options per family, default network port, and full-image sync copy |
+| `RelayHelper`, `ConnTypeHelper` (`Domain/`) | Relay display labels and Tracker command badges (relay lists come from server-published `openableRelays`), connection options, default network port, and full-image sync copy |
 | `TransactionHelper` (`Domain/`) | The **Email Sent** badge text |
 
 The **Board Settings** pane (`BoardSettingsControl`) switches to schema mode when an 1812 gate returns schema fields. `SchemaSettingsPanelBuilder` (`Views/SchemaSettingsPanel.cs`) builds one WinUI card per `GateSettingRowDto`, choosing the editor from its `Kind` and showing firmware and writes-disabled `InfoBar`s; the same control can be pinned to one settings group when embedded elsewhere.
@@ -203,7 +203,7 @@ GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) ru
 | Repository | Description |
 | --- | --- |
 | [`rouing/doorking-api`](https://github.com/rouing/doorking-api) | Headless Fastify REST API, DKS Cloud sync engine, Dahua P2P camera capture, and PostgreSQL backend |
-| [`rouing/doorking-webui`](https://github.com/rouing/doorking-webui) | React 19 + Material UI 9 Progressive Web App for staff administration and the Resident Self-Service Portal |
+| [`rouing/doorking-webui`](https://github.com/rouing/doorking-webui) | React 19 + Material 3 Progressive Web App for staff administration and the Resident Self-Service Portal |
 | [`rouing/doorking-mcp`](https://github.com/rouing/doorking-mcp) | Model Context Protocol (MCP) server for AI assistants (`stdio` and Streamable HTTP with OAuth 2.1) |
 | [`rouing/doorking-android`](https://github.com/rouing/doorking-android) | Native Android app (Jetpack Compose, Glance home-screen widgets, Wear OS companion, Android Auto) |
 | [`rouing/doorking-win`](https://github.com/rouing/doorking-win) | Native Windows 11 desktop client (WinUI 3, Windows App SDK, .NET 10 for ARM64 and x64) |
