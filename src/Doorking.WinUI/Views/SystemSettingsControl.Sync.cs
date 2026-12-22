@@ -40,6 +40,10 @@ public sealed partial class SystemSettingsControl
             ErrorText = _vm.ErrorMessage ?? string.Empty;
             WarningText = _vm.WarningMessage ?? string.Empty;
             BannerText = _vm.BannerMessage ?? string.Empty;
+            foreach (var btn in _relayHoldRemoveButtons)
+            {
+                btn.IsEnabled = IsAdmin && !IsBusy;
+            }
         }
 
         if ((flags & SyncFlags.GateLogin) != 0)
@@ -63,7 +67,10 @@ public sealed partial class SystemSettingsControl
                 GateNetHost = login.NetHost ?? string.Empty;
                 GateNetPort = login.NetPort ?? Series1812Helper.DefaultNetPort(_vm.SystemFamily);
                 GateSerialDevice = login.SerialDevice ?? string.Empty;
-                SelectGateSerialBaud(login.SerialBaud ?? ConnTypeHelper.DefaultSerialBaud);
+                RebuildGateSerialBaudItems(_vm.AvailableSerialBauds, login.SerialBaud);
+                RebuildGateBoardModelItems(login.BoardModel);
+                RebuildGateBoardRevisionItems(login.BoardRevision);
+                SelectGateMemPlus(login.MemPlus);
                 RebuildGateConnTypeItems(login.ConnType);
             }
 
@@ -72,6 +79,14 @@ public sealed partial class SystemSettingsControl
             OnPropertyChanged(nameof(IsSeries1812));
             OnPropertyChanged(nameof(SupportsHiddenDirectory));
             OnPropertyChanged(nameof(SupportsTracker));
+            OnPropertyChanged(nameof(SupportsMemPlus));
+            OnPropertyChanged(nameof(SupportsApb));
+            OnPropertyChanged(nameof(ShowTrackerCard));
+            OnPropertyChanged(nameof(TrackerCardDescription));
+            OnPropertyChanged(nameof(ProfileMismatchNotice));
+            OnPropertyChanged(nameof(HasProfileMismatchNotice));
+            OnPropertyChanged(nameof(ShowBoardModelSelector));
+            OnPropertyChanged(nameof(ShowBoardRevisionSelector));
             OnPropertyChanged(nameof(SystemFamilyDisplayLabel));
             OnPropertyChanged(nameof(BoardSummaryText));
             OnPropertyChanged(nameof(BoardFirmwareNoticeText));
@@ -84,6 +99,19 @@ public sealed partial class SystemSettingsControl
             }
         }
 
+        if ((flags & SyncFlags.BoardProfileOptions) != 0 && (flags & SyncFlags.GateLogin) == 0)
+        {
+            RebuildGateBoardModelItems(_selectedGateBoardModel);
+            RebuildGateBoardRevisionItems(_selectedGateBoardRevision);
+            OnPropertyChanged(nameof(ShowBoardModelSelector));
+            OnPropertyChanged(nameof(ShowBoardRevisionSelector));
+        }
+
+        if ((flags & SyncFlags.RelayHolds) != 0)
+        {
+            RebuildRelayHolds();
+        }
+
         if ((flags & (SyncFlags.GateLogin | SyncFlags.ConnTypeOptions | SyncFlags.Bridges)) != 0)
         {
             ApplyBridgeSync();
@@ -91,6 +119,7 @@ public sealed partial class SystemSettingsControl
 
         if ((flags & SyncFlags.ConnTypeOptions) != 0)
         {
+            RebuildGateSerialBaudItems(_vm.AvailableSerialBauds, SelectedGateSerialBaud());
             RebuildGateConnTypeItems(_selectedGateConnType);
             NetPortHintText = _vm.AllowedPortsHint;
         }
@@ -372,6 +401,9 @@ public sealed partial class SystemSettingsControl
         // Section 2: Gate Configuration (x:Load deferred)
         if ((flags & SyncFlags.PrefsGateConfig) != 0)
         {
+            OnPropertyChanged(nameof(SupportsApb));
+            OnPropertyChanged(nameof(ShowTrackerCard));
+            OnPropertyChanged(nameof(TrackerCardDescription));
             if (!IsGateConfigSectionLoaded)
             {
                 _deferredSyncFlags |= SyncFlags.PrefsGateConfig;

@@ -345,4 +345,82 @@ public static class BoardFieldCodec
 
         return anyNonEmpty ? string.Join(',', normalized) : string.Empty;
     }
+
+    private static readonly int[] EntryCodeRelays = [0, 1, 2];
+
+    private static bool IsFourDigitCode(string value) =>
+        value.Length == 4
+        && char.IsAsciiDigit(value[0])
+        && char.IsAsciiDigit(value[1])
+        && char.IsAsciiDigit(value[2])
+        && char.IsAsciiDigit(value[3]);
+
+    // Decision 3B: parses relays 0, 1, 2 as overlap peers even when hidden; emits errors only for visible touched relays.
+    public static IReadOnlyDictionary<int, string> ValidateRelayEntryCodeRanges(
+        IReadOnlyDictionary<string, string> effectiveValues,
+        IReadOnlySet<int> touchedRelays,
+        IReadOnlySet<int>? visibleRelays = null)
+    {
+        ArgumentNullException.ThrowIfNull(effectiveValues);
+        ArgumentNullException.ThrowIfNull(touchedRelays);
+
+        var parsed = new (int Relay, string From, string To, int FromNum, int ToNum, bool Valid)[EntryCodeRelays.Length];
+        for (var i = 0; i < EntryCodeRelays.Length; i++)
+        {
+            var relay = EntryCodeRelays[i];
+            var from = (effectiveValues.TryGetValue($"relay{relay}EntryCodeRangeFrom", out var rawFrom) ? rawFrom : string.Empty).Trim();
+            var to = (effectiveValues.TryGetValue($"relay{relay}EntryCodeRangeTo", out var rawTo) ? rawTo : string.Empty).Trim();
+            var isFromValid = IsFourDigitCode(from);
+            var isToValid = IsFourDigitCode(to);
+            var fromNum = isFromValid ? int.Parse(from, CultureInfo.InvariantCulture) : 0;
+            var toNum = isToValid ? int.Parse(to, CultureInfo.InvariantCulture) : 0;
+            parsed[i] = (relay, from, to, fromNum, toNum, isFromValid && isToValid && fromNum <= toNum);
+        }
+
+        var errors = new Dictionary<int, string>();
+        for (var i = 0; i < parsed.Length; i++)
+        {
+            var range = parsed[i];
+            if (!touchedRelays.Contains(range.Relay)
+                || (visibleRelays is not null && !visibleRelays.Contains(range.Relay)))
+            {
+                continue;
+            }
+
+            if (range.From.Length == 0 && range.To.Length == 0)
+            {
+                continue;
+            }
+
+            var name = $"Relay {range.Relay} entry code range";
+            if (!IsFourDigitCode(range.From) || !IsFourDigitCode(range.To))
+            {
+                errors[range.Relay] = $"{name}: set both from and to, or clear both";
+                continue;
+            }
+
+            if (range.FromNum > range.ToNum)
+            {
+                errors[range.Relay] = $"{name}: from ({range.From}) is after to ({range.To})";
+                continue;
+            }
+
+            for (var j = 0; j < parsed.Length; j++)
+            {
+                if (i == j)
+                {
+                    continue;
+                }
+
+                var other = parsed[j];
+                if (other.Valid && range.FromNum <= other.ToNum && other.FromNum <= range.ToNum)
+                {
+                    errors[range.Relay] = $"{name} {range.From}-{range.To} overlaps relay {other.Relay}'s range {other.From}-{other.To}";
+                    break;
+                }
+            }
+        }
+
+        return errors;
+    }
 }

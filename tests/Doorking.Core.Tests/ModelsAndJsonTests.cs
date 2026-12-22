@@ -1462,4 +1462,136 @@ public sealed class ModelsAndJsonTests
         var tx = JsonSerializer.Deserialize("""{"eventType":"Entry Code","emailSent":true}""", DoorkingJsonContext.Default.TransactionRowDto)!;
         Assert.True(tx.EmailSent);
     }
+
+    [Fact]
+    public void SystemFamilies_AndGateCapabilities_Wave4DefaultsEqualityAndJsonRoundTrip()
+    {
+        Assert.True(SystemFamilies.IsSeries4e("series4e"));
+        Assert.True(SystemFamilies.IsSeries4e(" SERIES4E "));
+        Assert.False(SystemFamilies.IsSeries4e(SystemFamilies.Series30));
+        Assert.Equal("Series 4E (1803PC/1815/1817/1818)", SystemFamilies.FamilyLabel(SystemFamilies.Series4e));
+        Assert.Equal("Series 4E", SystemFamilies.FamilyShortLabel(SystemFamilies.Series4e));
+        Assert.Equal("Series 30", SystemFamilies.FamilyShortLabel(SystemFamilies.Series30));
+        Assert.Equal("Series 1812", SystemFamilies.FamilyShortLabel(SystemFamilies.Series1812));
+
+        var restricted = GateCapabilities.EmptyRestricted;
+        Assert.Empty(restricted.AreaCodeModes);
+        Assert.Empty(restricted.SerialBauds);
+        Assert.False(restricted.SupportsOutsideLineDigit);
+        Assert.False(restricted.SupportsDownloadStamps);
+        Assert.False(restricted.SupportsMemPlus);
+        Assert.False(restricted.SupportsRelay0);
+        Assert.False(restricted.LocalRelays);
+        Assert.Null(restricted.LiveRelaysMessage);
+        Assert.False(restricted.SupportsCapability("supportsRelay0"));
+        Assert.False(restricted.SupportsCapability("supportsMemPlus"));
+        Assert.True(restricted.SupportsCapability(null));
+        Assert.True(restricted.SupportsCapability(""));
+        Assert.True(restricted.SupportsCapability("supportsFutureFeature"));
+
+        var caps = new GateCapabilities(
+            liveRelays: true,
+            systemFamily: SystemFamilies.Series4e,
+            areaCodeModes: [0, 1],
+            serialBauds: [9600, 19200],
+            supportsOutsideLineDigit: true,
+            supportsDownloadStamps: true,
+            supportsMemPlus: true,
+            supportsRelay0: true,
+            localRelays: true,
+            liveRelaysMessage: "Custom server note");
+        Assert.True(caps.SupportsCapability("supportsOutsideLineDigit"));
+        Assert.True(caps.SupportsCapability("localRelays"));
+        Assert.False(caps.SupportsCapability("supportsTracker"));
+
+        var json = JsonSerializer.Serialize(caps, DoorkingJsonContext.Default.GateCapabilities);
+        var roundTripped = JsonSerializer.Deserialize(json, DoorkingJsonContext.Default.GateCapabilities)!;
+        Assert.Equal(caps, roundTripped);
+        Assert.Equal(caps.GetHashCode(), roundTripped.GetHashCode());
+
+        var differentModes = caps with { AreaCodeModes = [1, 0] };
+        var differentBauds = caps with { SerialBauds = [19200] };
+        Assert.NotEqual(caps, differentModes);
+        Assert.NotEqual(caps, differentBauds);
+    }
+
+    [Fact]
+    public void Wave4_Dtos_AndThreeStateRequests_SerializeAndDeserialize()
+    {
+        var gateJson = """{"phoneNumber":"5550100","siteName":"Main","systemFamily":"series4e","boardModel":"1815","boardRevision":"B","memPlus":"Y"}""";
+        var gate = JsonSerializer.Deserialize(gateJson, DoorkingJsonContext.Default.GateInfoDto)!;
+        Assert.Equal("1815", gate.BoardModel);
+        Assert.Equal("B", gate.BoardRevision);
+        Assert.Equal("Y", gate.MemPlus);
+
+        var addReq = new AddGateRequest("5550100", "1234", "u", "p", systemFamily: SystemFamilies.Series4e, boardModel: "1815", boardRevision: "B", memPlus: "N");
+        var addJson = JsonSerializer.Serialize(addReq, DoorkingJsonContext.Default.AddGateRequest);
+        var addParsed = JsonSerializer.Deserialize(addJson, DoorkingJsonContext.Default.AddGateRequest)!;
+        Assert.Equal("1815", addParsed.BoardModel);
+        Assert.Equal("B", addParsed.BoardRevision);
+        Assert.Equal("N", addParsed.MemPlus);
+
+        var loginJson = """
+            {
+              "connType":"dks_cellular",
+              "systemFamily":"series30",
+              "boardModel":"1835",
+              "boardRevision":"G",
+              "memPlus":"Y",
+              "profileCheck":{"state":"mismatch","chip":1},
+              "relayHolds":[
+                {"phone":"5550100","relay":0,"releaseAt":"2026-12-22T15:00:00Z","setBy":"admin","createdAt":"2026-12-22T14:00:00Z","attempts":1,"lastError":null},
+                {"phone":"5550100","relay":1,"releaseAt":null,"setBy":"admin","createdAt":"2026-12-22T14:05:00Z","attempts":0,"lastError":"timeout"}
+              ]
+            }
+            """;
+        var login = JsonSerializer.Deserialize(loginJson, DoorkingJsonContext.Default.GateLoginDto)!;
+        Assert.Equal("1835", login.BoardModel);
+        Assert.Equal("G", login.BoardRevision);
+        Assert.Equal("Y", login.MemPlus);
+        Assert.Equal("mismatch", login.ProfileCheck!.State);
+        Assert.Equal(1, login.ProfileCheck.Chip);
+        Assert.Equal(2, login.RelayHolds.Count);
+        Assert.Equal("2026-12-22T15:00:00Z", login.RelayHolds[0].ReleaseAt);
+        Assert.Null(login.RelayHolds[1].ReleaseAt);
+        Assert.Equal("timeout", login.RelayHolds[1].LastError);
+
+        var updateReply = JsonSerializer.Deserialize("""{"changed":true,"checking":false}""", DoorkingJsonContext.Default.GateLoginUpdateReply)!;
+        Assert.True(updateReply.Changed);
+        Assert.False(updateReply.Checking);
+
+        var removeReply = JsonSerializer.Deserialize("""{"relayHolds":[{"phone":"5550100","relay":1,"releaseAt":null,"setBy":"a","createdAt":"t","attempts":0}]}""", DoorkingJsonContext.Default.RemoveRelayHoldReply)!;
+        Assert.Single(removeReply.RelayHolds);
+        Assert.Null(removeReply.RelayHolds[0].ReleaseAt);
+
+        var capsReply = JsonSerializer.Deserialize("""{"connType":"rs232","capabilities":{"systemFamily":"series4e","serialBauds":[9600]}}""", DoorkingJsonContext.Default.GateCapabilitiesReply)!;
+        Assert.Equal("rs232", capsReply.ConnType);
+        Assert.Equal([9600], capsReply.Capabilities.SerialBauds);
+
+        var session = JsonSerializer.Deserialize("""{"boardModels":[{"model":"1815","systemFamily":"series4e"}],"boardRevisions":["A","B"]}""", DoorkingJsonContext.Default.SessionResponse)!;
+        Assert.Equal("1815", Assert.Single(session.BoardModels).Model);
+        Assert.Equal(SystemFamilies.Series4e, session.BoardModels[0].SystemFamily);
+        Assert.Equal(["A", "B"], session.BoardRevisions);
+
+        var job = JsonSerializer.Deserialize("""{"state":"failed","errorCode":"BOARD_CHANGED_OUT_OF_BAND","error":"changed"}""", DoorkingJsonContext.Default.JobDto)!;
+        Assert.Equal(JobErrorCodes.BoardChangedOutOfBand, job.ErrorCode);
+
+        var preview = JsonSerializer.Deserialize("""{"profileBlockers":[{"key":"relay0","label":"Relay 0","change":"blocked"}]}""", DoorkingJsonContext.Default.SendPreviewDto)!;
+        Assert.Equal("relay0", Assert.Single(preview.ProfileBlockers).Key);
+        Assert.Equal("blocked", preview.ProfileBlockers[0].Change);
+
+        var setting = JsonSerializer.Deserialize("""{"key":"outsideLine","requires":"supportsOutsideLineDigit"}""", DoorkingJsonContext.Default.GateSettingRowDto)!;
+        Assert.Equal("supportsOutsideLineDigit", setting.Requires);
+
+        var threeState = new GateLoginUpdateRequest(dksUser: null, boardModel: null, boardRevision: "", memPlus: "Y");
+        var threeStateJson = JsonSerializer.Serialize(threeState, DoorkingJsonContext.Default.GateLoginUpdateRequest);
+        Assert.DoesNotContain("\"boardModel\"", threeStateJson, StringComparison.Ordinal);
+        Assert.Contains("\"boardRevision\":\"\"", threeStateJson, StringComparison.Ordinal);
+        Assert.Contains("\"memPlus\":\"Y\"", threeStateJson, StringComparison.Ordinal);
+
+        var sendNormal = JsonSerializer.Serialize(new SendGateRequest(true, null), DoorkingJsonContext.Default.SendGateRequest);
+        Assert.Equal("""{"confirm":true}""", sendNormal);
+        var sendForce = JsonSerializer.Serialize(new SendGateRequest(true, true), DoorkingJsonContext.Default.SendGateRequest);
+        Assert.Equal("""{"confirm":true,"forceOverwrite":true}""", sendForce);
+    }
 }

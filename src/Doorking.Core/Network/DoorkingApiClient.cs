@@ -603,12 +603,12 @@ public sealed class DoorkingApiClient
             DoorkingJsonContext.Default.SendPreviewDto,
             ct);
 
-    public Task<OkResponse> StartSendAsync(string phone, CancellationToken ct = default) =>
+    public Task<OkResponse> StartSendAsync(string phone, bool forceOverwrite = false, CancellationToken ct = default) =>
         SendJsonAsync(
             HttpMethod.Post,
             $"api/gates/{EscapeSegment(phone)}/send",
-            new ConfirmRequest(true),
-            DoorkingJsonContext.Default.ConfirmRequest,
+            new SendGateRequest(true, forceOverwrite ? true : null),
+            DoorkingJsonContext.Default.SendGateRequest,
             DoorkingJsonContext.Default.OkResponse,
             ct);
 
@@ -653,6 +653,64 @@ public sealed class DoorkingApiClient
             $"api/gates/{EscapeSegment(phone)}/relays/{relay}/timer",
             DoorkingJsonContext.Default.RelaysReply,
             ct);
+
+    public async Task<IReadOnlyList<RelayHoldDto>> RemoveRelayHoldRecordAsync(
+        string phone,
+        int relay,
+        CancellationToken ct = default)
+    {
+        var reply = await SendJsonAsync(
+            HttpMethod.Delete,
+            $"api/gates/{EscapeSegment(phone)}/relays/{relay.ToString(CultureInfo.InvariantCulture)}/hold-record",
+            DoorkingJsonContext.Default.RemoveRelayHoldReply,
+            ct).ConfigureAwait(false);
+        return reply.RelayHolds;
+    }
+
+    public Task<GateCapabilitiesReply> GetGateCapabilitiesAsync(
+        string systemFamily,
+        string? connType = null,
+        bool fallbackConnType = false,
+        string? boardModel = null,
+        string? boardRevision = null,
+        string? memPlus = null,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(systemFamily);
+        var query = new List<string>(6)
+        {
+            $"systemFamily={Uri.EscapeDataString(systemFamily.Trim())}",
+        };
+        if (!string.IsNullOrWhiteSpace(connType))
+        {
+            query.Add($"connType={Uri.EscapeDataString(connType.Trim())}");
+        }
+
+        if (fallbackConnType)
+        {
+            query.Add("fallbackConnType=true");
+        }
+
+        if (!string.IsNullOrWhiteSpace(boardModel))
+        {
+            query.Add($"boardModel={Uri.EscapeDataString(boardModel.Trim())}");
+            if (!string.IsNullOrWhiteSpace(boardRevision))
+            {
+                query.Add($"boardRevision={Uri.EscapeDataString(boardRevision.Trim())}");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(memPlus))
+        {
+            query.Add($"memPlus={Uri.EscapeDataString(memPlus.Trim())}");
+        }
+
+        return SendJsonAsync(
+            HttpMethod.Get,
+            $"api/gate-capabilities?{string.Join('&', query)}",
+            DoorkingJsonContext.Default.GateCapabilitiesReply,
+            ct);
+    }
 
     public Task<OkResponse> DecideConflictAsync(
         string phone,

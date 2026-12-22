@@ -103,6 +103,13 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     public partial int PendingDraftCount { get; set; }
 
     [ObservableProperty]
+    public partial IReadOnlyDictionary<int, string> RelayEntryCodeRangeErrors { get; set; } =
+        new Dictionary<int, string>();
+
+    [ObservableProperty]
+    public partial bool HasRelayEntryCodeRangeErrors { get; set; }
+
+    [ObservableProperty]
     public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
@@ -183,6 +190,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
             _draftValues.Clear();
             PendingDraftCount = 0;
+            RecomputeRelayEntryCodeRangeErrors();
             OnPropertyChanged(nameof(DraftValues));
 
             var seenGroups = new HashSet<string>(StringComparer.Ordinal);
@@ -233,6 +241,9 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             _loadScope.End(loadCts);
         }
     }
+
+    public bool IsSettingVisible(GateSettingRowDto row) =>
+        row is null || Capabilities.SupportsCapability(row.Requires);
 
     public bool HasField(string key) => GetField(key) is not null;
 
@@ -423,6 +434,8 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             Capabilities = GateCapabilities.EmptyRestricted;
             BoardInfo = null;
             OpenableRelays = [];
+            PruneHiddenDrafts();
+            RecomputeRelayEntryCodeRangeErrors();
             return;
         }
 
@@ -446,6 +459,28 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         }
 
         OpenableRelays = openableRelays ?? [];
+        PruneHiddenDrafts();
+        RecomputeRelayEntryCodeRangeErrors();
+    }
+
+    private void PruneHiddenDrafts()
+    {
+        var removed = false;
+        foreach (var key in _draftValues.Keys.ToArray())
+        {
+            var field = GetField(key);
+            if (field is not null && !IsSettingVisible(field))
+            {
+                _draftValues.Remove(key);
+                removed = true;
+            }
+        }
+
+        if (removed)
+        {
+            PendingDraftCount = _draftValues.Count;
+            OnPropertyChanged(nameof(DraftValues));
+        }
     }
 
 
@@ -545,11 +580,17 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         value ??= string.Empty;
 
         var original = GetField(key);
+        if (original is not null && !IsSettingVisible(original))
+        {
+            return;
+        }
+
         if (original is { Secret: true }
             && (SettingValue1812.IsMaskedSecret(value) || string.IsNullOrWhiteSpace(value)))
         {
             _draftValues.Remove(key);
             PendingDraftCount = _draftValues.Count;
+            RecomputeRelayEntryCodeRangeErrors();
             OnPropertyChanged(nameof(DraftValues));
             return;
         }
@@ -564,7 +605,44 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         }
 
         PendingDraftCount = _draftValues.Count;
+        RecomputeRelayEntryCodeRangeErrors();
         OnPropertyChanged(nameof(DraftValues));
+    }
+
+    private void RecomputeRelayEntryCodeRangeErrors()
+    {
+        var touched = new HashSet<int>();
+        for (var relay = 0; relay <= 2; relay++)
+        {
+            if (_draftValues.ContainsKey($"relay{relay}EntryCodeRangeFrom")
+                || _draftValues.ContainsKey($"relay{relay}EntryCodeRangeTo"))
+            {
+                touched.Add(relay);
+            }
+        }
+
+        if (touched.Count == 0)
+        {
+            RelayEntryCodeRangeErrors = new Dictionary<int, string>();
+            HasRelayEntryCodeRangeErrors = false;
+            return;
+        }
+
+        var visible = Capabilities.SupportsRelay0
+            ? new HashSet<int> { 0, 1, 2 }
+            : new HashSet<int> { 1, 2 };
+        var effective = new Dictionary<string, string>(6, StringComparer.Ordinal);
+        for (var relay = 0; relay <= 2; relay++)
+        {
+            var fromKey = $"relay{relay}EntryCodeRangeFrom";
+            var toKey = $"relay{relay}EntryCodeRangeTo";
+            effective[fromKey] = GetEffectiveValue(fromKey);
+            effective[toKey] = GetEffectiveValue(toKey);
+        }
+
+        var errors = BoardFieldCodec.ValidateRelayEntryCodeRanges(effective, touched, visible);
+        RelayEntryCodeRangeErrors = errors;
+        HasRelayEntryCodeRangeErrors = errors.Count > 0;
     }
 
     // Returns the first schema validation error across pending drafts, or null when valid.
@@ -603,6 +681,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     {
         _draftValues.Clear();
         PendingDraftCount = 0;
+        RecomputeRelayEntryCodeRangeErrors();
         ErrorMessage = null;
         OnPropertyChanged(nameof(DraftValues));
     }
@@ -620,7 +699,16 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         {
             _draftValues.Clear();
             PendingDraftCount = 0;
+            RecomputeRelayEntryCodeRangeErrors();
             OnPropertyChanged(nameof(DraftValues));
+            return null;
+        }
+
+        RecomputeRelayEntryCodeRangeErrors();
+        if (HasRelayEntryCodeRangeErrors)
+        {
+            ErrorMessage = RelayEntryCodeRangeErrors.Values.First();
+            BannerMessage = null;
             return null;
         }
 
@@ -641,6 +729,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             var reply = await _api.SaveSettingsAsync(GatePhone, changes, ct);
             _draftValues.Clear();
             PendingDraftCount = 0;
+            RecomputeRelayEntryCodeRangeErrors();
             OnPropertyChanged(nameof(DraftValues));
 
             await LoadInternalAsync(GatePhone, force: true, ct);

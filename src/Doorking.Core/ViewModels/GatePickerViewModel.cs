@@ -40,7 +40,9 @@ public sealed class GatePickerItem : INotifyPropertyChanged, IEquatable<GatePick
     public string ConnTypeLabel => ConnTypeHelper.GetLabel(Gate.ConnType);
     public bool SupportsLiveRelays => Gate.Capabilities.LiveRelays;
     public bool IsSeries1812 => SystemFamilies.IsSeries1812(Gate.SystemFamily);
-    public string FamilyBadgeText => IsSeries1812 ? "1812" : string.Empty;
+    public bool IsSeries4e => SystemFamilies.IsSeries4e(Gate.SystemFamily);
+    public bool ShowFamilyBadge => IsSeries1812 || IsSeries4e;
+    public string FamilyBadgeText => ShowFamilyBadge ? SystemFamilies.FamilyShortLabel(Gate.SystemFamily) : string.Empty;
     public string BoardSummaryText => Series1812Helper.FormatBoardSummary(Gate.BoardInfo) ?? string.Empty;
     public Uri? LogoUri { get; private set; }
     public bool IsBanner { get; private set; }
@@ -165,6 +167,7 @@ public sealed partial class GatePickerViewModel : ObservableObject
     private readonly ISessionStore _sessionStore;
     private readonly AppShellViewModel? _shell;
     private readonly object _syncLock = new();
+    private int _capsRequestVersion;
 
     public GatePickerViewModel(DoorkingApiClient api, ISessionStore sessionStore, AppShellViewModel? shell = null)
     {
@@ -186,6 +189,8 @@ public sealed partial class GatePickerViewModel : ObservableObject
 
         HasHiddenStaffGates = session.HasHiddenStaffGates;
         Transports = session.Transports;
+        BoardModels = session.BoardModels;
+        BoardRevisions = session.BoardRevisions;
     }
 
     /// <summary>Direct-link transports the server allows; null on older servers (DKS Cloud types only).</summary>
@@ -195,11 +200,80 @@ public sealed partial class GatePickerViewModel : ObservableObject
     public partial TransportsInfo? Transports { get; set; }
 
     [ObservableProperty]
+    public partial IReadOnlyList<BoardModelInfoDto> BoardModels { get; set; } = [];
+
+    [ObservableProperty]
+    public partial IReadOnlyList<string> BoardRevisions { get; set; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
+    public partial bool HasAddGateCapabilities { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
+    [NotifyPropertyChangedFor(nameof(AvailableSerialBauds))]
+    [NotifyPropertyChangedFor(nameof(SupportsMemPlus))]
+    public partial GateCapabilities AddGateCapabilities { get; set; } = GateCapabilities.EmptyRestricted;
+
+    public IReadOnlyList<int> AvailableSerialBauds =>
+        ConnTypeHelper.NormalizeSerialBauds(AddGateCapabilities.SerialBauds);
+
+    public bool SupportsMemPlus => AddGateCapabilities.SupportsMemPlus;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
     [NotifyPropertyChangedFor(nameof(AllowedPortsHint))]
     public partial string SelectedSystemFamily { get; set; } = SystemFamilies.Series30;
 
     public string AllowedPortsHint => ConnTypeHelper.FormatAllowedPortsHint(Transports, SelectedSystemFamily);
+
+    // Fetches server-owned capabilities for Add Gate; drops superseded replies and errors.
+    public async Task<GateCapabilitiesReply?> FetchAddGateCapabilitiesAsync(
+        string systemFamily,
+        string? connType = null,
+        string? boardModel = null,
+        string? boardRevision = null,
+        string? memPlus = null,
+        CancellationToken ct = default)
+    {
+        var version = Interlocked.Increment(ref _capsRequestVersion);
+        HasAddGateCapabilities = false;
+        AddGateCapabilities = GateCapabilities.EmptyRestricted;
+        OnPropertyChanged(nameof(ConnTypeOptions));
+        OnPropertyChanged(nameof(AvailableSerialBauds));
+        OnPropertyChanged(nameof(SupportsMemPlus));
+
+        GateCapabilitiesReply reply;
+        try
+        {
+            reply = await _api.GetGateCapabilitiesAsync(
+                systemFamily,
+                connType,
+                fallbackConnType: true,
+                boardModel,
+                boardRevision,
+                memPlus,
+                ct);
+        }
+        catch
+        {
+            if (version != Volatile.Read(ref _capsRequestVersion))
+            {
+                return null;
+            }
+
+            throw;
+        }
+
+        if (version != Volatile.Read(ref _capsRequestVersion))
+        {
+            return null;
+        }
+
+        AddGateCapabilities = reply.Capabilities;
+        HasAddGateCapabilities = true;
+        return reply;
+    }
 
     public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
         ViewModelSyncHelper.Snapshot(_syncLock, source);
@@ -260,25 +334,31 @@ public sealed partial class GatePickerViewModel : ObservableObject
     public event EventHandler<GateInfoDto>? GateOpened;
 
     public IReadOnlyList<ConnTypeOption> ConnTypeOptions =>
-        ConnTypeHelper.GetAvailableOptions(Transports, systemFamily: SelectedSystemFamily);
+        ConnTypeHelper.GetAvailableOptions(
+            Transports,
+            allowedConnTypes: HasAddGateCapabilities ? AddGateCapabilities.AllowedConnTypes : null);
 
     /// <summary>
     /// Returns the request with the fields that do not apply to its connection type removed and blanks turned
     /// into nulls (a blank phone number lets the server allocate the gate key).
     /// </summary>
-    public static AddGateRequest NormalizeAddGateRequest(AddGateRequest request)
+    public static AddGateRequest NormalizeAddGateRequest(AddGateRequest request, bool supportsMemPlus = true)
     {
         ArgumentNullException.ThrowIfNull(request);
         static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
         var systemFamily = SystemFamilies.Normalize(request.SystemFamily);
         var connType = ConnTypeHelper.Normalize(request.ConnType);
+        var boardModel = Blank(request.BoardModel);
         var normalized = request with
         {
             SystemFamily = systemFamily,
             ConnType = connType,
             PhoneNumber = Blank(request.PhoneNumber),
             MasterCode = request.MasterCode?.Trim() ?? string.Empty,
+            BoardModel = boardModel,
+            BoardRevision = boardModel is null ? null : Blank(request.BoardRevision),
+            MemPlus = supportsMemPlus ? Blank(request.MemPlus) : null,
             BridgeDevice = null,
             BridgeClaimCode = null,
             BridgeName = null,
@@ -336,15 +416,18 @@ public sealed partial class GatePickerViewModel : ObservableObject
     public string? GetAddGateValidationError(AddGateRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var normalized = NormalizeAddGateRequest(request);
+        var normalized = NormalizeAddGateRequest(request, SupportsMemPlus);
         var connType = normalized.ConnType;
-        if (SystemFamilies.IsSeries1812(normalized.SystemFamily)
-            && !ConnTypes.Series1812Allowed.Contains(connType))
+        var allowedConnTypes = HasAddGateCapabilities ? AddGateCapabilities.AllowedConnTypes : null;
+        if (allowedConnTypes is not null && !allowedConnTypes.Contains(connType))
         {
-            return $"{ConnTypeHelper.GetLabel(connType)} is not supported for Series 1812 gates.";
+            var familyLabel = SystemFamilies.FamilyShortLabel(normalized.SystemFamily);
+            return $"{ConnTypeHelper.GetLabel(connType)} is not supported for {familyLabel} gates.";
         }
 
-        var availableOptions = ConnTypeHelper.GetAvailableOptions(Transports, systemFamily: normalized.SystemFamily);
+        var availableOptions = ConnTypeHelper.GetAvailableOptions(
+            Transports,
+            allowedConnTypes: allowedConnTypes);
         if (!availableOptions.Any(option => option.Value == connType))
         {
             return $"{ConnTypeHelper.GetLabel(connType)} links are not enabled on this server.";
@@ -375,9 +458,9 @@ public sealed partial class GatePickerViewModel : ObservableObject
                     return "Serial device is required for an RS-232 link (e.g. COM3 or /dev/ttyUSB0).";
                 }
 
-                if (normalized.SerialBaud is not { } baud || !ConnTypeHelper.SerialBaudRates.Contains(baud))
+                if (normalized.SerialBaud is not { } baud || !AvailableSerialBauds.Contains(baud))
                 {
-                    return "Serial baud rate must be 9600 or 19200.";
+                    return $"Serial baud rate must be {string.Join(" or ", AvailableSerialBauds)}.";
                 }
 
                 return null;
@@ -426,7 +509,7 @@ public sealed partial class GatePickerViewModel : ObservableObject
             return false;
         }
 
-        request = NormalizeAddGateRequest(request);
+        request = NormalizeAddGateRequest(request, SupportsMemPlus);
         IsAddingGate = true;
         ErrorMessage = null;
         BannerMessage = null;

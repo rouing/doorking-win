@@ -96,6 +96,8 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private string _sendPreviewSummary = string.Empty;
     private string _jobStateBadge = "idle";
     private string _jobErrorText = string.Empty;
+    private bool _isOutOfBandConflict;
+    private string _outOfBandErrorMessage = string.Empty;
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
 
@@ -139,6 +141,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     public RangeObservableCollection<RelayDisplayItem> VisibleRelayItems { get; } = [];
     public RangeObservableCollection<RelayTimerDisplayItem> RelayTimerItems { get; } = [];
     public RangeObservableCollection<SendChangeDto> SendChangeItems { get; } = [];
+    public RangeObservableCollection<SendChangeDto> ProfileBlockerItems { get; } = [];
     public RangeObservableCollection<string> JobLogLines { get; } = [];
     public RangeObservableCollection<ResidentCardDisplayItem> SelectedResidentCards { get; } = [];
     public RangeObservableCollection<ResidentTransactionDisplayItem> SelectedResidentTransactions { get; } = [];
@@ -200,6 +203,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     public bool IsSystemSettingsPane => string.Equals(_activePane, "systemsettings", StringComparison.Ordinal);
     public bool IsSettingsPane => string.Equals(_activePane, "settings", StringComparison.Ordinal);
 
+    public bool IsAdmin => string.Equals(_shellVm.ActiveGate?.Role, "admin", StringComparison.OrdinalIgnoreCase);
+    public bool CanAdminForceOverwrite => IsAdmin && IsOutOfBandConflict;
+    public bool HasProfileBlockers => ProfileBlockerItems.Count > 0;
     public bool CanSwitchPortalMode => _shellVm.CanSwitchPortalMode;
     public bool ShowElevatorPages => _vm.ShowElevators;
     public bool IsTrackerEnabled => _vm.IsTrackerEnabled;

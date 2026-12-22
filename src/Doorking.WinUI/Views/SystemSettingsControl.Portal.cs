@@ -90,20 +90,61 @@ public sealed partial class SystemSettingsControl
 
         var defaults = _shellVm.Session?.Defaults;
         var cfg = _vm.Prefs?.GateConfig;
+        var storedAreaCodes = !string.IsNullOrWhiteSpace(cfg?.AreaCodes)
+            ? cfg!.AreaCodes
+            : defaults?.AreaCodes ?? "10 Area Codes";
 
         GateConfigSiteNameBox.Text = !string.IsNullOrWhiteSpace(cfg?.SiteName)
             ? cfg!.SiteName
             : defaults?.SiteName ?? string.Empty;
         XamlHelpers.SelectComboByTag(GateConfigMemoryCombo, !string.IsNullOrWhiteSpace(cfg?.MemorySize) ? cfg!.MemorySize : defaults?.MemorySize ?? "1000", 0);
-        XamlHelpers.SelectComboByTag(GateConfigAreaCodesCombo, !string.IsNullOrWhiteSpace(cfg?.AreaCodes) ? cfg!.AreaCodes : defaults?.AreaCodes ?? "10 Area Codes", 0);
+        RebuildAreaCodeOptions(storedAreaCodes);
+        XamlHelpers.SelectComboByTag(GateConfigAreaCodesCombo, storedAreaCodes, 0);
         XamlHelpers.SelectComboByTag(GateConfigApbCombo, !string.IsNullOrWhiteSpace(cfg?.AntiPassBack) ? cfg!.AntiPassBack : defaults?.AntiPassBack ?? "N", 0);
         XamlHelpers.SelectComboByTag(GateConfigInterfaceCombo, !string.IsNullOrWhiteSpace(cfg?.Interface1816) ? cfg!.Interface1816 : defaults?.Interface1816 ?? "N", 0);
 
         TrackerEnabledToggle.IsOn = _vm.Prefs?.Tracker?.Enabled == true;
         ShowFloorsToggle.IsOn = _vm.Prefs?.Features?.Floors ?? true;
         ShowElevatorsToggle.IsOn = _vm.Prefs?.Features?.Elevators ?? true;
+        OnPropertyChanged(nameof(SupportsApb));
+        OnPropertyChanged(nameof(ShowTrackerCard));
+        OnPropertyChanged(nameof(TrackerCardDescription));
 
         XamlHelpers.SelectComboByTag(DirDigitsComboBox, _vm.DirDigits.ToString(CultureInfo.InvariantCulture), 2);
+    }
+
+    private void RebuildAreaCodeOptions(string storedValue)
+    {
+        if (GateConfigAreaCodesCombo is null)
+        {
+            return;
+        }
+
+        var modes = _vm.AreaCodeModes;
+        var labels = new List<string>();
+        if (modes.Count > 0)
+        {
+            foreach (var mode in modes)
+            {
+                labels.Add(mode == 255 ? "255 Area Codes" : mode == 10 ? "10 Area Codes" : $"{mode} Area Codes");
+            }
+        }
+        else
+        {
+            labels.Add("10 Area Codes");
+            labels.Add("255 Area Codes");
+        }
+
+        if (!string.IsNullOrWhiteSpace(storedValue) && !labels.Contains(storedValue, StringComparer.OrdinalIgnoreCase))
+        {
+            labels.Add(storedValue);
+        }
+
+        GateConfigAreaCodesCombo.Items.Clear();
+        foreach (var label in labels)
+        {
+            GateConfigAreaCodesCombo.Items.Add(new ComboBoxItem { Content = label, Tag = label });
+        }
     }
 
     private async void OnAddExtraRecipientClick(object sender, RoutedEventArgs e)
@@ -537,6 +578,21 @@ public sealed partial class SystemSettingsControl
     {
         if (_isSyncingForms || TrackerEnabledToggle is null)
         {
+            return;
+        }
+
+        if (TrackerEnabledToggle.IsOn && !_vm.SupportsTracker)
+        {
+            _isSyncingForms = true;
+            try
+            {
+                TrackerEnabledToggle.IsOn = false;
+            }
+            finally
+            {
+                _isSyncingForms = false;
+            }
+
             return;
         }
 

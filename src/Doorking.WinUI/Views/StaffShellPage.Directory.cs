@@ -209,7 +209,13 @@ public sealed partial class StaffShellPage
     public bool IsBusy
     {
         get => _isBusy;
-        private set => SetField(ref _isBusy, value);
+        private set
+        {
+            if (SetField(ref _isBusy, value))
+            {
+                OnPropertyChanged(nameof(CanAdminForceOverwrite));
+            }
+        }
     }
 
     public bool IsLoadingOlderTransactions
@@ -276,7 +282,25 @@ public sealed partial class StaffShellPage
         }
     }
 
-    public bool CanConfirmSendNow => SupportsServerInitiated && WritesEnabled && _canConfirmSend;
+    public bool CanConfirmSendNow => SupportsServerInitiated && WritesEnabled && _canConfirmSend && !HasProfileBlockers;
+
+    public bool IsOutOfBandConflict
+    {
+        get => _isOutOfBandConflict;
+        private set
+        {
+            if (SetField(ref _isOutOfBandConflict, value))
+            {
+                OnPropertyChanged(nameof(CanAdminForceOverwrite));
+            }
+        }
+    }
+
+    public string OutOfBandErrorMessage
+    {
+        get => _outOfBandErrorMessage;
+        private set => SetField(ref _outOfBandErrorMessage, value ?? string.Empty);
+    }
 
     public string LinkOfflineText
     {
@@ -622,7 +646,7 @@ public sealed partial class StaffShellPage
 
     private async void OnBulkSetSecurityLevelClick(object sender, RoutedEventArgs e)
     {
-        if (_vm.IsSeries1812 || _selectedDirectoryCodes.Count == 0)
+        if (!_vm.SupportsSecurityLevels || _selectedDirectoryCodes.Count == 0)
         {
             return;
         }

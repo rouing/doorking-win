@@ -16,6 +16,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     private readonly DoorkingAuthHandler _authHandler;
     private readonly SynchronizationContext? _syncContext;
     private int _navigationVersion;
+    private long _gateRefreshSequence;
     private bool _disposed;
 
     public AppShellViewModel(
@@ -166,28 +167,78 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Applies a saved connection type and its capabilities to the active gate (and the session copy).</summary>
-    public void UpdateActiveGateConnection(string? connType, GateCapabilities? capabilities)
+    // Applies a saved connection profile to the active gate (and matching Session.Gate), then refreshes relays from session.
+    public async Task ApplySavedGateConnectionAsync(string gatePhone, GateLoginDto login, CancellationToken ct = default)
     {
-        if (ActiveGate is null)
+        ArgumentNullException.ThrowIfNull(login);
+        if (ActiveGate is null || !string.Equals(ActiveGate.PhoneNumber, gatePhone, StringComparison.Ordinal))
         {
             return;
         }
 
-        var normalized = ConnTypeHelper.Normalize(connType);
+        var normalized = ConnTypeHelper.Normalize(login.ConnType);
+        var nextCapabilities = login.Capabilities ?? GateCapabilities.EmptyRestricted;
+        var nextModel = string.IsNullOrWhiteSpace(login.BoardModel) ? null : login.BoardModel.Trim();
+        var nextRevision = string.IsNullOrWhiteSpace(login.BoardRevision) ? null : login.BoardRevision.Trim();
+        var nextMemPlus = string.IsNullOrWhiteSpace(login.MemPlus) ? null : login.MemPlus.Trim();
+
         if (string.Equals(ActiveGate.ConnType, normalized, StringComparison.Ordinal)
-            && Equals(ActiveGate.Capabilities, capabilities))
+            && Equals(ActiveGate.Capabilities, nextCapabilities)
+            && string.Equals(ActiveGate.BoardModel, nextModel, StringComparison.Ordinal)
+            && string.Equals(ActiveGate.BoardRevision, nextRevision, StringComparison.Ordinal)
+            && string.Equals(ActiveGate.MemPlus, nextMemPlus, StringComparison.Ordinal))
         {
             return;
         }
 
-        var updatedGate = ActiveGate with { ConnType = normalized, Capabilities = capabilities };
+        var updatedGate = ActiveGate with
+        {
+            ConnType = normalized,
+            Capabilities = nextCapabilities,
+            BoardModel = nextModel,
+            BoardRevision = nextRevision,
+            MemPlus = nextMemPlus,
+        };
         ActiveGate = updatedGate;
 
         if (Session?.Gate is not null
-            && string.Equals(Session.Gate.PhoneNumber, updatedGate.PhoneNumber, StringComparison.Ordinal))
+            && string.Equals(Session.Gate.PhoneNumber, gatePhone, StringComparison.Ordinal))
         {
             Session = Session with { Gate = updatedGate };
+        }
+
+        var seq = Interlocked.Increment(ref _gateRefreshSequence);
+        var navVersion = Volatile.Read(ref _navigationVersion);
+        var refreshedSession = await _api.GetSessionAsync(ct);
+
+        if (seq != Volatile.Read(ref _gateRefreshSequence)
+            || navVersion != Volatile.Read(ref _navigationVersion)
+            || !refreshedSession.LoggedIn
+            || refreshedSession.Gate is null
+            || !string.Equals(refreshedSession.Gate.PhoneNumber, gatePhone, StringComparison.Ordinal)
+            || ActiveGate is null
+            || !string.Equals(ActiveGate.PhoneNumber, gatePhone, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var refreshed = refreshedSession.Gate;
+        var mergedGate = ActiveGate with
+        {
+            ConnType = refreshed.ConnType,
+            Capabilities = refreshed.Capabilities,
+            OpenableRelays = refreshed.OpenableRelays,
+            BoardModel = refreshed.BoardModel,
+            BoardRevision = refreshed.BoardRevision,
+            MemPlus = refreshed.MemPlus,
+            BoardInfo = refreshed.BoardInfo,
+        };
+        ActiveGate = mergedGate;
+
+        if (Session?.Gate is not null
+            && string.Equals(Session.Gate.PhoneNumber, gatePhone, StringComparison.Ordinal))
+        {
+            Session = Session with { Gate = mergedGate };
         }
     }
 

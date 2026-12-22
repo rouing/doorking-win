@@ -14,7 +14,7 @@ public static class DeviceAssociationHelper
     /// </summary>
     public static IReadOnlyList<DeviceRangeDto> DefaultRanges { get; } =
     [
-        new DeviceRangeDto { Name = "Cards", From = "00000", To = "65535" },
+        new DeviceRangeDto { Name = "Cards", From = "00000", To = "65405" },
     ];
 
     /// <summary>

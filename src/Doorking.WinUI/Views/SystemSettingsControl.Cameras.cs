@@ -364,7 +364,7 @@ public sealed partial class SystemSettingsControl
             var toBox = new TextBox
             {
                 Header = idx == 0 ? "To" : null,
-                PlaceholderText = "65535",
+                PlaceholderText = "65405",
                 Text = draft.To,
             };
             AutomationProperties.SetAutomationId(toBox, $"SysDeviceAssocTo_{idx}");

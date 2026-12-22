@@ -44,7 +44,7 @@ public sealed class StaffViewModels1812Tests
                 supportsDeviceTypes: true,
                 supportsResidentTimeZones: true,
                 entryCodeDigits: 5,
-                allowedConnTypes: ConnTypes.Series1812Allowed,
+                allowedConnTypes: [ConnTypes.DksCellular, ConnTypes.ImServerModem, ConnTypes.NetworkTcp, ConnTypes.Rs232, ConnTypes.LocalSerial],
                 supportsCards: false,
                 supportsSecurityLevels: false,
                 manualRelayRefreshOnly: connType == ConnTypes.NetworkTcp));
@@ -114,7 +114,7 @@ public sealed class StaffViewModels1812Tests
         using var _ = cleanup;
 
         vm.GatePhone = "5550130";
-        vm.Prefs = new GatePrefsDto { Tracker = new GateTrackerDto { PrevTime1 = "05" } };
+        vm.Prefs = new GatePrefsDto { Tracker = new GateTrackerDto { Enabled = false, Tracker1 = false, Tracker2 = false } };
         vm.ApplyGateConnection(new GateInfoDto("5550130", "Series 30 Gate", connType: ConnTypes.DksCellular,
             systemFamily: SystemFamilies.Series30, capabilities: new GateCapabilities { SupportsTracker = true },
             openableRelays: [0, 1, 2]));
@@ -128,7 +128,7 @@ public sealed class StaffViewModels1812Tests
         HttpResponseMessage SavePrefs(HttpRequestMessage request)
         {
             prefsBody = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
-            return StubHttpMessageHandler.JsonResponse("""{"tracker":{"enabled":true,"tracker1":true,"prevTime1":"05"}}""");
+            return StubHttpMessageHandler.JsonResponse("""{"tracker":{"enabled":true,"tracker1":true}}""");
         }
     }
 

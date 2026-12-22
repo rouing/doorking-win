@@ -325,10 +325,6 @@ public sealed partial class SystemSettingsControl
                 BridgeClaimNameBox.Text = string.Empty;
                 BridgeClaimCodeBox.Text = string.Empty;
                 BridgeClaimAssignBox.IsChecked = false;
-                if (_vm.GateLogin is { } login)
-                {
-                    _shellVm.UpdateActiveGateConnection(login.ConnType, login.Capabilities);
-                }
             }
         }, msg => BridgeErrorText = msg, "SystemSettingsControl.OnBridgeClaimClick");
 
@@ -346,12 +342,7 @@ public sealed partial class SystemSettingsControl
                 dksUser: null,
                 connType: ConnTypes.SerialBridge,
                 bridgeDevice: bridge.Id));
-            if (_vm.GateLogin is { } login)
-            {
-                _shellVm.UpdateActiveGateConnection(login.ConnType, login.Capabilities);
-            }
-
-            ApplySync(SyncFlags.Status | SyncFlags.GateLogin | SyncFlags.Bridges, forceRebuild: false);
+            ApplySync(SyncFlags.Status | SyncFlags.Bridges, forceRebuild: false);
         }, msg => BridgeErrorText = msg, "SystemSettingsControl.OnBridgeActivateClick");
     }
 

@@ -27,9 +27,6 @@ public static class ConnTypeHelper
     public const string Rs232Series1812LiveRelaysUnavailableNote =
         "Live relay control is not supported over RS-232 Direct for DoorKing 1812 gates. Use DKS Cellular or Network (TCP) for live relays.";
 
-    public const string BoardRevisionLiveRelaysUnavailableNote =
-        "Live relay control is not supported for this gate's board revision.";
-
     public const string LocalSerialLiveRelaysUnavailableNote =
         "Server-side live relays are not available for Local RS-232 gates. Plug in via Web Serial from a desktop browser to test relays on-site.";
 
@@ -95,19 +92,18 @@ public static class ConnTypeHelper
     /// <paramref name="transports"/> enables them, <c>local_serial</c> only when it is already the gate's saved type,
     /// plus <paramref name="currentConnType"/> so a gate's saved type stays selectable.
     /// </summary>
-    // Returns selectable connection types filtered by server transports and board family.
+    // Returns selectable connection types filtered by server transports and server-published allowedConnTypes.
     public static IReadOnlyList<ConnTypeOption> GetAvailableOptions(
         TransportsInfo? transports,
         string? currentConnType = null,
-        string? systemFamily = null)
+        IReadOnlyList<string>? allowedConnTypes = null)
     {
         var current = string.IsNullOrWhiteSpace(currentConnType) ? null : Normalize(currentConnType);
-        var is1812 = SystemFamilies.IsSeries1812(systemFamily);
         var available = new List<ConnTypeOption>(Options.Count);
         foreach (var option in Options)
         {
             var isCurrent = option.Value == current;
-            if (is1812 && !isCurrent && !ConnTypes.Series1812Allowed.Contains(option.Value))
+            if (allowedConnTypes is not null && !isCurrent && !allowedConnTypes.Contains(option.Value))
             {
                 continue;
             }
@@ -138,11 +134,28 @@ public static class ConnTypeHelper
     public static string GetLiveRelaysUnavailableNote(
         string? connType,
         string? systemFamily = null,
-        string? liveRelaysReason = null)
+        string? liveRelaysReason = null,
+        string? boardRevision = null,
+        string? liveRelaysMessage = null)
     {
+        if (!string.IsNullOrWhiteSpace(liveRelaysMessage))
+        {
+            return liveRelaysMessage.Trim();
+        }
+
         if (string.Equals(liveRelaysReason, "boardRevision", StringComparison.Ordinal))
         {
-            return BoardRevisionLiveRelaysUnavailableNote;
+            return !string.IsNullOrWhiteSpace(boardRevision)
+                ? $"Live relay control is unavailable for board revision {boardRevision.Trim()}. Update the board revision under Gate connection in System Settings if the hardware was upgraded."
+                : "Live relay control is not available on this gate.";
+        }
+
+        if (string.Equals(liveRelaysReason, "family", StringComparison.Ordinal))
+        {
+            var label = SystemFamilies.FamilyShortLabel(systemFamily);
+            return !string.IsNullOrEmpty(label)
+                ? $"Live relay control is not supported on {label} gates."
+                : "Live relay control is not supported on this gate.";
         }
 
         var normalized = Normalize(connType);
@@ -161,6 +174,96 @@ public static class ConnTypeHelper
         return normalized == ConnTypes.ImServerModem
             ? LiveRelaysUnavailableNote
             : "Live relay control is not available for this gate.";
+    }
+
+    // Resident portal Buzz Me In note never exposes board revision letters or admin settings copy.
+    public static string GetResidentBuzzUnavailableNote(GateCapabilities? capabilities)
+    {
+        if (string.Equals(capabilities?.LiveRelaysReason, "boardRevision", StringComparison.Ordinal))
+        {
+            return "Live relay control is not available on this gate.";
+        }
+
+        if (string.Equals(capabilities?.LiveRelaysReason, "family", StringComparison.Ordinal))
+        {
+            var label = SystemFamilies.FamilyShortLabel(capabilities?.SystemFamily);
+            return !string.IsNullOrEmpty(label)
+                ? $"Live relay control is not supported on {label} gates."
+                : "Live relay control is not supported on this gate.";
+        }
+
+        return "Remote Buzz Me In is not available for this gate's connection type.";
+    }
+
+    // Advisory-only notice for a profileCheck mismatch without decoding chip.
+    public static string? FormatProfileMismatchNotice(string? systemFamily, ProfileCheckDto? profileCheck)
+    {
+        if (!string.Equals(profileCheck?.State, "mismatch", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return SystemFamilies.Normalize(systemFamily) switch
+        {
+            SystemFamilies.Series4e =>
+                "The last pull reports a different MemPLUS setting than the profile saved here. This notice is advisory only and does not block pulls or sends.",
+            SystemFamilies.Series30 =>
+                "The last pull reports a different board model than the profile saved here. This notice is advisory only and does not block pulls or sends.",
+            _ =>
+                "The last pull reports a different board profile than the one saved here. This notice is advisory only and does not block pulls or sends.",
+        };
+    }
+
+    // Three-state profile diff: null omits/keeps, empty string clears, non-empty sets.
+    public static (string? BoardModel, string? BoardRevision, string? MemPlus) BuildBoardProfileDiff(
+        string? storedModel,
+        string? storedRevision,
+        string? storedMemPlus,
+        string? nextModel,
+        string? nextRevision,
+        string? nextMemPlus,
+        bool supportsMemPlus)
+    {
+        static string Norm(string? value) => (value ?? string.Empty).Trim();
+
+        var oldModel = Norm(storedModel);
+        var oldRevision = Norm(storedRevision);
+        var oldMemPlus = Norm(storedMemPlus);
+        var newModel = Norm(nextModel);
+        var newRevision = Norm(nextRevision);
+        var newMemPlus = Norm(nextMemPlus);
+
+        string? modelDiff = string.Equals(newModel, oldModel, StringComparison.Ordinal) ? null : newModel;
+        string? revisionDiff;
+        if (newModel.Length == 0)
+        {
+            revisionDiff = oldRevision.Length > 0 ? string.Empty : null;
+        }
+        else
+        {
+            revisionDiff = string.Equals(newRevision, oldRevision, StringComparison.Ordinal) ? null : newRevision;
+        }
+
+        string? memPlusDiff = !supportsMemPlus
+            ? null
+            : (string.Equals(newMemPlus, oldMemPlus, StringComparison.Ordinal) ? null : newMemPlus);
+
+        return (modelDiff, revisionDiff, memPlusDiff);
+    }
+
+    public static IReadOnlyList<int> NormalizeSerialBauds(IReadOnlyList<int>? serialBauds) =>
+        serialBauds is { Count: > 0 } ? serialBauds : SerialBaudRates;
+
+    // Picks selected if allowed, otherwise the highest allowed rate (or DefaultSerialBaud when empty).
+    public static int ResolveSerialBaud(IReadOnlyList<int> allowed, int? selected)
+    {
+        ArgumentNullException.ThrowIfNull(allowed);
+        if (selected is int value && allowed.Contains(value))
+        {
+            return value;
+        }
+
+        return allowed.Count > 0 ? allowed.Max() : DefaultSerialBaud;
     }
 
 

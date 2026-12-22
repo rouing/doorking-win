@@ -322,6 +322,35 @@
             <!-- Banners -->
             <StackPanel Grid.Row="1" Spacing="8">
                 <InfoBar
+                    x:Name="OutOfBandInfoBar"
+                    AutomationProperties.AutomationId="OutOfBandInfoBar"
+                    Severity="Error"
+                    IsClosable="False"
+                    IsOpen="{x:Bind IsOutOfBandConflict, Mode=OneWay}"
+                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsOutOfBandConflict), Mode=OneWay}"
+                    Title="Gate programmed from another PC"
+                    Message="{x:Bind OutOfBandErrorMessage, Mode=OneWay}">
+                    <InfoBar.Content>
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
+                            <Button
+                                x:Name="OutOfBandPullButton"
+                                AutomationProperties.AutomationId="OutOfBandPullButton"
+                                Content="Pull"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                Click="OnPullResidentsClick" />
+                            <Button
+                                x:Name="OutOfBandOverwriteButton"
+                                AutomationProperties.AutomationId="OutOfBandOverwriteButton"
+                                Content="Overwrite"
+                                Style="{StaticResource AccentButtonStyle}"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanAdminForceOverwrite), Mode=OneWay}"
+                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                Click="OnOutOfBandOverwriteClick" />
+                        </StackPanel>
+                    </InfoBar.Content>
+                </InfoBar>
+
+                <InfoBar
                     Severity="Error"
                     IsClosable="True"
                     IsOpen="{x:Bind HasError, Mode=OneWay}"
@@ -544,7 +573,7 @@
                                         AutomationProperties.AutomationId="DirectoryBulkSecurityLevelCombo"
                                         MinWidth="112"
                                         VerticalAlignment="Center"
-                                        Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(IsSeries1812), Mode=OneWay}" />
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsSecurityLevels), Mode=OneWay}" />
 
                                     <Button
                                         x:Name="BulkSetSecurityLevelButton"
@@ -553,7 +582,7 @@
                                         Content="Set security level"
                                         Style="{StaticResource AccentButtonStyle}"
                                         VerticalAlignment="Center"
-                                        Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(IsSeries1812), Mode=OneWay}"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsSecurityLevels), Mode=OneWay}"
                                         IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
                                         Click="OnBulkSetSecurityLevelClick" />
 
@@ -1268,6 +1297,30 @@
                                             IsOpen="{x:Bind HasBridgeUnsafeWarning, Mode=OneWay}"
                                             Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasBridgeUnsafeWarning), Mode=OneWay}"
                                             Message="{x:Bind BridgeUnsafeWarning, Mode=OneWay}" />
+
+                                        <InfoBar
+                                            AutomationProperties.AutomationId="ProfileBlockersInfoBar"
+                                            Severity="Error"
+                                            IsClosable="False"
+                                            IsOpen="{x:Bind HasProfileBlockers, Mode=OneWay}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasProfileBlockers), Mode=OneWay}"
+                                            Title="Blocked by board profile">
+                                            <InfoBar.Content>
+                                                <ItemsRepeater ItemsSource="{x:Bind ProfileBlockerItems}" Margin="0,0,0,12">
+                                                    <ItemsRepeater.Layout>
+                                                        <StackLayout Spacing="4" />
+                                                    </ItemsRepeater.Layout>
+                                                    <ItemsRepeater.ItemTemplate>
+                                                        <DataTemplate x:DataType="models:SendChangeDto">
+                                                            <TextBlock
+                                                                Text="{x:Bind helpers:XamlHelpers.FormatProfileBlockerSummary(Label, Fields)}"
+                                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                                TextWrapping="Wrap" />
+                                                        </DataTemplate>
+                                                    </ItemsRepeater.ItemTemplate>
+                                                </ItemsRepeater>
+                                            </InfoBar.Content>
+                                        </InfoBar>
 
                                         <TextBlock
                                             AutomationProperties.AutomationId="SendPreviewFullImageSyncNote"

@@ -257,18 +257,55 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         AutomationProperties.SetAutomationId(siteNameBox, "AddGateSiteNameBox");
 
         _vm.ApplySession(_shellVm.Session);
-        string[] familyValues = [SystemFamilies.Series30, SystemFamilies.Series1812];
+        string[] familyValues = [SystemFamilies.Series30, SystemFamilies.Series4e, SystemFamilies.Series1812];
         var systemFamilyBox = new ComboBox
         {
             Header = "Board family",
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        systemFamilyBox.Items.Add("Series 30 (1833 / 1835 / 1837 / 1838)");
-        systemFamilyBox.Items.Add("Series 1812");
+        foreach (var fam in familyValues)
+        {
+            systemFamilyBox.Items.Add(SystemFamilies.FamilyLabel(fam));
+        }
+
         systemFamilyBox.SelectedIndex = 0;
         AutomationProperties.SetAutomationId(systemFamilyBox, "AddGateSystemFamilyBox");
 
-        var connTypeOptions = ConnTypeHelper.GetAvailableOptions(_vm.Transports, systemFamily: familyValues[0]);
+        var boardModelBox = new ComboBox
+        {
+            Header = "Board model (optional)",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetAutomationId(boardModelBox, "AddGateBoardModelBox");
+
+        var boardRevisionBox = new ComboBox
+        {
+            Header = "Board revision (optional)",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetAutomationId(boardRevisionBox, "AddGateBoardRevisionBox");
+
+        var memPlusBox = new ComboBox
+        {
+            Header = "MemPLUS (optional)",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Visibility = Visibility.Collapsed,
+        };
+        memPlusBox.Items.Add(new ComboBoxItem { Content = "Not set", Tag = string.Empty });
+        memPlusBox.Items.Add(new ComboBoxItem { Content = "On", Tag = "Y" });
+        memPlusBox.Items.Add(new ComboBoxItem { Content = "Off", Tag = "N" });
+        memPlusBox.SelectedIndex = 0;
+        AutomationProperties.SetAutomationId(memPlusBox, "AddGateMemPlusBox");
+
+        IReadOnlyList<string> boardModelValues = [];
+        IReadOnlyList<string> boardRevisionValues = [];
+        IReadOnlyList<int> serialBaudOptions = ConnTypeHelper.SerialBaudRates;
+        var currentSupportsMemPlus = false;
+        var isSyncingAddGate = false;
+
+        var connTypeOptions = ConnTypeHelper.GetAvailableOptions(_vm.Transports);
         var connTypeBox = new ComboBox
         {
             Header = "Connection type",
@@ -353,12 +390,15 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             Header = "Baud Rate",
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        foreach (var baud in ConnTypeHelper.SerialBaudRates)
+        var initialBaud = ConnTypeHelper.ResolveSerialBaud(serialBaudOptions, ConnTypeHelper.DefaultSerialBaud);
+        for (var i = 0; i < serialBaudOptions.Count; i++)
         {
-            serialBaudBox.Items.Add(baud.ToString(CultureInfo.InvariantCulture));
+            serialBaudBox.Items.Add(serialBaudOptions[i].ToString(CultureInfo.InvariantCulture));
+            if (serialBaudOptions[i] == initialBaud)
+            {
+                serialBaudBox.SelectedIndex = i;
+            }
         }
-
-        serialBaudBox.SelectedIndex = Math.Max(0, IndexOfBaud(ConnTypeHelper.DefaultSerialBaud));
         AutomationProperties.SetAutomationId(serialBaudBox, "AddGateSerialBaudBox");
 
         var serialPanel = new StackPanel { Spacing = 12, Visibility = Visibility.Collapsed };
@@ -431,6 +471,105 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             return index >= 0 && index < connTypeOptions.Count ? connTypeOptions[index].Value : ConnTypes.DksCellular;
         }
 
+        string? SelectedBoardModel()
+        {
+            var index = boardModelBox.SelectedIndex;
+            return index >= 0 && index < boardModelValues.Count && !string.IsNullOrEmpty(boardModelValues[index])
+                ? boardModelValues[index]
+                : null;
+        }
+
+        string? SelectedBoardRevision()
+        {
+            if (SelectedBoardModel() is null)
+            {
+                return null;
+            }
+
+            var index = boardRevisionBox.SelectedIndex;
+            return index >= 0 && index < boardRevisionValues.Count && !string.IsNullOrEmpty(boardRevisionValues[index])
+                ? boardRevisionValues[index]
+                : null;
+        }
+
+        string? SelectedMemPlus()
+        {
+            if (!currentSupportsMemPlus)
+            {
+                return null;
+            }
+
+            var tag = (memPlusBox.SelectedItem as ComboBoxItem)?.Tag as string;
+            return string.IsNullOrEmpty(tag) ? null : tag;
+        }
+
+        void RebuildBoardModels(string family)
+        {
+            var models = _vm.BoardModels
+                .Where(m => string.Equals(m.SystemFamily, family, StringComparison.OrdinalIgnoreCase))
+                .Select(m => m.Model)
+                .Where(m => !string.IsNullOrWhiteSpace(m))
+                .ToList();
+            var values = new List<string>(models.Count + 1) { string.Empty };
+            values.AddRange(models);
+            boardModelValues = values;
+
+            boardModelBox.Items.Clear();
+            boardModelBox.Items.Add("Not set");
+            foreach (var model in models)
+            {
+                boardModelBox.Items.Add(model);
+            }
+
+            boardModelBox.SelectedIndex = 0;
+            boardModelBox.Visibility = models.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void RebuildBoardRevisions()
+        {
+            var hasModel = SelectedBoardModel() is not null;
+            var revs = _vm.BoardRevisions;
+            var values = new List<string>(revs.Count + 1) { string.Empty };
+            values.AddRange(revs);
+            var prevRev = boardRevisionBox.SelectedIndex >= 0 && boardRevisionBox.SelectedIndex < boardRevisionValues.Count
+                ? boardRevisionValues[boardRevisionBox.SelectedIndex]
+                : string.Empty;
+            boardRevisionValues = values;
+
+            boardRevisionBox.Items.Clear();
+            boardRevisionBox.Items.Add("Unknown");
+            foreach (var rev in revs)
+            {
+                boardRevisionBox.Items.Add(string.Equals(rev, "Z", StringComparison.OrdinalIgnoreCase) ? "Z or higher" : rev);
+            }
+
+            var nextIdx = hasModel ? Math.Max(0, values.IndexOf(prevRev)) : 0;
+            boardRevisionBox.SelectedIndex = nextIdx;
+            boardRevisionBox.Visibility = hasModel && revs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void RebuildSerialBauds(IReadOnlyList<int> nextRates)
+        {
+            int? prevBaud = serialBaudBox.SelectedIndex >= 0 && serialBaudBox.SelectedIndex < serialBaudOptions.Count
+                ? serialBaudOptions[serialBaudBox.SelectedIndex]
+                : null;
+            serialBaudOptions = ConnTypeHelper.NormalizeSerialBauds(nextRates);
+            var targetBaud = ConnTypeHelper.ResolveSerialBaud(serialBaudOptions, prevBaud);
+            serialBaudBox.Items.Clear();
+            var targetIdx = serialBaudOptions.Count > 0 ? 0 : -1;
+            for (var i = 0; i < serialBaudOptions.Count; i++)
+            {
+                var baud = serialBaudOptions[i];
+                serialBaudBox.Items.Add(baud.ToString(CultureInfo.InvariantCulture));
+                if (baud == targetBaud)
+                {
+                    targetIdx = i;
+                }
+            }
+
+            serialBaudBox.SelectedIndex = targetIdx;
+        }
+
         void ApplyConnTypeSelection()
         {
             var family = SelectedFamily();
@@ -461,32 +600,19 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
                 : "e.g. 5551234567 (optional when DKS System Phone is set)";
         }
 
-        void ApplyFamilySelection()
+        void RebuildConnTypeOptions(string? preferredConnType, IReadOnlyList<string>? allowedConnTypes)
         {
-            var family = SelectedFamily();
-            _vm.SelectedSystemFamily = family;
-            var prevConn = SelectedConnType();
-            connTypeOptions = ConnTypeHelper.GetAvailableOptions(_vm.Transports, systemFamily: family);
+            connTypeOptions = ConnTypeHelper.GetAvailableOptions(_vm.Transports, allowedConnTypes: allowedConnTypes);
             connTypeBox.Items.Clear();
             foreach (var option in connTypeOptions)
             {
                 connTypeBox.Items.Add(option.Label);
             }
 
-            connTypeBox.SelectedIndex = ConnTypeHelper.IndexOf(connTypeOptions, prevConn);
-            netPortHintText.Text = ConnTypeHelper.FormatAllowedPortsHint(_vm.Transports, family);
-            var currentPort = double.IsNaN(netPortBox.Value) ? -1 : (int)Math.Round(netPortBox.Value);
-            if (currentPort is -1 or ConnTypeHelper.DefaultNetPort or Series1812Helper.Series1812DefaultNetPort)
-            {
-                netPortBox.Value = Series1812Helper.DefaultNetPort(family);
-            }
-
-            ApplyConnTypeSelection();
+            connTypeBox.SelectedIndex = connTypeOptions.Count > 0
+                ? ConnTypeHelper.IndexOf(connTypeOptions, preferredConnType)
+                : -1;
         }
-
-        systemFamilyBox.SelectionChanged += (_, _) => ApplyFamilySelection();
-        connTypeBox.SelectionChanged += (_, _) => ApplyConnTypeSelection();
-        ApplyFamilySelection();
 
         var validationText = new TextBlock
         {
@@ -499,6 +625,14 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         {
             validationText.Foreground = dangerBrush;
         }
+
+        var retryCapsButton = new Button
+        {
+            Content = "Retry",
+            Visibility = Visibility.Collapsed,
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        AutomationProperties.SetAutomationId(retryCapsButton, "AddGateRetryCapsButton");
 
         var progressRing = new ProgressRing
         {
@@ -556,6 +690,9 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
         var formStack = new StackPanel { Spacing = 12, MinWidth = 420 };
         formStack.Children.Add(systemFamilyBox);
+        formStack.Children.Add(boardModelBox);
+        formStack.Children.Add(boardRevisionBox);
+        formStack.Children.Add(memPlusBox);
         formStack.Children.Add(connTypeBox);
         formStack.Children.Add(connTypeHelpText);
         formStack.Children.Add(phoneBox);
@@ -566,6 +703,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         formStack.Children.Add(bridgePanel);
         formStack.Children.Add(siteNameBox);
         formStack.Children.Add(validationText);
+        formStack.Children.Add(retryCapsButton);
         formStack.Children.Add(progressRow);
         formStack.Children.Add(logBorder);
 
@@ -597,6 +735,161 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             }
         };
 
+        async Task RefreshAddGateCapabilitiesAsync()
+        {
+            var family = SelectedFamily();
+            var requestedConnType = SelectedConnType();
+            var requestedModel = SelectedBoardModel();
+            var requestedRevision = SelectedBoardRevision();
+            var requestedMemPlus = SelectedMemPlus();
+
+            dialog.IsPrimaryButtonEnabled = false;
+            validationText.Text = string.Empty;
+            validationText.Visibility = Visibility.Collapsed;
+            retryCapsButton.Visibility = Visibility.Collapsed;
+
+            try
+            {
+                var reply = await _vm.FetchAddGateCapabilitiesAsync(
+                    family,
+                    connType: requestedConnType,
+                    boardModel: requestedModel,
+                    boardRevision: requestedRevision,
+                    memPlus: requestedMemPlus,
+                    ct: pollCts.Token);
+                if (reply is null || pollCts.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                isSyncingAddGate = true;
+                try
+                {
+                    var caps = reply.Capabilities;
+                    currentSupportsMemPlus = caps.SupportsMemPlus;
+                    memPlusBox.Visibility = currentSupportsMemPlus ? Visibility.Visible : Visibility.Collapsed;
+                    if (!currentSupportsMemPlus)
+                    {
+                        memPlusBox.SelectedIndex = 0;
+                    }
+
+                    RebuildConnTypeOptions(reply.ConnType, caps.AllowedConnTypes);
+                    RebuildSerialBauds(caps.SerialBauds);
+                    ApplyConnTypeSelection();
+                }
+                finally
+                {
+                    isSyncingAddGate = false;
+                }
+
+                dialog.IsPrimaryButtonEnabled = phoneBox.IsEnabled && _vm.HasAddGateCapabilities;
+            }
+            catch (OperationCanceledException) when (pollCts.IsCancellationRequested)
+            {
+                // Dialog closed or superseded.
+            }
+            catch (Exception ex)
+            {
+                UiErrorGuard.Report(ex, "GatePickerPage.RefreshAddGateCapabilitiesAsync");
+                if (!pollCts.IsCancellationRequested)
+                {
+                    dialog.IsPrimaryButtonEnabled = false;
+                    validationText.Text = ex.Message;
+                    validationText.Visibility = Visibility.Visible;
+                    retryCapsButton.Visibility = Visibility.Visible;
+                }
+            }
+        }
+
+        retryCapsButton.Click += (_, _) => _ = RefreshAddGateCapabilitiesAsync();
+
+        void ApplyFamilySelection()
+        {
+            var family = SelectedFamily();
+            _vm.SelectedSystemFamily = family;
+            isSyncingAddGate = true;
+            try
+            {
+                var prevConn = SelectedConnType();
+                currentSupportsMemPlus = false;
+                memPlusBox.SelectedIndex = 0;
+                memPlusBox.Visibility = Visibility.Collapsed;
+                RebuildBoardModels(family);
+                RebuildBoardRevisions();
+                RebuildConnTypeOptions(prevConn, allowedConnTypes: null);
+                netPortHintText.Text = ConnTypeHelper.FormatAllowedPortsHint(_vm.Transports, family);
+                var currentPort = double.IsNaN(netPortBox.Value) ? -1 : (int)Math.Round(netPortBox.Value);
+                if (currentPort is -1 or ConnTypeHelper.DefaultNetPort or Series1812Helper.Series1812DefaultNetPort)
+                {
+                    netPortBox.Value = Series1812Helper.DefaultNetPort(family);
+                }
+
+                ApplyConnTypeSelection();
+            }
+            finally
+            {
+                isSyncingAddGate = false;
+            }
+
+            _ = RefreshAddGateCapabilitiesAsync();
+        }
+
+        systemFamilyBox.SelectionChanged += (_, _) =>
+        {
+            if (!isSyncingAddGate)
+            {
+                ApplyFamilySelection();
+            }
+        };
+        boardModelBox.SelectionChanged += (_, _) =>
+        {
+            if (isSyncingAddGate)
+            {
+                return;
+            }
+
+            isSyncingAddGate = true;
+            try
+            {
+                RebuildBoardRevisions();
+            }
+            finally
+            {
+                isSyncingAddGate = false;
+            }
+
+            _ = RefreshAddGateCapabilitiesAsync();
+        };
+        boardRevisionBox.SelectionChanged += (_, _) =>
+        {
+            if (isSyncingAddGate)
+            {
+                return;
+            }
+
+            _ = RefreshAddGateCapabilitiesAsync();
+        };
+        memPlusBox.SelectionChanged += (_, _) =>
+        {
+            if (isSyncingAddGate)
+            {
+                return;
+            }
+
+            _ = RefreshAddGateCapabilitiesAsync();
+        };
+        connTypeBox.SelectionChanged += (_, _) =>
+        {
+            if (isSyncingAddGate)
+            {
+                return;
+            }
+
+            ApplyConnTypeSelection();
+            _ = RefreshAddGateCapabilitiesAsync();
+        };
+        ApplyFamilySelection();
+
         void SetInputsEnabled(bool enabled)
         {
             phoneBox.IsEnabled = enabled;
@@ -613,8 +906,11 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             bridgeNameBox.IsEnabled = enabled;
             siteNameBox.IsEnabled = enabled;
             systemFamilyBox.IsEnabled = enabled;
+            boardModelBox.IsEnabled = enabled;
+            boardRevisionBox.IsEnabled = enabled;
+            memPlusBox.IsEnabled = enabled;
             connTypeBox.IsEnabled = enabled;
-            dialog.IsPrimaryButtonEnabled = enabled;
+            dialog.IsPrimaryButtonEnabled = enabled && _vm.HasAddGateCapabilities;
         }
 
         void RefreshLogOnUi()
@@ -644,13 +940,17 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
                     netHost: netHostBox.Text,
                     netPort: double.IsNaN(netPortBox.Value) ? null : (int)Math.Round(netPortBox.Value),
                     serialDevice: serialDeviceBox.Text,
-                    serialBaud: baudIndex >= 0 && baudIndex < ConnTypeHelper.SerialBaudRates.Count
-                        ? ConnTypeHelper.SerialBaudRates[baudIndex]
+                    serialBaud: baudIndex >= 0 && baudIndex < serialBaudOptions.Count
+                        ? serialBaudOptions[baudIndex]
                         : null,
                     bridgeDevice: bridgeDeviceBox.Text,
                     bridgeClaimCode: bridgeClaimBox.Text,
                     bridgeName: bridgeNameBox.Text,
-                    systemFamily: SelectedFamily()));
+                    systemFamily: SelectedFamily(),
+                    boardModel: SelectedBoardModel(),
+                    boardRevision: SelectedBoardRevision(),
+                    memPlus: currentSupportsMemPlus ? SelectedMemPlus() : null),
+                    currentSupportsMemPlus);
 
                 var validationError = _vm.GetAddGateValidationError(request);
                 if (validationError is not null)
@@ -720,20 +1020,6 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
         await _dialogService.ShowAsync(() => XamlRoot, _ => dialog);
         SyncFromVm();
-    }
-
-    private static int IndexOfBaud(int baud)
-    {
-        var rates = ConnTypeHelper.SerialBaudRates;
-        for (var i = 0; i < rates.Count; i++)
-        {
-            if (rates[i] == baud)
-            {
-                return i;
-            }
-        }
-
-        return -1;
     }
 
     private void OnOpenUserSettingsClick(object sender, RoutedEventArgs e)

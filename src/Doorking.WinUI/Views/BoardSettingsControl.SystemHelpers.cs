@@ -68,6 +68,15 @@ public sealed partial class BoardSettingsControl
         TalkTimeModifiedBadge.Visibility = IsFieldModified("talkTime") ? Visibility.Visible : Visibility.Collapsed;
 
         // Outside Line Digit
+        var outsideField = _vm.GetField("outsideLineDigit");
+        var showOutsideLine = outsideField is null
+            ? _vm.Capabilities.SupportsOutsideLineDigit
+            : _vm.IsSettingVisible(outsideField);
+        if (OutsideLineDigitPanel is not null)
+        {
+            OutsideLineDigitPanel.Visibility = showOutsideLine ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         var digit = _vm.GetEffectiveValue("outsideLineDigit").Trim();
         XamlHelpers.SelectComboByTag(OutsideLineDigitComboBox, digit, fallbackIndex: 0);
         OutsideLineModifiedBadge.Visibility = IsFieldModified("outsideLineDigit") ? Visibility.Visible : Visibility.Collapsed;

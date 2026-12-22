@@ -582,8 +582,10 @@ public sealed class DomainHelpersTests
     public void DeviceAssociationHelper_ResolvesCustomAndDefaultRanges()
     {
         Assert.Single(DeviceAssociationHelper.DefaultRanges);
+        Assert.Equal("65405", DeviceAssociationHelper.DefaultRanges[0].To);
         Assert.Equal("Cards", DeviceAssociationHelper.GetDeviceName(null, "00001"));
-        Assert.Equal("Cards", DeviceAssociationHelper.GetDeviceName([], "65535"));
+        Assert.Equal("Cards", DeviceAssociationHelper.GetDeviceName([], "65405"));
+        Assert.Equal("Card", DeviceAssociationHelper.GetDeviceName([], "65406"));
         Assert.Equal("Card", DeviceAssociationHelper.GetDeviceName(null, "99999"));
         Assert.Equal("Card", DeviceAssociationHelper.GetDeviceName(null, "not-a-card"));
         Assert.Equal("Card", DeviceAssociationHelper.GetDeviceName(null, ""));
@@ -1213,7 +1215,8 @@ public sealed class DomainHelpersTests
     public void ConnTypeHelper_Series1812_FiltersAllowedTypesAndCopy()
     {
         var transports = new TransportsInfo(networkEnabled: true, serialEnabled: true) { BridgeEnabled = true };
-        var options1812 = ConnTypeHelper.GetAvailableOptions(transports, systemFamily: SystemFamilies.Series1812);
+        var allowed1812 = new[] { ConnTypes.DksCellular, ConnTypes.ImServerModem, ConnTypes.NetworkTcp, ConnTypes.Rs232, ConnTypes.LocalSerial };
+        var options1812 = ConnTypeHelper.GetAvailableOptions(transports, allowedConnTypes: allowed1812);
         var values1812 = options1812.Select(o => o.Value).ToArray();
 
         Assert.Contains(ConnTypes.DksCellular, values1812);
@@ -1225,7 +1228,7 @@ public sealed class DomainHelpersTests
         Assert.DoesNotContain(ConnTypes.SerialBridge, values1812);
 
         // Saved current type stays selectable even if not normally allowed.
-        var withCurrent = ConnTypeHelper.GetAvailableOptions(transports, ConnTypes.DksDataIp, SystemFamilies.Series1812);
+        var withCurrent = ConnTypeHelper.GetAvailableOptions(transports, ConnTypes.DksDataIp, allowed1812);
         Assert.Contains(withCurrent, o => o.Value == ConnTypes.DksDataIp);
 
         Assert.Equal(
@@ -1236,7 +1239,7 @@ public sealed class DomainHelpersTests
             ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnTypes.Rs232, SystemFamilies.Series30));
         Assert.DoesNotContain("1812", ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnTypes.Rs232), StringComparison.Ordinal);
         Assert.Equal(
-            ConnTypeHelper.BoardRevisionLiveRelaysUnavailableNote,
+            "Live relay control is not available on this gate.",
             ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnTypes.Rs232, SystemFamilies.Series30, "boardRevision"));
         Assert.Contains("6 KB", ConnTypeHelper.GetFullImageSyncNote(SystemFamilies.Series1812));
         Assert.Contains("131 KB", ConnTypeHelper.GetFullImageSyncNote(SystemFamilies.Series30));
@@ -1291,5 +1294,107 @@ public sealed class DomainHelpersTests
         Assert.False(patch.ContainsKey("relay0Name"));
         Assert.Equal("Very Long Relay", patch["relay1Name"]);
         Assert.Equal(string.Empty, patch["relay2Name"]);
+    }
+
+    [Fact]
+    public void ConnTypeHelper_Wave4ServerAllowedOptionsNotesDiffAndBauds()
+    {
+        var transports = new TransportsInfo { NetworkEnabled = true, SerialEnabled = true, BridgeEnabled = true };
+        var s30 = ConnTypeHelper.GetAvailableOptions(transports, allowedConnTypes: [ConnTypes.DksCellular, ConnTypes.NetworkTcp]);
+        Assert.Equal([ConnTypes.DksCellular, ConnTypes.NetworkTcp], s30.Select(o => o.Value));
+
+        var s4e = ConnTypeHelper.GetAvailableOptions(transports, currentConnType: ConnTypes.ImServerModem, allowedConnTypes: [ConnTypes.Rs232]);
+        Assert.Equal([ConnTypes.ImServerModem, ConnTypes.Rs232], s4e.Select(o => o.Value));
+
+        var s1812 = ConnTypeHelper.GetAvailableOptions(transports, allowedConnTypes: [ConnTypes.DksCellular]);
+        Assert.Equal([ConnTypes.DksCellular], s1812.Select(o => o.Value));
+
+        Assert.Equal("Server override", ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnTypes.Rs232, SystemFamilies.Series4e, "family", "B", "  Server override  "));
+        Assert.Contains("revision B", ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnTypes.DksCellular, SystemFamilies.Series30, "boardRevision", "B"));
+        Assert.Equal("Live relay control is not available on this gate.", ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnTypes.DksCellular, SystemFamilies.Series30, "boardRevision", null));
+        Assert.Contains("Series 4E", ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnTypes.DksCellular, SystemFamilies.Series4e, "family"));
+        Assert.Contains("Series 1812", ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnTypes.DksCellular, SystemFamilies.Series1812, "family"));
+
+        var revNote = ConnTypeHelper.GetResidentBuzzUnavailableNote(new GateCapabilities { LiveRelaysReason = "boardRevision", SystemFamily = SystemFamilies.Series30 });
+        Assert.Equal("Live relay control is not available on this gate.", revNote);
+        Assert.DoesNotContain("Gate login", revNote, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Series 4E", ConnTypeHelper.GetResidentBuzzUnavailableNote(new GateCapabilities { LiveRelaysReason = "family", SystemFamily = SystemFamilies.Series4e }));
+        Assert.Contains("connection type", ConnTypeHelper.GetResidentBuzzUnavailableNote(new GateCapabilities()));
+
+        Assert.Contains("MemPLUS", ConnTypeHelper.FormatProfileMismatchNotice(SystemFamilies.Series4e, new ProfileCheckDto("mismatch")));
+        Assert.Contains("board model", ConnTypeHelper.FormatProfileMismatchNotice(SystemFamilies.Series30, new ProfileCheckDto("mismatch")));
+        Assert.Contains("board profile", ConnTypeHelper.FormatProfileMismatchNotice(SystemFamilies.Series1812, new ProfileCheckDto("mismatch")));
+        Assert.Null(ConnTypeHelper.FormatProfileMismatchNotice(SystemFamilies.Series30, new ProfileCheckDto("ok")));
+        Assert.Null(ConnTypeHelper.FormatProfileMismatchNotice(SystemFamilies.Series30, new ProfileCheckDto("unknown")));
+        Assert.Null(ConnTypeHelper.FormatProfileMismatchNotice(SystemFamilies.Series30, null));
+
+        Assert.Equal((null, null, null), ConnTypeHelper.BuildBoardProfileDiff("1835", "G", "Y", "1835", "G", "Y", supportsMemPlus: true));
+        Assert.Equal(("", "", null), ConnTypeHelper.BuildBoardProfileDiff("1835", "G", null, "", "G", null, supportsMemPlus: false));
+        Assert.Equal((null, null, null), ConnTypeHelper.BuildBoardProfileDiff("1815", null, "N", "1815", null, "Y", supportsMemPlus: false));
+        Assert.Equal((null, null, "Y"), ConnTypeHelper.BuildBoardProfileDiff("1815", null, "N", "1815", null, "Y", supportsMemPlus: true));
+        Assert.Equal((null, null, ""), ConnTypeHelper.BuildBoardProfileDiff("1815", null, "Y", "1815", null, "", supportsMemPlus: true));
+
+        Assert.Equal([4800, 9600], ConnTypeHelper.NormalizeSerialBauds([4800, 9600]));
+        Assert.Equal(ConnTypeHelper.SerialBaudRates, ConnTypeHelper.NormalizeSerialBauds([]));
+        Assert.Equal(ConnTypeHelper.SerialBaudRates, ConnTypeHelper.NormalizeSerialBauds(null));
+
+        Assert.Equal(9600, ConnTypeHelper.ResolveSerialBaud([9600], null));
+        Assert.Equal(9600, ConnTypeHelper.ResolveSerialBaud([9600], 19200));
+        Assert.Equal(9600, ConnTypeHelper.ResolveSerialBaud([9600, 19200], 9600));
+        Assert.Equal(ConnTypeHelper.DefaultSerialBaud, ConnTypeHelper.ResolveSerialBaud([], 9600));
+        Assert.Equal(ConnTypeHelper.DefaultSerialBaud, ConnTypeHelper.ResolveSerialBaud([], null));
+    }
+
+    [Fact]
+    public void BoardFieldCodec_ValidateRelayEntryCodeRanges_CoversAllBranches()
+    {
+        var cleared = new Dictionary<string, string>
+        {
+            ["relay1EntryCodeRangeFrom"] = "",
+            ["relay1EntryCodeRangeTo"] = "",
+        };
+        Assert.Empty(BoardFieldCodec.ValidateRelayEntryCodeRanges(cleared, new HashSet<int> { 1 }));
+
+        var halfSet = new Dictionary<string, string>
+        {
+            ["relay1EntryCodeRangeFrom"] = "1000",
+            ["relay1EntryCodeRangeTo"] = "",
+        };
+        Assert.True(BoardFieldCodec.ValidateRelayEntryCodeRanges(halfSet, new HashSet<int> { 1 }).ContainsKey(1));
+
+        var nonFourDigit = new Dictionary<string, string>
+        {
+            ["relay1EntryCodeRangeFrom"] = "123",
+            ["relay1EntryCodeRangeTo"] = "4567",
+        };
+        Assert.True(BoardFieldCodec.ValidateRelayEntryCodeRanges(nonFourDigit, new HashSet<int> { 1 }).ContainsKey(1));
+
+        var inverted = new Dictionary<string, string>
+        {
+            ["relay1EntryCodeRangeFrom"] = "5000",
+            ["relay1EntryCodeRangeTo"] = "4000",
+        };
+        Assert.Contains("after to", BoardFieldCodec.ValidateRelayEntryCodeRanges(inverted, new HashSet<int> { 1 })[1]);
+
+        var overlapWithHiddenPeer = new Dictionary<string, string>
+        {
+            ["relay0EntryCodeRangeFrom"] = "1000",
+            ["relay0EntryCodeRangeTo"] = "2000",
+            ["relay1EntryCodeRangeFrom"] = "2000",
+            ["relay1EntryCodeRangeTo"] = "3000",
+        };
+        var overlapErrors = BoardFieldCodec.ValidateRelayEntryCodeRanges(
+            overlapWithHiddenPeer,
+            touchedRelays: new HashSet<int> { 0, 1 },
+            visibleRelays: new HashSet<int> { 1, 2 });
+        Assert.False(overlapErrors.ContainsKey(0));
+        Assert.Contains("overlaps relay 0", overlapErrors[1]);
+
+        var untouchedInvalid = new Dictionary<string, string>
+        {
+            ["relay2EntryCodeRangeFrom"] = "bad",
+            ["relay2EntryCodeRangeTo"] = "1000",
+        };
+        Assert.Empty(BoardFieldCodec.ValidateRelayEntryCodeRanges(untouchedInvalid, new HashSet<int> { 1 }));
     }
 }

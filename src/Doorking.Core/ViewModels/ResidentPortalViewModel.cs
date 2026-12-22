@@ -80,6 +80,7 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
     [NotifyPropertyChangedFor(nameof(SupportsHiddenDirectory))]
     [NotifyPropertyChangedFor(nameof(MaxRelays))]
     [NotifyPropertyChangedFor(nameof(EntryCodeDigits))]
+    [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
     public partial PortalMeReply? Me { get; set; }
 
     public string SystemFamily => SystemFamilies.Normalize(Me?.Gate?.SystemFamily);
@@ -187,7 +188,7 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
     public partial bool SupportsLiveRelays { get; set; }
 
     public string LiveRelaysUnavailableNote =>
-        SupportsLiveRelays ? string.Empty : "Buzz Me In is not available for this gate's connection type.";
+        SupportsLiveRelays ? string.Empty : ConnTypeHelper.GetResidentBuzzUnavailableNote(Capabilities);
 
     partial void OnMeChanged(PortalMeReply? value) => UpdateLiveRelaysSupport(refreshRelays: true);
 

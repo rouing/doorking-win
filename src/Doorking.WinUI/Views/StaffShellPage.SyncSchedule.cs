@@ -113,6 +113,8 @@ public sealed partial class StaffShellPage
                 VmDirtyFlags.Status | VmDirtyFlags.Relays | VmDirtyFlags.PrefsAndMeta | VmDirtyFlags.SendPreview,
 
             nameof(StaffGateViewModel.SendPreview)
+            or nameof(StaffGateViewModel.ProfileBlockers)
+            or nameof(StaffGateViewModel.HasProfileBlockers)
             or nameof(StaffGateViewModel.BridgeUnsafeWarning)
             or nameof(StaffGateViewModel.CanConfirmSend)
             or nameof(StaffGateViewModel.UsesFullImageSync)
@@ -120,6 +122,8 @@ public sealed partial class StaffShellPage
                 VmDirtyFlags.SendPreview,
 
             nameof(StaffGateViewModel.CurrentJob)
+            or nameof(StaffGateViewModel.IsOutOfBandConflict)
+            or nameof(StaffGateViewModel.OutOfBandErrorMessage)
             or nameof(StaffGateViewModel.LinkOfflineNote) =>
                 VmDirtyFlags.Job,
 
@@ -159,6 +163,8 @@ public sealed partial class StaffShellPage
 
             if (IsLoaded)
             {
+                OnPropertyChanged(nameof(IsAdmin));
+                OnPropertyChanged(nameof(CanAdminForceOverwrite));
                 OnPropertyChanged(nameof(CanSwitchPortalMode));
                 SyncGateBranding();
             }
@@ -234,7 +240,12 @@ public sealed partial class StaffShellPage
             SupportsServerInitiated = _vm.SupportsServerInitiated;
             ServerInitiatedUnavailableNote = _vm.ServerInitiatedUnavailableNote;
             LiveRelaysUnavailableNote = string.IsNullOrEmpty(_vm.LiveRelaysUnavailableNote)
-                ? ConnTypeHelper.GetLiveRelaysUnavailableNote(_vm.ConnType, _vm.SystemFamily, _vm.Capabilities.LiveRelaysReason)
+                ? ConnTypeHelper.GetLiveRelaysUnavailableNote(
+                    _vm.ConnType,
+                    _vm.SystemFamily,
+                    _vm.Capabilities.LiveRelaysReason,
+                    _vm.BoardRevision,
+                    _vm.Capabilities.LiveRelaysMessage)
                 : _vm.LiveRelaysUnavailableNote;
             if (SupportsLiveRelays != _vm.SupportsLiveRelays)
             {
@@ -323,7 +334,10 @@ public sealed partial class StaffShellPage
             HasSendPreview = preview is not null;
             FullImageSyncNote = _vm.FullImageSyncNote;
             BridgeUnsafeWarning = _vm.BridgeUnsafeWarning;
+            UiDispatcherHelper.SyncCollection(ProfileBlockerItems, _vm.ProfileBlockers);
+            OnPropertyChanged(nameof(HasProfileBlockers));
             CanConfirmSend = _vm.CanConfirmSend;
+            OnPropertyChanged(nameof(CanConfirmSendNow));
             if (preview is not null)
             {
                 SendPreviewSummary = string.Format(
@@ -347,6 +361,9 @@ public sealed partial class StaffShellPage
                     ? job.State
                     : $"{job.State} · {job.What}";
             JobErrorText = job?.Error ?? string.Empty;
+            IsOutOfBandConflict = _vm.IsOutOfBandConflict;
+            OutOfBandErrorMessage = _vm.OutOfBandErrorMessage ?? string.Empty;
+            OnPropertyChanged(nameof(CanAdminForceOverwrite));
             LinkOfflineText = _vm.LinkOfflineNote;
             UiDispatcherHelper.SyncCollection(JobLogLines, job?.Log ?? []);
         }
@@ -552,6 +569,49 @@ public sealed partial class StaffShellPage
             await _vm.LoadSendPreviewAsync();
             SyncFromVm();
         }, msg => ErrorText = msg, "StaffShellPage.OnPreviewSendClick");
+    }
+
+    private async void OnOutOfBandOverwriteClick(object sender, RoutedEventArgs e)
+    {
+        var conflict = _vm.OutOfBandConflict;
+        if (!CanAdminForceOverwrite || conflict is null)
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            var body = new StackPanel { Spacing = 8 };
+            body.Children.Add(new TextBlock { Text = "This system was programmed from another PC since the last pull.", TextWrapping = TextWrapping.Wrap });
+            body.Children.Add(new TextBlock { Text = "Overwriting sends this app's copy over what is currently on the board.", TextWrapping = TextWrapping.Wrap });
+            body.Children.Add(new TextBlock { Text = "This override is recorded in History.", TextWrapping = TextWrapping.Wrap });
+            body.Children.Add(new TextBlock { Text = "Pull is the way to keep those changes from the board.", TextWrapping = TextWrapping.Wrap });
+
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Overwrite changes on gate?",
+                        Content = body,
+                        PrimaryButtonText = "Overwrite",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Close,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "OutOfBandOverwriteConfirmDialog");
+                    return dialog;
+                });
+
+            if (result != ContentDialogResult.Primary || !IsAdmin)
+            {
+                return;
+            }
+
+            await _vm.OverwriteOutOfBandAsync(conflict);
+            SyncFromVm();
+        }, msg => ErrorText = msg, "StaffShellPage.OnOutOfBandOverwriteClick");
     }
 
     private async void OnConfirmSendClick(object sender, RoutedEventArgs e)

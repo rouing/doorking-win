@@ -47,7 +47,8 @@ public sealed partial class BoardSettingsControl
             TextBox? fromBox,
             TextBox? toBox,
             CheckBox? postalBox,
-            CheckBox? rotaryBox)
+            CheckBox? rotaryBox,
+            TextBlock? entryRangeErrorText = null)
         {
             Relay = relay;
             IsEditableRelay = isEditableRelay;
@@ -59,6 +60,7 @@ public sealed partial class BoardSettingsControl
             ToBox = toBox;
             PostalBox = postalBox;
             RotaryBox = rotaryBox;
+            EntryRangeErrorText = entryRangeErrorText;
         }
 
         public int Relay { get; }
@@ -71,6 +73,7 @@ public sealed partial class BoardSettingsControl
         public TextBox? ToBox { get; }
         public CheckBox? PostalBox { get; }
         public CheckBox? RotaryBox { get; }
+        public TextBlock? EntryRangeErrorText { get; }
     }
 
     // =========================================================================
@@ -90,10 +93,11 @@ public sealed partial class BoardSettingsControl
         var hasPostal = _vm.HasField("relayPostalSwitch");
         var hasRotary = _vm.HasField("relayRotaryDial9");
 
-        var sigParts = new List<string>(visibleRelays.Count + 2)
+        var sigParts = new List<string>(visibleRelays.Count + 3)
         {
             hasPostal ? "P1" : "P0",
             hasRotary ? "R1" : "R0",
+            _vm.Capabilities.SupportsRelay0 ? "Z1" : "Z0",
         };
         foreach (var relayNum in visibleRelays)
         {
@@ -164,6 +168,7 @@ public sealed partial class BoardSettingsControl
         }
 
         RefreshToneClashBanner();
+        UpdateRelayEntryRangeErrors();
     }
 
     private void BuildRelaySettingsCards(
@@ -184,6 +189,11 @@ public sealed partial class BoardSettingsControl
 
         foreach (var relayNum in visibleRelays)
         {
+            if (relayNum == 0 && !_vm.Capabilities.SupportsRelay0)
+            {
+                continue;
+            }
+
             var r = relayNum;
             var isCommand = RelayHelper.IsTrackerCommandRelay(r, tracker, _vm.SupportsTracker);
 
@@ -337,7 +347,23 @@ public sealed partial class BoardSettingsControl
                 bottomGrid.Children.Add(rotaryBox);
             }
 
-            var card = new RelayCardWidgets(r, true, nameBox, modBadge, timeBox, toneCombos, fromBox, toBox, postalBox, rotaryBox);
+            var entryRangeErrorText = CreateStyledTextBlock(string.Empty, "CaptionTextBlockStyle");
+            entryRangeErrorText.TextWrapping = TextWrapping.Wrap;
+            entryRangeErrorText.Visibility = Visibility.Collapsed;
+            if (Application.Current.Resources.TryGetValue("SystemFillColorCriticalBrush", out var critObj)
+                && critObj is Microsoft.UI.Xaml.Media.Brush critBrush)
+            {
+                entryRangeErrorText.Foreground = critBrush;
+            }
+            else if (Application.Current.Resources.TryGetValue("DangerAccentBrush", out var fallbackObj)
+                && fallbackObj is Microsoft.UI.Xaml.Media.Brush fallbackBrush)
+            {
+                entryRangeErrorText.Foreground = fallbackBrush;
+            }
+
+            AutomationProperties.SetAutomationId(entryRangeErrorText, $"BoardRelay{r}EntryRangeErrorText");
+
+            var card = new RelayCardWidgets(r, true, nameBox, modBadge, timeBox, toneCombos, fromBox, toBox, postalBox, rotaryBox, entryRangeErrorText);
 
             timeBox.ValueChanged += (_, args) =>
             {
@@ -390,6 +416,7 @@ public sealed partial class BoardSettingsControl
 
                 UpdateDraft(fromKey, (fromBox.Text ?? string.Empty).Trim());
                 UpdateRelayCardBadge(card);
+                UpdateRelayEntryRangeErrors();
             };
 
             toBox.TextChanged += (_, _) =>
@@ -401,6 +428,7 @@ public sealed partial class BoardSettingsControl
 
                 UpdateDraft(toKey, (toBox.Text ?? string.Empty).Trim());
                 UpdateRelayCardBadge(card);
+                UpdateRelayEntryRangeErrors();
             };
 
             if (postalBox is not null)
@@ -440,8 +468,32 @@ public sealed partial class BoardSettingsControl
             }
 
             cardBody.Children.Add(bottomGrid);
+            cardBody.Children.Add(entryRangeErrorText);
             _relayCards.Add(card);
             RelaySettingsPanel.Children.Add(CreateCardBorder(cardBody));
+        }
+    }
+
+    private void UpdateRelayEntryRangeErrors()
+    {
+        var errors = _vm.RelayEntryCodeRangeErrors;
+        foreach (var card in _relayCards)
+        {
+            if (card.EntryRangeErrorText is null)
+            {
+                continue;
+            }
+
+            if (errors.TryGetValue(card.Relay, out var err) && !string.IsNullOrWhiteSpace(err))
+            {
+                card.EntryRangeErrorText.Text = err;
+                card.EntryRangeErrorText.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                card.EntryRangeErrorText.Text = string.Empty;
+                card.EntryRangeErrorText.Visibility = Visibility.Collapsed;
+            }
         }
     }
 

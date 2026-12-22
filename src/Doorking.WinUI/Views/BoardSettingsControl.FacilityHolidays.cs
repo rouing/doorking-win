@@ -291,6 +291,15 @@ public sealed partial class BoardSettingsControl
             return;
         }
 
+        var holSecField = _vm.GetField("holidaysForSecurity");
+        var showHolSec = holSecField is null
+            ? _vm.Capabilities.SupportsSecurityLevels
+            : _vm.IsSettingVisible(holSecField);
+        if (HolidaysForSecurityRow is not null)
+        {
+            HolidaysForSecurityRow.Visibility = showHolSec ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         var holSec = IsYes(_vm.GetEffectiveValue("holidaysForSecurity"));
         HolidaysForSecurityToggle.IsOn = holSec;
         HolidaysForSecurityModifiedBadge.Visibility = IsFieldModified("holidaysForSecurity") ? Visibility.Visible : Visibility.Collapsed;

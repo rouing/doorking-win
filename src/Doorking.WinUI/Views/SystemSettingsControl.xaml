@@ -284,6 +284,49 @@
                                 Description="{x:Bind LocalSerialMasterCodeNote}"
                                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsClientLinkSelected), Mode=OneWay}" />
                             <controls:SettingsCard
+                                x:Name="GateBoardModelCard"
+                                Header="Board model"
+                                Description="Select the controller model for accurate capabilities and validation."
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowBoardModelSelector), Mode=OneWay}">
+                                <ComboBox
+                                    x:Name="GateBoardModelComboBox"
+                                    AutomationProperties.AutomationId="GateBoardModelComboBox"
+                                    AutomationProperties.Name="Board model"
+                                    MinWidth="240"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    SelectionChanged="OnGateBoardModelSelectionChanged" />
+                            </controls:SettingsCard>
+                            <controls:SettingsCard
+                                x:Name="GateBoardRevisionCard"
+                                Header="Board revision"
+                                Description="Optional hardware revision letter stamped on the board."
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowBoardRevisionSelector), Mode=OneWay}">
+                                <ComboBox
+                                    x:Name="GateBoardRevisionComboBox"
+                                    AutomationProperties.AutomationId="GateBoardRevisionComboBox"
+                                    AutomationProperties.Name="Board revision"
+                                    MinWidth="240"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    SelectionChanged="OnGateBoardRevisionSelectionChanged" />
+                            </controls:SettingsCard>
+                            <controls:SettingsCard
+                                x:Name="GateMemPlusCard"
+                                Header="MemPLUS"
+                                Description="Whether the Series 4E board has a MemPLUS memory module installed."
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsMemPlus), Mode=OneWay}">
+                                <ComboBox
+                                    x:Name="GateMemPlusComboBox"
+                                    AutomationProperties.AutomationId="GateMemPlusComboBox"
+                                    AutomationProperties.Name="MemPLUS"
+                                    MinWidth="240"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    SelectionChanged="OnGateMemPlusSelectionChanged">
+                                    <ComboBoxItem Content="Not set" Tag="" />
+                                    <ComboBoxItem Content="On" Tag="Y" />
+                                    <ComboBoxItem Content="Off" Tag="N" />
+                                </ComboBox>
+                            </controls:SettingsCard>
+                            <controls:SettingsCard
                                 Header="Save Connection"
                                 Description="Update the gate's connection settings on the server."
                                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsGateLoginEditable), Mode=OneWay}">
@@ -297,6 +340,34 @@
                             </controls:SettingsCard>
                         </controls:SettingsExpander.Items>
                     </controls:SettingsExpander>
+
+                    <InfoBar
+                        x:Name="ProfileMismatchInfoBar"
+                        AutomationProperties.AutomationId="SysProfileMismatchInfoBar"
+                        Severity="Informational"
+                        IsClosable="False"
+                        IsOpen="{x:Bind HasProfileMismatchNotice, Mode=OneWay}"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasProfileMismatchNotice), Mode=OneWay}"
+                        Title="Board profile mismatch"
+                        Message="{x:Bind ProfileMismatchNotice, Mode=OneWay}" />
+
+                    <Border
+                        x:Name="RelayHoldsSection"
+                        AutomationProperties.AutomationId="SysRelayHoldsSection"
+                        Style="{StaticResource DoorkingCardBorderStyle}"
+                        Visibility="Collapsed">
+                        <StackPanel Spacing="8">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Recorded relay holds" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock
+                                    Text="Active or stale hold records can block connection or board-profile changes until removed. Removing a record does not send a command to the board."
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                            <StackPanel x:Name="RelayHoldsPanel" Spacing="8" />
+                        </StackPanel>
+                    </Border>
 
                     <!-- Gate-Owned Bridges (serial_bridge) -->
                     <StackPanel
@@ -2645,10 +2716,7 @@
                                     Grid.Column="2"
                                     AutomationProperties.AutomationId="SysGateConfigAreaCodesCombo"
                                     Header="Area Codes"
-                                    HorizontalAlignment="Stretch">
-                                    <ComboBoxItem Content="10 Area Codes" Tag="10 Area Codes" />
-                                    <ComboBoxItem Content="255 Area Codes" Tag="255 Area Codes" />
-                                </ComboBox>
+                                    HorizontalAlignment="Stretch" />
 
                                 <ComboBox
                                     x:Name="GateConfigApbCombo"
@@ -2656,7 +2724,8 @@
                                     Grid.Column="0"
                                     AutomationProperties.AutomationId="SysGateConfigApbCombo"
                                     Header="Anti-Passback"
-                                    HorizontalAlignment="Stretch">
+                                    HorizontalAlignment="Stretch"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsApb), Mode=OneWay}">
                                     <ComboBoxItem Content="N" Tag="N" />
                                     <ComboBoxItem Content="Y" Tag="Y" />
                                 </ComboBox>
@@ -2688,8 +2757,8 @@
                     <controls:SettingsCard
                         x:Name="TrackerSettingsCard"
                         Header="Tracker Expansion Boards"
-                        Description="Enable Additional Relays switches on the Live Relays page (not for 1834)."
-                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsTracker), Mode=OneWay}">
+                        Description="{x:Bind TrackerCardDescription, Mode=OneWay}"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowTrackerCard), Mode=OneWay}">
                         <ToggleSwitch
                             x:Name="TrackerEnabledToggle"
                             AutomationProperties.AutomationId="SysTrackerEnabledToggle"

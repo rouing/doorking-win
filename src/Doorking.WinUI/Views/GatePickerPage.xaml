@@ -200,7 +200,7 @@
                                         <Border
                                             Style="{StaticResource StatusBadgeBorderStyle}"
                                             VerticalAlignment="Center"
-                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSeries1812)}">
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowFamilyBadge)}">
                                             <TextBlock
                                                 Text="{x:Bind FamilyBadgeText}"
                                                 Style="{StaticResource CaptionTextBlockStyle}" />

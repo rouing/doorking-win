@@ -967,4 +967,47 @@ public sealed class DoorkingApiClientTests
         Assert.Empty((await api.ImportGithubBridgeOtaAsync("v1", "p4-eth")).Imported);
         Assert.Equal("""{"tag":"v1","boardVariant":"p4-eth"}""", stub.Requests[^1].Body);
     }
+
+    [Fact]
+    public async Task Wave4_CapabilitiesHoldRecordAndStartSend_SendExpectedRequests()
+    {
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        var stub = new StubHttpMessageHandler(req => (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/api/gate-capabilities") => StubHttpMessageHandler.JsonResponse("""{"connType":"rs232","capabilities":{"systemFamily":"series4e","serialBauds":[9600],"supportsMemPlus":true}}"""),
+            ("DELETE", "/api/gates/5550100/relays/1/hold-record") => StubHttpMessageHandler.JsonResponse("""{"relayHolds":[{"phone":"5550100","relay":0,"releaseAt":null,"setBy":"admin","createdAt":"t","attempts":2}]}"""),
+            ("POST", "/api/gates/5550100/send") => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"error":"Not found"}""", HttpStatusCode.NotFound),
+        });
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+
+        var capsWithModel = await api.GetGateCapabilitiesAsync(
+            SystemFamilies.Series4e,
+            connType: ConnTypes.Rs232,
+            fallbackConnType: true,
+            boardModel: "1815",
+            boardRevision: "B",
+            memPlus: "Y");
+        Assert.Equal("rs232", capsWithModel.ConnType);
+        Assert.Equal([9600], capsWithModel.Capabilities.SerialBauds);
+        Assert.True(capsWithModel.Capabilities.SupportsMemPlus);
+        Assert.Equal(
+            "?systemFamily=series4e&connType=rs232&fallbackConnType=true&boardModel=1815&boardRevision=B&memPlus=Y",
+            stub.Requests[^1].RequestUri!.Query);
+
+        await api.GetGateCapabilitiesAsync(SystemFamilies.Series30, boardRevision: "G");
+        Assert.Equal("?systemFamily=series30", stub.Requests[^1].RequestUri!.Query);
+
+        var holds = await api.RemoveRelayHoldRecordAsync("5550100", 1);
+        Assert.Equal(HttpMethod.Delete, stub.Requests[^1].Method);
+        Assert.Equal("/api/gates/5550100/relays/1/hold-record", stub.Requests[^1].RequestUri!.AbsolutePath);
+        Assert.Equal(0, Assert.Single(holds).Relay);
+
+        await api.StartSendAsync("5550100");
+        Assert.Equal("""{"confirm":true}""", stub.Requests[^1].Body);
+        await api.StartSendAsync("5550100", forceOverwrite: true);
+        Assert.Equal("""{"confirm":true,"forceOverwrite":true}""", stub.Requests[^1].Body);
+    }
 }

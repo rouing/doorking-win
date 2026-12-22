@@ -53,15 +53,18 @@ public sealed class SettingsViewModels1812Tests
     }
 
     [Fact]
-    public void GatePickerViewModel_GetAddGateValidationError_RejectsDisallowedConnTypesFor1812()
+    public async Task GatePickerViewModel_GetAddGateValidationError_RejectsDisallowedConnTypesFor1812()
     {
-        var api = CreateApi(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
+        var api = CreateApi(req => req.RequestUri!.Query.Contains("series1812", StringComparison.Ordinal)
+            ? StubHttpMessageHandler.JsonResponse("""{"connType":"dks_cellular","capabilities":{"systemFamily":"series1812","allowedConnTypes":["dks_cellular","im_server_modem","network_tcp","rs232","local_serial"]}}""")
+            : StubHttpMessageHandler.JsonResponse("""{"connType":"dks_cellular","capabilities":{"systemFamily":"series30","allowedConnTypes":["dks_cellular","dks_data_ip","network_tcp"]}}"""));
         var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
         var vm = new GatePickerViewModel(api, store)
         {
             Transports = new TransportsInfo { NetworkEnabled = true, SerialEnabled = true, BridgeEnabled = true },
         };
 
+        await vm.FetchAddGateCapabilitiesAsync(SystemFamilies.Series1812);
         var disallowed = new AddGateRequest(
             phoneNumber: "5550100",
             masterCode: "1234",
@@ -86,7 +89,8 @@ public sealed class SettingsViewModels1812Tests
 
         Assert.Null(vm.GetAddGateValidationError(allowed));
 
-        // Series-30 DKS Data over IP remains allowed.
+        // Series-30 DKS Data over IP remains allowed when server capabilities include it.
+        await vm.FetchAddGateCapabilitiesAsync(SystemFamilies.Series30);
         var series30DataIp = disallowed with { SystemFamily = SystemFamilies.Series30 };
         Assert.Null(vm.GetAddGateValidationError(series30DataIp));
     }
@@ -104,7 +108,7 @@ public sealed class SettingsViewModels1812Tests
         };
         var item1812 = new GatePickerItem(gate1812, "https://gate.example.com");
         Assert.True(item1812.IsSeries1812);
-        Assert.Equal("1812", item1812.FamilyBadgeText);
+        Assert.Equal("Series 1812", item1812.FamilyBadgeText);
         Assert.Equal(Series1812Helper.FormatBoardSummary(gate1812.BoardInfo), item1812.BoardSummaryText);
 
         var gate30 = new GateInfoDto

@@ -5202,5 +5202,725 @@ public sealed class ViewModelsAndDiTests
         Assert.Null(normalized.BridgeDevice);
     }
 
+    [Fact]
+    public async Task GatePickerViewModel_Wave4CapabilitiesStaleDropNormalizeAndBadges()
+    {
+        var firstReply = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondReply = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var callCount = 0;
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        using var http = new HttpClient(new StubHttpMessageHandler((_, _) =>
+            Interlocked.Increment(ref callCount) == 1 ? firstReply.Task : secondReply.Task));
+        var api = new DoorkingApiClient(http, store);
+        var vm = new GatePickerViewModel(api, store)
+        {
+            Transports = new TransportsInfo { NetworkEnabled = true, SerialEnabled = true },
+        };
+
+        var task1 = vm.FetchAddGateCapabilitiesAsync(SystemFamilies.Series30);
+        var task2 = vm.FetchAddGateCapabilitiesAsync(SystemFamilies.Series4e);
+
+        secondReply.SetResult(StubHttpMessageHandler.JsonResponse(
+            """{"connType":"rs232","capabilities":{"systemFamily":"series4e","allowedConnTypes":["rs232"],"serialBauds":[9600],"supportsMemPlus":true}}"""));
+        var reply2 = await task2;
+        Assert.NotNull(reply2);
+
+        firstReply.SetResult(StubHttpMessageHandler.JsonResponse(
+            """{"connType":"network_tcp","capabilities":{"systemFamily":"series30","allowedConnTypes":["network_tcp"],"serialBauds":[19200],"supportsMemPlus":false}}"""));
+        Assert.Null(await task1);
+
+        Assert.Equal(SystemFamilies.Series4e, vm.AddGateCapabilities.SystemFamily);
+        Assert.Equal([ConnTypes.Rs232], vm.ConnTypeOptions.Select(o => o.Value));
+        Assert.Equal([9600], vm.AvailableSerialBauds);
+        Assert.True(vm.SupportsMemPlus);
+
+        var cleared = GatePickerViewModel.NormalizeAddGateRequest(
+            new AddGateRequest("5550100", "1234", "u", "p", systemFamily: SystemFamilies.Series4e, boardModel: " ", boardRevision: "B", memPlus: "Y"),
+            supportsMemPlus: false);
+        Assert.Null(cleared.BoardModel);
+        Assert.Null(cleared.BoardRevision);
+        Assert.Null(cleared.MemPlus);
+
+        var s30Item = new GatePickerItem(new GateInfoDto("1", systemFamily: SystemFamilies.Series30), "https://gate.example.com");
+        var s4eItem = new GatePickerItem(new GateInfoDto("2", systemFamily: SystemFamilies.Series4e), "https://gate.example.com");
+        var s1812Item = new GatePickerItem(new GateInfoDto("3", systemFamily: SystemFamilies.Series1812), "https://gate.example.com");
+        Assert.False(s30Item.ShowFamilyBadge);
+        Assert.Equal(string.Empty, s30Item.FamilyBadgeText);
+        Assert.True(s4eItem.ShowFamilyBadge);
+        Assert.Equal("Series 4E", s4eItem.FamilyBadgeText);
+        Assert.True(s1812Item.ShowFamilyBadge);
+        Assert.Equal("Series 1812", s1812Item.FamilyBadgeText);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_Wave4RelayHolds409PreserveConfigApbAndConnectionEvent()
+    {
+        var holdDeleteStatus = HttpStatusCode.OK;
+        var loginSaveStatus = HttpStatusCode.Conflict;
+        string? prefsBody = null;
+        var getLoginCalls = 0;
+
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (req.Method == HttpMethod.Delete && path == "/api/gates/5550100/relays/1/hold-record")
+            {
+                return holdDeleteStatus == HttpStatusCode.OK
+                    ? StubHttpMessageHandler.JsonResponse("""{"relayHolds":[{"phone":"5550100","relay":0,"releaseAt":null,"setBy":"a","createdAt":"t","attempts":0}]}""")
+                    : StubHttpMessageHandler.JsonResponse("""{"error":"Hold record missing"}""", HttpStatusCode.NotFound);
+            }
+
+            if (req.Method == HttpMethod.Put && path == "/api/gates/5550100/login")
+            {
+                return loginSaveStatus == HttpStatusCode.Conflict
+                    ? StubHttpMessageHandler.JsonResponse("""{"error":"Refused due to hold"}""", HttpStatusCode.Conflict)
+                    : StubHttpMessageHandler.JsonResponse("""{"changed":true,"checking":false}""");
+            }
+
+            if (req.Method == HttpMethod.Get && path == "/api/gates/5550100/login")
+            {
+                getLoginCalls++;
+                return loginSaveStatus == HttpStatusCode.OK
+                    ? StubHttpMessageHandler.JsonResponse("""{"connType":"dks_cellular","systemFamily":"series4e","boardModel":"1815","boardRevision":"B","memPlus":"Y","capabilities":{"systemFamily":"series4e","supportsApb":false,"supportsMemPlus":true}}""")
+                    : StubHttpMessageHandler.JsonResponse("""{"connType":"dks_cellular","systemFamily":"series30","boardModel":"1835","relayHolds":[{"phone":"5550100","relay":2,"releaseAt":null,"setBy":"b","createdAt":"t","attempts":1}]}""");
+            }
+
+            if (req.Method == HttpMethod.Get && path == "/api/session")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"loggedIn":true,"user":"admin","gate":{"phoneNumber":"5550100","connType":"dks_cellular","systemFamily":"series4e","boardModel":"1815","boardRevision":"B","memPlus":"Y","openableRelays":[0,2],"capabilities":{"systemFamily":"series4e","supportsApb":false,"supportsMemPlus":true}}}""");
+            }
+
+            if (req.Method == HttpMethod.Put && path == "/api/gates/5550100/prefs")
+            {
+                prefsBody = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                return StubHttpMessageHandler.JsonResponse("""{"gateConfig":{"antiPassBack":"N"}}""");
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"error":"Not found"}""", HttpStatusCode.NotFound);
+        });
+        using var http = new HttpClient(stub);
+        var api = new DoorkingApiClient(http, store);
+        using var auth = new DoorkingAuthHandler(store, stub);
+        using var shell = new AppShellViewModel(api, store, auth);
+        var initialGate = new GateInfoDto("5550100", connType: ConnTypes.DksCellular, systemFamily: SystemFamilies.Series4e, boardModel: "1815", openableRelays: [1]);
+        shell.Session = new SessionResponse { LoggedIn = true, User = "admin", Gate = initialGate };
+        shell.ActiveGate = initialGate;
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks, shell) { IsAdmin = true, GatePhone = "5550100" };
+
+        var originalLogin = new GateLoginDto
+        {
+            DksUser = "testuser",
+            DksPasswordSet = true,
+            ConnType = ConnTypes.DksCellular,
+            SystemFamily = SystemFamilies.Series4e,
+            BoardModel = "1815",
+            Capabilities = new GateCapabilities { SystemFamily = SystemFamilies.Series4e, SupportsApb = false, SupportsMemPlus = true },
+            RelayHolds = [new RelayHoldDto { Phone = "5550100", Relay = 1 }],
+        };
+        vm.GateLogin = originalLogin;
+        Assert.Equal(1, Assert.Single(vm.RelayHolds).Relay);
+
+        await vm.RemoveRelayHoldRecordAsync(1);
+        Assert.Equal(0, Assert.Single(vm.RelayHolds).Relay);
+
+        holdDeleteStatus = HttpStatusCode.NotFound;
+        await vm.RemoveRelayHoldRecordAsync(1);
+        Assert.Equal(2, Assert.Single(vm.RelayHolds).Relay);
+        Assert.Contains("Hold record missing", vm.ErrorMessage);
+
+        var callsBefore409 = getLoginCalls;
+        await vm.SaveGateLoginAsync(new GateLoginUpdateRequest(null, connType: ConnTypes.DksCellular, boardModel: "1817"));
+        Assert.Equal(callsBefore409 + 1, getLoginCalls);
+        Assert.Same(originalLogin, vm.GateLogin);
+        Assert.Same(initialGate, shell.ActiveGate);
+        Assert.Equal(2, Assert.Single(vm.RelayHolds).Relay);
+        Assert.Contains("Refused due to hold", vm.ErrorMessage);
+
+        await vm.SaveGateConfigAsync(new GateConfigDto { AntiPassBack = "Y" });
+        Assert.NotNull(prefsBody);
+        Assert.Contains("\"antiPassBack\":\"N\"", prefsBody, StringComparison.OrdinalIgnoreCase);
+
+        loginSaveStatus = HttpStatusCode.OK;
+        await vm.SaveGateLoginAsync(new GateLoginUpdateRequest(null, connType: ConnTypes.DksCellular, boardModel: "1815", boardRevision: "B", memPlus: "Y"));
+        Assert.Equal("1815", shell.ActiveGate!.BoardModel);
+        Assert.Equal("B", shell.ActiveGate.BoardRevision);
+        Assert.Equal("Y", shell.ActiveGate.MemPlus);
+        Assert.Equal([0, 2], shell.ActiveGate.OpenableRelays);
+        Assert.Null(vm.WarningMessage);
+    }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_Wave4EntryCodeRangeErrorsAndRequiresVisibility()
+    {
+        var saveCalled = false;
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        using var http = new HttpClient(new StubHttpMessageHandler(_ =>
+        {
+            saveCalled = true;
+            return StubHttpMessageHandler.JsonResponse("""{"changedBlocks":[]}""");
+        }));
+        var api = new DoorkingApiClient(http, store);
+        var vm = new BoardSettingsViewModel(api) { GatePhone = "5550100" };
+        vm.ApplyGateCapabilities(new GateCapabilities { SystemFamily = SystemFamilies.Series4e, SupportsRelay0 = false, SupportsOutsideLineDigit = false });
+
+        Assert.False(vm.IsSettingVisible(new GateSettingRowDto { Key = "outsideLine", Requires = "supportsOutsideLineDigit" }));
+        Assert.True(vm.IsSettingVisible(new GateSettingRowDto { Key = "siteName", Requires = null }));
+
+        vm.SetDraftValue("relay1EntryCodeRangeFrom", "1000");
+        Assert.True(vm.HasRelayEntryCodeRangeErrors);
+        Assert.True(vm.RelayEntryCodeRangeErrors.ContainsKey(1));
+
+        var reply = await vm.SaveDraftsAsync();
+        Assert.Null(reply);
+        Assert.False(saveCalled);
+        Assert.NotNull(vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task StaffAndPortalAndShell_Wave4ConflictBlockersNotesSanitizeAndProfilePropagation()
+    {
+        string? sendBody = null;
+        string? updateBody = null;
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        using var http = new HttpClient(new StubHttpMessageHandler(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (req.Method == HttpMethod.Post && path == "/api/gates/5550100/send")
+            {
+                sendBody = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+            }
+
+            if (req.Method == HttpMethod.Get && path == "/api/gates/5550100/job")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"state":"running"}""");
+            }
+
+            if (req.Method == HttpMethod.Put && path == "/api/gates/5550100/residents/101")
+            {
+                updateBody = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+            }
+
+            if (req.Method == HttpMethod.Get && path == "/api/gates/5550100/residents")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"residents":[]}""");
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        }));
+        var api = new DoorkingApiClient(http, store);
+        var sse = new GateSseClient(http, store);
+        using var staff = new StaffGateViewModel(api, sse) { GatePhone = "5550100" };
+        staff.ApplyGateConnection(new GateInfoDto(
+            "5550100",
+            connType: ConnTypes.DksCellular,
+            systemFamily: SystemFamilies.Series30,
+            boardRevision: "B",
+            capabilities: new GateCapabilities
+            {
+                SystemFamily = SystemFamilies.Series30,
+                ServerInitiated = true,
+                WritesEnabled = true,
+                LiveRelays = false,
+                LiveRelaysReason = "boardRevision",
+                SupportsCards = false,
+                SupportsSecurityLevels = false,
+                SupportsElevators = false,
+                SupportsAreaCodes = false,
+                SupportsHiddenDirectory = false,
+                SupportsDeviceTypes = false,
+                SupportsResidentTimeZones = false,
+            }));
+
+        Assert.Contains("revision B", staff.LiveRelaysUnavailableNote);
+
+        staff.CurrentJob = new JobDto { State = "failed", ErrorCode = JobErrorCodes.BoardChangedOutOfBand, Error = "External edit" };
+        Assert.True(staff.IsOutOfBandConflict);
+        Assert.Equal("External edit", staff.OutOfBandErrorMessage);
+
+        staff.SendPreview = new SendPreviewDto { ProfileBlockers = [new SendChangeDto { Key = "relay0", Label = "R0", Change = "blocked" }] };
+        Assert.True(staff.HasProfileBlockers);
+        Assert.False(staff.CanConfirmSend);
+        await staff.ConfirmSendAsync();
+        Assert.Null(sendBody);
+        Assert.Contains("Send blocked", staff.ErrorMessage);
+
+        staff.SendPreview = new SendPreviewDto();
+        Assert.True(staff.CanConfirmSend);
+        await staff.OverwriteOutOfBandAsync(staff.OutOfBandConflict!);
+        Assert.Equal("""{"confirm":true,"forceOverwrite":true}""", sendBody);
+
+        staff.Residents.Add(new ResidentRowDto { DirectoryCode = "101", Name = "Alice", Cards = ["111", "222"] });
+        await staff.UpdateResidentAsync("101", new ResidentEditRequest
+        {
+            Name = "Alice",
+            Cards = ["111", "999"],
+            SecurityLevel = "2",
+            ElevatorRef = "1",
+            Floor = "3",
+            AreaCode = "555",
+            Hidden = true,
+            DevType = "card",
+            DeviceNumber = "123",
+            DeviceOnly = true,
+            TimeZones = [1],
+        });
+        Assert.NotNull(updateBody);
+        using (var doc = JsonDocument.Parse(updateBody!))
+        {
+            var root = doc.RootElement;
+            Assert.Equal<string>(["111"], root.GetProperty("cards").EnumerateArray().Select(e => e.GetString()!).ToArray());
+            Assert.True(!root.TryGetProperty("securityLevel", out var sec) || sec.ValueKind == JsonValueKind.Null);
+            Assert.True(!root.TryGetProperty("elevatorRef", out var elv) || elv.ValueKind == JsonValueKind.Null);
+            Assert.True(!root.TryGetProperty("floor", out var flr) || flr.ValueKind == JsonValueKind.Null);
+            Assert.True(!root.TryGetProperty("areaCode", out var ac) || ac.ValueKind == JsonValueKind.Null);
+            Assert.True(!root.TryGetProperty("hidden", out var hid) || hid.ValueKind == JsonValueKind.Null);
+            Assert.True(!root.TryGetProperty("devType", out var dt) || dt.ValueKind == JsonValueKind.Null);
+            Assert.True(!root.TryGetProperty("deviceNumber", out var dn) || dn.ValueKind == JsonValueKind.Null);
+            Assert.True(!root.TryGetProperty("deviceOnly", out var doProp) || doProp.ValueKind == JsonValueKind.Null);
+            Assert.True(!root.TryGetProperty("timeZones", out var tz) || tz.ValueKind == JsonValueKind.Null);
+        }
+
+        using var portal = new ResidentPortalViewModel(api, sse);
+        portal.Me = new PortalMeReply
+        {
+            Gate = new PortalGateDto
+            {
+                SystemFamily = SystemFamilies.Series30,
+                Capabilities = new GateCapabilities { LiveRelays = false, LiveRelaysReason = "boardRevision", SystemFamily = SystemFamilies.Series30 },
+            },
+        };
+        Assert.Equal("Live relay control is not available on this gate.", portal.LiveRelaysUnavailableNote);
+        Assert.DoesNotContain("revision", portal.LiveRelaysUnavailableNote, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Gate login", portal.LiveRelaysUnavailableNote, StringComparison.OrdinalIgnoreCase);
+
+        using var auth = new DoorkingAuthHandler(store, new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}""")));
+        using var shell = new AppShellViewModel(api, store, auth);
+        var initialGate = new GateInfoDto("5550100", connType: ConnTypes.DksCellular, systemFamily: SystemFamilies.Series30, boardModel: "1835", boardRevision: "G", memPlus: "Y");
+        shell.Session = new SessionResponse
+        {
+            LoggedIn = true,
+            Gate = initialGate,
+        };
+        shell.ActiveGate = initialGate;
+
+        await shell.ApplySavedGateConnectionAsync("5550100", new GateLoginDto
+        {
+            ConnType = ConnTypes.DksCellular,
+            Capabilities = new GateCapabilities { SystemFamily = SystemFamilies.Series30 },
+            BoardModel = "1835",
+            BoardRevision = "G",
+            MemPlus = "Y",
+        });
+        Assert.Equal("1835", shell.ActiveGate!.BoardModel);
+        Assert.Equal("G", shell.ActiveGate.BoardRevision);
+        Assert.Equal("Y", shell.ActiveGate.MemPlus);
+
+        await shell.ApplySavedGateConnectionAsync("5550100", new GateLoginDto
+        {
+            ConnType = ConnTypes.DksCellular,
+            Capabilities = new GateCapabilities { SystemFamily = SystemFamilies.Series30 },
+            BoardModel = "1835",
+            BoardRevision = "G",
+            MemPlus = null,
+        });
+        Assert.Null(shell.ActiveGate.MemPlus);
+        Assert.Equal("1835", shell.ActiveGate.BoardModel);
+
+        await shell.ApplySavedGateConnectionAsync("5550100", new GateLoginDto
+        {
+            ConnType = ConnTypes.DksCellular,
+            Capabilities = new GateCapabilities { SystemFamily = SystemFamilies.Series30 },
+            BoardModel = null,
+            BoardRevision = null,
+            MemPlus = null,
+        });
+        Assert.Null(shell.ActiveGate.BoardModel);
+        Assert.Null(shell.ActiveGate.BoardRevision);
+        Assert.Null(shell.ActiveGate.MemPlus);
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_SaveTrackerEnabledAsync_AllowsDisablingWhenProfileDisablesTracker()
+    {
+        var prefsCalls = 0;
+        var handler = new StubHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Put && req.RequestUri?.AbsolutePath == "/api/gates/5550100/prefs")
+            {
+                prefsCalls++;
+                return StubHttpMessageHandler.JsonResponse("""{"tracker":{"enabled":false,"tracker1":false,"tracker2":false}}""");
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{}""");
+        });
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        using var http = new HttpClient(handler);
+        var api = new DoorkingApiClient(http, store);
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks)
+        {
+            IsAdmin = true,
+            GatePhone = "5550100",
+            GateLogin = new GateLoginDto
+            {
+                ConnType = ConnTypes.ImServerModem,
+                SystemFamily = SystemFamilies.Series4e,
+                Capabilities = new GateCapabilities { SystemFamily = SystemFamilies.Series4e, SupportsTracker = false },
+            },
+        };
+
+        await vm.SaveTrackerEnabledAsync(true);
+        Assert.Equal(0, prefsCalls);
+
+        await vm.SaveTrackerEnabledAsync(false);
+        Assert.Equal(1, prefsCalls);
+        Assert.Equal("Tracker expansion disabled.", vm.BannerMessage);
+    }
+
+    [Fact]
+    public async Task SystemSettingsAndShell_Wave4R1LateSaveRefreshNavigation409AndWarning()
+    {
+        var gateAPutStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseGateAPut = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sessionRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSession = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sessionCalls = 0;
+        var sessionStatus = HttpStatusCode.OK;
+        var delayGateAPut = false;
+        var delaySession = false;
+        var sessionResponseJson = """{"loggedIn":true,"user":"other","boardModels":[{"model":"9999","systemFamily":"series30"}],"boardRevisions":["Z"],"gate":{"phoneNumber":"5550100","connType":"dks_cellular","systemFamily":"series4e","boardModel":"1815","boardRevision":"B","memPlus":"Y","openableRelays":[0,2,5],"capabilities":{"systemFamily":"series4e","supportsMemPlus":true}}}""";
+
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        var stub = new StubHttpMessageHandler(async (req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (req.Method == HttpMethod.Put && path == "/api/gates/5550100/login")
+            {
+                if (delayGateAPut)
+                {
+                    gateAPutStarted.TrySetResult();
+                    await releaseGateAPut.Task;
+                }
+
+                return StubHttpMessageHandler.JsonResponse("""{"changed":true,"checking":false}""");
+            }
+
+            if (req.Method == HttpMethod.Get && path == "/api/gates/5550100/login")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"connType":"dks_cellular","systemFamily":"series4e","boardModel":"1815","boardRevision":"B","memPlus":"Y","capabilities":{"systemFamily":"series4e","supportsMemPlus":true}}""");
+            }
+
+            if (req.Method == HttpMethod.Put && path == "/api/session/gate")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+            }
+
+            if (req.Method == HttpMethod.Get && path == "/api/session")
+            {
+                sessionCalls++;
+                if (delaySession)
+                {
+                    sessionRequested.TrySetResult();
+                    await releaseSession.Task;
+                }
+
+                return sessionStatus == HttpStatusCode.OK
+                    ? StubHttpMessageHandler.JsonResponse(sessionResponseJson)
+                    : StubHttpMessageHandler.JsonResponse("""{"error":"session boom"}""", sessionStatus);
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"error":"Not found"}""", HttpStatusCode.NotFound);
+        });
+
+        using var http = new HttpClient(stub);
+        var api = new DoorkingApiClient(http, store);
+        using var auth = new DoorkingAuthHandler(store, stub);
+        using var shell = new AppShellViewModel(api, store, auth);
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var vm = new SystemSettingsViewModel(api, bridgeLocks, shell) { IsAdmin = true, GatePhone = "5550100" };
+
+        var gateA = new GateInfoDto("5550100", connType: ConnTypes.DksCellular, systemFamily: SystemFamilies.Series30, boardModel: "1835", openableRelays: [1]);
+        var gateB = new GateInfoDto("5550200", connType: ConnTypes.NetworkTcp, systemFamily: SystemFamilies.Series30, boardModel: "1837", openableRelays: [3]);
+        var origModels = new List<BoardModelInfoDto> { new("1835", SystemFamilies.Series30) };
+        var origRevs = new List<string> { "A" };
+        shell.Session = new SessionResponse { LoggedIn = true, User = "admin", BoardModels = origModels, BoardRevisions = origRevs, Gate = gateA };
+        shell.ActiveGate = gateA;
+
+        // 1. Late gate A save leaves active gate B unchanged in both ViewModel and shell.
+        delayGateAPut = true;
+        vm.GateLogin = new GateLoginDto { DksUser = "testuser", DksPasswordSet = true, ConnType = ConnTypes.DksCellular, SystemFamily = SystemFamilies.Series30, BoardModel = "1835" };
+        var lateSave = vm.SaveGateLoginAsync(new GateLoginUpdateRequest(null, connType: ConnTypes.DksCellular, boardModel: "1815", boardRevision: "B", memPlus: "Y"));
+        await gateAPutStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var gateBLogin = new GateLoginDto { ConnType = ConnTypes.NetworkTcp, SystemFamily = SystemFamilies.Series30, BoardModel = "1837" };
+        vm.GatePhone = "5550200";
+        vm.GateLogin = gateBLogin;
+        shell.ActiveGate = gateB;
+        shell.Session = shell.Session with { Gate = gateB };
+        releaseGateAPut.TrySetResult();
+        await lateSave;
+
+        Assert.Same(gateBLogin, vm.GateLogin);
+        Assert.Same(gateB, shell.ActiveGate);
+        Assert.Equal("5550200", shell.ActiveGate.PhoneNumber);
+        Assert.Equal(0, sessionCalls);
+
+        // 2. Profile save picks up refreshed OpenableRelays without replacing Session non-gate fields.
+        delayGateAPut = false;
+        vm.GatePhone = "5550100";
+        vm.GateLogin = new GateLoginDto { DksUser = "testuser", DksPasswordSet = true, ConnType = ConnTypes.DksCellular, SystemFamily = SystemFamilies.Series30, BoardModel = "1835" };
+        shell.ActiveGate = gateA;
+        shell.Session = new SessionResponse { LoggedIn = true, User = "admin", BoardModels = origModels, BoardRevisions = origRevs, Gate = gateA };
+        await vm.SaveGateLoginAsync(new GateLoginUpdateRequest(null, connType: ConnTypes.DksCellular, boardModel: "1815", boardRevision: "B", memPlus: "Y"));
+
+        Assert.Equal(1, sessionCalls);
+        Assert.Equal([0, 2, 5], shell.ActiveGate.OpenableRelays);
+        Assert.Equal("admin", shell.Session.User);
+        Assert.Same(origModels, shell.Session.BoardModels);
+        Assert.Same(origRevs, shell.Session.BoardRevisions);
+        Assert.Null(vm.WarningMessage);
+
+        // 3. Session refresh superseded by navigation is dropped.
+        delaySession = true;
+        shell.ActiveGate = gateA;
+        shell.Session = new SessionResponse { LoggedIn = true, User = "admin", Gate = gateA };
+        var applyTask = shell.ApplySavedGateConnectionAsync("5550100", new GateLoginDto
+        {
+            ConnType = ConnTypes.DksCellular,
+            Capabilities = new GateCapabilities { SystemFamily = SystemFamilies.Series4e, SupportsMemPlus = true },
+            BoardModel = "1815",
+            BoardRevision = "B",
+            MemPlus = "Y",
+        });
+        await sessionRequested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await shell.OpenGateAsync(gateB);
+        releaseSession.TrySetResult();
+        await applyTask;
+
+        Assert.Equal("5550200", shell.ActiveGate.PhoneNumber);
+        Assert.Equal([3], shell.ActiveGate.OpenableRelays);
+
+        // 4. Failed GET /api/session after saved login populates WarningMessage while keeping updated GateLogin.
+        delaySession = false;
+        sessionStatus = HttpStatusCode.InternalServerError;
+        vm.GatePhone = "5550100";
+        vm.GateLogin = new GateLoginDto { DksUser = "testuser", DksPasswordSet = true, ConnType = ConnTypes.DksCellular, SystemFamily = SystemFamilies.Series30, BoardModel = "1835" };
+        shell.ActiveGate = gateA;
+        shell.Session = new SessionResponse { LoggedIn = true, User = "admin", Gate = gateA };
+        await vm.SaveGateLoginAsync(new GateLoginUpdateRequest(null, connType: ConnTypes.DksCellular, boardModel: "1815", boardRevision: "B", memPlus: "Y"));
+
+        Assert.Equal("1815", vm.GateLogin.BoardModel);
+        Assert.Contains("Saved the gate connection, but could not refresh relays:", vm.WarningMessage);
+    }
+
+    [Fact]
+    public async Task AddDoorkingCore_InjectsSingletonAppShellIntoSystemSettingsViewModel()
+    {
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        var stub = new StubHttpMessageHandler(req => req.RequestUri!.AbsolutePath switch
+        {
+            "/api/gates/5550100/login" when req.Method == HttpMethod.Put =>
+                StubHttpMessageHandler.JsonResponse("""{"changed":true,"checking":false}"""),
+            "/api/gates/5550100/login" when req.Method == HttpMethod.Get =>
+                StubHttpMessageHandler.JsonResponse("""{"connType":"dks_cellular","systemFamily":"series4e","boardModel":"1815","boardRevision":"C","memPlus":"Y","capabilities":{"systemFamily":"series4e","supportsMemPlus":true}}"""),
+            "/api/session" when req.Method == HttpMethod.Get =>
+                StubHttpMessageHandler.JsonResponse("""{"loggedIn":true,"user":"admin","gate":{"phoneNumber":"5550100","connType":"dks_cellular","systemFamily":"series4e","boardModel":"1815","boardRevision":"C","memPlus":"Y","openableRelays":[0,1],"capabilities":{"systemFamily":"series4e","supportsMemPlus":true}}}"""),
+            _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+        });
+
+        using var http = new HttpClient(stub);
+        var services = new ServiceCollection();
+        services.AddSingleton<ISessionStore>(store);
+        services.AddSingleton(new DoorkingApiClient(http, store));
+        services.AddDoorkingCore();
+
+        using var provider = services.BuildServiceProvider();
+        var shell = provider.GetRequiredService<AppShellViewModel>();
+        var settings = provider.GetRequiredService<SystemSettingsViewModel>();
+        var gate = new GateInfoDto("5550100", connType: ConnTypes.DksCellular, systemFamily: SystemFamilies.Series30, boardModel: "1835", openableRelays: [2]);
+        shell.Session = new SessionResponse { LoggedIn = true, User = "admin", Gate = gate };
+        shell.ActiveGate = gate;
+        settings.IsAdmin = true;
+        settings.GatePhone = "5550100";
+        settings.GateLogin = new GateLoginDto { DksUser = "testuser", DksPasswordSet = true, ConnType = ConnTypes.DksCellular, SystemFamily = SystemFamilies.Series30, BoardModel = "1835" };
+
+        await settings.SaveGateLoginAsync(new GateLoginUpdateRequest(null, connType: ConnTypes.DksCellular, boardModel: "1815", boardRevision: "C", memPlus: "Y"));
+
+        Assert.Equal("1815", shell.ActiveGate!.BoardModel);
+        Assert.Equal("C", shell.ActiveGate.BoardRevision);
+        Assert.Equal([0, 1], shell.ActiveGate.OpenableRelays);
+    }
+
+    [Fact]
+    public async Task StaffGateViewModel_OverwriteOutOfBandAsync_RefusesStaleKeyWithZeroSendRequests()
+    {
+        var sendCalls = 0;
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        using var http = new HttpClient(new StubHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/api/gates/5550100/send")
+            {
+                sendCalls++;
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        }));
+        var api = new DoorkingApiClient(http, store);
+        var sse = new GateSseClient(http, store);
+        using var staff = new StaffGateViewModel(api, sse) { GatePhone = "5550100" };
+        staff.ApplyGateConnection(new GateInfoDto(
+            "5550100",
+            connType: ConnTypes.DksCellular,
+            systemFamily: SystemFamilies.Series30,
+            capabilities: new GateCapabilities { SystemFamily = SystemFamilies.Series30, ServerInitiated = true, WritesEnabled = true }));
+
+        staff.CurrentJob = new JobDto
+        {
+            State = "failed",
+            ErrorCode = JobErrorCodes.BoardChangedOutOfBand,
+            Error = "External edit",
+            StartedAt = "2026-12-22T14:00:00Z",
+            FinishedAt = "2026-12-22T14:00:05Z",
+        };
+        var staleKey = staff.OutOfBandConflict!;
+
+        // Simulate SSE replacing CurrentJob with a newer job before overwrite confirmation runs.
+        staff.CurrentJob = new JobDto
+        {
+            State = "failed",
+            ErrorCode = JobErrorCodes.BoardChangedOutOfBand,
+            Error = "Newer external edit",
+            StartedAt = "2026-12-22T14:01:00Z",
+            FinishedAt = "2026-12-22T14:01:05Z",
+        };
+
+        await staff.OverwriteOutOfBandAsync(staleKey);
+
+        Assert.Equal(0, sendCalls);
+        Assert.Equal("The gate's status changed. Review it before overwriting.", staff.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task GatePickerViewModel_FetchAddGateCapabilitiesAsync_DropsSupersededAndHandlesErrors()
+    {
+        var requests = new List<string>();
+        var firstTcs = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondTcs = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var callCount = 0;
+
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        using var http = new HttpClient(new StubHttpMessageHandler((req, _) =>
+        {
+            requests.Add(req.RequestUri!.Query);
+            var n = Interlocked.Increment(ref callCount);
+            return n switch
+            {
+                1 => firstTcs.Task,
+                2 => secondTcs.Task,
+                _ => Task.FromResult(StubHttpMessageHandler.JsonResponse("""{"error":"caps down"}""", HttpStatusCode.InternalServerError)),
+            };
+        }));
+        var api = new DoorkingApiClient(http, store);
+        var vm = new GatePickerViewModel(api, store);
+
+        // Overlapping requests: keep only newest reply, older returns null.
+        var firstTask = vm.FetchAddGateCapabilitiesAsync(SystemFamilies.Series30, ConnTypes.DksCellular);
+        Assert.False(vm.HasAddGateCapabilities);
+        var secondTask = vm.FetchAddGateCapabilitiesAsync(SystemFamilies.Series4e, ConnTypes.DksCellular);
+
+        secondTcs.SetResult(StubHttpMessageHandler.JsonResponse("""{"connType":"network_tcp","capabilities":{"systemFamily":"series4e","supportsMemPlus":true}}"""));
+        var secondReply = await secondTask;
+        Assert.NotNull(secondReply);
+        Assert.Equal(ConnTypes.NetworkTcp, secondReply!.ConnType);
+        Assert.True(vm.HasAddGateCapabilities);
+        Assert.Equal(SystemFamilies.Series4e, vm.AddGateCapabilities.SystemFamily);
+
+        // Superseded failure returns null without throwing or clobbering the newer successful reply.
+        firstTcs.SetException(new HttpRequestException("old request failed"));
+        var firstReply = await firstTask;
+        Assert.Null(firstReply);
+        Assert.True(vm.HasAddGateCapabilities);
+        Assert.Equal(SystemFamilies.Series4e, vm.AddGateCapabilities.SystemFamily);
+
+        // Failed newest request rethrows and leaves HasAddGateCapabilities false with EmptyRestricted.
+        await Assert.ThrowsAsync<DoorkingApiException>(() =>
+            vm.FetchAddGateCapabilitiesAsync(SystemFamilies.Series4e, ConnTypes.NetworkTcp));
+        Assert.False(vm.HasAddGateCapabilities);
+        Assert.Equal(GateCapabilities.EmptyRestricted, vm.AddGateCapabilities);
+
+        Assert.Equal(3, requests.Count);
+        Assert.All(requests, query => Assert.Contains("fallbackConnType=true", query, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_Wave4R1GuardsHiddenDraftsAndPrunesOnCapabilityFlip()
+    {
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        using var http = new HttpClient(new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse("""
+            {
+              "saved": "2026-12-22T14:00:00Z",
+              "fields": [
+                {"key": "siteName", "label": "Site", "group": "General", "value": "Old", "editable": true},
+                {"key": "holidaysForSecurity", "label": "Holidays for security", "group": "Holidays", "value": "No", "editable": true, "requires": "supportsSecurityLevels"},
+                {"key": "holdOpenRelay0", "label": "Hold open relay 0", "group": "Hold Open", "value": "00000000", "editable": true, "requires": "supportsRelay0"}
+              ]
+            }
+            """)));
+        var api = new DoorkingApiClient(http, store);
+        var vm = new BoardSettingsViewModel(api) { GatePhone = "5550100" };
+        vm.ApplyGateCapabilities(new GateCapabilities
+        {
+            SystemFamily = SystemFamilies.Series4e,
+            SupportsSecurityLevels = false,
+            SupportsRelay0 = false,
+        });
+        await vm.LoadAsync("5550100");
+
+        // Cannot stage unsupported fields.
+        vm.SetDraftValue("holidaysForSecurity", "Yes");
+        vm.SetDraftValue("holdOpenRelay0", "11111111");
+        Assert.Equal(0, vm.PendingDraftCount);
+        Assert.False(vm.DraftValues.ContainsKey("holidaysForSecurity"));
+        Assert.False(vm.DraftValues.ContainsKey("holdOpenRelay0"));
+
+        // Enable capabilities, stage both plus a still-visible field.
+        vm.ApplyGateCapabilities(new GateCapabilities
+        {
+            SystemFamily = SystemFamilies.Series30,
+            SupportsSecurityLevels = true,
+            SupportsRelay0 = true,
+        }, gatePhone: "5550100");
+        vm.SetDraftValue("siteName", "New");
+        vm.SetDraftValue("holidaysForSecurity", "Yes");
+        vm.SetDraftValue("holdOpenRelay0", "11111111");
+        Assert.Equal(3, vm.PendingDraftCount);
+
+        // Flip only supportsRelay0 off: only holdOpenRelay0 is removed.
+        vm.ApplyGateCapabilities(new GateCapabilities
+        {
+            SystemFamily = SystemFamilies.Series30,
+            SupportsSecurityLevels = true,
+            SupportsRelay0 = false,
+        }, gatePhone: "5550100");
+        Assert.Equal(2, vm.PendingDraftCount);
+        Assert.True(vm.DraftValues.ContainsKey("siteName"));
+        Assert.True(vm.DraftValues.ContainsKey("holidaysForSecurity"));
+        Assert.False(vm.DraftValues.ContainsKey("holdOpenRelay0"));
+
+        // Flip supportsSecurityLevels off: holidaysForSecurity is removed, siteName stays.
+        vm.ApplyGateCapabilities(new GateCapabilities
+        {
+            SystemFamily = SystemFamilies.Series30,
+            SupportsSecurityLevels = false,
+            SupportsRelay0 = false,
+        }, gatePhone: "5550100");
+        Assert.Equal(1, vm.PendingDraftCount);
+        Assert.True(vm.DraftValues.ContainsKey("siteName"));
+        Assert.False(vm.DraftValues.ContainsKey("holidaysForSecurity"));
+    }
+
     private static HttpResponseMessage Execute(Func<HttpResponseMessage> action) => action();
 }

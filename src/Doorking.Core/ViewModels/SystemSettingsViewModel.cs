@@ -60,6 +60,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     private readonly DoorkingApiClient _api;
     private readonly BridgeAdminLockRegistry _bridgeLocks;
+    private readonly AppShellViewModel? _shell;
     private readonly SynchronizationContext? _bridgeUiContext = SynchronizationContext.Current;
     private readonly object _syncLock = new();
     private readonly LoadCancellationScope _loadScope = new();
@@ -68,10 +69,14 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     private bool _suppressEmailPortAutoAdjust;
     private GateInfoDto? _activeGate;
 
-    public SystemSettingsViewModel(DoorkingApiClient api, BridgeAdminLockRegistry bridgeLocks)
+    public SystemSettingsViewModel(
+        DoorkingApiClient api,
+        BridgeAdminLockRegistry bridgeLocks,
+        AppShellViewModel? shell = null)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _bridgeLocks = bridgeLocks;
+        _shell = shell;
         GatePhone = string.Empty;
     }
 
@@ -395,6 +400,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LiveRelaysSupported))]
+    [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
     [NotifyPropertyChangedFor(nameof(SupportsServerInitiated))]
     [NotifyPropertyChangedFor(nameof(GateConnTypeLabel))]
     [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
@@ -403,6 +409,12 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(SystemFamily))]
     [NotifyPropertyChangedFor(nameof(IsSeries1812))]
     [NotifyPropertyChangedFor(nameof(BoardInfo))]
+    [NotifyPropertyChangedFor(nameof(BoardRevision))]
+    [NotifyPropertyChangedFor(nameof(ProfileMismatchNotice))]
+    [NotifyPropertyChangedFor(nameof(AvailableSerialBauds))]
+    [NotifyPropertyChangedFor(nameof(SupportsMemPlus))]
+    [NotifyPropertyChangedFor(nameof(SupportsApb))]
+    [NotifyPropertyChangedFor(nameof(AreaCodeModes))]
     [NotifyPropertyChangedFor(nameof(BoardSummaryText))]
     [NotifyPropertyChangedFor(nameof(BoardFirmwareNotices))]
     [NotifyPropertyChangedFor(nameof(BoardFirmwareNoticeText))]
@@ -411,6 +423,17 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(MaxRelays))]
     [NotifyPropertyChangedFor(nameof(AllowedPortsHint))]
     public partial GateLoginDto? GateLogin { get; set; }
+
+    partial void OnGateLoginChanged(GateLoginDto? value) => RelayHolds = value?.RelayHolds ?? [];
+
+    [ObservableProperty]
+    public partial IReadOnlyList<BoardModelInfoDto> BoardModels { get; set; } = [];
+
+    [ObservableProperty]
+    public partial IReadOnlyList<string> BoardRevisions { get; set; } = [];
+
+    [ObservableProperty]
+    public partial IReadOnlyList<RelayHoldDto> RelayHolds { get; set; } = [];
 
     [ObservableProperty]
     public partial GateInfoDto? MatchedGate { get; set; }
@@ -437,11 +460,18 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     private void NotifyGateCapabilitiesChanged()
     {
         OnPropertyChanged(nameof(LiveRelaysSupported));
+        OnPropertyChanged(nameof(LiveRelaysUnavailableNote));
         OnPropertyChanged(nameof(SupportsServerInitiated));
         OnPropertyChanged(nameof(ConnTypeOptions));
         OnPropertyChanged(nameof(SystemFamily));
         OnPropertyChanged(nameof(IsSeries1812));
         OnPropertyChanged(nameof(BoardInfo));
+        OnPropertyChanged(nameof(BoardRevision));
+        OnPropertyChanged(nameof(ProfileMismatchNotice));
+        OnPropertyChanged(nameof(AvailableSerialBauds));
+        OnPropertyChanged(nameof(SupportsMemPlus));
+        OnPropertyChanged(nameof(SupportsApb));
+        OnPropertyChanged(nameof(AreaCodeModes));
         OnPropertyChanged(nameof(BoardSummaryText));
         OnPropertyChanged(nameof(BoardFirmwareNotices));
         OnPropertyChanged(nameof(BoardFirmwareNoticeText));
@@ -470,6 +500,20 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     private GateCapabilities Capabilities =>
         GateLogin?.Capabilities ?? FallbackGate?.Capabilities ?? GateCapabilities.EmptyRestricted;
+
+    public string? BoardRevision => GateLogin is not null ? GateLogin.BoardRevision : FallbackGate?.BoardRevision;
+
+    public string? ProfileMismatchNotice =>
+        ConnTypeHelper.FormatProfileMismatchNotice(SystemFamily, GateLogin?.ProfileCheck);
+
+    public IReadOnlyList<int> AvailableSerialBauds =>
+        ConnTypeHelper.NormalizeSerialBauds(Capabilities.SerialBauds);
+
+    public bool SupportsMemPlus => Capabilities.SupportsMemPlus;
+
+    public bool SupportsApb => Capabilities.SupportsApb;
+
+    public IReadOnlyList<int> AreaCodeModes => Capabilities.AreaCodeModes;
 
     public bool SupportsHiddenDirectory => Capabilities.SupportsHiddenDirectory;
 
@@ -503,10 +547,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         get
         {
             var current = GateLogin?.ConnType;
-            var allowed = Capabilities.AllowedConnTypes;
-            return ConnTypeHelper.GetAvailableOptions(Transports, current)
-                .Where(option => option.Value == current || allowed.Contains(option.Value))
-                .ToArray();
+            return ConnTypeHelper.GetAvailableOptions(Transports, current, Capabilities.AllowedConnTypes);
         }
     }
 
@@ -514,6 +555,16 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     /// <summary>False when the gate's connection type has no live relays, so Buzz Me In cannot work.</summary>
     public bool LiveRelaysSupported => Capabilities.LiveRelays;
+
+    public string LiveRelaysUnavailableNote =>
+        LiveRelaysSupported
+            ? string.Empty
+            : ConnTypeHelper.GetLiveRelaysUnavailableNote(
+                GateLogin?.ConnType ?? FallbackGate?.ConnType,
+                SystemFamily,
+                Capabilities.LiveRelaysReason,
+                BoardRevision,
+                Capabilities.LiveRelaysMessage);
 
     /// <summary>False when the gate is synced from a desktop browser via Web Serial (Local RS-232).</summary>
     public bool SupportsServerInitiated => Capabilities.ServerInitiated;
@@ -713,6 +764,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         SessionHubOrigin = session?.HubOrigin;
         SessionVerifiedGateCount = session?.VerifiedGateCount;
         Transports = session?.Transports;
+        BoardModels = session?.BoardModels ?? [];
+        BoardRevisions = session?.BoardRevisions ?? [];
     }
 
     /// <summary>
@@ -724,6 +777,13 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(request);
         var savedType = ConnTypeHelper.Normalize(GateLogin?.ConnType);
         var targetType = string.IsNullOrWhiteSpace(request.ConnType) ? savedType : ConnTypeHelper.Normalize(request.ConnType);
+        if (Capabilities.AllowedConnTypes.Count > 0
+            && !string.Equals(targetType, savedType, StringComparison.Ordinal)
+            && !Capabilities.AllowedConnTypes.Contains(targetType))
+        {
+            return $"{ConnTypeHelper.GetLabel(targetType)} is not supported for {SystemFamilies.FamilyShortLabel(SystemFamily)} gates.";
+        }
+
         var saved = targetType == savedType
             || (!ConnTypeHelper.IsDirect(targetType) && !ConnTypeHelper.IsClient(targetType)
                 && !ConnTypeHelper.IsDirect(savedType) && !ConnTypeHelper.IsClient(savedType))
@@ -740,8 +800,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                     return ConnTypeHelper.LocalSerialMasterCodeError;
                 }
 
-                return request.SerialBaud is { } localBaud && !ConnTypeHelper.SerialBaudRates.Contains(localBaud)
-                    ? "Serial baud rate must be 9600 or 19200."
+                return request.SerialBaud is { } localBaud && !AvailableSerialBauds.Contains(localBaud)
+                    ? $"Serial baud rate must be {string.Join(" or ", AvailableSerialBauds)}."
                     : null;
             case ConnTypes.NetworkTcp:
                 if (!Has(request.NetHost ?? saved?.NetHost))
@@ -756,8 +816,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                     return "Serial device is required for an RS-232 link (e.g. COM3 or /dev/ttyUSB0).";
                 }
 
-                return request.SerialBaud is { } baud && !ConnTypeHelper.SerialBaudRates.Contains(baud)
-                    ? "Serial baud rate must be 9600 or 19200."
+                return request.SerialBaud is { } baud && !AvailableSerialBauds.Contains(baud)
+                    ? $"Serial baud rate must be {string.Join(" or ", AvailableSerialBauds)}."
                     : null;
             case ConnTypes.SerialBridge:
                 // A bridge must already be claimed for this gate (Claim bridge below); the choice is sent as bridgeDevice.
@@ -1000,12 +1060,14 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         if (validationError is not null)
         {
             BannerMessage = null;
+            WarningMessage = null;
             ErrorMessage = validationError;
             return;
         }
 
         IsBusy = true;
         ErrorMessage = null;
+        WarningMessage = null;
         BannerMessage = null;
 
         var phone = GatePhone;
@@ -1014,40 +1076,136 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             var reply = await _api.UpdateGateLoginAsync(phone, request, ct);
             if (!reply.Checking)
             {
-                GateLogin = await _api.GetGateLoginAsync(phone, ct);
-                BannerMessage = "Gate connection updated.";
+                var updated = await _api.GetGateLoginAsync(phone, ct);
+                if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
+                {
+                    GateLogin = updated;
+                    BannerMessage = "Gate connection updated.";
+                }
+
+                await ApplySavedGateConnectionToShellAsync(phone, updated, ct);
                 return;
             }
 
             IsGateLoginChecking = true;
             BannerMessage = "Checking the new master code or connection type with a residents pull. It is saved when the pull succeeds.";
             var job = await WaitForGateJobAsync(phone, ct);
-            GateLogin = await _api.GetGateLoginAsync(phone, ct);
+            var refreshed = await _api.GetGateLoginAsync(phone, ct);
+            if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            {
+                GateLogin = refreshed;
 
-            if (job is null || string.Equals(job.State, "running", StringComparison.OrdinalIgnoreCase))
-            {
-                BannerMessage = "The check is still running. See the gate job for progress.";
+                if (job is null || string.Equals(job.State, "running", StringComparison.OrdinalIgnoreCase))
+                {
+                    BannerMessage = "The check is still running. See the gate job for progress.";
+                }
+                else if (string.Equals(job.State, "failed", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(job.State, "error", StringComparison.OrdinalIgnoreCase))
+                {
+                    BannerMessage = null;
+                    ErrorMessage = string.IsNullOrWhiteSpace(job.Error)
+                        ? "Not saved: the residents pull failed."
+                        : $"Not saved: {job.Error}";
+                }
+                else
+                {
+                    BannerMessage = $"Gate login saved. Connection type: {GateConnTypeLabel}.";
+                }
             }
-            else if (string.Equals(job.State, "failed", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(job.State, "error", StringComparison.OrdinalIgnoreCase))
+
+            await ApplySavedGateConnectionToShellAsync(phone, refreshed, ct);
+        }
+        catch (DoorkingApiException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Conflict)
+        {
+            if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
             {
-                BannerMessage = null;
-                ErrorMessage = string.IsNullOrWhiteSpace(job.Error)
-                    ? "Not saved: the residents pull failed."
-                    : $"Not saved: {job.Error}";
+                ErrorMessage = ex.Message;
             }
-            else
+
+            // Refresh only RelayHolds on 409 so unsaved form state and the refusal message remain intact.
+            var refreshed = await TryApiCallAsync(() => _api.GetGateLoginAsync(phone, ct), ct);
+            if (refreshed is not null && string.Equals(GatePhone, phone, StringComparison.Ordinal))
             {
-                BannerMessage = $"Gate login saved. Connection type: {GateConnTypeLabel}.";
+                RelayHolds = refreshed.RelayHolds;
             }
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            {
+                ErrorMessage = ex.Message;
+            }
         }
         finally
         {
             IsGateLoginChecking = false;
+            IsBusy = false;
+        }
+    }
+
+    private async Task ApplySavedGateConnectionToShellAsync(string phone, GateLoginDto login, CancellationToken ct)
+    {
+        if (_shell is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _shell.ApplySavedGateConnectionAsync(phone, login, ct);
+        }
+        catch (Exception ex)
+        {
+            if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            {
+                WarningMessage = $"Saved the gate connection, but could not refresh relays: {ex.Message}";
+            }
+        }
+    }
+
+    public async Task RemoveRelayHoldRecordAsync(int relay, CancellationToken ct = default)
+    {
+        if (!IsAdmin || IsBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+        var phone = GatePhone;
+
+        try
+        {
+            var holds = await _api.RemoveRelayHoldRecordAsync(phone, relay, ct);
+            if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            {
+                RelayHolds = holds;
+                BannerMessage = $"Removed hold record for relay {relay}.";
+            }
+        }
+        catch (DoorkingApiException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            {
+                ErrorMessage = ex.Message;
+            }
+
+            var refreshed = await TryApiCallAsync(() => _api.GetGateLoginAsync(phone, ct), ct);
+            if (refreshed is not null && string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            {
+                RelayHolds = refreshed.RelayHolds;
+            }
+        }
+        catch (Exception ex)
+        {
+            if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            {
+                ErrorMessage = ex.Message;
+            }
+        }
+        finally
+        {
             IsBusy = false;
         }
     }
@@ -1530,9 +1688,13 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
+            var effectiveConfig = !Capabilities.SupportsApb
+                && !string.Equals(gateConfig.AntiPassBack, "N", StringComparison.OrdinalIgnoreCase)
+                ? gateConfig with { AntiPassBack = "N" }
+                : gateConfig;
             Prefs = await _api.UpdatePrefsAsync(
                 GatePhone,
-                new GatePrefsUpdate { GateConfig = gateConfig },
+                new GatePrefsUpdate { GateConfig = effectiveConfig },
                 ct);
             BannerMessage = "Gate configuration saved.";
             GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
@@ -1549,7 +1711,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     public async Task SaveTrackerEnabledAsync(bool enabled, CancellationToken ct = default)
     {
-        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone) || !Capabilities.SupportsTracker)
+        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone) || (enabled && !Capabilities.SupportsTracker))
         {
             return;
         }

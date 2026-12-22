@@ -152,35 +152,59 @@ public sealed partial class SystemSettingsControl
                     : null;
             var masterCode = MasterCodePasswordBox.Password.Trim();
             var masterCodeOrNull = string.IsNullOrEmpty(masterCode) ? null : masterCode;
+            var stored = _vm.GateLogin;
+            var (modelDiff, revisionDiff, memPlusDiff) = ConnTypeHelper.BuildBoardProfileDiff(
+                stored?.BoardModel,
+                stored?.BoardRevision,
+                stored?.MemPlus,
+                _selectedGateBoardModel,
+                _selectedGateBoardRevision,
+                _selectedGateMemPlus,
+                _vm.SupportsMemPlus);
             var request = selectedConnType switch
             {
                 ConnTypes.LocalSerial => new GateLoginUpdateRequest(
                     dksUser: null,
                     masterCode: masterCodeOrNull,
                     connType: connTypeChange,
-                    serialBaud: SelectedGateSerialBaud()),
+                    serialBaud: SelectedGateSerialBaud(),
+                    boardModel: modelDiff,
+                    boardRevision: revisionDiff,
+                    memPlus: memPlusDiff),
                 ConnTypes.NetworkTcp => new GateLoginUpdateRequest(
                     dksUser: null,
                     masterCode: masterCodeOrNull,
                     connType: connTypeChange,
                     netHost: GateNetHost.Trim(),
-                    netPort: double.IsNaN(GateNetPort) ? Series1812Helper.DefaultNetPort(_vm.SystemFamily) : (int)Math.Round(GateNetPort)),
+                    netPort: double.IsNaN(GateNetPort) ? Series1812Helper.DefaultNetPort(_vm.SystemFamily) : (int)Math.Round(GateNetPort),
+                    boardModel: modelDiff,
+                    boardRevision: revisionDiff,
+                    memPlus: memPlusDiff),
                 ConnTypes.Rs232 => new GateLoginUpdateRequest(
                     dksUser: null,
                     masterCode: masterCodeOrNull,
                     connType: connTypeChange,
                     serialDevice: GateSerialDevice.Trim(),
-                    serialBaud: SelectedGateSerialBaud()),
+                    serialBaud: SelectedGateSerialBaud(),
+                    boardModel: modelDiff,
+                    boardRevision: revisionDiff,
+                    memPlus: memPlusDiff),
                 ConnTypes.SerialBridge => new GateLoginUpdateRequest(
                     dksUser: null,
                     masterCode: masterCodeOrNull,
-                    connType: connTypeChange),
+                    connType: connTypeChange,
+                    boardModel: modelDiff,
+                    boardRevision: revisionDiff,
+                    memPlus: memPlusDiff),
                 _ => new GateLoginUpdateRequest(
                     dksUser: DksUser.Trim(),
                     dksPassword: string.IsNullOrEmpty(DksPasswordBox.Password) ? null : DksPasswordBox.Password,
                     masterCode: masterCodeOrNull,
                     connType: connTypeChange,
-                    dksPhone: GateDksPhone.Trim()),
+                    dksPhone: GateDksPhone.Trim(),
+                    boardModel: modelDiff,
+                    boardRevision: revisionDiff,
+                    memPlus: memPlusDiff),
             };
 
             await _vm.SaveGateLoginAsync(request);
@@ -188,11 +212,6 @@ public sealed partial class SystemSettingsControl
             {
                 DksPasswordBox.Password = string.Empty;
                 MasterCodePasswordBox.Password = string.Empty;
-            }
-
-            if (_vm.GateLogin is { } savedLogin)
-            {
-                _shellVm.UpdateActiveGateConnection(savedLogin.ConnType, savedLogin.Capabilities);
             }
 
             ApplySync(
@@ -261,13 +280,186 @@ public sealed partial class SystemSettingsControl
         OnPropertyChanged(nameof(IsMasterCodeEditable));
     }
 
+    private void OnGateBoardModelSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingGateProfile)
+        {
+            return;
+        }
+
+        var index = GateBoardModelComboBox.SelectedIndex;
+        _selectedGateBoardModel = index >= 0 && index < _gateBoardModelValues.Count && !string.IsNullOrEmpty(_gateBoardModelValues[index])
+            ? _gateBoardModelValues[index]
+            : null;
+        if (_selectedGateBoardModel is null)
+        {
+            _selectedGateBoardRevision = null;
+        }
+
+        RebuildGateBoardRevisionItems(_selectedGateBoardRevision);
+        OnPropertyChanged(nameof(ShowBoardRevisionSelector));
+    }
+
+    private void OnGateBoardRevisionSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingGateProfile)
+        {
+            return;
+        }
+
+        var index = GateBoardRevisionComboBox.SelectedIndex;
+        _selectedGateBoardRevision = index >= 0 && index < _gateBoardRevisionValues.Count && !string.IsNullOrEmpty(_gateBoardRevisionValues[index])
+            ? _gateBoardRevisionValues[index]
+            : null;
+    }
+
+    private void OnGateMemPlusSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingGateProfile)
+        {
+            return;
+        }
+
+        var tag = (GateMemPlusComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+        _selectedGateMemPlus = string.IsNullOrEmpty(tag) ? null : tag;
+    }
+
+    private void RebuildGateBoardModelItems(string? storedModel)
+    {
+        if (GateBoardModelComboBox is null)
+        {
+            return;
+        }
+
+        var models = _vm.BoardModels
+            .Where(m => string.Equals(m.SystemFamily, _vm.SystemFamily, StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.Model)
+            .Where(m => !string.IsNullOrWhiteSpace(m))
+            .ToList();
+        var normalized = string.IsNullOrWhiteSpace(storedModel) ? string.Empty : storedModel.Trim();
+        if (normalized.Length > 0 && !models.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+        {
+            models.Add(normalized);
+        }
+
+        var values = new List<string>(models.Count + 1) { string.Empty };
+        values.AddRange(models);
+        _gateBoardModelValues = values;
+
+        _isSyncingGateProfile = true;
+        try
+        {
+            GateBoardModelComboBox.Items.Clear();
+            GateBoardModelComboBox.Items.Add("Not set");
+            foreach (var model in models)
+            {
+                GateBoardModelComboBox.Items.Add(model);
+            }
+
+            var idx = normalized.Length > 0
+                ? values.FindIndex(v => string.Equals(v, normalized, StringComparison.OrdinalIgnoreCase))
+                : 0;
+            GateBoardModelComboBox.SelectedIndex = idx >= 0 ? idx : 0;
+            _selectedGateBoardModel = GateBoardModelComboBox.SelectedIndex > 0
+                ? values[GateBoardModelComboBox.SelectedIndex]
+                : null;
+        }
+        finally
+        {
+            _isSyncingGateProfile = false;
+        }
+    }
+
+    private void RebuildGateBoardRevisionItems(string? storedRevision)
+    {
+        if (GateBoardRevisionComboBox is null)
+        {
+            return;
+        }
+
+        var revs = _vm.BoardRevisions;
+        var values = new List<string>(revs.Count + 1) { string.Empty };
+        values.AddRange(revs);
+        var normalized = _selectedGateBoardModel is null || string.IsNullOrWhiteSpace(storedRevision)
+            ? string.Empty
+            : storedRevision.Trim();
+        if (normalized.Length > 0 && !values.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+        {
+            values.Add(normalized);
+        }
+
+        _gateBoardRevisionValues = values;
+
+        _isSyncingGateProfile = true;
+        try
+        {
+            GateBoardRevisionComboBox.Items.Clear();
+            GateBoardRevisionComboBox.Items.Add("Unknown");
+            for (var i = 1; i < values.Count; i++)
+            {
+                var rev = values[i];
+                GateBoardRevisionComboBox.Items.Add(string.Equals(rev, "Z", StringComparison.OrdinalIgnoreCase) ? "Z or higher" : rev);
+            }
+
+            var idx = normalized.Length > 0
+                ? values.FindIndex(v => string.Equals(v, normalized, StringComparison.OrdinalIgnoreCase))
+                : 0;
+            GateBoardRevisionComboBox.SelectedIndex = idx >= 0 ? idx : 0;
+            _selectedGateBoardRevision = GateBoardRevisionComboBox.SelectedIndex > 0
+                ? values[GateBoardRevisionComboBox.SelectedIndex]
+                : null;
+        }
+        finally
+        {
+            _isSyncingGateProfile = false;
+        }
+    }
+
+    private void SelectGateMemPlus(string? storedMemPlus)
+    {
+        if (GateMemPlusComboBox is null)
+        {
+            return;
+        }
+
+        var normalized = string.IsNullOrWhiteSpace(storedMemPlus) ? string.Empty : storedMemPlus.Trim().ToUpperInvariant();
+        _isSyncingGateProfile = true;
+        try
+        {
+            XamlHelpers.SelectComboByTag(GateMemPlusComboBox, normalized, 0);
+            var tag = (GateMemPlusComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+            _selectedGateMemPlus = string.IsNullOrEmpty(tag) ? null : tag;
+        }
+        finally
+        {
+            _isSyncingGateProfile = false;
+        }
+    }
+
+    private void RebuildGateSerialBaudItems(IReadOnlyList<int> allowedRates, int? selectedBaud)
+    {
+        if (GateSerialBaudComboBox is null)
+        {
+            return;
+        }
+
+        var rates = ConnTypeHelper.NormalizeSerialBauds(allowedRates);
+        _gateSerialBaudOptions = rates;
+        GateSerialBaudComboBox.Items.Clear();
+        foreach (var baud in rates)
+        {
+            GateSerialBaudComboBox.Items.Add(baud.ToString(CultureInfo.InvariantCulture));
+        }
+
+        SelectGateSerialBaud(ConnTypeHelper.ResolveSerialBaud(rates, selectedBaud));
+    }
+
     private void SelectGateSerialBaud(int baud)
     {
-        var rates = ConnTypeHelper.SerialBaudRates;
-        var index = 0;
-        for (var i = 0; i < rates.Count; i++)
+        var index = _gateSerialBaudOptions.Count > 0 ? 0 : -1;
+        for (var i = 0; i < _gateSerialBaudOptions.Count; i++)
         {
-            if (rates[i] == baud)
+            if (_gateSerialBaudOptions[i] == baud)
             {
                 index = i;
                 break;
@@ -280,8 +472,138 @@ public sealed partial class SystemSettingsControl
     private int SelectedGateSerialBaud()
     {
         var index = GateSerialBaudComboBox.SelectedIndex;
-        var rates = ConnTypeHelper.SerialBaudRates;
-        return index >= 0 && index < rates.Count ? rates[index] : ConnTypeHelper.DefaultSerialBaud;
+        return index >= 0 && index < _gateSerialBaudOptions.Count
+            ? _gateSerialBaudOptions[index]
+            : ConnTypeHelper.DefaultSerialBaud;
+    }
+
+    private void RebuildRelayHolds()
+    {
+        if (RelayHoldsSection is null || RelayHoldsPanel is null)
+        {
+            return;
+        }
+
+        var holds = _vm.RelayHolds;
+        _relayHoldRemoveButtons.Clear();
+        RelayHoldsPanel.Children.Clear();
+        if (holds.Count == 0)
+        {
+            RelayHoldsSection.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        Style? captionStyle = Application.Current.Resources.TryGetValue("CaptionTextBlockStyle", out var capObj) && capObj is Style cap
+            ? cap
+            : null;
+        Style? bodyStrongStyle = Application.Current.Resources.TryGetValue("BodyStrongTextBlockStyle", out var bodyObj) && bodyObj is Style body
+            ? body
+            : null;
+        Brush? subtleBrush = Application.Current.Resources.TryGetValue("SubtleTextBrush", out var subObj) && subObj is Brush sub
+            ? sub
+            : null;
+
+        foreach (var hold in holds)
+        {
+            var relay = hold.Relay;
+            var row = new Grid { ColumnSpacing = 12 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var details = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            var label = RelayHelper.GetRelayLabel(relay, _vm.Prefs?.RelayLabels);
+            var title = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap };
+            if (bodyStrongStyle is not null)
+            {
+                title.Style = bodyStrongStyle;
+            }
+
+            var releaseText = !string.IsNullOrWhiteSpace(hold.ReleaseAt)
+                ? $"Auto-release: {XamlHelpers.FormatLocalDateTimeOrFallback(hold.ReleaseAt, hold.ReleaseAt)}"
+                : "Held until released";
+            var setByText = string.IsNullOrWhiteSpace(hold.SetBy)
+                ? string.Empty
+                : string.Equals(hold.SetBy, "(board)", StringComparison.Ordinal)
+                    ? "Seen held at the gate · "
+                    : $"Set by {hold.SetBy} · ";
+            var recordedText = string.IsNullOrWhiteSpace(hold.CreatedAt)
+                ? string.Empty
+                : $" · Recorded: {XamlHelpers.FormatLocalDateTimeOrFallback(hold.CreatedAt, hold.CreatedAt)}";
+            var meta = new TextBlock { Text = $"{setByText}{releaseText}{recordedText}", TextWrapping = TextWrapping.Wrap };
+            if (captionStyle is not null)
+            {
+                meta.Style = captionStyle;
+            }
+
+            if (subtleBrush is not null)
+            {
+                meta.Foreground = subtleBrush;
+            }
+
+            details.Children.Add(title);
+            details.Children.Add(meta);
+
+            if (!string.IsNullOrWhiteSpace(hold.LastError))
+            {
+                var err = new TextBlock { Text = hold.LastError, TextWrapping = TextWrapping.Wrap };
+                if (captionStyle is not null)
+                {
+                    err.Style = captionStyle;
+                }
+
+                if (Application.Current.Resources.TryGetValue("DangerAccentBrush", out var dangerObj) && dangerObj is Brush danger)
+                {
+                    err.Foreground = danger;
+                }
+
+                details.Children.Add(err);
+            }
+
+            Grid.SetColumn(details, 0);
+            row.Children.Add(details);
+
+            var removeBtn = new Button
+            {
+                Content = "Remove record",
+                VerticalAlignment = VerticalAlignment.Center,
+                IsEnabled = IsAdmin && !IsBusy,
+            };
+            AutomationProperties.SetAutomationId(removeBtn, $"RemoveRelayHoldButton_{relay}");
+            removeBtn.Click += async (_, _) =>
+            {
+                await UiErrorGuard.RunAsync(async () =>
+                {
+                    var message = $"This does not release the relay and sends nothing to the gate. It only removes the app's record that {label} is held open. Use it after checking at the gate that the relay is not held.";
+                    if (!string.IsNullOrWhiteSpace(hold.ReleaseAt))
+                    {
+                        message += " Its scheduled auto-release timer will also be dropped.";
+                    }
+
+                    var confirmed = await _dialogService.ShowConfirmAsync(
+                        () => XamlRoot,
+                        $"Remove hold record for {label}?",
+                        message,
+                        primaryButtonText: "Remove record",
+                        closeButtonText: "Cancel",
+                        automationId: $"RemoveRelayHoldConfirmDialog_{relay}");
+                    if (!confirmed)
+                    {
+                        return;
+                    }
+
+                    await _vm.RemoveRelayHoldRecordAsync(relay);
+                },
+                    msg => ErrorText = msg,
+                    "SystemSettingsControl.RemoveRelayHoldRecord");
+            };
+            _relayHoldRemoveButtons.Add(removeBtn);
+            Grid.SetColumn(removeBtn, 1);
+            row.Children.Add(removeBtn);
+
+            RelayHoldsPanel.Children.Add(row);
+        }
+
+        RelayHoldsSection.Visibility = Visibility.Visible;
     }
 
     private async void OnShareGateClick(object sender, RoutedEventArgs e)

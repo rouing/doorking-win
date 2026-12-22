@@ -219,6 +219,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             if (SetField(ref _isBusy, value))
             {
                 OnPropertyChanged(nameof(CanSaveDrafts));
+                OnPropertyChanged(nameof(CanDiscardDrafts));
                 OnPropertyChanged(nameof(IsEmptyState));
             }
         }
@@ -233,6 +234,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             {
                 OnPropertyChanged(nameof(HasPendingDrafts));
                 OnPropertyChanged(nameof(CanSaveDrafts));
+                OnPropertyChanged(nameof(CanDiscardDrafts));
                 OnPropertyChanged(nameof(PendingDraftsBadgeText));
             }
         }
@@ -242,7 +244,8 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
     public bool ShowSeries30Sections => HasFields && !IsSeries1812SchemaMode;
     public bool ShowSeries30SelectorBar => IsSelectorBarVisible && !IsSeries1812SchemaMode;
     public bool HasPendingDrafts => PendingDraftCount > 0;
-    public bool CanSaveDrafts => PendingDraftCount > 0 && !IsBusy;
+    public bool CanSaveDrafts => PendingDraftCount > 0 && !IsBusy && !_vm.HasRelayEntryCodeRangeErrors;
+    public bool CanDiscardDrafts => PendingDraftCount > 0 && !IsBusy;
 
     public string PendingDraftsBadgeText =>
         string.Format(CultureInfo.CurrentCulture, "{0} unsaved change(s)", PendingDraftCount);
@@ -384,7 +387,8 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
         var activeGroup = _lockedSchemaGroup ?? (SchemaGroupSelectorBar.SelectedItem as SelectorBarItem)?.Tag as string ?? _vm.SelectedGroup;
         var rows = _vm.Snapshot(_vm.AllFields)
-            .Where(f => string.IsNullOrWhiteSpace(activeGroup) || string.Equals(f.Group, activeGroup, StringComparison.Ordinal))
+            .Where(f => (string.IsNullOrWhiteSpace(activeGroup) || string.Equals(f.Group, activeGroup, StringComparison.Ordinal))
+                && _vm.IsSettingVisible(f))
             .ToList();
 
         SchemaSettingsPanelBuilder.PopulateGroupPanel(
@@ -654,7 +658,8 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         if (e.PropertyName is nameof(BoardSettingsViewModel.Prefs)
             or nameof(BoardSettingsViewModel.PulledAt)
             or nameof(BoardSettingsViewModel.SavedAt)
-            or nameof(BoardSettingsViewModel.IsEightLineDisplayPreferred))
+            or nameof(BoardSettingsViewModel.IsEightLineDisplayPreferred)
+            or nameof(BoardSettingsViewModel.Capabilities))
         {
             Interlocked.Exchange(ref _pendingDataDirty, 1);
         }
@@ -711,8 +716,11 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         ErrorText = _vm.ErrorMessage ?? string.Empty;
         BannerText = _vm.BannerMessage ?? string.Empty;
 
+        OnPropertyChanged(nameof(CanSaveDrafts));
+        OnPropertyChanged(nameof(CanDiscardDrafts));
         OnPropertyChanged(nameof(HasFields));
         OnPropertyChanged(nameof(IsEmptyState));
+        UpdateRelayEntryRangeErrors();
 
         var timeParts = new List<string>(2);
         var pulled = TimestampFormatter.FormatLocalDateTime(_vm.PulledAt);

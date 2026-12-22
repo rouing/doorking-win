@@ -72,7 +72,7 @@
                 AutomationProperties.AutomationId="BoardSettingsDiscardButton"
                 Content="Discard Draft"
                 VerticalAlignment="Center"
-                IsEnabled="{x:Bind CanSaveDrafts, Mode=OneWay}"
+                IsEnabled="{x:Bind CanDiscardDrafts, Mode=OneWay}"
                 Click="OnDiscardDraftsClick" />
 
             <Button
@@ -298,7 +298,7 @@
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsHolidaysSection), Mode=OneWay}">
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
                             <StackPanel Spacing="12">
-                                <Grid ColumnSpacing="12">
+                                <Grid x:Name="HolidaysForSecurityRow" ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -845,7 +845,7 @@
                                 </StackPanel>
 
                                 <!-- Outside Line Digit -->
-                                <StackPanel Spacing="6">
+                                <StackPanel x:Name="OutsideLineDigitPanel" Spacing="6">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <TextBlock Text="Outside Line Digit" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
                                         <Border x:Name="OutsideLineModifiedBadge" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">

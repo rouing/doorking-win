@@ -123,6 +123,17 @@ public static class XamlHelpers
     public static string FormatSendChangeSummary(string label, string change) =>
         string.IsNullOrWhiteSpace(change) ? label : $"{label} ({change})";
 
+    public static string FormatProfileBlockerSummary(string label, IReadOnlyList<SendFieldChangeDto>? fields)
+    {
+        if (fields is null || fields.Count == 0)
+        {
+            return label;
+        }
+
+        var names = string.Join(", ", fields.Select(f => f.Field).Where(s => !string.IsNullOrWhiteSpace(s)));
+        return string.IsNullOrWhiteSpace(names) ? label : $"{label}: {names}";
+    }
+
     public static string FormatFallback(string? value, string? fallback) =>
         string.IsNullOrWhiteSpace(value) ? (fallback ?? string.Empty) : value;
 

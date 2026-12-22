@@ -168,13 +168,35 @@ public sealed partial class StaffShellPage
         entryRow.Children.Add(entryCodeBox);
         entryRow.Children.Add(generateCodeButton);
 
+        var supportsCards = _vm.SupportsCards;
+        var hasExistingCards = existing is { Cards.Count: > 0 };
+        var showCardsInput = supportsCards || hasExistingCards;
         var cardsBox = new TextBox
         {
             Header = "Cards / Remotes (comma-separated)",
-            Text = existing is { Cards.Count: > 0 } ? string.Join(", ", existing.Cards) : string.Empty,
+            Text = hasExistingCards ? string.Join(", ", existing!.Cards) : string.Empty,
             PlaceholderText = "e.g. 12345, 67890",
+            Visibility = showCardsInput ? Visibility.Visible : Visibility.Collapsed,
         };
         AutomationProperties.SetAutomationId(cardsBox, "ResidentDialogCardsBox");
+
+        var cardsUnsupportedNote = new TextBlock
+        {
+            Text = "This board profile does not support adding cards. You can clear existing cards, but new cards cannot be added.",
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = !supportsCards && hasExistingCards ? Visibility.Visible : Visibility.Collapsed,
+        };
+        if (Application.Current.Resources.TryGetValue("CaptionTextBlockStyle", out var cardsNoteStyleObj)
+            && cardsNoteStyleObj is Style cardsNoteStyle)
+        {
+            cardsUnsupportedNote.Style = cardsNoteStyle;
+        }
+
+        if (Application.Current.Resources.TryGetValue("SubtleTextBrush", out var cardsNoteBrushObj)
+            && cardsNoteBrushObj is Brush cardsNoteBrush)
+        {
+            cardsUnsupportedNote.Foreground = cardsNoteBrush;
+        }
 
         var emailBox = new TextBox
         {
@@ -232,6 +254,7 @@ public sealed partial class StaffShellPage
         formStack.Children.Add(phoneBox);
         formStack.Children.Add(entryRow);
         formStack.Children.Add(cardsBox);
+        formStack.Children.Add(cardsUnsupportedNote);
         formStack.Children.Add(emailBox);
         formStack.Children.Add(portalToggle);
         formStack.Children.Add(noteBox);
@@ -294,9 +317,23 @@ public sealed partial class StaffShellPage
 
                     var selectedType = typeCombo.SelectedItem as string ?? "Resident";
                     var isVendor = string.Equals(selectedType, "Vendor", StringComparison.OrdinalIgnoreCase);
-                    var cards = cardsBox.Text
-                        .Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                        .ToList();
+                    List<string>? cards = showCardsInput
+                        ? cardsBox.Text
+                            .Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                            .ToList()
+                        : null;
+
+                    if (!supportsCards && hasExistingCards && cards is { Count: > 0 })
+                    {
+                        var allowedExisting = new HashSet<string>(existing!.Cards, StringComparer.OrdinalIgnoreCase);
+                        if (cards.Any(c => !allowedExisting.Contains(c)))
+                        {
+                            validationText.Text = "This board profile does not support adding cards. You can clear existing cards, but new cards cannot be added.";
+                            validationText.Visibility = Visibility.Visible;
+                            args.Cancel = true;
+                            return;
+                        }
+                    }
 
                     builtRequest = new ResidentEditRequest
                     {

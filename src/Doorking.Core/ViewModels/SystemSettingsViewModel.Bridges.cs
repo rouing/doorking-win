@@ -207,9 +207,14 @@ public sealed partial class SystemSettingsViewModel
         {
             // The server switched the gate to serial_bridge; refresh the saved connection shown in Gate Login.
             var saved = await ViewModelApiHelper.TryApiCallAsync(() => _api.GetGateLoginAsync(phone, ct), ct);
-            if (saved is not null && phone == GatePhone)
+            if (saved is not null)
             {
-                GateLogin = saved;
+                if (string.Equals(phone, GatePhone, StringComparison.Ordinal))
+                {
+                    GateLogin = saved;
+                }
+
+                await ApplySavedGateConnectionToShellAsync(phone, saved, ct);
             }
         }
 

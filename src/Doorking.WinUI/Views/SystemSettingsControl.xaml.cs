@@ -48,13 +48,15 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         GateEmail = 1 << 16,
         ConnTypeOptions = 1 << 17,
         Bridges = 1 << 18,
+        RelayHolds = 1 << 19,
+        BoardProfileOptions = 1 << 20,
         PortalSection = PrefsPortal | Reports | Requests,
         GateConfigSection = PrefsGateConfig,
         CamerasSection = Cameras | CameraTest,
         IntegrationsSection = ApiKeys | Webhooks,
-        All = Status | GateLogin | PrefsGeneral | PrefsPortal | PrefsGateConfig | Cameras | CameraTest
+        All = Status | GateLogin | BoardProfileOptions | PrefsGeneral | PrefsPortal | PrefsGateConfig | Cameras | CameraTest
             | GateUsers | ApiKeys | Webhooks | Reports | Requests | ExtraRecipients | Branding | GateSso
-            | CustomDomain | GateEmail | ConnTypeOptions | Bridges,
+            | CustomDomain | GateEmail | ConnTypeOptions | Bridges | RelayHolds,
     }
 
     private enum EditGateUserDialogAction
@@ -94,7 +96,15 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private string _connTypeHelpText = string.Empty;
     private string _selectedGateConnType = ConnTypes.DksCellular;
     private IReadOnlyList<ConnTypeOption> _gateConnTypeOptions = [];
+    private IReadOnlyList<string> _gateBoardModelValues = [];
+    private IReadOnlyList<string> _gateBoardRevisionValues = [];
+    private IReadOnlyList<int> _gateSerialBaudOptions = ConnTypeHelper.SerialBaudRates;
+    private readonly List<Button> _relayHoldRemoveButtons = [];
+    private string? _selectedGateBoardModel;
+    private string? _selectedGateBoardRevision;
+    private string? _selectedGateMemPlus;
     private bool _isSyncingGateConnType;
+    private bool _isSyncingGateProfile;
     private string _gateDksPhone = string.Empty;
     private string _gateNetHost = string.Empty;
     private double _gateNetPort = ConnTypeHelper.DefaultNetPort;
@@ -197,12 +207,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         _dialogService = services.GetRequiredService<DialogService>();
         InitializeComponent();
 
-        foreach (var baud in ConnTypeHelper.SerialBaudRates)
-        {
-            GateSerialBaudComboBox.Items.Add(baud.ToString(CultureInfo.InvariantCulture));
-        }
-
-        SelectGateSerialBaud(ConnTypeHelper.DefaultSerialBaud);
+        RebuildGateSerialBaudItems(_vm.AvailableSerialBauds, ConnTypeHelper.DefaultSerialBaud);
         RebuildGateConnTypeItems(ConnTypes.DksCellular);
 
         Loaded += OnLoaded;
@@ -232,6 +237,16 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public bool IsSeries1812 => _vm.IsSeries1812;
     public bool SupportsHiddenDirectory => _vm.SupportsHiddenDirectory;
     public bool SupportsTracker => _vm.SupportsTracker;
+    public bool SupportsMemPlus => _vm.SupportsMemPlus;
+    public bool SupportsApb => _vm.SupportsApb;
+    public bool ShowTrackerCard => _vm.SupportsTracker || (_vm.Prefs?.Tracker?.Enabled == true);
+    public string TrackerCardDescription => !_vm.SupportsTracker && (_vm.Prefs?.Tracker?.Enabled == true)
+        ? "Tracker is not supported by this board profile. Turning it off disables it until the profile supports Tracker."
+        : "Enable Additional Relays switches on the Live Relays page (not for 1834).";
+    public string ProfileMismatchNotice => _vm.ProfileMismatchNotice ?? string.Empty;
+    public bool HasProfileMismatchNotice => !string.IsNullOrWhiteSpace(_vm.ProfileMismatchNotice);
+    public bool ShowBoardModelSelector => _gateBoardModelValues.Count > 1;
+    public bool ShowBoardRevisionSelector => !string.IsNullOrWhiteSpace(_selectedGateBoardModel) && _vm.BoardRevisions.Count > 0;
     public string SystemFamilyDisplayLabel => _vm.SystemFamily switch
     {
         SystemFamilies.Series1812 => "DoorKing 1812",
@@ -242,7 +257,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public string BoardSummaryText => _vm.BoardSummaryText;
     public string BoardFirmwareNoticeText => _vm.BoardFirmwareNoticeText;
     public bool HasBoardFirmwareNotice => !string.IsNullOrWhiteSpace(_vm.BoardFirmwareNoticeText);
-    public bool ShowSystemFamilyCard => _vm.IsSeries1812 || _vm.BoardInfo is not null;
+    public bool ShowSystemFamilyCard => _vm.IsSeries1812 || SystemFamilies.IsSeries4e(_vm.SystemFamily) || _vm.BoardInfo is not null;
 
     public bool IsGeneralSection => string.Equals(_activeSection, "general", StringComparison.Ordinal);
     public bool IsPortalSection => string.Equals(_activeSection, "portal", StringComparison.Ordinal);
@@ -421,10 +436,9 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     }
 
     public string LiveRelaysUnavailableNote =>
-        "Buzz Me In is unavailable: " + ConnTypeHelper.GetLiveRelaysUnavailableNote(
-            _vm.GateLogin?.ConnType,
-            _vm.SystemFamily,
-            _vm.GateLogin?.Capabilities?.LiveRelaysReason);
+        string.IsNullOrWhiteSpace(_vm.LiveRelaysUnavailableNote)
+            ? string.Empty
+            : "Buzz Me In is unavailable: " + _vm.LiveRelaysUnavailableNote;
 
     public bool PortalBuzzEnabled
     {
@@ -711,15 +725,23 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 or nameof(SystemSettingsViewModel.CanSaveGateEmail)
                 or nameof(SystemSettingsViewModel.CanTestGateEmail)
                 or nameof(SystemSettingsViewModel.CanResetGateEmail) => SyncFlags.GateEmail,
+            nameof(SystemSettingsViewModel.RelayHolds) => SyncFlags.RelayHolds,
+            nameof(SystemSettingsViewModel.BoardModels)
+                or nameof(SystemSettingsViewModel.BoardRevisions) => SyncFlags.BoardProfileOptions,
             nameof(SystemSettingsViewModel.GateLogin)
                 or nameof(SystemSettingsViewModel.MatchedGate)
+                or nameof(SystemSettingsViewModel.ProfileMismatchNotice)
+                or nameof(SystemSettingsViewModel.SupportsMemPlus)
                 or nameof(SystemSettingsViewModel.SystemFamily)
                 or nameof(SystemSettingsViewModel.IsSeries1812)
                 or nameof(SystemSettingsViewModel.SupportsTracker)
                 or nameof(SystemSettingsViewModel.SupportsHiddenDirectory) => SyncFlags.GateLogin | SyncFlags.Bridges,
-            nameof(SystemSettingsViewModel.Transports) => SyncFlags.ConnTypeOptions | SyncFlags.Bridges,
+            nameof(SystemSettingsViewModel.Transports)
+                or nameof(SystemSettingsViewModel.AvailableSerialBauds) => SyncFlags.ConnTypeOptions | SyncFlags.Bridges,
+            nameof(SystemSettingsViewModel.SupportsApb)
+                or nameof(SystemSettingsViewModel.AreaCodeModes) => SyncFlags.PrefsGateConfig,
             nameof(SystemSettingsViewModel.Prefs) =>
-                SyncFlags.PrefsGeneral | SyncFlags.PrefsPortal | SyncFlags.PrefsGateConfig | SyncFlags.Cameras,
+                SyncFlags.PrefsGeneral | SyncFlags.PrefsPortal | SyncFlags.PrefsGateConfig | SyncFlags.Cameras | SyncFlags.RelayHolds,
             nameof(SystemSettingsViewModel.RepeatedDeniedEnabled)
                 or nameof(SystemSettingsViewModel.RepeatedDeniedThreshold)
                 or nameof(SystemSettingsViewModel.RepeatedDeniedWindowMinutes) => SyncFlags.PrefsGeneral,

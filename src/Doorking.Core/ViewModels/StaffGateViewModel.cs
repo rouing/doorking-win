@@ -62,6 +62,8 @@ public sealed class RelayDisplayItem
     public bool CanPulse { get; }
 }
 
+public sealed record OutOfBandConflictKey(string GatePhone, string? StartedAt, string? FinishedAt);
+
 public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 {
     private readonly DoorkingApiClient _api;
@@ -106,6 +108,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     public partial GatePrefsDto? Prefs { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OutOfBandConflict))]
     public partial string GatePhone { get; set; }
 
     [ObservableProperty]
@@ -185,6 +188,10 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     public partial BoardInfoDto? BoardInfo { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
+    public partial string? BoardRevision { get; set; }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsManualRelayRefreshOnly))]
     [NotifyPropertyChangedFor(nameof(ShouldAutoRefreshRelays))]
     [NotifyPropertyChangedFor(nameof(RelayStatusModeNote))]
@@ -197,6 +204,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(SupportsHiddenDirectory))]
     [NotifyPropertyChangedFor(nameof(SupportsCards))]
     [NotifyPropertyChangedFor(nameof(SupportsSecurityLevels))]
+    [NotifyPropertyChangedFor(nameof(SupportsDeviceTypes))]
+    [NotifyPropertyChangedFor(nameof(SupportsResidentTimeZones))]
     [NotifyPropertyChangedFor(nameof(WritesEnabled))]
     [NotifyPropertyChangedFor(nameof(WritesDisabledNote))]
     [NotifyPropertyChangedFor(nameof(CanConfirmSend))]
@@ -253,6 +262,10 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     public bool SupportsSecurityLevels => Capabilities.SupportsSecurityLevels;
 
+    public bool SupportsDeviceTypes => Capabilities.SupportsDeviceTypes;
+
+    public bool SupportsResidentTimeZones => Capabilities.SupportsResidentTimeZones;
+
     public bool WritesEnabled => Capabilities.WritesEnabled;
 
     public int MaxRelays => Capabilities.MaxRelays;
@@ -274,7 +287,12 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     public string LiveRelaysUnavailableNote =>
         SupportsLiveRelays
             ? string.Empty
-            : ConnTypeHelper.GetLiveRelaysUnavailableNote(ConnType, SystemFamily, Capabilities.LiveRelaysReason);
+            : ConnTypeHelper.GetLiveRelaysUnavailableNote(
+                ConnType,
+                SystemFamily,
+                Capabilities.LiveRelaysReason,
+                BoardRevision,
+                Capabilities.LiveRelaysMessage);
 
     public string FullImageSyncNote => UsesFullImageSync ? ConnTypeHelper.GetFullImageSyncNote(SystemFamily) : string.Empty;
 
@@ -293,6 +311,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         SystemFamily = nextFamily;
         BoardInfo = gate?.BoardInfo;
+        BoardRevision = gate?.BoardRevision;
         Capabilities = gate?.Capabilities ?? GateCapabilities.EmptyRestricted;
         OpenableRelays = gate?.OpenableRelays ?? [];
         ConnType = nextConnType;
@@ -378,12 +397,37 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsLinkOffline))]
     [NotifyPropertyChangedFor(nameof(LinkOfflineNote))]
+    [NotifyPropertyChangedFor(nameof(IsOutOfBandConflict))]
+    [NotifyPropertyChangedFor(nameof(OutOfBandConflict))]
+    [NotifyPropertyChangedFor(nameof(OutOfBandErrorMessage))]
     public partial JobDto? CurrentJob { get; set; }
+
+    public bool IsOutOfBandConflict =>
+        string.Equals(CurrentJob?.State, "failed", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(CurrentJob?.ErrorCode, JobErrorCodes.BoardChangedOutOfBand, StringComparison.Ordinal);
+
+    public OutOfBandConflictKey? OutOfBandConflict =>
+        IsOutOfBandConflict && !string.IsNullOrWhiteSpace(GatePhone)
+            ? new OutOfBandConflictKey(GatePhone, CurrentJob?.StartedAt, CurrentJob?.FinishedAt)
+            : null;
+
+    public string? OutOfBandErrorMessage =>
+        IsOutOfBandConflict
+            ? (string.IsNullOrWhiteSpace(CurrentJob?.Error)
+                ? "The gate was changed outside this app. Pull fresh data before sending."
+                : CurrentJob!.Error)
+            : null;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(BridgeUnsafeWarning))]
+    [NotifyPropertyChangedFor(nameof(ProfileBlockers))]
+    [NotifyPropertyChangedFor(nameof(HasProfileBlockers))]
     [NotifyPropertyChangedFor(nameof(CanConfirmSend))]
     public partial SendPreviewDto? SendPreview { get; set; }
+
+    public IReadOnlyList<SendChangeDto> ProfileBlockers => SendPreview?.ProfileBlockers ?? [];
+
+    public bool HasProfileBlockers => ProfileBlockers.Count > 0;
 
     /// <summary>Warning shown in the Send preview when a Serial Bridge cannot send a board section safely; empty otherwise.</summary>
     public string BridgeUnsafeWarning =>
@@ -391,9 +435,12 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             ? string.Empty
             : $"The bridge cannot safely send the \"{SendPreview!.BridgeUnsafeSection!.Trim()}\" section of the board image, so this send is blocked.";
 
-    /// <summary>False when the Send preview is blocked by a Serial Bridge unsafe section or disabled 1812 writes.</summary>
+    /// <summary>False when the Send preview is blocked by a Serial Bridge unsafe section, profile blockers, or disabled writes.</summary>
     public bool CanConfirmSend =>
-        WritesEnabled && SendPreview is not null && string.IsNullOrWhiteSpace(SendPreview.BridgeUnsafeSection);
+        WritesEnabled
+        && SendPreview is not null
+        && string.IsNullOrWhiteSpace(SendPreview.BridgeUnsafeSection)
+        && !HasProfileBlockers;
 
     /// <summary>True when the current job could not reach the gate because its Serial Bridge is offline.</summary>
     public bool IsLinkOffline => CurrentJob?.LinkOffline == true;
@@ -577,8 +624,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            await _api.AddResidentAsync(GatePhone, request, ct);
-            BannerMessage = string.Equals(request.Type, "Vendor", StringComparison.OrdinalIgnoreCase)
+            var payload = SanitizeResidentEditForCapabilities(request, existing: null);
+            await _api.AddResidentAsync(GatePhone, payload, ct);
+            BannerMessage = string.Equals(payload.Type, "Vendor", StringComparison.OrdinalIgnoreCase)
                 ? "Vendor added to working copy."
                 : "Resident added to working copy.";
             await RefreshResidentsAsync(ct);
@@ -611,7 +659,10 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            await _api.UpdateResidentAsync(GatePhone, directoryCode, request, ct);
+            var existing = Snapshot(Residents).FirstOrDefault(r =>
+                string.Equals(r.DirectoryCode, directoryCode, StringComparison.OrdinalIgnoreCase));
+            var payload = SanitizeResidentEditForCapabilities(request, existing);
+            await _api.UpdateResidentAsync(GatePhone, directoryCode, payload, ct);
             BannerMessage = $"Updated #{directoryCode} in working copy.";
             await RefreshResidentsAsync(ct);
         }
@@ -667,9 +718,11 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        if (IsSeries1812 && string.Equals(action, "setSecurityLevel", StringComparison.OrdinalIgnoreCase))
+        if (!SupportsSecurityLevels && string.Equals(action, "setSecurityLevel", StringComparison.OrdinalIgnoreCase))
         {
-            ErrorMessage = "Security levels are not supported on 1812 gates.";
+            ErrorMessage = IsSeries1812
+                ? "Security levels are not supported on 1812 gates."
+                : "Security levels are not supported on this gate.";
             return null;
         }
 
@@ -826,7 +879,22 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public async Task ConfirmSendAsync(CancellationToken ct = default)
+    public Task ConfirmSendAsync(CancellationToken ct = default) =>
+        SendCoreAsync(forceOverwrite: false, ct);
+
+    public Task OverwriteOutOfBandAsync(OutOfBandConflictKey acknowledged, CancellationToken ct = default)
+    {
+        if (acknowledged is null || OutOfBandConflict != acknowledged)
+        {
+            BannerMessage = null;
+            ErrorMessage = "The gate's status changed. Review it before overwriting.";
+            return Task.CompletedTask;
+        }
+
+        return SendCoreAsync(forceOverwrite: true, ct);
+    }
+
+    private async Task SendCoreAsync(bool forceOverwrite, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(GatePhone))
         {
@@ -855,12 +923,19 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (HasProfileBlockers)
+        {
+            BannerMessage = null;
+            ErrorMessage = $"Send blocked: {ProfileBlockers.Count} unsent change(s) require features not supported by this gate's board profile.";
+            return;
+        }
+
         ErrorMessage = null;
         BannerMessage = null;
 
         try
         {
-            await _api.StartSendAsync(GatePhone, ct);
+            await _api.StartSendAsync(GatePhone, forceOverwrite, ct);
             SendPreview = null;
             BannerMessage = "Sending changes to gate.";
             CurrentJob = await _api.GetJobAsync(GatePhone, ct);
@@ -1586,6 +1661,76 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         ViewModelSyncHelper.SafeReplace(_syncLock, Relays, reply.Relays);
         RebuildVisibleRelays();
         ViewModelSyncHelper.SafeReplace(_syncLock, RelayTimers, reply.Timers);
+    }
+
+    // Drops hidden capability fields from resident writes while keeping card/field clears (CS-20 GAP-7).
+    private ResidentEditRequest SanitizeResidentEditForCapabilities(ResidentEditRequest request, ResidentRowDto? existing)
+    {
+        var cards = request.Cards;
+        if (!SupportsCards && cards is not null)
+        {
+            if (existing is null)
+            {
+                cards = null;
+            }
+            else if (cards.Count > 0)
+            {
+                var existingSet = new HashSet<string>(existing.Cards, StringComparer.OrdinalIgnoreCase);
+                cards = cards.Where(existingSet.Contains).ToArray();
+            }
+        }
+
+        var securityLevel = request.SecurityLevel;
+        if (!SupportsSecurityLevels && !string.IsNullOrWhiteSpace(securityLevel) && securityLevel.Trim() != "0")
+        {
+            securityLevel = null;
+        }
+
+        var elevatorRef = request.ElevatorRef;
+        var floor = request.Floor;
+        if (!SupportsElevators)
+        {
+            if (!string.IsNullOrWhiteSpace(elevatorRef) && elevatorRef.Trim() != "0")
+            {
+                elevatorRef = null;
+            }
+
+            if (!string.IsNullOrWhiteSpace(floor) && floor.Trim() != "0")
+            {
+                floor = null;
+            }
+        }
+
+        var areaCode = request.AreaCode;
+        if (!SupportsAreaCodes && !string.IsNullOrWhiteSpace(areaCode))
+        {
+            areaCode = null;
+        }
+
+        var hidden = request.Hidden;
+        if (!SupportsHiddenDirectory && hidden == true)
+        {
+            hidden = null;
+        }
+
+        var devType = SupportsDeviceTypes ? request.DevType : null;
+        var deviceNumber = SupportsDeviceTypes ? request.DeviceNumber : null;
+        var deviceOnly = SupportsDeviceTypes ? request.DeviceOnly : null;
+        var timeZones = SupportsResidentTimeZones ? request.TimeZones : null;
+
+        return request with
+        {
+            Cards = cards,
+            SecurityLevel = securityLevel,
+            ElevatorRef = elevatorRef,
+            Floor = floor,
+            AreaCode = areaCode,
+            Hidden = hidden,
+            DevType = devType,
+            DeviceNumber = deviceNumber,
+            DeviceOnly = deviceOnly,
+            TimeZones = timeZones,
+        };
     }
 
     private void RebuildVisibleRelays()
