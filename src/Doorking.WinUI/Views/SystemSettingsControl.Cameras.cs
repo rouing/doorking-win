@@ -51,12 +51,12 @@ public sealed partial class SystemSettingsControl
         CamClockOffsetBox.Value = cam?.ClockOffset ?? 0;
 
         var mode = string.IsNullOrWhiteSpace(cam?.Mode) ? "snapshots" : cam!.Mode;
-        SelectComboByTag(CamModeCombo, mode, 0);
-        SelectComboByTag(CamEventsCombo, string.IsNullOrWhiteSpace(cam?.Events) ? "access" : cam!.Events, 0);
-        SelectComboByTag(CamFramesCombo, (cam?.Frames ?? 3).ToString(CultureInfo.InvariantCulture), 2);
-        SelectComboByTag(CamFramesAfterCombo, (cam?.FramesAfter ?? 0).ToString(CultureInfo.InvariantCulture), 0);
-        SelectComboByTag(CamClipTriesCombo, (cam?.ClipTries ?? 2).ToString(CultureInfo.InvariantCulture), 1);
-        SelectComboByTag(CamKeepDaysCombo, (cam?.KeepDays ?? 0).ToString(CultureInfo.InvariantCulture), 4);
+        XamlHelpers.SelectComboByTag(CamModeCombo, mode, 0);
+        XamlHelpers.SelectComboByTag(CamEventsCombo, string.IsNullOrWhiteSpace(cam?.Events) ? "access" : cam!.Events, 0);
+        XamlHelpers.SelectComboByTag(CamFramesCombo, (cam?.Frames ?? 3).ToString(CultureInfo.InvariantCulture), 2);
+        XamlHelpers.SelectComboByTag(CamFramesAfterCombo, (cam?.FramesAfter ?? 0).ToString(CultureInfo.InvariantCulture), 0);
+        XamlHelpers.SelectComboByTag(CamClipTriesCombo, (cam?.ClipTries ?? 2).ToString(CultureInfo.InvariantCulture), 1);
+        XamlHelpers.SelectComboByTag(CamKeepDaysCombo, (cam?.KeepDays ?? 0).ToString(CultureInfo.InvariantCulture), 4);
         CamBackfillHoursBox.Value = cam?.BackfillHours ?? 24;
         CamEnabledToggle.IsOn = cam?.Enabled ?? true;
 
@@ -118,7 +118,7 @@ public sealed partial class SystemSettingsControl
     private string BuildPortalBuzzRelaysSignature()
     {
         var maxRelays = _vm.MaxRelays;
-        var openable = RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily)
+        var openable = _vm.OpenableRelays
             .Where(r => r < maxRelays)
             .ToList();
         var labels = _vm.Prefs?.RelayLabels;
@@ -130,7 +130,7 @@ public sealed partial class SystemSettingsControl
 
     private string BuildCameraChannelsSignature(IReadOnlyList<CameraChannelDto>? channels)
     {
-        var openable = RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily);
+        var openable = _vm.OpenableRelays;
         var labels = _vm.Prefs?.RelayLabels;
         var relayMeta = string.Join(',', openable.Select(r => $"{r}={RelayHelper.GetRelayLabel(r, labels)}"));
         var chPart = channels is null || channels.Count == 0
@@ -164,7 +164,7 @@ public sealed partial class SystemSettingsControl
             return;
         }
 
-        var openableRelays = RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily);
+        var openableRelays = _vm.OpenableRelays;
         var relayLabels = _vm.Prefs?.RelayLabels;
 
         for (var i = 0; i < _cameraChannelDrafts.Count; i++)
@@ -296,24 +296,6 @@ public sealed partial class SystemSettingsControl
         }
 
         OnPropertyChanged(nameof(CanAddCameraChannel));
-    }
-
-    private static void SelectComboByTag(ComboBox combo, string tagValue, int fallbackIndex)
-    {
-        for (var i = 0; i < combo.Items.Count; i++)
-        {
-            if (combo.Items[i] is ComboBoxItem { Tag: string tag }
-                && string.Equals(tag, tagValue, StringComparison.OrdinalIgnoreCase))
-            {
-                combo.SelectedIndex = i;
-                return;
-            }
-        }
-
-        if (fallbackIndex >= 0 && fallbackIndex < combo.Items.Count)
-        {
-            combo.SelectedIndex = fallbackIndex;
-        }
     }
 
     private static string GetSelectedComboTag(ComboBox combo, string fallback) =>

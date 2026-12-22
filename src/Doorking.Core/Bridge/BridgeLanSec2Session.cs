@@ -55,8 +55,9 @@ public sealed class BridgeLanSec2Session : IDisposable, IAsyncDisposable
         BridgeConfigureRequest request, BridgeProvisionInfo info, CancellationToken ct = default)
     {
         BridgeLanClient.EnsureConfigureAllowed(request, info, sec2: true);
+        var wireRequest = BridgeAdminHelpers.ForDirectProvisioning(request, info);
         var reply = await CommandAsync(
-            JsonSerializer.SerializeToUtf8Bytes(request, DoorkingJsonContext.Default.BridgeConfigureRequest), ct).ConfigureAwait(false);
+            JsonSerializer.SerializeToUtf8Bytes(wireRequest, DoorkingJsonContext.Default.BridgeConfigureRequest), ct).ConfigureAwait(false);
         return BridgeLanClient.Deserialize(reply, DoorkingJsonContext.Default.BridgeConfigureReply);
     }
 

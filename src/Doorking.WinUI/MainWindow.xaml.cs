@@ -150,7 +150,24 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
     public async Task InitializeAsync(Uri? launchUri)
     {
-        var state = await _sessionStore.LoadAsync();
+        SessionState state;
+        string? loadError = null;
+        if (_sessionStore is DpapiSessionStore dpapi)
+        {
+            var loadResult = await dpapi.TryLoadAsync();
+            if (loadResult is SessionLoadResult.Error err)
+            {
+                App.WriteCrashLog("MainWindow.InitializeAsync", err.Exception);
+                loadError = err.Message;
+            }
+
+            state = loadResult is SessionLoadResult.Ok ok ? ok.State : _sessionStore.Current;
+        }
+        else
+        {
+            state = await _sessionStore.LoadAsync();
+        }
+
         if (state.HasToken && state.WindowsHelloLockEnabled)
         {
             IsHelloLocked = true;
@@ -171,6 +188,11 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         if (launchUri is not null)
         {
             await _shellVm.HandleDeepLinkAsync(launchUri);
+        }
+
+        if (loadError is not null && string.IsNullOrWhiteSpace(_shellVm.ErrorMessage))
+        {
+            _shellVm.ErrorMessage = loadError;
         }
 
         SyncShellStateOnUi();
@@ -499,15 +521,22 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private async Task TryUnlockWithWindowsHelloAsync()
     {
         HelloErrorMessage = string.Empty;
-        var verified = await _helloService.VerifyUserAsync("Verify your identity to unlock DoorKing Gate Manager.");
-        if (verified)
+        switch (await _helloService.VerifyUserAsync("Verify your identity to unlock DoorKing Gate Manager."))
         {
-            IsHelloLocked = false;
-            TryShowPendingConsoleApprove();
-            return;
+            case WindowsHelloResult.Success:
+                IsHelloLocked = false;
+                TryShowPendingConsoleApprove();
+                break;
+            case WindowsHelloResult.Cancelled:
+                HelloErrorMessage = "Windows Hello verification was cancelled. Try again or sign out.";
+                break;
+            case WindowsHelloResult.Unavailable:
+                HelloErrorMessage = "Windows Hello is unavailable on this device. Sign out or enable Windows Hello in Windows Settings.";
+                break;
+            case WindowsHelloResult.Error err:
+                HelloErrorMessage = err.Message;
+                break;
         }
-
-        HelloErrorMessage = "Windows Hello verification was cancelled or failed. Try again or sign out.";
     }
 
     private async void OnHelloUnlockClick(object sender, RoutedEventArgs e)
@@ -598,20 +627,23 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
 
         var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void OnLoaded(object sender, RoutedEventArgs args) => tcs.TrySetResult();
+        void OnClosed(object sender, WindowEventArgs args) => tcs.TrySetResult();
 
         RootGrid.Loaded += OnLoaded;
+        Closed += OnClosed;
         try
         {
-            if (RootGrid.XamlRoot is not null)
+            if (RootGrid.XamlRoot is not null || _isClosed)
             {
                 return;
             }
 
-            await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(2)));
+            await tcs.Task;
         }
         finally
         {
             RootGrid.Loaded -= OnLoaded;
+            Closed -= OnClosed;
         }
     }
 

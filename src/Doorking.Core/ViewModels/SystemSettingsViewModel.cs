@@ -7,6 +7,7 @@ using Doorking.Core.Domain;
 using Doorking.Core.Helpers;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
+using static Doorking.Core.ViewModels.ViewModelApiHelper;
 
 namespace Doorking.Core.ViewModels;
 
@@ -65,6 +66,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     private string? _loadedGatePhone;
     private (string? ServerUrl, string? Token) _loadedSession;
     private bool _suppressEmailPortAutoAdjust;
+    private GateInfoDto? _activeGate;
 
     public SystemSettingsViewModel(DoorkingApiClient api, BridgeAdminLockRegistry bridgeLocks)
     {
@@ -87,6 +89,12 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     public ObservableCollection<ResidentRequestDto> ResidentRequests { get; } = [];
     public ObservableCollection<AlertExtraRecipient> ExtraRecipients { get; } = [];
     public ObservableCollection<GateSsoProviderDto> GateSsoProviders { get; } = [];
+
+    [ObservableProperty]
+    public partial IReadOnlyList<string> ApiKeyScopes { get; private set; } = [];
+
+    [ObservableProperty]
+    public partial string? AvailableWebhookEventsError { get; private set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSaveDomain))]
@@ -399,9 +407,15 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(BoardFirmwareNotices))]
     [NotifyPropertyChangedFor(nameof(BoardFirmwareNoticeText))]
     [NotifyPropertyChangedFor(nameof(SupportsHiddenDirectory))]
+    [NotifyPropertyChangedFor(nameof(SupportsTracker))]
     [NotifyPropertyChangedFor(nameof(MaxRelays))]
     [NotifyPropertyChangedFor(nameof(AllowedPortsHint))]
     public partial GateLoginDto? GateLogin { get; set; }
+
+    [ObservableProperty]
+    public partial GateInfoDto? MatchedGate { get; set; }
+
+    partial void OnMatchedGateChanged(GateInfoDto? value) => NotifyGateCapabilitiesChanged();
 
     /// <summary>Direct-link transports the server allows; null on older servers (DKS Cloud types only).</summary>
     [ObservableProperty]
@@ -410,21 +424,66 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ShowBridgeSection))]
     public partial TransportsInfo? Transports { get; set; }
 
-    public string SystemFamily => SystemFamilies.Normalize(GateLogin?.SystemFamily);
+    private GateInfoDto? FallbackGate =>
+        MatchesCurrentGate(MatchedGate) ? MatchedGate
+        : MatchesCurrentGate(_activeGate) ? _activeGate
+        : null;
 
-    public bool IsSeries1812 => SystemFamilies.IsSeries1812(GateLogin?.SystemFamily);
+    private bool MatchesCurrentGate(GateInfoDto? gate) =>
+        gate is not null
+        && (string.IsNullOrWhiteSpace(GatePhone)
+            || string.Equals(gate.PhoneNumber, GatePhone, StringComparison.Ordinal));
 
-    public BoardInfoDto? BoardInfo => GateLogin?.BoardInfo;
+    private void NotifyGateCapabilitiesChanged()
+    {
+        OnPropertyChanged(nameof(LiveRelaysSupported));
+        OnPropertyChanged(nameof(SupportsServerInitiated));
+        OnPropertyChanged(nameof(ConnTypeOptions));
+        OnPropertyChanged(nameof(SystemFamily));
+        OnPropertyChanged(nameof(IsSeries1812));
+        OnPropertyChanged(nameof(BoardInfo));
+        OnPropertyChanged(nameof(BoardSummaryText));
+        OnPropertyChanged(nameof(BoardFirmwareNotices));
+        OnPropertyChanged(nameof(BoardFirmwareNoticeText));
+        OnPropertyChanged(nameof(SupportsHiddenDirectory));
+        OnPropertyChanged(nameof(SupportsTracker));
+        OnPropertyChanged(nameof(MaxRelays));
+        OnPropertyChanged(nameof(AllowedPortsHint));
+    }
 
-    public string BoardSummaryText => Series1812Helper.FormatBoardSummary(GateLogin?.BoardInfo) ?? string.Empty;
+    public string SystemFamily => SystemFamilies.Normalize(
+        !string.IsNullOrWhiteSpace(GateLogin?.SystemFamily)
+            ? GateLogin.SystemFamily
+            : !string.IsNullOrWhiteSpace(FallbackGate?.SystemFamily)
+                ? FallbackGate.SystemFamily
+                : Capabilities.SystemFamily);
 
-    public IReadOnlyList<string> BoardFirmwareNotices => Series1812Helper.BoardFirmwareNotices(GateLogin?.BoardInfo);
+    public bool IsSeries1812 => SystemFamilies.IsSeries1812(SystemFamily);
 
-    public string BoardFirmwareNoticeText => Series1812Helper.BoardFirmwareNotice(GateLogin?.BoardInfo) ?? string.Empty;
+    public BoardInfoDto? BoardInfo => GateLogin?.BoardInfo ?? FallbackGate?.BoardInfo;
 
-    public bool SupportsHiddenDirectory => !IsSeries1812 && GateLogin?.Capabilities?.SupportsHiddenDirectory != false;
+    public string BoardSummaryText => Series1812Helper.FormatBoardSummary(BoardInfo) ?? string.Empty;
 
-    public int MaxRelays => GateLogin?.Capabilities?.MaxRelays ?? (IsSeries1812 ? Series1812Helper.Series1812MaxRelays : 19);
+    public IReadOnlyList<string> BoardFirmwareNotices => BoardInfo?.Notices.Select(notice => notice.Message).ToArray() ?? [];
+
+    public string BoardFirmwareNoticeText => string.Join(" ", BoardFirmwareNotices);
+
+    private GateCapabilities Capabilities =>
+        GateLogin?.Capabilities ?? FallbackGate?.Capabilities ?? GateCapabilities.EmptyRestricted;
+
+    public bool SupportsHiddenDirectory => Capabilities.SupportsHiddenDirectory;
+
+    public bool SupportsTracker => Capabilities.SupportsTracker;
+
+    public int MaxRelays => Capabilities.MaxRelays;
+
+    public bool HasLoadedOpenableRelays { get; private set; }
+
+    public void ApplyOpenableRelays(IReadOnlyList<int>? openableRelays)
+    {
+        HasLoadedOpenableRelays = openableRelays is { Count: > 0 };
+        OpenableRelays = openableRelays ?? [];
+    }
 
     public string AllowedPortsHint => ConnTypeHelper.FormatAllowedPortsHint(Transports, SystemFamily);
 
@@ -439,21 +498,28 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     public TimeSpan GateLoginCheckTimeout { get; set; } = TimeSpan.FromMinutes(5);
 
     /// <summary>Connection types the server offers, always including the gate's saved type.</summary>
-    public IReadOnlyList<ConnTypeOption> ConnTypeOptions =>
-        ConnTypeHelper.GetAvailableOptions(Transports, GateLogin?.ConnType, SystemFamily);
+    public IReadOnlyList<ConnTypeOption> ConnTypeOptions
+    {
+        get
+        {
+            var current = GateLogin?.ConnType;
+            var allowed = Capabilities.AllowedConnTypes;
+            return ConnTypeHelper.GetAvailableOptions(Transports, current)
+                .Where(option => option.Value == current || allowed.Contains(option.Value))
+                .ToArray();
+        }
+    }
 
     public string GateConnTypeLabel => ConnTypeHelper.GetLabel(GateLogin?.ConnType);
 
     /// <summary>False when the gate's connection type has no live relays, so Buzz Me In cannot work.</summary>
-    public bool LiveRelaysSupported =>
-        GateLogin is null || ConnTypeHelper.SupportsLiveRelays(GateLogin.ConnType, GateLogin.Capabilities);
+    public bool LiveRelaysSupported => Capabilities.LiveRelays;
 
     /// <summary>False when the gate is synced from a desktop browser via Web Serial (Local RS-232).</summary>
-    public bool SupportsServerInitiated =>
-        GateLogin is null || ConnTypeHelper.SupportsServerInitiated(GateLogin);
+    public bool SupportsServerInitiated => Capabilities.ServerInitiated;
 
     [ObservableProperty]
-    public partial IReadOnlyList<int>? OpenableRelays { get; set; }
+    public partial IReadOnlyList<int> OpenableRelays { get; set; } = [];
 
     [ObservableProperty]
     public partial GatePrefsDto? Prefs { get; set; }
@@ -712,6 +778,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     public void ApplyGateBranding(GateInfoDto? gate)
     {
+        _activeGate = gate;
         if (gate is null)
         {
             IsAdmin = true;
@@ -724,6 +791,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             GateCustomDomain = null;
             LogoMode = "with_name";
             LogoSlug = string.Empty;
+            NotifyGateCapabilitiesChanged();
             return;
         }
 
@@ -737,6 +805,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         GateCustomDomain = gate.CustomDomain;
         LogoMode = string.IsNullOrWhiteSpace(gate.LogoMode) ? "with_name" : gate.LogoMode;
         LogoSlug = gate.LogoSlug ?? string.Empty;
+        NotifyGateCapabilitiesChanged();
     }
 
     public void InvalidateCache()
@@ -775,7 +844,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        if (!string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal))
+        if (!string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal) || _loadedSession != session)
         {
             _loadedGatePhone = null;
             LogoStatusMessage = null;
@@ -791,6 +860,17 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             DomainError = null;
             DomainStatusMessage = null;
             ResetGateEmailLocalState();
+            GateLogin = null;
+            if (!string.Equals(MatchedGate?.PhoneNumber, targetPhone, StringComparison.Ordinal))
+            {
+                MatchedGate = null;
+            }
+
+            HasLoadedOpenableRelays = MatchesCurrentGate(_activeGate) && _activeGate?.OpenableRelays is { Count: > 0 };
+            OpenableRelays = HasLoadedOpenableRelays ? _activeGate!.OpenableRelays : [];
+            ApiKeyScopes = [];
+            AvailableWebhookEventsError = null;
+            ViewModelSyncHelper.SafeReplace(_syncLock, AvailableWebhookEvents, null);
         }
 
         var (loadCts, version) = _loadScope.Begin(ct);
@@ -801,24 +881,25 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            var loginTask = SafeCallAsync(() => _api.GetGateLoginAsync(targetPhone, loadToken), loadToken);
-            var usersTask = SafeCallAsync(() => _api.GetGateUsersAsync(targetPhone, loadToken), loadToken);
-            var prefsTask = SafeCallAsync(() => _api.GetPrefsAsync(targetPhone, loadToken), loadToken);
-            var camerasTask = SafeCallAsync(() => _api.GetCamerasAsync(targetPhone, loadToken), loadToken);
-            var apiKeysTask = SafeCallAsync(() => _api.GetApiKeysAsync(targetPhone, loadToken), loadToken);
-            var webhooksTask = SafeCallAsync(() => _api.GetWebhooksAsync(targetPhone, loadToken), loadToken);
-            var reportsTask = SafeCallAsync(() => _api.GetSuspiciousReportsAsync(targetPhone, loadToken), loadToken);
-            var requestsTask = SafeCallAsync(() => _api.GetAdminResidentRequestsAsync(targetPhone, loadToken), loadToken);
-            var residentsTask = SafeCallAsync(() => _api.GetResidentsAsync(targetPhone, loadToken), loadToken);
-            var gatesTask = SafeCallAsync(() => _api.ListGatesAsync(loadToken), loadToken);
+            var loginTask = TryApiCallAsync(() => _api.GetGateLoginAsync(targetPhone, loadToken), loadToken);
+            var usersTask = TryApiCallAsync(() => _api.GetGateUsersAsync(targetPhone, loadToken), loadToken);
+            var prefsTask = TryApiCallAsync(() => _api.GetPrefsAsync(targetPhone, loadToken), loadToken);
+            var camerasTask = TryApiCallAsync(() => _api.GetCamerasAsync(targetPhone, loadToken), loadToken);
+            var apiKeysTask = TryApiCallAsync(() => _api.GetApiKeysAsync(targetPhone, loadToken), loadToken);
+            var versionTask = TryApiCallAsync(() => _api.GetVersionAsync(loadToken), loadToken);
+            var webhooksTask = TryApiCallAsync(() => _api.GetWebhooksAsync(targetPhone, loadToken), loadToken);
+            var reportsTask = TryApiCallAsync(() => _api.GetSuspiciousReportsAsync(targetPhone, loadToken), loadToken);
+            var requestsTask = TryApiCallAsync(() => _api.GetAdminResidentRequestsAsync(targetPhone, loadToken), loadToken);
+            var residentsTask = TryApiCallAsync(() => _api.GetResidentsAsync(targetPhone, loadToken), loadToken);
+            var gatesTask = TryApiCallAsync(() => _api.ListGatesAsync(loadToken), loadToken);
             var ssoTask = IsAdmin
-                ? SafeCallAsync(() => _api.GetGateSsoProvidersAsync(targetPhone, loadToken), loadToken)
+                ? TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(targetPhone, loadToken), loadToken)
                 : Task.FromResult<GateSsoListReply?>(null);
             var domainTask = IsAdmin
-                ? SafeCallAsync(() => _api.GetGateDomainAsync(targetPhone, loadToken), loadToken)
+                ? TryApiCallAsync(() => _api.GetGateDomainAsync(targetPhone, loadToken), loadToken)
                 : Task.FromResult<GateDomainReply?>(null);
             var emailTask = IsAdmin
-                ? SafeCallAsync(() => _api.GetGateEmailAsync(targetPhone, loadToken), loadToken)
+                ? TryApiCallAsync(() => _api.GetGateEmailAsync(targetPhone, loadToken), loadToken)
                 : Task.FromResult<GateEmailSettingsReply?>(null);
 
             await Task.WhenAll(
@@ -827,6 +908,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 prefsTask,
                 camerasTask,
                 apiKeysTask,
+                versionTask,
                 webhooksTask,
                 reportsTask,
                 requestsTask,
@@ -853,13 +935,16 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 g => string.Equals(g.PhoneNumber, targetPhone, StringComparison.Ordinal));
             if (matchedGate is not null)
             {
+                MatchedGate = matchedGate;
+                OpenableRelays = matchedGate.OpenableRelays;
+                HasLoadedOpenableRelays = true;
                 ApplyGateBranding(matchedGate);
             }
 
             ViewModelSyncHelper.SafeReplace(_syncLock, GateUsers, usersTask.Result?.Users);
             ViewModelSyncHelper.SafeReplace(_syncLock, ApiKeys, apiKeysTask.Result?.ApiKeys);
-            ViewModelSyncHelper.SafeReplace(_syncLock, Webhooks, webhooksTask.Result?.Webhooks);
-            ViewModelSyncHelper.SafeReplace(_syncLock, AvailableWebhookEvents, webhooksTask.Result?.AvailableEvents);
+            ApiKeyScopes = versionTask.Result?.ApiKeyScopes ?? [];
+            ReplaceWebhooks(webhooksTask.Result);
             ViewModelSyncHelper.SafeReplace(_syncLock, SuspiciousReports, reportsTask.Result?.Reports);
             ViewModelSyncHelper.SafeReplace(_syncLock, ResidentRequests, requestsTask.Result?.Requests);
             if (IsAdmin)
@@ -1464,7 +1549,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     public async Task SaveTrackerEnabledAsync(bool enabled, CancellationToken ct = default)
     {
-        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone) || IsSeries1812)
+        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone) || !Capabilities.SupportsTracker)
         {
             return;
         }
@@ -1476,8 +1561,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         try
         {
             var nextTracker = enabled
-                ? (Prefs?.Tracker ?? new GateTrackerDto()) with { Enabled = true }
-                : new GateTrackerDto { Enabled = false, Tracker1 = false, Tracker2 = false, PrevTime1 = null, PrevTime2 = null };
+                ? new TrackerPrefsUpdate(Enabled: true)
+                : new TrackerPrefsUpdate(Enabled: false, Tracker1: false, Tracker2: false);
             Prefs = await _api.UpdatePrefsAsync(
                 GatePhone,
                 new GatePrefsUpdate { Tracker = nextTracker },
@@ -1711,7 +1796,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
     }
 
-    public async Task SavePortalPrefsAsync(ResidentPortalPrefsDto portalPrefs, CancellationToken ct = default)
+    public async Task SavePortalPrefsAsync(ResidentPortalPrefsUpdate portalPrefs, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(portalPrefs);
         if (IsBusy || string.IsNullOrWhiteSpace(GatePhone))
@@ -1725,8 +1810,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            var nextPrefs = (Prefs ?? new GatePrefsDto()) with { ResidentPortal = portalPrefs };
-            Prefs = await _api.UpdatePrefsAsync(GatePhone, nextPrefs, ct);
+            Prefs = await _api.UpdatePrefsAsync(GatePhone, new GatePrefsUpdate { ResidentPortal = portalPrefs }, ct);
             BannerMessage = "Resident portal settings saved.";
         }
         catch (Exception ex)
@@ -1770,8 +1854,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            var nextPrefs = (Prefs ?? new GatePrefsDto()) with { DeviceAssociation = cleaned };
-            Prefs = await _api.UpdatePrefsAsync(GatePhone, nextPrefs, ct);
+            Prefs = await _api.UpdatePrefsAsync(GatePhone, new GatePrefsUpdate { DeviceAssociation = cleaned }, ct);
             BannerMessage = "Device association ranges saved.";
         }
         catch (Exception ex)
@@ -2031,8 +2114,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         {
             var created = await _api.CreateWebhookAsync(GatePhone, request, ct);
             LastCreatedWebhook = created;
-            var reply = await _api.GetWebhooksAsync(GatePhone, ct);
-            ReplaceWebhooks(reply);
+            var reply = await TryApiCallAsync(() => _api.GetWebhooksAsync(GatePhone, ct), ct);
+            if (reply is not null)
+            {
+                ReplaceWebhooks(reply);
+            }
             BannerMessage = $"Webhook \"{request.Name}\" added.";
             return created;
         }
@@ -2509,7 +2595,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 ? await _api.UpdateGateSsoProviderAsync(GatePhone, editId!.Trim(), normalizedReq, ct)
                 : await _api.CreateGateSsoProviderAsync(GatePhone, normalizedReq, ct);
 
-            var refreshed = await SafeCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+            var refreshed = await TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
             if (refreshed is not null)
             {
                 ApplyGateSsoList(refreshed);
@@ -2548,8 +2634,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             await _api.DeleteGateSsoProviderAsync(GatePhone, trimmedId, ct);
             LastSsoTestResult = null;
 
-            var ssoTask = SafeCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
-            var usersTask = SafeCallAsync(() => _api.GetGateUsersAsync(GatePhone, ct), ct);
+            var ssoTask = TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+            var usersTask = TryApiCallAsync(() => _api.GetGateUsersAsync(GatePhone, ct), ct);
             await Task.WhenAll(ssoTask, usersTask);
 
             if (ssoTask.Result is not null)
@@ -2593,7 +2679,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             var reply = await _api.TestGateSsoProviderAsync(GatePhone, trimmedId, ct);
             LastSsoTestResult = reply;
 
-            var refreshed = await SafeCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+            var refreshed = await TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
             if (refreshed is not null)
             {
                 ApplyGateSsoList(refreshed);
@@ -2729,7 +2815,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
             if (wasVerified)
             {
-                var refreshedSso = await SafeCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+                var refreshedSso = await TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
                 if (refreshedSso is not null)
                 {
                     ApplyGateSsoList(refreshedSso);
@@ -2776,7 +2862,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
             if (reply.Ok)
             {
-                var refreshedSso = await SafeCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+                var refreshedSso = await TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
                 if (refreshedSso is not null)
                 {
                     ApplyGateSsoList(refreshedSso);
@@ -2824,8 +2910,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         {
             await _api.DeleteGateDomainAsync(GatePhone, ct);
 
-            var domainTask = SafeCallAsync(() => _api.GetGateDomainAsync(GatePhone, ct), ct);
-            var ssoTask = SafeCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+            var domainTask = TryApiCallAsync(() => _api.GetGateDomainAsync(GatePhone, ct), ct);
+            var ssoTask = TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
             await Task.WhenAll(domainTask, ssoTask);
 
             if (domainTask.Result is not null)
@@ -3116,7 +3202,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             }
             else
             {
-                var refreshed = await SafeCallAsync(() => _api.GetGateEmailAsync(GatePhone, ct), ct);
+                var refreshed = await TryApiCallAsync(() => _api.GetGateEmailAsync(GatePhone, ct), ct);
                 ApplyGateEmailSettings(
                     refreshed ?? new GateEmailSettingsReply
                     {
@@ -3196,30 +3282,12 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     private void ReplaceApiKeys(IReadOnlyList<ApiKeyInfoDto> keys) =>
         ViewModelSyncHelper.SafeReplace(_syncLock, ApiKeys, keys);
 
-    private void ReplaceWebhooks(WebhooksReply reply)
+    private void ReplaceWebhooks(WebhooksReply? reply)
     {
-        ViewModelSyncHelper.SafeReplace(_syncLock, Webhooks, reply.Webhooks);
-
-        if (reply.AvailableEvents.Count > 0)
-        {
-            ViewModelSyncHelper.SafeReplace(_syncLock, AvailableWebhookEvents, reply.AvailableEvents);
-        }
-    }
-
-    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action, CancellationToken ct)
-        where T : class
-    {
-        try
-        {
-            return await action().ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            return null;
-        }
+        ViewModelSyncHelper.SafeReplace(_syncLock, Webhooks, reply?.Webhooks);
+        ViewModelSyncHelper.SafeReplace(_syncLock, AvailableWebhookEvents, reply?.AvailableEvents);
+        AvailableWebhookEventsError = reply?.AvailableEvents is { Count: > 0 }
+            ? null
+            : "Could not load available webhook events. Refresh settings to try again.";
     }
 }

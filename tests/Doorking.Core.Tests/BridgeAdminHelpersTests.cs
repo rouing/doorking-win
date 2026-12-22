@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Doorking.Core.Bridge;
+using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Xunit;
 
@@ -118,7 +119,7 @@ public sealed class BridgeAdminHelpersTests
         var valid = new BridgeAdminConfig
         {
             Hostname = "gate-bridge-1",
-            ServerUrl = "wss://bridge.example.test/api/bridge/v1",
+            ServerHost = "bridge.example.test",
             NetMode = "static",
             Ip = "192.168.1.50",
             Mask = "255.255.255.0",
@@ -143,7 +144,7 @@ public sealed class BridgeAdminHelpersTests
         var invalid = valid with
         {
             Hostname = "Bad_Host",
-            ServerUrl = "https://not-wss.example.test",
+            ServerHost = "https://bridge.example.test",
             Ip = "192.168.01.50",
             Mask = "",
             MdnsHostname = "-bad-mdns",
@@ -158,7 +159,7 @@ public sealed class BridgeAdminHelpersTests
         };
         var errors = BridgeAdminHelpers.ValidateConfigDraft(invalid);
         Assert.True(errors.ContainsKey("hostname"));
-        Assert.True(errors.ContainsKey("serverUrl"));
+        Assert.True(errors.ContainsKey("serverHost"));
         Assert.True(errors.ContainsKey("ip"));
         Assert.True(errors.ContainsKey("mask"));
         Assert.True(errors.ContainsKey("mdnsHostname"));
@@ -169,6 +170,63 @@ public sealed class BridgeAdminHelpersTests
         Assert.True(errors.ContainsKey("timezone"));
         Assert.True(errors.ContainsKey("syslogHost"));
         Assert.True(errors.ContainsKey("syslogPort"));
+    }
+
+    [Fact]
+    public void BridgeServerHost_EnforcesDc1HostAndAuthorityLimitsBeforeStrippingDot()
+    {
+        var maxHost = $"{new string('a', 63)}.{new string('b', 63)}";
+        Assert.True(BridgeAdminHelpers.IsValidBridgeServerHost(maxHost));
+        Assert.True(BridgeAdminHelpers.IsValidBridgeServerHost($"{maxHost}:443"));
+        Assert.False(BridgeAdminHelpers.IsValidBridgeServerHost($"{maxHost}."));
+        Assert.False(BridgeAdminHelpers.IsValidBridgeServerHost($"{maxHost}.:443"));
+        Assert.True(BridgeAdminHelpers.IsValidBridgeServerHost("Bridge.Example.Test.:443"));
+        Assert.False(BridgeAdminHelpers.IsValidBridgeServerHost("bridge.example.test:0443"));
+        Assert.False(BridgeAdminHelpers.IsValidBridgeServerHost("bridge.example.test:80"));
+        Assert.False(BridgeAdminHelpers.IsValidBridgeServerHost("bridge.example.test/path"));
+        Assert.False(BridgeAdminHelpers.IsValidBridgeServerHost("bridge..example.test"));
+        Assert.False(BridgeAdminHelpers.IsValidBridgeServerHost("brídge.example.test"));
+        Assert.True(BridgeAdminHelpers.IsValidBridgeServerHost("  bridge.example.test  "));
+        Assert.Equal("bridge.example.test", BridgeAdminHelpers.HostOf("wss://Bridge.Example.Test.:443/api/bridge/v1"));
+        Assert.Empty(BridgeAdminHelpers.HostOf("wss://bridge.example.test:8443/api/bridge/v1"));
+        Assert.Empty(BridgeAdminHelpers.HostOf("wss://user@bridge.example.test/api/bridge/v1"));
+        Assert.Empty(BridgeAdminHelpers.HostOf("wss://[::1]/api/bridge/v1"));
+        Assert.Empty(BridgeAdminHelpers.HostOf("ws://bridge.example.test/api/bridge/v1"));
+    }
+
+    [Fact]
+    public void BuildConfigDiff_PrefersServerHostAndDoesNotRewriteALegacyEquivalentHost()
+    {
+        var current = new BridgeAdminConfig { ServerUrl = "wss://Bridge.Example.Test.:443/api/bridge/v1" };
+        Assert.Null(BridgeAdminHelpers.BuildConfigDiff(current, current with { ServerHost = "bridge.example.test" }).ServerHost);
+        Assert.Null(BridgeAdminHelpers.BuildConfigDiff(current, current with { ServerHost = "  Bridge.Example.Test.:443  " }).ServerHost);
+        Assert.Equal("new.example.test", BridgeAdminHelpers.BuildConfigDiff(
+            current, current with { ServerHost = "  New.Example.Test.:443 " }).ServerHost);
+        Assert.Empty((current with { ServerHost = "" }).EffectiveServerHost);
+    }
+
+    [Fact]
+    public void BuildConfigDiff_ServerHostWithPort443_NtpOnlyEditDoesNotEmitServerHost()
+    {
+        var current = new BridgeAdminConfig
+        {
+            ServerHost = "bridge.example.test:443",
+            NtpEnabled = false,
+            NtpServer = "pool.ntp.org",
+        };
+        var draft = current with
+        {
+            ServerHost = current.EffectiveServerHost,
+            NtpEnabled = true,
+            NtpServer = "time.example.test",
+        };
+
+        var diff = BridgeAdminHelpers.BuildConfigDiff(current, draft);
+
+        Assert.Equal("bridge.example.test", current.EffectiveServerHost);
+        Assert.Null(diff.ServerHost);
+        Assert.True(diff.NtpEnabled);
+        Assert.Equal("time.example.test", diff.NtpServer);
     }
 
     [Fact]
@@ -253,7 +311,7 @@ public sealed class BridgeAdminHelpersTests
     [InlineData("bad!code", null)]
     [InlineData(null, null)]
     public void NormalizeConsoleAuthCode_NormalizesOrRejects(string? input, string? expected) =>
-        Assert.Equal(expected, BridgeAdminHelpers.NormalizeConsoleAuthCode(input));
+        Assert.Equal(expected, CrockfordCodeHelper.Normalize(input));
 
     [Fact]
     public void BuildRadioSettingsDiff_OmitsUnchangedAndFlagsOverEightFields()

@@ -984,7 +984,8 @@ public sealed class ModelsAndJsonTests
 
         Assert.NotNull(gate);
         Assert.Equal(ConnTypes.DksCellular, gate.ConnType);
-        Assert.Null(gate.Capabilities);
+        Assert.False(gate.Capabilities.LiveRelays);
+        Assert.Empty(gate.OpenableRelays);
     }
 
     [Fact]
@@ -1010,14 +1011,17 @@ public sealed class ModelsAndJsonTests
     }
 
     [Fact]
-    public void GateCapabilities_MissingFields_UseDefaults()
+    public void GateCapabilities_MissingFields_DoNotEnableControls()
     {
         var caps = JsonSerializer.Deserialize("{}", DoorkingJsonContext.Default.GateCapabilities);
 
         Assert.NotNull(caps);
-        Assert.True(caps.LiveRelays);
-        Assert.False(caps.FullImageSync);
-        Assert.False(caps.IncrementalTransactions);
+        Assert.False(caps.LiveRelays);
+        Assert.False(caps.ServerInitiated);
+        Assert.False(caps.WritesEnabled);
+        Assert.False(caps.SupportsTracker);
+        Assert.Equal(0, caps.MaxRelays);
+        Assert.Empty(caps.AllowedConnTypes);
     }
 
     [Fact]
@@ -1028,7 +1032,7 @@ public sealed class ModelsAndJsonTests
             DoorkingJsonContext.Default.GateLoginDto);
         Assert.NotNull(legacy);
         Assert.Equal(ConnTypes.DksCellular, legacy.ConnType);
-        Assert.Null(legacy.Capabilities);
+        Assert.False(legacy.Capabilities.WritesEnabled);
 
         var dataIp = JsonSerializer.Deserialize(
             """
@@ -1042,7 +1046,7 @@ public sealed class ModelsAndJsonTests
             DoorkingJsonContext.Default.GateLoginDto);
         Assert.NotNull(dataIp);
         Assert.Equal(ConnTypes.DksDataIp, dataIp.ConnType);
-        Assert.True(dataIp.Capabilities?.FullImageSync);
+        Assert.True(dataIp.Capabilities.FullImageSync);
     }
 
     [Fact]
@@ -1053,7 +1057,7 @@ public sealed class ModelsAndJsonTests
             DoorkingJsonContext.Default.PortalMeReply);
         Assert.NotNull(legacy);
         Assert.Equal(ConnTypes.DksCellular, legacy.Gate.ConnType);
-        Assert.Null(legacy.Gate.Capabilities);
+        Assert.False(legacy.Gate.Capabilities.LiveRelays);
 
         var modem = JsonSerializer.Deserialize(
             """
@@ -1069,18 +1073,18 @@ public sealed class ModelsAndJsonTests
             DoorkingJsonContext.Default.PortalMeReply);
         Assert.NotNull(modem);
         Assert.Equal(ConnTypes.ImServerModem, modem.Gate.ConnType);
-        Assert.False(modem.Gate.Capabilities?.LiveRelays);
+        Assert.False(modem.Gate.Capabilities.LiveRelays);
         Assert.False(modem.Portal.BuzzEnabled);
     }
 
     [Fact]
-    public void PortalStatusReply_LiveRelaysSupportedDefaultsToTrue()
+    public void PortalStatusReply_LiveRelaysSupportedDefaultsToFalse()
     {
         var legacy = JsonSerializer.Deserialize(
             """{"available":true,"cooldownSeconds":0}""",
             DoorkingJsonContext.Default.PortalStatusReply);
         Assert.NotNull(legacy);
-        Assert.True(legacy.LiveRelaysSupported);
+        Assert.False(legacy.LiveRelaysSupported);
 
         var modem = JsonSerializer.Deserialize(
             """{"available":true,"cooldownSeconds":0,"liveRelaysSupported":false}""",
@@ -1236,12 +1240,12 @@ public sealed class ModelsAndJsonTests
         Assert.False(gate.Capabilities.IncrementalTransactions);
         Assert.False(gate.Capabilities.ServerInitiated);
 
-        // Older servers omit serverInitiated on server-side gates -> defaults to true.
+        // An incomplete capability response must not grant server-initiated actions.
         var legacy = JsonSerializer.Deserialize(
             """{"phoneNumber":"5550100","connType":"dks_cellular","capabilities":{"liveRelays":true,"fullImageSync":false,"incrementalTransactions":false}}""",
             DoorkingJsonContext.Default.GateInfoDto);
         Assert.NotNull(legacy?.Capabilities);
-        Assert.True(legacy.Capabilities.ServerInitiated);
+        Assert.False(legacy.Capabilities.ServerInitiated);
 
         var login = JsonSerializer.Deserialize(
             """{"connType":"local_serial","serialBaud":9600,"capabilities":{"liveRelays":false,"fullImageSync":true,"incrementalTransactions":false,"serverInitiated":false}}""",
@@ -1249,7 +1253,7 @@ public sealed class ModelsAndJsonTests
         Assert.NotNull(login);
         Assert.Equal(ConnTypes.LocalSerial, login.ConnType);
         Assert.Equal(9600, login.SerialBaud);
-        Assert.False(login.Capabilities?.ServerInitiated);
+        Assert.False(login.Capabilities.ServerInitiated);
     }
 
     [Fact]
@@ -1386,10 +1390,15 @@ public sealed class ModelsAndJsonTests
     [Fact]
     public void Series1812_BoardInfo_AndSettingsDtos_RoundTripViaJsonContext()
     {
-        var board = new BoardInfoDto(1812, 14, "AB");
+        var board = new BoardInfoDto(1812, 14, "AB")
+        {
+            Notices = [new BoardNoticeDto("warning", "fixture_notice", "Check the board before sending.")],
+        };
         var boardJson = JsonSerializer.Serialize(board, DoorkingJsonContext.Default.BoardInfoDto);
         var parsedBoard = JsonSerializer.Deserialize(boardJson, DoorkingJsonContext.Default.BoardInfoDto)!;
-        Assert.Equal(board, parsedBoard);
+        Assert.Equal((board.BoardId, board.FwRev, board.CompatSuffix),
+            (parsedBoard.BoardId, parsedBoard.FwRev, parsedBoard.CompatSuffix));
+        Assert.Equal(Assert.Single(board.Notices), Assert.Single(parsedBoard.Notices));
 
         var setting = new GateSettingRowDto
         {
@@ -1438,19 +1447,8 @@ public sealed class ModelsAndJsonTests
     }
 
     [Fact]
-    public void Series1812_Capabilities_Resident_AndTransactionDtos_HandleDefaultsAndOptionalFields()
+    public void Series1812_Resident_AndTransactionDtos_HandleOptionalFields()
     {
-        var defaultCaps = JsonSerializer.Deserialize("{}", DoorkingJsonContext.Default.GateCapabilities)!;
-        Assert.Equal(SystemFamilies.Series30, defaultCaps.SystemFamily);
-        Assert.Equal(19, defaultCaps.MaxRelays);
-        Assert.Equal(3, defaultCaps.BuiltInRelays);
-        Assert.Equal(3000, defaultCaps.MaxDirectorySlots);
-        Assert.Equal(131072, defaultCaps.ImageSizeBytes);
-        Assert.True(defaultCaps.WritesEnabled);
-        Assert.True(defaultCaps.SupportsTracker);
-        Assert.Equal(4, defaultCaps.EntryCodeDigits);
-        Assert.Equal(ConnTypes.All.Count, defaultCaps.AllowedConnTypes.Count);
-
         const string residentJson = """{"directoryCode":"dev-51","name":"Gate Card","slotIndex":50,"dirCodeByte":50,"deviceOnly":true,"devType":"card","deviceNumber":"12345","timeZones":[0,2,6],"relayMode":"hold"}""";
         var resident = JsonSerializer.Deserialize(residentJson, DoorkingJsonContext.Default.ResidentRowDto)!;
         Assert.Equal(50, resident.SlotIndex);

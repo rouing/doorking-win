@@ -358,7 +358,7 @@ public sealed partial class SystemSettingsControl
             roleSelect.Items.Add(new ComboBoxItem { Content = "Admin", Tag = "admin" });
             roleSelect.Items.Add(new ComboBoxItem { Content = "Editor", Tag = "editor" });
             roleSelect.Items.Add(new ComboBoxItem { Content = "Read-Only", Tag = "readonly" });
-            SelectComboByTag(roleSelect, roleValue, 2);
+            XamlHelpers.SelectComboByTag(roleSelect, roleValue, 2);
 
             var removeBtn = new Button { Content = "Remove" };
             var rowGrid = new Grid { ColumnSpacing = 8 };

@@ -388,7 +388,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
                 return;
             }
 
-            var formatted = ConnTypeHelper.FormatClaimCode(box.Text);
+            var formatted = CrockfordCodeHelper.FormatPartial(box.Text);
             if (string.Equals(formatted, box.Text, StringComparison.Ordinal))
             {
                 return;
@@ -435,6 +435,17 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         {
             var family = SelectedFamily();
             var option = ConnTypeHelper.GetOption(SelectedConnType());
+            if (option is null)
+            {
+                connTypeHelpText.Text = "Select a supported connection type.";
+                connTypeHelpText.Visibility = Visibility.Visible;
+                soapPanel.Visibility = Visibility.Collapsed;
+                tcpPanel.Visibility = Visibility.Collapsed;
+                serialPanel.Visibility = Visibility.Collapsed;
+                bridgePanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+
             var description = option.Value == ConnTypes.NetworkTcp && SystemFamilies.IsSeries1812(family)
                 ? $"Direct link from the server to the gate's network port. No DKS Cloud login. {ConnTypeHelper.GetFullImageSyncNote(family)}"
                 : option.Description;

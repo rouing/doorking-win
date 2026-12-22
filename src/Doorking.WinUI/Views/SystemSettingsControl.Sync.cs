@@ -42,31 +42,36 @@ public sealed partial class SystemSettingsControl
             BannerText = _vm.BannerMessage ?? string.Empty;
         }
 
-        if ((flags & SyncFlags.GateLogin) != 0 && _vm.GateLogin is { } login)
+        if ((flags & SyncFlags.GateLogin) != 0)
         {
-            DksUser = login.DksUser ?? string.Empty;
-            DksLoginDescription = !_vm.IsConnTypeKnown
-                ? SystemSettingsViewModel.UnknownConnTypeNote
-                : ConnTypeHelper.IsClient(login.ConnType)
-                ? $"{ConnTypeHelper.GetLabel(login.ConnType)}: synced via desktop browser Web Serial. No DKS Cloud login is stored."
-                : ConnTypeHelper.IsDirect(login.ConnType)
-                    ? $"{ConnTypeHelper.GetLabel(login.ConnType)}: direct link from the server. No DKS Cloud login is stored."
-                    : login.DksPasswordSet
-                        ? "DKS Cloud password is stored on the server."
-                        : "No DKS Cloud password is currently stored.";
-            DksPasswordPlaceholder = login.DksPasswordSet
-                ? "Password set (leave blank to keep)"
-                : "Enter DKS password";
-            GateDksPhone = login.DksPhone ?? string.Empty;
-            GateNetHost = login.NetHost ?? string.Empty;
-            GateNetPort = login.NetPort ?? Series1812Helper.DefaultNetPort(_vm.SystemFamily);
-            GateSerialDevice = login.SerialDevice ?? string.Empty;
-            SelectGateSerialBaud(login.SerialBaud ?? ConnTypeHelper.DefaultSerialBaud);
-            RebuildGateConnTypeItems(login.ConnType);
+            if (_vm.GateLogin is { } login)
+            {
+                DksUser = login.DksUser ?? string.Empty;
+                DksLoginDescription = !_vm.IsConnTypeKnown
+                    ? SystemSettingsViewModel.UnknownConnTypeNote
+                    : ConnTypeHelper.IsClient(login.ConnType)
+                    ? $"{ConnTypeHelper.GetLabel(login.ConnType)}: synced via desktop browser Web Serial. No DKS Cloud login is stored."
+                    : ConnTypeHelper.IsDirect(login.ConnType)
+                        ? $"{ConnTypeHelper.GetLabel(login.ConnType)}: direct link from the server. No DKS Cloud login is stored."
+                        : login.DksPasswordSet
+                            ? "DKS Cloud password is stored on the server."
+                            : "No DKS Cloud password is currently stored.";
+                DksPasswordPlaceholder = login.DksPasswordSet
+                    ? "Password set (leave blank to keep)"
+                    : "Enter DKS password";
+                GateDksPhone = login.DksPhone ?? string.Empty;
+                GateNetHost = login.NetHost ?? string.Empty;
+                GateNetPort = login.NetPort ?? Series1812Helper.DefaultNetPort(_vm.SystemFamily);
+                GateSerialDevice = login.SerialDevice ?? string.Empty;
+                SelectGateSerialBaud(login.SerialBaud ?? ConnTypeHelper.DefaultSerialBaud);
+                RebuildGateConnTypeItems(login.ConnType);
+            }
+
             LiveRelaysSupported = _vm.LiveRelaysSupported;
             OnPropertyChanged(nameof(LiveRelaysUnavailableNote));
             OnPropertyChanged(nameof(IsSeries1812));
             OnPropertyChanged(nameof(SupportsHiddenDirectory));
+            OnPropertyChanged(nameof(SupportsTracker));
             OnPropertyChanged(nameof(SystemFamilyDisplayLabel));
             OnPropertyChanged(nameof(BoardSummaryText));
             OnPropertyChanged(nameof(BoardFirmwareNoticeText));
@@ -295,12 +300,12 @@ public sealed partial class SystemSettingsControl
 
                     if (EmailModeComboBox is not null)
                     {
-                        SelectComboByTag(EmailModeComboBox, _vm.EmailMode, 0);
+                        XamlHelpers.SelectComboByTag(EmailModeComboBox, _vm.EmailMode, 0);
                     }
 
                     if (EmailSmtpPortComboBox is not null)
                     {
-                        SelectComboByTag(
+                        XamlHelpers.SelectComboByTag(
                             EmailSmtpPortComboBox,
                             _vm.EmailSmtpPort.ToString(CultureInfo.InvariantCulture),
                             0);
@@ -308,7 +313,7 @@ public sealed partial class SystemSettingsControl
 
                     if (EmailSmtpSecurityComboBox is not null)
                     {
-                        SelectComboByTag(EmailSmtpSecurityComboBox, _vm.EmailSmtpSecurity, 0);
+                        XamlHelpers.SelectComboByTag(EmailSmtpSecurityComboBox, _vm.EmailSmtpSecurity, 0);
                     }
 
                     if (EmailSmtpPasswordBox is not null && string.IsNullOrEmpty(_vm.EmailSmtpPassword))

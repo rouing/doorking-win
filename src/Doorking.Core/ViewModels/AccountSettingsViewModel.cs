@@ -256,13 +256,13 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
             ApplySession(_shell?.Session);
 
             var meTask = _api.GetMeAsync(loadToken);
-            var passkeysTask = SafeCallAsync(() => _api.ListPasskeysAsync(loadToken), loadToken);
-            var bioTask = SafeCallAsync(() => _api.ListBiometricKeysAsync(loadToken), loadToken);
-            var aiTask = SafeCallAsync(() => _api.ListAiClientsAsync(loadToken), loadToken);
-            var ssoTask = SafeCallAsync(() => _api.GetSsoIdentitiesAsync(loadToken), loadToken);
-            var socialTask = SafeCallAsync(() => _api.GetSocialAccountsAsync(loadToken), loadToken);
-            var pushTask = SafeCallAsync(() => _api.GetPushSubscriptionsAsync(loadToken), loadToken);
-            var fcmTask = SafeCallAsync(() => _api.GetFcmTokensAsync(loadToken), loadToken);
+            var passkeysTask = ViewModelApiHelper.TryApiCallAsync(() => _api.ListPasskeysAsync(loadToken), loadToken);
+            var bioTask = ViewModelApiHelper.TryApiCallAsync(() => _api.ListBiometricKeysAsync(loadToken), loadToken);
+            var aiTask = ViewModelApiHelper.TryApiCallAsync(() => _api.ListAiClientsAsync(loadToken), loadToken);
+            var ssoTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetSsoIdentitiesAsync(loadToken), loadToken);
+            var socialTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetSocialAccountsAsync(loadToken), loadToken);
+            var pushTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetPushSubscriptionsAsync(loadToken), loadToken);
+            var fcmTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetFcmTokensAsync(loadToken), loadToken);
 
             await Task.WhenAll(meTask, passkeysTask, bioTask, aiTask, ssoTask, socialTask, pushTask, fcmTask);
 
@@ -1121,20 +1121,4 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(HasAvailableSocialProvidersToLink));
     }
 
-    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action, CancellationToken ct)
-        where T : class
-    {
-        try
-        {
-            return await action().ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            return null;
-        }
-    }
 }

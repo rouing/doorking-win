@@ -43,6 +43,7 @@ public sealed record SessionState(
 public interface ISessionStore
 {
     SessionState Current { get; }
+    bool LastLoadFailed => false;
     event EventHandler<SessionState>? StateChanged;
     Task<SessionState> LoadAsync(CancellationToken ct = default);
     Task SaveAsync(SessionState state, CancellationToken ct = default);

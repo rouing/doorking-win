@@ -58,9 +58,10 @@ public sealed partial class SystemSettingsControl
             };
             AutomationProperties.SetAutomationId(expiryBox, "CreateApiKeyExpiryBox");
 
+            var availableScopes = _vm.ApiKeyScopes;
             var scopesStack = new StackPanel { Spacing = 4 };
-            var scopeCheckBoxes = new List<(string Scope, CheckBox Box)>(DefaultApiKeyScopes.Length);
-            foreach (var scope in DefaultApiKeyScopes)
+            var scopeCheckBoxes = new List<(string Scope, CheckBox Box)>(availableScopes.Count);
+            foreach (var scope in availableScopes)
             {
                 var box = new CheckBox
                 {
@@ -71,6 +72,17 @@ public sealed partial class SystemSettingsControl
                 AutomationProperties.SetAutomationId(box, $"CreateApiKeyScope_{safeId}");
                 scopeCheckBoxes.Add((scope, box));
                 scopesStack.Children.Add(box);
+            }
+
+            if (availableScopes.Count == 0)
+            {
+                var noScopesText = new TextBlock
+                {
+                    Text = "No granular scopes were returned by the server. Leave unchecked for full role access.",
+                    TextWrapping = TextWrapping.Wrap,
+                };
+                ApplyCaptionSubtleStyle(noScopesText);
+                scopesStack.Children.Add(noScopesText);
             }
 
             var validationText = CreateValidationTextBlock();
@@ -186,24 +198,37 @@ public sealed partial class SystemSettingsControl
             };
             AutomationProperties.SetAutomationId(urlBox, "CreateWebhookUrlBox");
 
-            var availableEvents = _vm.Snapshot(_vm.AvailableWebhookEvents);
-            var eventList = availableEvents.Count > 0
-                ? availableEvents.ToList()
-                : [.. FallbackWebhookEvents];
+            var eventList = _vm.Snapshot(_vm.AvailableWebhookEvents);
+            var eventsError = eventList.Count == 0
+                ? _vm.AvailableWebhookEventsError ?? "Could not load available webhook events. Refresh settings to try again."
+                : null;
 
             var eventsStack = new StackPanel { Spacing = 4 };
             var eventCheckBoxes = new List<(string EventName, CheckBox Box)>(eventList.Count);
-            foreach (var ev in eventList)
+            if (eventsError is not null)
             {
-                var box = new CheckBox
+                eventsStack.Children.Add(new InfoBar
                 {
-                    Content = ev,
-                    IsChecked = false,
-                };
-                var safeId = new string(ev.Where(char.IsLetterOrDigit).ToArray());
-                AutomationProperties.SetAutomationId(box, $"CreateWebhookEvent_{safeId}");
-                eventCheckBoxes.Add((ev, box));
-                eventsStack.Children.Add(box);
+                    Severity = InfoBarSeverity.Error,
+                    IsClosable = false,
+                    IsOpen = true,
+                    Message = eventsError,
+                });
+            }
+            else
+            {
+                foreach (var ev in eventList)
+                {
+                    var box = new CheckBox
+                    {
+                        Content = ev,
+                        IsChecked = false,
+                    };
+                    var safeId = new string(ev.Where(char.IsLetterOrDigit).ToArray());
+                    AutomationProperties.SetAutomationId(box, $"CreateWebhookEvent_{safeId}");
+                    eventCheckBoxes.Add((ev, box));
+                    eventsStack.Children.Add(box);
+                }
             }
 
             var validationText = CreateValidationTextBlock();
@@ -230,6 +255,7 @@ public sealed partial class SystemSettingsControl
                             Content = form,
                         },
                         PrimaryButtonText = "Create Webhook",
+                        IsPrimaryButtonEnabled = eventsError is null,
                         CloseButtonText = "Cancel",
                         DefaultButton = ContentDialogButton.Primary,
                     };

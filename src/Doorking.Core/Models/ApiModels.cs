@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Serialization;
 using Doorking.Core.Helpers;
 
@@ -261,7 +262,6 @@ public sealed record GateConfigDto
     public string SiteName { get; set; } = string.Empty;
     public string MemorySize { get; set; } = string.Empty;
     public string AreaCodes { get; set; } = string.Empty;
-    public string ModelNumber { get; set; } = string.Empty;
     public string AntiPassBack { get; set; } = "N";
     public string Interface1816 { get; set; } = "N";
 }
@@ -460,16 +460,28 @@ public static class ConnTypes
 public static class SystemFamilies
 {
     public const string Series30 = "series30";
+    public const string Series4e = "series4e";
     public const string Series1812 = "series1812";
 
     // True when the wire value identifies a DoorKing 1812 board.
     public static bool IsSeries1812(string? systemFamily) =>
         string.Equals(systemFamily?.Trim(), Series1812, StringComparison.OrdinalIgnoreCase);
 
-    // Returns series1812 when requested, otherwise the Series-30 default.
-    public static string Normalize(string? systemFamily) =>
-        IsSeries1812(systemFamily) ? Series1812 : Series30;
+    // Canonicalize known family names without treating a missing or newer family as Series 30.
+    public static string Normalize(string? systemFamily)
+    {
+        var value = systemFamily?.Trim() ?? string.Empty;
+        return value.ToLowerInvariant() switch
+        {
+            Series30 => Series30,
+            Series4e => Series4e,
+            Series1812 => Series1812,
+            _ => value,
+        };
+    }
 }
+
+public sealed record BoardNoticeDto(string Severity, string Code, string Message);
 
 // Parsed hardware identity from a DoorKing 1812 board handshake.
 public sealed record BoardInfoDto
@@ -494,6 +506,22 @@ public sealed record BoardInfoDto
 
     [JsonPropertyName("compatSuffix")]
     public string CompatSuffix { get; set; } = string.Empty;
+
+    [AllowNull]
+    public IReadOnlyList<BoardNoticeDto> Notices
+    {
+        get;
+        set => field = value ?? [];
+    } = [];
+
+    public bool Equals(BoardInfoDto? other) =>
+        other is not null
+        && BoardId == other.BoardId
+        && FwRev == other.FwRev
+        && CompatSuffix == other.CompatSuffix
+        && Notices.SequenceEqual(other.Notices);
+
+    public override int GetHashCode() => HashCode.Combine(BoardId, FwRev, CompatSuffix, Notices.Count);
 }
 
 /// <summary>Direct-link transports this server allows (<c>transports</c> on <c>GET /api/session</c>).</summary>
@@ -524,9 +552,14 @@ public sealed record TransportsInfo
     [JsonPropertyName("bridgeEnabled")]
     public bool BridgeEnabled { get; set; }
 
+    public string? BridgeHost { get; set; }
+
     /// <summary>The <c>wss://</c> address bridges connect to, when the server publishes one.</summary>
     [JsonPropertyName("bridgeUrl")]
     public string? BridgeUrl { get; set; }
+
+    [JsonIgnore]
+    public string EffectiveBridgeHost => BridgeHost ?? Bridge.BridgeAdminHelpers.HostOf(BridgeUrl);
 
     [JsonPropertyName("radioUpdateEnabled")]
     public bool RadioUpdateEnabled { get; set; }
@@ -536,55 +569,59 @@ public sealed record TransportsInfo
         && NetworkEnabled == other.NetworkEnabled
         && SerialEnabled == other.SerialEnabled
         && BridgeEnabled == other.BridgeEnabled
+        && BridgeHost == other.BridgeHost
         && BridgeUrl == other.BridgeUrl
         && RadioUpdateEnabled == other.RadioUpdateEnabled
         && AllowedPorts.SequenceEqual(other.AllowedPorts);
 
-    public override int GetHashCode() => HashCode.Combine(NetworkEnabled, SerialEnabled, AllowedPorts.Count, BridgeEnabled, BridgeUrl, RadioUpdateEnabled);
+    public override int GetHashCode() => HashCode.Combine(NetworkEnabled, SerialEnabled, AllowedPorts.Count, BridgeEnabled, BridgeHost, BridgeUrl, RadioUpdateEnabled);
 }
 
 /// <summary>What the gate's connection type allows.</summary>
 public sealed record GateCapabilities
 {
+    public static GateCapabilities EmptyRestricted { get; } = new();
+
     public GateCapabilities()
     {
     }
 
     [JsonConstructor]
     public GateCapabilities(
-        bool liveRelays = true,
+        bool liveRelays = false,
         bool fullImageSync = false,
         bool incrementalTransactions = false,
-        bool serverInitiated = true,
-        string systemFamily = SystemFamilies.Series30,
-        int maxRelays = 19,
-        int builtInRelays = 3,
-        int maxDirectorySlots = 3000,
-        int imageSizeBytes = 131072,
-        bool writesEnabled = true,
-        bool supportsTracker = true,
-        bool supportsElevators = true,
-        bool supportsApb = true,
-        bool supportsAreaCodes = true,
-        bool supportsDirDigits = true,
-        bool supportsHiddenDirectory = true,
+        bool serverInitiated = false,
+        string systemFamily = "",
+        int maxRelays = 0,
+        int builtInRelays = 0,
+        int maxDirectorySlots = 0,
+        int imageSizeBytes = 0,
+        bool writesEnabled = false,
+        bool supportsTracker = false,
+        bool supportsElevators = false,
+        bool supportsApb = false,
+        bool supportsAreaCodes = false,
+        bool supportsDirDigits = false,
+        bool supportsHiddenDirectory = false,
         bool supportsFlashCodes = false,
         bool supportsCallForward = false,
         bool supportsDnd = false,
         bool supportsBoardEmail = false,
         bool supportsDeviceTypes = false,
         bool supportsResidentTimeZones = false,
-        int entryCodeDigits = 4,
+        int entryCodeDigits = 0,
         IReadOnlyList<string>? allowedConnTypes = null,
-        bool supportsCards = true,
-        bool supportsSecurityLevels = true,
-        string? liveRelaysReason = null)
+        bool supportsCards = false,
+        bool supportsSecurityLevels = false,
+        string? liveRelaysReason = null,
+        bool manualRelayRefreshOnly = false)
     {
         LiveRelays = liveRelays;
         FullImageSync = fullImageSync;
         IncrementalTransactions = incrementalTransactions;
         ServerInitiated = serverInitiated;
-        SystemFamily = string.IsNullOrWhiteSpace(systemFamily) ? SystemFamilies.Series30 : systemFamily;
+        SystemFamily = SystemFamilies.Normalize(systemFamily);
         MaxRelays = maxRelays;
         BuiltInRelays = builtInRelays;
         MaxDirectorySlots = maxDirectorySlots;
@@ -603,85 +640,89 @@ public sealed record GateCapabilities
         SupportsDeviceTypes = supportsDeviceTypes;
         SupportsResidentTimeZones = supportsResidentTimeZones;
         EntryCodeDigits = entryCodeDigits;
-        AllowedConnTypes = allowedConnTypes ?? ConnTypes.All;
+        AllowedConnTypes = allowedConnTypes ?? [];
         SupportsCards = supportsCards;
         SupportsSecurityLevels = supportsSecurityLevels;
         LiveRelaysReason = liveRelaysReason;
+        ManualRelayRefreshOnly = manualRelayRefreshOnly;
     }
 
-    public bool LiveRelays { get; set; } = true;
-    public bool FullImageSync { get; set; }
-    public bool IncrementalTransactions { get; set; }
-    public bool ServerInitiated { get; set; } = true;
+    public bool LiveRelays { get; init; }
+    public bool FullImageSync { get; init; }
+    public bool IncrementalTransactions { get; init; }
+    public bool ServerInitiated { get; init; }
 
     [JsonPropertyName("systemFamily")]
-    public string SystemFamily { get; set; } = SystemFamilies.Series30;
+    public string SystemFamily { get; init; } = string.Empty;
 
     [JsonPropertyName("maxRelays")]
-    public int MaxRelays { get; set; } = 19;
+    public int MaxRelays { get; init; }
 
     [JsonPropertyName("builtInRelays")]
-    public int BuiltInRelays { get; set; } = 3;
+    public int BuiltInRelays { get; init; }
 
     [JsonPropertyName("maxDirectorySlots")]
-    public int MaxDirectorySlots { get; set; } = 3000;
+    public int MaxDirectorySlots { get; init; }
 
     [JsonPropertyName("imageSizeBytes")]
-    public int ImageSizeBytes { get; set; } = 131072;
+    public int ImageSizeBytes { get; init; }
 
     [JsonPropertyName("writesEnabled")]
-    public bool WritesEnabled { get; set; } = true;
+    public bool WritesEnabled { get; init; }
 
     [JsonPropertyName("supportsTracker")]
-    public bool SupportsTracker { get; set; } = true;
+    public bool SupportsTracker { get; init; }
 
     [JsonPropertyName("supportsElevators")]
-    public bool SupportsElevators { get; set; } = true;
+    public bool SupportsElevators { get; init; }
 
     [JsonPropertyName("supportsApb")]
-    public bool SupportsApb { get; set; } = true;
+    public bool SupportsApb { get; init; }
 
     [JsonPropertyName("supportsAreaCodes")]
-    public bool SupportsAreaCodes { get; set; } = true;
+    public bool SupportsAreaCodes { get; init; }
 
     [JsonPropertyName("supportsDirDigits")]
-    public bool SupportsDirDigits { get; set; } = true;
+    public bool SupportsDirDigits { get; init; }
 
     [JsonPropertyName("supportsHiddenDirectory")]
-    public bool SupportsHiddenDirectory { get; set; } = true;
+    public bool SupportsHiddenDirectory { get; init; }
 
     [JsonPropertyName("supportsFlashCodes")]
-    public bool SupportsFlashCodes { get; set; }
+    public bool SupportsFlashCodes { get; init; }
 
     [JsonPropertyName("supportsCallForward")]
-    public bool SupportsCallForward { get; set; }
+    public bool SupportsCallForward { get; init; }
 
     [JsonPropertyName("supportsDnd")]
-    public bool SupportsDnd { get; set; }
+    public bool SupportsDnd { get; init; }
 
     [JsonPropertyName("supportsBoardEmail")]
-    public bool SupportsBoardEmail { get; set; }
+    public bool SupportsBoardEmail { get; init; }
 
     [JsonPropertyName("supportsDeviceTypes")]
-    public bool SupportsDeviceTypes { get; set; }
+    public bool SupportsDeviceTypes { get; init; }
 
     [JsonPropertyName("supportsResidentTimeZones")]
-    public bool SupportsResidentTimeZones { get; set; }
+    public bool SupportsResidentTimeZones { get; init; }
 
     [JsonPropertyName("entryCodeDigits")]
-    public int EntryCodeDigits { get; set; } = 4;
+    public int EntryCodeDigits { get; init; }
 
     [JsonPropertyName("allowedConnTypes")]
-    public IReadOnlyList<string> AllowedConnTypes { get; set; } = ConnTypes.All;
+    public IReadOnlyList<string> AllowedConnTypes { get; init; } = [];
 
     [JsonPropertyName("supportsCards")]
-    public bool SupportsCards { get; set; } = true;
+    public bool SupportsCards { get; init; }
 
     [JsonPropertyName("supportsSecurityLevels")]
-    public bool SupportsSecurityLevels { get; set; } = true;
+    public bool SupportsSecurityLevels { get; init; }
 
     [JsonPropertyName("liveRelaysReason")]
-    public string? LiveRelaysReason { get; set; }
+    public string? LiveRelaysReason { get; init; }
+
+    [JsonPropertyName("manualRelayRefreshOnly")]
+    public bool ManualRelayRefreshOnly { get; init; }
 }
 
 
@@ -706,7 +747,7 @@ public sealed record GateInfoDto
         string? customDomain = null,
         string connType = ConnTypes.DksCellular,
         GateCapabilities? capabilities = null,
-        string systemFamily = SystemFamilies.Series30,
+        string systemFamily = "",
         BoardInfoDto? boardInfo = null,
         IReadOnlyList<int>? openableRelays = null)
     {
@@ -722,10 +763,10 @@ public sealed record GateInfoDto
         LogoSlug = logoSlug;
         CustomDomain = customDomain;
         ConnType = string.IsNullOrWhiteSpace(connType) ? ConnTypes.DksCellular : connType;
-        Capabilities = capabilities;
-        SystemFamily = string.IsNullOrWhiteSpace(systemFamily) ? SystemFamilies.Series30 : systemFamily;
+        Capabilities = capabilities ?? GateCapabilities.EmptyRestricted;
+        SystemFamily = SystemFamilies.Normalize(systemFamily);
         BoardInfo = boardInfo;
-        OpenableRelays = openableRelays;
+        OpenableRelays = openableRelays ?? [];
     }
 
     public string PhoneNumber { get; set; } = string.Empty;
@@ -758,16 +799,26 @@ public sealed record GateInfoDto
     public string ConnType { get; set; } = ConnTypes.DksCellular;
 
     [JsonPropertyName("capabilities")]
-    public GateCapabilities? Capabilities { get; set; }
+    [AllowNull]
+    public GateCapabilities Capabilities
+    {
+        get;
+        set => field = value ?? GateCapabilities.EmptyRestricted;
+    } = GateCapabilities.EmptyRestricted;
 
     [JsonPropertyName("systemFamily")]
-    public string SystemFamily { get; set; } = SystemFamilies.Series30;
+    public string SystemFamily { get; set; } = string.Empty;
 
     [JsonPropertyName("boardInfo")]
     public BoardInfoDto? BoardInfo { get; set; }
 
     [JsonPropertyName("openableRelays")]
-    public IReadOnlyList<int>? OpenableRelays { get; set; }
+    [AllowNull]
+    public IReadOnlyList<int> OpenableRelays
+    {
+        get;
+        set => field = value ?? [];
+    } = [];
 
     [JsonIgnore]
     public bool CanLeave => !string.Equals(Role, "resident", StringComparison.OrdinalIgnoreCase);
@@ -832,6 +883,17 @@ public sealed record SessionResponse
 public sealed record GatesReply
 {
     public IReadOnlyList<GateInfoDto> Gates { get; set; } = [];
+}
+
+public sealed record VersionInfoDto
+{
+    public string Service { get; init; } = string.Empty;
+    public string Version { get; init; } = string.Empty;
+    public string ApiVersion { get; init; } = string.Empty;
+    public int PasswordMinLength { get; init; }
+    public int NoteMaxLength { get; init; }
+    public int MaxCardsPerEntry { get; init; }
+    public IReadOnlyList<string> ApiKeyScopes { get; init; } = [];
 }
 
 public sealed record OpenGateRequest
@@ -1455,6 +1517,10 @@ public sealed record PullRequest
     public string What { get; set; } = string.Empty;
 }
 
+public sealed record PulseRelayRequest(int? PulseSeconds);
+
+public sealed record PulseRelayReply(bool Ok, int Relay, int PulseSeconds, bool AlreadyOpen, string? ReleaseAt);
+
 public sealed record PortalGateDto
 {
     public string PhoneNumber { get; set; } = string.Empty;
@@ -1466,10 +1532,15 @@ public sealed record PortalGateDto
     public string ConnType { get; set; } = ConnTypes.DksCellular;
 
     [JsonPropertyName("capabilities")]
-    public GateCapabilities? Capabilities { get; set; }
+    [AllowNull]
+    public GateCapabilities Capabilities
+    {
+        get;
+        set => field = value ?? GateCapabilities.EmptyRestricted;
+    } = GateCapabilities.EmptyRestricted;
 
     [JsonPropertyName("systemFamily")]
-    public string SystemFamily { get; set; } = SystemFamilies.Series30;
+    public string SystemFamily { get; set; } = string.Empty;
 
     [JsonPropertyName("boardInfo")]
     public BoardInfoDto? BoardInfo { get; set; }
@@ -1586,7 +1657,7 @@ public sealed record PortalStatusReply
     public int? Percent { get; set; }
     public string? Phase { get; set; }
     public int CooldownSeconds { get; set; }
-    public bool LiveRelaysSupported { get; set; } = true;
+    public bool LiveRelaysSupported { get; set; }
 }
 
 public sealed record BuzzRequest
@@ -1909,15 +1980,13 @@ public sealed record InstructionsPdfRequest
     }
 
     [JsonConstructor]
-    public InstructionsPdfRequest(string? directoryCode = null, string? code = null, string? adminPhone = null)
+    public InstructionsPdfRequest(string? directoryCode = null, string? adminPhone = null)
     {
         DirectoryCode = directoryCode;
-        Code = code;
         AdminPhone = adminPhone;
     }
 
     public string? DirectoryCode { get; set; }
-    public string? Code { get; set; }
     public string? AdminPhone { get; set; }
 }
 
@@ -2165,6 +2234,8 @@ public sealed record GateTrackerDto
     public string? PrevTime2 { get; set; }
 }
 
+public sealed record TrackerPrefsUpdate(bool? Enabled = null, bool? Tracker1 = null, bool? Tracker2 = null);
+
 public sealed record GatePrefsDto
 {
     public Dictionary<string, string> RelayLabels { get; set; } = [];
@@ -2178,16 +2249,36 @@ public sealed record GatePrefsDto
     public GateAlertSettings? Alerts { get; set; }
 }
 
+public sealed record ResidentPortalPrefsUpdate
+{
+    public bool? Enabled { get; init; }
+    public bool? BuzzEnabled { get; init; }
+    public List<int>? BuzzRelays { get; init; }
+    public int? PulseSeconds { get; init; }
+    public int? MaxRerollsPerDay { get; init; }
+    public bool? AutoSendReroll { get; init; }
+
+    [JsonPropertyName("autoSendVisibility")]
+    public bool? AutoSendVisibility { get; init; }
+
+    public bool? ShowSnapshots { get; init; }
+    public bool? AllowRequests { get; init; }
+    public bool? RequirePasskeyForBuzz { get; init; }
+
+    [JsonPropertyName("allowSocialLogin")]
+    public bool? AllowSocialLogin { get; init; }
+}
+
 public sealed record GatePrefsUpdate
 {
     public Dictionary<string, string>? RelayLabels { get; set; }
     public List<DeviceRangeDto>? DeviceAssociation { get; set; }
     public GateConfigDto? GateConfig { get; set; }
     public GateFeaturesDto? Features { get; set; }
-    public GateTrackerDto? Tracker { get; set; }
+    public TrackerPrefsUpdate? Tracker { get; set; }
     public string? AdminPhone { get; set; }
     public bool? RequireStrongAdmin { get; set; }
-    public ResidentPortalPrefsDto? ResidentPortal { get; set; }
+    public ResidentPortalPrefsUpdate? ResidentPortal { get; set; }
     public GateAlertSettings? Alerts { get; set; }
 }
 
@@ -2765,10 +2856,15 @@ public sealed record GateLoginDto
     public string ConnType { get; set; } = ConnTypes.DksCellular;
 
     [JsonPropertyName("capabilities")]
-    public GateCapabilities? Capabilities { get; set; }
+    [AllowNull]
+    public GateCapabilities Capabilities
+    {
+        get;
+        set => field = value ?? GateCapabilities.EmptyRestricted;
+    } = GateCapabilities.EmptyRestricted;
 
     [JsonPropertyName("systemFamily")]
-    public string SystemFamily { get; set; } = SystemFamilies.Series30;
+    public string SystemFamily { get; set; } = string.Empty;
 
     [JsonPropertyName("boardInfo")]
     public BoardInfoDto? BoardInfo { get; set; }
@@ -3904,8 +4000,13 @@ public sealed record BridgeNetworkStatus
 
 public sealed record BridgeServerStatus
 {
+    public string? Host { get; set; }
+
     [JsonPropertyName("url")]
     public string Url { get; set; } = string.Empty;
+
+    [JsonIgnore]
+    public string EffectiveHost => Host ?? Bridge.BridgeAdminHelpers.HostOf(Url);
 
     [JsonPropertyName("state")]
     public string State { get; set; } = string.Empty;
@@ -4324,6 +4425,9 @@ public sealed record BridgeProvisionNetwork
 
 public sealed record BridgeProvisionServer
 {
+    [JsonPropertyName("host")]
+    public string? Host { get; set; }
+
     [JsonPropertyName("url")]
     public string Url { get; set; } = string.Empty;
 
@@ -4332,6 +4436,11 @@ public sealed record BridgeProvisionServer
 
     [JsonPropertyName("state")]
     public string State { get; set; } = "unknown";
+
+    [JsonIgnore]
+    public string EffectiveHost => !string.IsNullOrWhiteSpace(Host)
+        ? Doorking.Core.Bridge.BridgeAdminHelpers.HostOf(Host)
+        : Doorking.Core.Bridge.BridgeAdminHelpers.HostOf(Url);
 }
 
 /// <summary>Reply of the local <c>info</c> op. <see cref="Ok"/> false carries <see cref="Error"/> / <see cref="Field"/>.</summary>
@@ -4396,14 +4505,17 @@ public sealed record BridgeProvisionInfo
     public bool IsSec2Required => Sec2Required ?? Linked;
 }
 
-/// <summary>Body of the local <c>configure</c> op (<c>PC-7</c>). Null fields are left out. Wi-Fi fields are <c>p4-wifi6</c> + Security 2 only.</summary>
+/// <summary>Body of the local <c>configure</c> op (<c>PC-7</c>). Wi-Fi fields require the Wi-Fi feature and Security 2.</summary>
 public sealed record BridgeConfigureRequest
 {
     [JsonPropertyName("op")]
     public string Op { get; set; } = "configure";
 
+    public string? ServerHost { get; set; }
+
+    [JsonInclude]
     [JsonPropertyName("serverUrl")]
-    public string? ServerUrl { get; set; }
+    internal string? ServerUrl { get; init; }
 
     [JsonPropertyName("wifiSsid")]
     public string? WifiSsid { get; set; }
@@ -4503,6 +4615,13 @@ public sealed record BridgeAdminConfig
     [JsonPropertyName("serverUrl")]
     public string ServerUrl { get; set; } = string.Empty;
 
+    public string? ServerHost { get; set; }
+
+    [JsonIgnore]
+    public string EffectiveServerHost => ServerHost is not null
+        ? Bridge.BridgeAdminHelpers.HostOf(ServerHost)
+        : Bridge.BridgeAdminHelpers.HostOf(ServerUrl);
+
     [JsonPropertyName("configured")]
     public bool Configured { get; set; }
 
@@ -4573,8 +4692,7 @@ public sealed record BridgeAdminConfigUpdate
     [JsonPropertyName("dns")]
     public string? Dns { get; set; }
 
-    [JsonPropertyName("serverUrl")]
-    public string? ServerUrl { get; set; }
+    public string? ServerHost { get; set; }
 
     [JsonPropertyName("mdnsEnabled")]
     public bool? MdnsEnabled { get; set; }

@@ -404,7 +404,11 @@ public sealed partial class StaffShellPage
         var entries = openable
             .Select(relay => new TrayQuickBuzzEntry(
                 _vm.GetRelayDisplayName(relay),
-                () => PulseRelayInternalAsync(relay)))
+                async () =>
+                {
+                    await _vm.PulseRelayAsync(relay);
+                    SyncFromVm();
+                }))
             .ToList();
 
         App.CurrentApp.MainWindow?.UpdateTrayQuickBuzz(entries);

@@ -491,7 +491,7 @@ public sealed partial class SystemSettingsControl
             ssoModeCombo.Items.Add(new ComboBoxItem { Content = "Off (password / passkey)", Tag = "off" });
             ssoModeCombo.Items.Add(new ComboBoxItem { Content = "Optional (SSO or password)", Tag = "optional" });
             ssoModeCombo.Items.Add(new ComboBoxItem { Content = "Required (SSO only)", Tag = "required" });
-            SelectComboByTag(ssoModeCombo, draftSsoMode, 0);
+            XamlHelpers.SelectComboByTag(ssoModeCombo, draftSsoMode, 0);
             AutomationProperties.SetAutomationId(ssoModeCombo, "EditGateUserSsoModeComboBox");
 
             var ssoProviderCombo = new ComboBox

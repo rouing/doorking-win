@@ -65,29 +65,6 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         ResendInvite,
         RemoveUser,
     }
-    private static readonly string[] DefaultApiKeyScopes =
-    [
-        "residents:read",
-        "residents:write",
-        "transactions:read",
-        "relays:control",
-        "sync:trigger",
-        "settings:read",
-        "settings:write",
-        "audit:read",
-    ];
-
-    private static readonly string[] FallbackWebhookEvents =
-    [
-        "access.admit",
-        "access.deny",
-        "relay.changed",
-        "sync.completed",
-        "resident.changed",
-        "request.created",
-        "report.created",
-    ];
-
     private readonly AppShellViewModel _shellVm;
     private readonly SystemSettingsViewModel _vm;
     private readonly DialogService _dialogService;
@@ -107,6 +84,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private bool _isIntegrationsSectionLoaded;
     private string _lastDeviceAssociationSignature = string.Empty;
     private string _lastPortalBuzzRelaysSignature = string.Empty;
+    private bool _portalBuzzRelaysDirty;
     private string _lastCameraChannelsSignature = string.Empty;
     private bool _isSyncingForms;
     private bool _isBusy;
@@ -253,7 +231,14 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     public bool IsSeries1812 => _vm.IsSeries1812;
     public bool SupportsHiddenDirectory => _vm.SupportsHiddenDirectory;
-    public string SystemFamilyDisplayLabel => _vm.IsSeries1812 ? "DoorKing 1812" : "Series 30";
+    public bool SupportsTracker => _vm.SupportsTracker;
+    public string SystemFamilyDisplayLabel => _vm.SystemFamily switch
+    {
+        SystemFamilies.Series1812 => "DoorKing 1812",
+        SystemFamilies.Series4e => "Series 4E",
+        SystemFamilies.Series30 => "Series 30",
+        var other => other,
+    };
     public string BoardSummaryText => _vm.BoardSummaryText;
     public string BoardFirmwareNoticeText => _vm.BoardFirmwareNoticeText;
     public bool HasBoardFirmwareNotice => !string.IsNullOrWhiteSpace(_vm.BoardFirmwareNoticeText);
@@ -538,7 +523,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public bool HasBanner => !string.IsNullOrWhiteSpace(BannerText);
 
     public void ApplyGateOpenableRelays(IReadOnlyList<int>? openableRelays) =>
-        _vm.OpenableRelays = openableRelays;
+        _vm.ApplyOpenableRelays(openableRelays);
 
     public async Task EnsureLoadedAsync(string gatePhone)
     {
@@ -726,7 +711,12 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 or nameof(SystemSettingsViewModel.CanSaveGateEmail)
                 or nameof(SystemSettingsViewModel.CanTestGateEmail)
                 or nameof(SystemSettingsViewModel.CanResetGateEmail) => SyncFlags.GateEmail,
-            nameof(SystemSettingsViewModel.GateLogin) => SyncFlags.GateLogin | SyncFlags.Bridges,
+            nameof(SystemSettingsViewModel.GateLogin)
+                or nameof(SystemSettingsViewModel.MatchedGate)
+                or nameof(SystemSettingsViewModel.SystemFamily)
+                or nameof(SystemSettingsViewModel.IsSeries1812)
+                or nameof(SystemSettingsViewModel.SupportsTracker)
+                or nameof(SystemSettingsViewModel.SupportsHiddenDirectory) => SyncFlags.GateLogin | SyncFlags.Bridges,
             nameof(SystemSettingsViewModel.Transports) => SyncFlags.ConnTypeOptions | SyncFlags.Bridges,
             nameof(SystemSettingsViewModel.Prefs) =>
                 SyncFlags.PrefsGeneral | SyncFlags.PrefsPortal | SyncFlags.PrefsGateConfig | SyncFlags.Cameras,

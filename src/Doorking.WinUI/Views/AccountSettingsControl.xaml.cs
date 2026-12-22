@@ -1044,8 +1044,16 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             var desired = WindowsHelloToggleSwitch.IsOn;
             if (desired)
             {
-                var verified = await _helloService.VerifyUserAsync("Confirm Windows Hello to enable app lock.");
-                if (!verified)
+                var helloResult = await _helloService.VerifyUserAsync("Confirm Windows Hello to enable app lock.");
+                var failureMessage = helloResult switch
+                {
+                    WindowsHelloResult.Success => null,
+                    WindowsHelloResult.Cancelled => "Windows Hello verification was cancelled.",
+                    WindowsHelloResult.Unavailable => "Windows Hello is unavailable on this device. Set it up in Windows Settings first.",
+                    WindowsHelloResult.Error err => err.Message,
+                    _ => "Windows Hello verification failed.",
+                };
+                if (failureMessage is not null)
                 {
                     _isInitializing = true;
                     try
@@ -1058,7 +1066,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
                         _isInitializing = false;
                     }
 
-                    ErrorText = "Windows Hello verification was cancelled.";
+                    ErrorText = failureMessage;
                     return;
                 }
             }

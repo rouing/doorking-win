@@ -526,22 +526,10 @@ public sealed partial class StaffShellPage
         {
             await UiErrorGuard.RunAsync(async () =>
             {
-                await PulseRelayInternalAsync(relay.Relay);
+                await _vm.PulseRelayAsync(relay.Relay);
                 SyncFromVm();
             }, msg => ErrorText = msg, "StaffShellPage.OnPulseRelayClick");
         }
-    }
-
-    private async Task PulseRelayInternalAsync(int relay)
-    {
-        if (_vm.IsSeries1812)
-        {
-            return;
-        }
-
-        await _vm.SetRelayAsync(relay, active: true, holdMinutes: null);
-        await Task.Delay(TimeSpan.FromSeconds(2));
-        await _vm.SetRelayAsync(relay, active: false, holdMinutes: null);
     }
 
     private int GetSelectedRelayHoldMinutes()

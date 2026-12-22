@@ -298,7 +298,7 @@ public sealed partial class SystemSettingsControl
             return;
         }
 
-        var formatted = ConnTypeHelper.FormatClaimCode(sender.Text);
+        var formatted = CrockfordCodeHelper.FormatPartial(sender.Text);
         if (string.Equals(formatted, sender.Text, StringComparison.Ordinal))
         {
             return;
@@ -359,7 +359,13 @@ public sealed partial class SystemSettingsControl
     private async void OnBridgeProvisionLanClick(object sender, RoutedEventArgs e) =>
         await UiErrorGuard.RunAsync(async () =>
         {
-            var panel = new BridgeProvisionDialog(_vm, _shellVm.Session?.Transports?.BridgeUrl);
+            var bridgeHost = _shellVm.Session?.Transports?.EffectiveBridgeHost;
+            if (string.IsNullOrWhiteSpace(bridgeHost))
+            {
+                BridgeErrorText = "Bridge server host not configured";
+            }
+
+            var panel = new BridgeProvisionDialog(_vm, bridgeHost);
             await App.CurrentApp.Services.GetRequiredService<OverlayHostService>()
                 .ShowAsync("Provision bridge", panel, "BridgeProvisionOverlay", panel.ConfirmDismissAsync, panel.TransportsClosed);
             await _vm.LoadBridgesAsync();

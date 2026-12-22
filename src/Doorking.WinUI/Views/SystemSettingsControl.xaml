@@ -2651,20 +2651,9 @@
                                 </ComboBox>
 
                                 <ComboBox
-                                    x:Name="GateConfigModelCombo"
-                                    Grid.Row="1"
-                                    Grid.Column="0"
-                                    AutomationProperties.AutomationId="SysGateConfigModelCombo"
-                                    Header="Model"
-                                    HorizontalAlignment="Stretch">
-                                    <ComboBoxItem Content="1833/1835/1837/1838" Tag="1833/1835/1837/1838" />
-                                    <ComboBoxItem Content="1834" Tag="1834" />
-                                </ComboBox>
-
-                                <ComboBox
                                     x:Name="GateConfigApbCombo"
                                     Grid.Row="1"
-                                    Grid.Column="1"
+                                    Grid.Column="0"
                                     AutomationProperties.AutomationId="SysGateConfigApbCombo"
                                     Header="Anti-Passback"
                                     HorizontalAlignment="Stretch">
@@ -2675,7 +2664,7 @@
                                 <ComboBox
                                     x:Name="GateConfigInterfaceCombo"
                                     Grid.Row="1"
-                                    Grid.Column="2"
+                                    Grid.Column="1"
                                     AutomationProperties.AutomationId="SysGateConfigInterfaceCombo"
                                     Header="Interface 1816/1820"
                                     HorizontalAlignment="Stretch">
@@ -2700,7 +2689,7 @@
                         x:Name="TrackerSettingsCard"
                         Header="Tracker Expansion Boards"
                         Description="Enable Additional Relays switches on the Live Relays page (not for 1834)."
-                        Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(IsSeries1812), Mode=OneWay}">
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsTracker), Mode=OneWay}">
                         <ToggleSwitch
                             x:Name="TrackerEnabledToggle"
                             AutomationProperties.AutomationId="SysTrackerEnabledToggle"

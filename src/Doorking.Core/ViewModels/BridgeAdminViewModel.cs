@@ -125,13 +125,9 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
     public partial bool StatusLoading { get; set; }
 
     public IReadOnlyList<string> EffectiveFeatures =>
-        Status?.Features is { Count: > 0 } features
-            ? features
-            : Bridge?.Features ?? [];
+        Status?.Features ?? Bridge?.Features ?? [];
 
-    public bool ShowWifi =>
-        EffectiveFeatures.Contains("wifi")
-        && !string.Equals(Status?.BoardVariant ?? Bridge?.BoardVariant, BridgeWire.BoardP4Eth, StringComparison.Ordinal);
+    public bool ShowWifi => EffectiveFeatures.Contains("wifi");
 
     public bool ShowBleToggle =>
         EffectiveFeatures.Contains("ble") && EffectiveFeatures.Contains("device_admin");
@@ -560,7 +556,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
     private void ApplyConfig(BridgeAdminConfig config)
     {
         Config = config;
-        ConfigDraft = config with { };
+        ConfigDraft = config with { ServerHost = config.EffectiveServerHost };
     }
 
     public async Task<bool> SaveConfigAsync(BridgeAdminConfig draft, CancellationToken ct = default)
@@ -1097,8 +1093,8 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
         {
             var variant = Status?.BoardVariant ?? bridge.BoardVariant;
             var releasesTask = _api.ListBridgeOtaReleasesAsync(variant, ct);
-            var latestTask = SafeCallAsync<GithubBridgeOtaLatest>(async () => await _api.GetGithubBridgeOtaLatestAsync(false, ct), ct);
-            var otaStatusTask = SafeCallAsync(() => _api.GetBridgeOtaStatusAsync(GatePhone, bridge.Id, ct), ct);
+            var latestTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetGithubBridgeOtaLatestAsync(false, ct), ct);
+            var otaStatusTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetBridgeOtaStatusAsync(GatePhone, bridge.Id, ct), ct);
 
             var releases = await releasesTask;
             GithubLatest = await latestTask ?? GithubLatest;
@@ -1425,23 +1421,6 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
     private static bool IsRateLimited(Exception ex) => ex is DoorkingApiException api
         && (api.StatusCode == HttpStatusCode.TooManyRequests
             || string.Equals(api.ErrorResponse?.Error, "rate_limited", StringComparison.OrdinalIgnoreCase));
-
-    private static async Task<T?> SafeCallAsync<T>(Func<Task<T?>> action, CancellationToken ct)
-        where T : class
-    {
-        try
-        {
-            return await action();
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            return null;
-        }
-    }
 
     private static void CancelAndDispose(ref CancellationTokenSource? cts)
     {

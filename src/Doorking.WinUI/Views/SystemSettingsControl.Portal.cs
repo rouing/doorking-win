@@ -56,6 +56,8 @@ public sealed partial class SystemSettingsControl
                         _selectedPortalBuzzRelays.Add(relay);
                     }
                 }
+
+                _portalBuzzRelaysDirty = false;
             }
 
             var buzzSig = BuildPortalBuzzRelaysSignature();
@@ -76,7 +78,6 @@ public sealed partial class SystemSettingsControl
         if (GateConfigSiteNameBox is null
             || GateConfigMemoryCombo is null
             || GateConfigAreaCodesCombo is null
-            || GateConfigModelCombo is null
             || GateConfigApbCombo is null
             || GateConfigInterfaceCombo is null
             || TrackerEnabledToggle is null
@@ -93,17 +94,16 @@ public sealed partial class SystemSettingsControl
         GateConfigSiteNameBox.Text = !string.IsNullOrWhiteSpace(cfg?.SiteName)
             ? cfg!.SiteName
             : defaults?.SiteName ?? string.Empty;
-        SelectComboByTag(GateConfigMemoryCombo, !string.IsNullOrWhiteSpace(cfg?.MemorySize) ? cfg!.MemorySize : defaults?.MemorySize ?? "1000", 0);
-        SelectComboByTag(GateConfigAreaCodesCombo, !string.IsNullOrWhiteSpace(cfg?.AreaCodes) ? cfg!.AreaCodes : defaults?.AreaCodes ?? "10 Area Codes", 0);
-        SelectComboByTag(GateConfigModelCombo, !string.IsNullOrWhiteSpace(cfg?.ModelNumber) ? cfg!.ModelNumber : defaults?.ModelNumber ?? "1833/1835/1837/1838", 0);
-        SelectComboByTag(GateConfigApbCombo, !string.IsNullOrWhiteSpace(cfg?.AntiPassBack) ? cfg!.AntiPassBack : defaults?.AntiPassBack ?? "N", 0);
-        SelectComboByTag(GateConfigInterfaceCombo, !string.IsNullOrWhiteSpace(cfg?.Interface1816) ? cfg!.Interface1816 : defaults?.Interface1816 ?? "N", 0);
+        XamlHelpers.SelectComboByTag(GateConfigMemoryCombo, !string.IsNullOrWhiteSpace(cfg?.MemorySize) ? cfg!.MemorySize : defaults?.MemorySize ?? "1000", 0);
+        XamlHelpers.SelectComboByTag(GateConfigAreaCodesCombo, !string.IsNullOrWhiteSpace(cfg?.AreaCodes) ? cfg!.AreaCodes : defaults?.AreaCodes ?? "10 Area Codes", 0);
+        XamlHelpers.SelectComboByTag(GateConfigApbCombo, !string.IsNullOrWhiteSpace(cfg?.AntiPassBack) ? cfg!.AntiPassBack : defaults?.AntiPassBack ?? "N", 0);
+        XamlHelpers.SelectComboByTag(GateConfigInterfaceCombo, !string.IsNullOrWhiteSpace(cfg?.Interface1816) ? cfg!.Interface1816 : defaults?.Interface1816 ?? "N", 0);
 
         TrackerEnabledToggle.IsOn = _vm.Prefs?.Tracker?.Enabled == true;
         ShowFloorsToggle.IsOn = _vm.Prefs?.Features?.Floors ?? true;
         ShowElevatorsToggle.IsOn = _vm.Prefs?.Features?.Elevators ?? true;
 
-        SelectComboByTag(DirDigitsComboBox, _vm.DirDigits.ToString(CultureInfo.InvariantCulture), 2);
+        XamlHelpers.SelectComboByTag(DirDigitsComboBox, _vm.DirDigits.ToString(CultureInfo.InvariantCulture), 2);
     }
 
     private async void OnAddExtraRecipientClick(object sender, RoutedEventArgs e)
@@ -346,7 +346,7 @@ public sealed partial class SystemSettingsControl
 
         PortalBuzzRelaysPanel.Children.Clear();
         var maxRelays = _vm.MaxRelays;
-        var openable = RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily)
+        var openable = _vm.OpenableRelays
             .Where(r => r < maxRelays)
             .ToList();
         var labels = _vm.Prefs?.RelayLabels;
@@ -371,8 +371,22 @@ public sealed partial class SystemSettingsControl
                 IsChecked = _selectedPortalBuzzRelays.Contains(relayIndex),
             };
             AutomationProperties.SetAutomationId(box, $"SysPortalBuzzRelay_{relayIndex}");
-            box.Checked += (_, _) => _selectedPortalBuzzRelays.Add(relayIndex);
-            box.Unchecked += (_, _) => _selectedPortalBuzzRelays.Remove(relayIndex);
+            box.Checked += (_, _) =>
+            {
+                _selectedPortalBuzzRelays.Add(relayIndex);
+                if (!_isSyncingForms)
+                {
+                    _portalBuzzRelaysDirty = true;
+                }
+            };
+            box.Unchecked += (_, _) =>
+            {
+                _selectedPortalBuzzRelays.Remove(relayIndex);
+                if (!_isSyncingForms)
+                {
+                    _portalBuzzRelaysDirty = true;
+                }
+            };
             PortalBuzzRelaysPanel.Children.Add(box);
         }
     }
@@ -497,7 +511,6 @@ public sealed partial class SystemSettingsControl
         if (GateConfigSiteNameBox is null
             || GateConfigMemoryCombo is null
             || GateConfigAreaCodesCombo is null
-            || GateConfigModelCombo is null
             || GateConfigApbCombo is null
             || GateConfigInterfaceCombo is null)
         {
@@ -511,7 +524,6 @@ public sealed partial class SystemSettingsControl
                 SiteName = (GateConfigSiteNameBox.Text ?? string.Empty).Trim(),
                 MemorySize = GetSelectedComboTag(GateConfigMemoryCombo, "1000"),
                 AreaCodes = GetSelectedComboTag(GateConfigAreaCodesCombo, "10 Area Codes"),
-                ModelNumber = GetSelectedComboTag(GateConfigModelCombo, "1833/1835/1837/1838"),
                 AntiPassBack = GetSelectedComboTag(GateConfigApbCombo, "N"),
                 Interface1816 = GetSelectedComboTag(GateConfigInterfaceCombo, "N"),
             };
@@ -591,7 +603,7 @@ public sealed partial class SystemSettingsControl
                 {
                     if (DirDigitsComboBox is not null)
                     {
-                        SelectComboByTag(DirDigitsComboBox, current.ToString(CultureInfo.InvariantCulture), 2);
+                        XamlHelpers.SelectComboByTag(DirDigitsComboBox, current.ToString(CultureInfo.InvariantCulture), 2);
                     }
                 }
                 finally
@@ -655,28 +667,31 @@ public sealed partial class SystemSettingsControl
     {
         await UiErrorGuard.RunAsync(async () =>
         {
-            var existing = _vm.Prefs?.ResidentPortal ?? new ResidentPortalPrefsDto();
-            var maxRelays = _vm.MaxRelays;
-            var openableSet = new HashSet<int>(
-                RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily).Where(r => r < maxRelays));
-
-            var buzzRelays = _selectedPortalBuzzRelays
-                .Where(openableSet.Contains)
-                .OrderBy(static r => r)
-                .ToList();
-
-            var updated = existing with
+            var existing = _vm.Prefs?.ResidentPortal;
+            var maxRerolls = Math.Clamp((int)Math.Round(PortalMaxRerollsPerDay), 0, 20);
+            List<int>? buzzRelays = null;
+            if (_portalBuzzRelaysDirty && _vm.HasLoadedOpenableRelays && _vm.OpenableRelays.Count > 0)
             {
-                Enabled = PortalEnabled,
-                BuzzEnabled = PortalBuzzEnabled,
+                var maxRelays = _vm.MaxRelays;
+                var openableSet = new HashSet<int>(_vm.OpenableRelays.Where(r => r < maxRelays));
+                buzzRelays = _selectedPortalBuzzRelays
+                    .Where(openableSet.Contains)
+                    .OrderBy(static r => r)
+                    .ToList();
+            }
+
+            var updated = new ResidentPortalPrefsUpdate
+            {
+                Enabled = existing is null || PortalEnabled != existing.Enabled ? PortalEnabled : null,
+                BuzzEnabled = existing is null || PortalBuzzEnabled != existing.BuzzEnabled ? PortalBuzzEnabled : null,
                 BuzzRelays = buzzRelays,
-                RequirePasskeyForBuzz = PortalRequirePasskeyForBuzz,
-                ShowSnapshots = PortalShowSnapshots,
-                AllowRequests = PortalAllowRequests,
-                AllowSocialLogin = PortalAllowSocialLogin,
-                AutoSendReroll = PortalAutoSendReroll,
-                AutoSendVisibility = PortalAutoSendVisibility,
-                MaxRerollsPerDay = Math.Clamp((int)Math.Round(PortalMaxRerollsPerDay), 0, 20),
+                RequirePasskeyForBuzz = existing is null || PortalRequirePasskeyForBuzz != existing.RequirePasskeyForBuzz ? PortalRequirePasskeyForBuzz : null,
+                ShowSnapshots = existing is null || PortalShowSnapshots != existing.ShowSnapshots ? PortalShowSnapshots : null,
+                AllowRequests = existing is null || PortalAllowRequests != existing.AllowRequests ? PortalAllowRequests : null,
+                AllowSocialLogin = existing is null || PortalAllowSocialLogin != existing.AllowSocialLogin ? PortalAllowSocialLogin : null,
+                AutoSendReroll = existing is null || PortalAutoSendReroll != existing.AutoSendReroll ? PortalAutoSendReroll : null,
+                AutoSendVisibility = existing is null || PortalAutoSendVisibility != existing.AutoSendVisibility ? PortalAutoSendVisibility : null,
+                MaxRerollsPerDay = existing is null || maxRerolls != existing.MaxRerollsPerDay ? maxRerolls : null,
             };
 
             await _vm.SavePortalPrefsAsync(updated);

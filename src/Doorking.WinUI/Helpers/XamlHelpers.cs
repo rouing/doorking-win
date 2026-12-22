@@ -2,6 +2,7 @@ using System.Globalization;
 using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 
@@ -9,6 +10,24 @@ namespace Doorking.WinUI.Helpers;
 
 public static class XamlHelpers
 {
+    public static void SelectComboByTag(ComboBox combo, string? tag, int fallbackIndex = -1)
+    {
+        for (var i = 0; i < combo.Items.Count; i++)
+        {
+            if (combo.Items[i] is ComboBoxItem { Tag: string itemTag }
+                && string.Equals(itemTag, tag, StringComparison.OrdinalIgnoreCase))
+            {
+                combo.SelectedIndex = i;
+                return;
+            }
+        }
+
+        if (fallbackIndex >= 0 && fallbackIndex < combo.Items.Count)
+        {
+            combo.SelectedIndex = fallbackIndex;
+        }
+    }
+
     public static Visibility BoolToVisibility(bool value) =>
         value ? Visibility.Visible : Visibility.Collapsed;
 

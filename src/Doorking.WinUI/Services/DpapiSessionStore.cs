@@ -12,6 +12,15 @@ namespace Doorking.WinUI.Services;
 [JsonSerializable(typeof(SessionState))]
 internal sealed partial class SessionJsonContext : JsonSerializerContext;
 
+public abstract record SessionLoadResult
+{
+    private SessionLoadResult() { }
+
+    public sealed record Ok(SessionState State) : SessionLoadResult;
+    public sealed record Missing : SessionLoadResult;
+    public sealed record Error(Exception Exception, string Message) : SessionLoadResult;
+}
+
 public sealed class DpapiSessionStore : ISessionStore
 {
     private static readonly byte[] Entropy = "DoorkingGate.Session.v1"u8.ToArray();
@@ -20,6 +29,9 @@ public sealed class DpapiSessionStore : ISessionStore
     private readonly SemaphoreSlim _ioGate = new(1, 1);
     private readonly Lock _stateGate = new();
     private SessionState _current = new();
+    private volatile bool _lastLoadFailed;
+
+    public bool LastLoadFailed => _lastLoadFailed;
 
     public DpapiSessionStore(string? filePath = null)
     {
@@ -48,7 +60,7 @@ public sealed class DpapiSessionStore : ISessionStore
 
     public event EventHandler<SessionState>? StateChanged;
 
-    public async Task<SessionState> LoadAsync(CancellationToken ct = default)
+    public async Task<SessionLoadResult> TryLoadAsync(CancellationToken ct = default)
     {
         SessionState? loaded;
         await _ioGate.WaitAsync(ct).ConfigureAwait(false);
@@ -57,25 +69,30 @@ public sealed class DpapiSessionStore : ISessionStore
             loaded = await LoadUnlockedAsync(ct).ConfigureAwait(false);
             if (loaded is null)
             {
-                return Current;
+                _lastLoadFailed = false;
+                return new SessionLoadResult.Missing();
             }
 
+            _lastLoadFailed = false;
             lock (_stateGate)
             {
                 _current = loaded;
             }
         }
-        catch (CryptographicException)
+        catch (CryptographicException ex)
         {
-            return Current;
+            _lastLoadFailed = true;
+            return new SessionLoadResult.Error(ex, "Saved session could not be decrypted. Please sign in again.");
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
-            return Current;
+            _lastLoadFailed = true;
+            return new SessionLoadResult.Error(ex, "Saved session file is corrupted. Please sign in again.");
         }
-        catch (IOException)
+        catch (IOException ex)
         {
-            return Current;
+            _lastLoadFailed = true;
+            return new SessionLoadResult.Error(ex, $"Saved session could not be read: {ex.Message}");
         }
         finally
         {
@@ -83,7 +100,18 @@ public sealed class DpapiSessionStore : ISessionStore
         }
 
         StateChanged?.Invoke(this, loaded);
-        return loaded;
+        return new SessionLoadResult.Ok(loaded);
+    }
+
+    public async Task<SessionState> LoadAsync(CancellationToken ct = default)
+    {
+        var result = await TryLoadAsync(ct).ConfigureAwait(false);
+        if (result is SessionLoadResult.Error err)
+        {
+            App.WriteCrashLog("DpapiSessionStore.LoadAsync", err.Exception);
+        }
+
+        return result is SessionLoadResult.Ok ok ? ok.State : Current;
     }
 
     public async Task SaveAsync(SessionState state, CancellationToken ct = default)
@@ -179,6 +207,7 @@ public sealed class DpapiSessionStore : ISessionStore
             File.Move(tempPath, _filePath, overwrite: true);
         }, ct).ConfigureAwait(false);
 
+        _lastLoadFailed = false;
         lock (_stateGate)
         {
             _current = state;

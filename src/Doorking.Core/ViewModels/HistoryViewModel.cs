@@ -140,7 +140,7 @@ public sealed partial class HistoryViewModel : ObservableObject
         try
         {
             var historyTask = _api.GetHistoryAsync(targetPhone, loadToken);
-            var archiveTask = SafeCallAsync(() => _api.GetPullArchiveAsync(targetPhone, loadToken), loadToken);
+            var archiveTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetPullArchiveAsync(targetPhone, loadToken), loadToken);
 
             await Task.WhenAll(historyTask, archiveTask);
 
@@ -327,20 +327,4 @@ public sealed partial class HistoryViewModel : ObservableObject
         }
     }
 
-    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action, CancellationToken ct)
-        where T : class
-    {
-        try
-        {
-            return await action().ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            return null;
-        }
-    }
 }

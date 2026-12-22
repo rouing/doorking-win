@@ -235,7 +235,7 @@ public static partial class DeepLinkParser
                     return new DeepLinkResult.Invalid("Unrecognized DoorKing deep link.");
                 }
 
-                var normalizedPathCode = BridgeAdminHelpers.NormalizeConsoleAuthCode(Uri.UnescapeDataString(segment));
+                var normalizedPathCode = CrockfordCodeHelper.Normalize(Uri.UnescapeDataString(segment));
                 return normalizedPathCode is null
                     ? new DeepLinkResult.Invalid("Invalid console sign-in approval code.")
                     : new DeepLinkResult.ConsoleApprove(normalizedPathCode);
@@ -243,7 +243,7 @@ public static partial class DeepLinkParser
 
             if (query.TryGetValue("code", out var rawConsoleCode) && !string.IsNullOrWhiteSpace(rawConsoleCode))
             {
-                var normalizedQueryCode = BridgeAdminHelpers.NormalizeConsoleAuthCode(rawConsoleCode);
+                var normalizedQueryCode = CrockfordCodeHelper.Normalize(rawConsoleCode);
                 return normalizedQueryCode is null
                     ? new DeepLinkResult.Invalid("Invalid console sign-in approval code.")
                     : new DeepLinkResult.ConsoleApprove(normalizedQueryCode);

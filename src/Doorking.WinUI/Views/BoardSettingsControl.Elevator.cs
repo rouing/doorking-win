@@ -244,7 +244,7 @@ public sealed partial class BoardSettingsControl
             return;
         }
 
-        var visibleRelays = RelayHelper.GetTrackerRelays(_vm.Prefs?.Tracker, _vm.SystemFamily);
+        var visibleRelays = _vm.VisibleRelayIndices;
         var activeRelays = new List<int>(visibleRelays.Count);
         foreach (var relayNum in visibleRelays)
         {

@@ -148,9 +148,6 @@ public static partial class BridgeAdminHelpers
     [GeneratedRegex(@"^ATE[01]?$", RegexOptions.CultureInvariant)]
     private static partial Regex AteRegex();
 
-    [GeneratedRegex(@"^([0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{4})-?([0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{4})$", RegexOptions.CultureInvariant)]
-    private static partial Regex ConsoleAuthCodeRegex();
-
     // --- USB Radio Detection ---
 
     /// <summary>
@@ -169,9 +166,9 @@ public static partial class BridgeAdminHelpers
     // Static provisioning requires an IP and mask; the gateway and DNS are optional.
     public static string? ValidateProvisioningConfig(BridgeConfigureRequest request)
     {
-        if (request.ServerUrl is { } url && !IsValidBridgeServerUrl(url))
+        if (request.ServerHost is { } host && !IsValidBridgeServerHost(host))
         {
-            return "Enter a valid server WebSocket URL (wss://).";
+            return "Enter a valid server hostname (optional :443 only).";
         }
 
         if (request.EthUseStatic != true)
@@ -224,28 +221,88 @@ public static partial class BridgeAdminHelpers
         return true;
     }
 
-    /// <summary>Validates a <c>wss://</c> server URL matching firmware bounds (<c>&lt;= 191</c> chars, non-empty host, no userinfo).</summary>
-    public static bool IsValidBridgeServerUrl(string? value)
+    // DC-1 counts the host before stripping a trailing dot and only permits explicit port 443.
+    public static bool IsValidBridgeServerHost(string? value) => TryGetBridgeHostname(value.AsSpan().Trim(), out _);
+
+    private static bool TryGetBridgeHostname(ReadOnlySpan<char> authority, out ReadOnlySpan<char> hostname)
     {
-        var trimmed = (value ?? string.Empty).Trim();
-        if (trimmed.Length is 0 or > 191)
+        hostname = default;
+        if (authority.Length is 0 or > 131)
         {
             return false;
         }
 
-        if (trimmed.Any(c => c <= 0x20 || c >= 0x7F))
+        var colon = authority.IndexOf(':');
+        if (colon >= 0 && !authority[(colon + 1)..].SequenceEqual("443"))
         {
             return false;
         }
 
-        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        var host = colon < 0 ? authority : authority[..colon];
+        if (host.Length is 0 or > 127)
         {
             return false;
         }
 
-        return string.Equals(uri.Scheme, "wss", StringComparison.OrdinalIgnoreCase)
-            && !string.IsNullOrEmpty(uri.Host)
-            && string.IsNullOrEmpty(uri.UserInfo);
+        if (host.Length > 1 && host[^1] == '.')
+        {
+            host = host[..^1];
+        }
+
+        if (host[0] is '.' or '-' || host[^1] is '.' or '-' || host.Contains("..", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        foreach (var character in host)
+        {
+            if (!char.IsAsciiLetterOrDigit(character) && character is not ('.' or '-'))
+            {
+                return false;
+            }
+        }
+
+        hostname = host;
+        return true;
+    }
+
+    // Only old bridge replies need URL-to-host conversion. Enforces DC-1 (wss/https, port 443, no userinfo, valid host).
+    public static string HostOf(string? value)
+    {
+        var trimmed = value.AsSpan().Trim();
+        if (TryGetBridgeHostname(trimmed, out var hostname))
+        {
+            return hostname.ToString().ToLowerInvariant();
+        }
+
+        if (!Uri.TryCreate(trimmed.ToString(), UriKind.Absolute, out var url)
+            || url.Scheme is not ("wss" or "https")
+            || !string.IsNullOrEmpty(url.UserInfo)
+            || url.Port != 443
+            || !TryGetBridgeHostname(url.Host.AsSpan(), out var parsedHost))
+        {
+            return string.Empty;
+        }
+
+        return parsedHost.ToString().ToLowerInvariant();
+    }
+
+    public static BridgeConfigureRequest ForDirectProvisioning(BridgeConfigureRequest request, BridgeProvisionInfo info)
+    {
+        if (request.ServerHost is not { } host)
+        {
+            return request;
+        }
+
+        if (!IsValidBridgeServerHost(host))
+        {
+            throw new BridgeLanException("invalid_server_host", "serverHost");
+        }
+
+        var normalized = HostOf(host);
+        return info.Features.Contains("serverHost")
+            ? request with { ServerHost = normalized }
+            : request with { ServerHost = null, ServerUrl = $"wss://{normalized}/api/bridge/v1" };
     }
 
     private static bool IsValidBridgeLabel(string value) =>
@@ -272,9 +329,9 @@ public static partial class BridgeAdminHelpers
             errors["hostname"] = "Use 1 to 32 lowercase letters, digits, or hyphens (no leading/trailing hyphen).";
         }
 
-        if (!IsValidBridgeServerUrl(draft.ServerUrl))
+        if (!IsValidBridgeServerHost(draft.ServerHost))
         {
-            errors["serverUrl"] = "Enter a valid wss:// server address (at most 191 characters).";
+            errors["serverHost"] = "Enter a valid server hostname (optional :443 only).";
         }
 
         if (draft.NetMode is not ("dhcp" or "static"))
@@ -433,8 +490,14 @@ public static partial class BridgeAdminHelpers
             }
         }
 
-        var nextServerUrl = (draft.ServerUrl ?? string.Empty).Trim();
-        var serverUrl = nextServerUrl != current.ServerUrl ? nextServerUrl : null;
+        var trimmedServerHost = draft.ServerHost?.Trim();
+        var normalizedServerHost = string.IsNullOrEmpty(trimmedServerHost)
+            ? trimmedServerHost
+            : (IsValidBridgeServerHost(trimmedServerHost) ? HostOf(trimmedServerHost) : trimmedServerHost);
+        var serverHost = normalizedServerHost is not null
+            && !string.Equals(normalizedServerHost, current.EffectiveServerHost, StringComparison.OrdinalIgnoreCase)
+            ? normalizedServerHost
+            : null;
 
         var mdnsEnabled = draft.MdnsEnabled is { } me && me != current.MdnsEnabled ? me : (bool?)null;
         var nextMdnsHost = draft.MdnsHostname?.Trim();
@@ -476,7 +539,7 @@ public static partial class BridgeAdminHelpers
             Mask = mask,
             Gw = gw,
             Dns = dns,
-            ServerUrl = serverUrl,
+            ServerHost = serverHost,
             MdnsEnabled = mdnsEnabled,
             MdnsHostname = mdnsHostname,
             DnsPrimary = dnsPrimary,
@@ -503,7 +566,7 @@ public static partial class BridgeAdminHelpers
             && diff.Mask is null
             && diff.Gw is null
             && diff.Dns is null
-            && diff.ServerUrl is null
+            && diff.ServerHost is null
             && diff.MdnsEnabled is null
             && diff.MdnsHostname is null
             && diff.DnsPrimary is null
@@ -530,7 +593,7 @@ public static partial class BridgeAdminHelpers
             || diff.Ip is not null
             || diff.Mask is not null
             || diff.Gw is not null
-            || diff.ServerUrl is not null;
+            || diff.ServerHost is not null;
     }
 
     // --- Standalone Device Admin Validators ---
@@ -908,20 +971,6 @@ public static partial class BridgeAdminHelpers
             ? null
             : $"Send 1 to {MaxRadioCommands} commands of at most 48 characters each.";
         return new Rc9BatchValidation(commands, errors, listError);
-    }
-
-    // --- Console Sign-In Approval Code Normalization (AC-33) ---
-
-    // Normalizes an eight-character Crockford Base32 code to XXXX-XXXX.
-    public static string? NormalizeConsoleAuthCode(string? raw)
-    {
-        var match = ConsoleAuthCodeRegex().Match((raw ?? string.Empty).Trim());
-        if (!match.Success)
-        {
-            return null;
-        }
-
-        return $"{match.Groups[1].Value.ToUpperInvariant()}-{match.Groups[2].Value.ToUpperInvariant()}";
     }
 }
 

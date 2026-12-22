@@ -38,7 +38,7 @@ public sealed class GatePickerItem : INotifyPropertyChanged, IEquatable<GatePick
     public bool CanLeave => Gate.CanLeave;
     public string? CustomDomain => Gate.CustomDomain;
     public string ConnTypeLabel => ConnTypeHelper.GetLabel(Gate.ConnType);
-    public bool SupportsLiveRelays => ConnTypeHelper.SupportsLiveRelays(Gate);
+    public bool SupportsLiveRelays => Gate.Capabilities.LiveRelays;
     public bool IsSeries1812 => SystemFamilies.IsSeries1812(Gate.SystemFamily);
     public string FamilyBadgeText => IsSeries1812 ? "1812" : string.Empty;
     public string BoardSummaryText => Series1812Helper.FormatBoardSummary(Gate.BoardInfo) ?? string.Empty;
@@ -316,7 +316,7 @@ public sealed partial class GatePickerViewModel : ObservableObject
                 SerialDevice = null,
                 SerialBaud = null,
                 BridgeDevice = Blank(request.BridgeDevice)?.ToLowerInvariant(),
-                BridgeClaimCode = ConnTypeHelper.FormatClaimCode(request.BridgeClaimCode) is { Length: > 0 } code ? code : null,
+                BridgeClaimCode = CrockfordCodeHelper.FormatPartial(request.BridgeClaimCode) is { Length: > 0 } code ? code : null,
                 BridgeName = Blank(request.BridgeName),
             },
             _ => normalized with
@@ -387,7 +387,7 @@ public sealed partial class GatePickerViewModel : ObservableObject
                     return "Bridge device ID must be 16 hexadecimal characters.";
                 }
 
-                return ConnTypeHelper.IsValidClaimCode(normalized.BridgeClaimCode)
+                return CrockfordCodeHelper.IsCanonical(normalized.BridgeClaimCode)
                     ? null
                     : "Claim code must look like XXXX-XXXX (letters and digits, without I, L, O or U).";
             default:

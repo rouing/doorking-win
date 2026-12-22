@@ -66,12 +66,12 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     public partial GateInfoDto? ActiveGate { get; set; }
 
     /// <summary>False when the active gate's connection type has no live relays (IM Server Modem, Local RS-232).</summary>
-    public bool ActiveGateSupportsLiveRelays => ConnTypeHelper.SupportsLiveRelays(ActiveGate);
+    public bool ActiveGateSupportsLiveRelays => ActiveGate?.Capabilities.LiveRelays == true;
 
     /// <summary>False when the active gate is synced from a desktop browser via Web Serial (Local RS-232).</summary>
-    public bool ActiveGateSupportsServerInitiated => ConnTypeHelper.SupportsServerInitiated(ActiveGate);
+    public bool ActiveGateSupportsServerInitiated => ActiveGate?.Capabilities.ServerInitiated == true;
 
-    public bool ActiveGateUsesFullImageSync => ConnTypeHelper.UsesFullImageSync(ActiveGate);
+    public bool ActiveGateUsesFullImageSync => ActiveGate?.Capabilities.FullImageSync == true;
 
     public bool CanSwitchPortalMode =>
         Session?.HasPortalUnit == true
@@ -314,7 +314,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             Theme = state.Theme;
 
             var hadSavedServerUrl = !string.IsNullOrWhiteSpace(state.ServerUrl);
-            if (!hadSavedServerUrl)
+            if (!hadSavedServerUrl && !_sessionStore.LastLoadFailed)
             {
                 state = await _sessionStore.UpdateAsync(
                     static current => current.WithoutCachedSummary() with

@@ -568,42 +568,8 @@ public sealed class DomainHelpersTests
     }
 
     [Fact]
-    public void RelayHelper_ComputesTrackerAndOpenableRelaysAndLabels()
+    public void RelayHelper_ResolvesRelayDisplayLabels()
     {
-        // Null or disabled tracker => base relays 0..2, no command relays.
-        Assert.Equal([0, 1, 2], RelayHelper.GetTrackerRelays(null));
-        Assert.Equal([0, 1, 2], RelayHelper.GetOpenableRelays(null));
-        Assert.False(RelayHelper.IsTrackerCommandRelay(1, null));
-        Assert.False(RelayHelper.IsTrackerCommandRelay(2, null));
-
-        var disabledTracker = new GateTrackerDto { Enabled = false, Tracker1 = true, Tracker2 = true };
-        Assert.Equal([0, 1, 2], RelayHelper.GetTrackerRelays(disabledTracker));
-        Assert.Equal([0, 1, 2], RelayHelper.GetOpenableRelays(disabledTracker));
-        Assert.False(RelayHelper.IsTrackerCommandRelay(1, disabledTracker));
-        Assert.False(RelayHelper.IsTrackerCommandRelay(2, disabledTracker));
-
-        // Tracker 2 enabled => 0..10 visible, relay 2 is command relay (excluded from openable).
-        var tracker2Only = new GateTrackerDto { Enabled = true, Tracker1 = false, Tracker2 = true };
-        Assert.Equal([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], RelayHelper.GetTrackerRelays(tracker2Only));
-        Assert.Equal([0, 1, 3, 4, 5, 6, 7, 8, 9, 10], RelayHelper.GetOpenableRelays(tracker2Only));
-        Assert.False(RelayHelper.IsTrackerCommandRelay(1, tracker2Only));
-        Assert.True(RelayHelper.IsTrackerCommandRelay(2, tracker2Only));
-        Assert.Contains("3-10", RelayHelper.GetTrackerCommandNote(2, tracker2Only));
-
-        // Tracker 1 enabled => 0,1,2,11..18 visible, relay 1 is command relay.
-        var tracker1Only = new GateTrackerDto { Enabled = true, Tracker1 = true, Tracker2 = false };
-        Assert.Equal([0, 1, 2, 11, 12, 13, 14, 15, 16, 17, 18], RelayHelper.GetTrackerRelays(tracker1Only));
-        Assert.Equal([0, 2, 11, 12, 13, 14, 15, 16, 17, 18], RelayHelper.GetOpenableRelays(tracker1Only));
-        Assert.True(RelayHelper.IsTrackerCommandRelay(1, tracker1Only));
-        Assert.False(RelayHelper.IsTrackerCommandRelay(2, tracker1Only));
-        Assert.Contains("11-18", RelayHelper.GetTrackerCommandNote(1, tracker1Only));
-
-        // Both enabled => 0..18 visible, relays 1 & 2 excluded from openable.
-        var bothTrackers = new GateTrackerDto { Enabled = true, Tracker1 = true, Tracker2 = true };
-        Assert.Equal(Enumerable.Range(0, 19).ToArray(), RelayHelper.GetTrackerRelays(bothTrackers));
-        Assert.Equal([0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], RelayHelper.GetOpenableRelays(bothTrackers));
-
-        // Relay labels
         var labels = new Dictionary<string, string> { ["0"] = "  Main Gate  ", ["1"] = "   " };
         Assert.Equal("Main Gate", RelayHelper.GetRelayLabel(0, labels, "Fallback"));
         Assert.Equal("Pedestrian", RelayHelper.GetRelayLabel(1, labels, "  Pedestrian "));
@@ -1117,28 +1083,6 @@ public sealed class DomainHelpersTests
         Assert.NotEmpty(ConnTypeHelper.GetDescription(ConnTypes.LocalSerial));
     }
 
-    [Theory]
-    [InlineData(ConnTypes.NetworkTcp)]
-    [InlineData(ConnTypes.Rs232)]
-    [InlineData(ConnTypes.SerialBridge)]
-    public void ConnTypeHelper_DirectLinks_HaveFullImageLiveRelayCapabilities(string connType)
-    {
-        var option = ConnTypeHelper.GetOption(connType);
-        Assert.True(option.IsDirect);
-        Assert.True(option.SupportsLiveRelays);
-        Assert.True(option.FullImageSync);
-        Assert.False(option.IncrementalTransactions);
-        Assert.True(ConnTypeHelper.IsDirect(connType));
-        Assert.False(ConnTypeHelper.IsDirect(ConnTypes.DksCellular));
-
-        var caps = ConnTypeHelper.ResolveCapabilities(connType, null);
-        Assert.True(caps.LiveRelays);
-        Assert.True(caps.FullImageSync);
-        Assert.False(caps.IncrementalTransactions);
-        Assert.Equal(19200, ConnTypeHelper.DefaultSerialBaud);
-        Assert.Equal([9600, 19200], ConnTypeHelper.SerialBaudRates);
-    }
-
     [Fact]
     public void ConnTypeHelper_AvailableOptions_FollowTransportsAndKeepCurrentType()
     {
@@ -1177,26 +1121,7 @@ public sealed class DomainHelpersTests
     }
 
     [Fact]
-    public void ConnTypeHelper_CapabilitiesPreferServerValueAndFallBackToConnType()
-    {
-        Assert.True(ConnTypeHelper.SupportsLiveRelays((GateInfoDto?)null));
-        Assert.True(ConnTypeHelper.SupportsLiveRelays(new GateInfoDto("5550100")));
-        Assert.False(ConnTypeHelper.SupportsLiveRelays(new GateInfoDto("5550100", connType: ConnTypes.ImServerModem)));
-        Assert.True(ConnTypeHelper.UsesFullImageSync(new GateInfoDto("5550100", connType: ConnTypes.DksDataIp)));
-        Assert.False(ConnTypeHelper.UsesFullImageSync(new GateInfoDto("5550100")));
-
-        var serverSaysNoRelays = new GateInfoDto(
-            "5550100",
-            connType: ConnTypes.DksCellular,
-            capabilities: new GateCapabilities(liveRelays: false));
-        Assert.False(ConnTypeHelper.SupportsLiveRelays(serverSaysNoRelays));
-
-        Assert.False(ConnTypeHelper.SupportsLiveRelays(new PortalGateDto { ConnType = ConnTypes.ImServerModem }));
-        Assert.True(ConnTypeHelper.SupportsLiveRelays(new PortalGateDto()));
-    }
-
-    [Fact]
-    public void ConnTypeHelper_LocalSerial_PreservesConnTypeAndDisablesServerInitiated()
+    public void ConnTypeHelper_LocalSerial_OnlyOfferedForCurrentConnection()
     {
         Assert.Equal(ConnTypes.LocalSerial, ConnTypeHelper.Normalize("local_serial"));
         Assert.Equal(ConnTypes.LocalSerial, ConnTypeHelper.Normalize(" LOCAL_SERIAL "));
@@ -1205,25 +1130,9 @@ public sealed class DomainHelpersTests
         Assert.False(ConnTypeHelper.IsDirect(ConnTypes.LocalSerial));
 
         var option = ConnTypeHelper.GetOption(ConnTypes.LocalSerial);
+        Assert.NotNull(option);
         Assert.Equal(ConnTypes.LocalSerial, option.Value);
         Assert.Equal("Local RS-232 (Web Serial)", option.Label);
-        Assert.False(option.SupportsLiveRelays);
-        Assert.True(option.FullImageSync);
-        Assert.False(option.IncrementalTransactions);
-        Assert.False(option.ServerInitiated);
-
-        var caps = ConnTypeHelper.ResolveCapabilities(ConnTypes.LocalSerial, null);
-        Assert.False(caps.LiveRelays);
-        Assert.True(caps.FullImageSync);
-        Assert.False(caps.IncrementalTransactions);
-        Assert.False(caps.ServerInitiated);
-
-        var gate = new GateInfoDto("9000001", connType: ConnTypes.LocalSerial);
-        Assert.False(ConnTypeHelper.SupportsServerInitiated(gate));
-        Assert.False(ConnTypeHelper.SupportsLiveRelays(gate));
-        Assert.True(ConnTypeHelper.UsesFullImageSync(gate));
-        Assert.True(ConnTypeHelper.SupportsServerInitiated(new GateInfoDto("5550100", connType: ConnTypes.DksCellular)));
-        Assert.True(ConnTypeHelper.SupportsServerInitiated((GateInfoDto?)null));
 
         // Add Gate never offers local_serial on Windows; Gate Login keeps it when it is the gate's current type (M5).
         var allServerTransports = new TransportsInfo(networkEnabled: true, allowedPorts: [1040], serialEnabled: true);
@@ -1246,9 +1155,6 @@ public sealed class DomainHelpersTests
             ConnTypes.SerialBridge,
             Values(ConnTypeHelper.GetAvailableOptions(new TransportsInfo(), ConnTypes.SerialBridge)));
         Assert.Equal("Serial Bridge", ConnTypeHelper.GetLabel(ConnTypes.SerialBridge));
-        Assert.True(ConnTypeHelper.SupportsLiveRelays(ConnTypes.SerialBridge, null));
-        Assert.True(ConnTypeHelper.SupportsServerInitiated(ConnTypes.SerialBridge));
-        Assert.True(ConnTypeHelper.GetOption(ConnTypes.SerialBridge).FullImageSync);
         Assert.False(ConnTypeHelper.IsClient(ConnTypes.SerialBridge));
     }
 
@@ -1258,6 +1164,8 @@ public sealed class DomainHelpersTests
         Assert.False(ConnTypeHelper.IsKnown("quantum_link"));
         Assert.Equal("quantum_link", ConnTypeHelper.Normalize(" quantum_link "));
         Assert.Equal("quantum_link", ConnTypeHelper.GetLabel("quantum_link"));
+        Assert.Null(ConnTypeHelper.GetOption("quantum_link"));
+        Assert.Null(ConnTypeHelper.GetOption(null));
         Assert.True(ConnTypeHelper.IsKnown(null));
         Assert.True(ConnTypeHelper.IsKnown(" SERIAL_BRIDGE "));
         Assert.Equal("Serial Bridge", ConnTypeHelper.GetLabel("SERIAL_BRIDGE"));
@@ -1274,9 +1182,9 @@ public sealed class DomainHelpersTests
         Assert.Equal("ECDSA eFuse", ConnTypeHelper.FormatKeySource("ecdsa_efuse"));
         Assert.Equal("Software NVS", ConnTypeHelper.FormatKeySource("nvs_sw"));
         Assert.Equal("Unknown", ConnTypeHelper.FormatKeySource(""));
-        Assert.Equal("AB12-CD34", ConnTypeHelper.FormatClaimCode("ab12 cd34 extra"));
-        Assert.Equal("AB1", ConnTypeHelper.FormatClaimCode("a-b 1"));
-        Assert.Equal(string.Empty, ConnTypeHelper.FormatClaimCode(null));
+        Assert.Equal("AB12-CD34", CrockfordCodeHelper.FormatPartial("ab12 cd34 extra"));
+        Assert.Equal("AB1", CrockfordCodeHelper.FormatPartial("a-b 1"));
+        Assert.Equal(string.Empty, CrockfordCodeHelper.FormatPartial(null));
     }
 
     [Theory]
@@ -1292,23 +1200,13 @@ public sealed class DomainHelpersTests
         Assert.Equal(expected, ConnTypeHelper.IsNewerSemver(candidate, current));
 
     [Fact]
-    public void RelayHelper_Series1812_ReturnsEightRelaysAndNeverMarksTrackerCommandRelay()
+    public void RelayHelper_TrackerBadgeRequiresServerTrackerCapability()
     {
         var tracker = new GateTrackerDto { Enabled = true, Tracker1 = true, Tracker2 = true };
 
-        var relays1812 = RelayHelper.GetTrackerRelays(tracker, SystemFamilies.Series1812);
-        var openable1812 = RelayHelper.GetOpenableRelays(tracker, SystemFamilies.Series1812);
-        Assert.Equal([0, 1, 2, 3, 4, 5, 6, 7], relays1812);
-        Assert.Equal([0, 1, 2, 3, 4, 5, 6, 7], openable1812);
-        Assert.False(RelayHelper.IsTrackerCommandRelay(1, tracker, SystemFamilies.Series1812));
-        Assert.False(RelayHelper.IsTrackerCommandRelay(2, tracker, SystemFamilies.Series1812));
-        Assert.Equal(string.Empty, RelayHelper.GetTrackerCommandNote(1, tracker, SystemFamilies.Series1812));
-
-        // Series-30 / null remains unchanged.
-        Assert.Equal(19, RelayHelper.GetTrackerRelays(tracker).Count);
-        Assert.Equal(17, RelayHelper.GetOpenableRelays(tracker).Count);
-        Assert.True(RelayHelper.IsTrackerCommandRelay(1, tracker));
-        Assert.True(RelayHelper.IsTrackerCommandRelay(2, tracker, SystemFamilies.Series30));
+        Assert.False(RelayHelper.IsTrackerCommandRelay(1, tracker, supportsTracker: false));
+        Assert.True(RelayHelper.IsTrackerCommandRelay(1, tracker, supportsTracker: true));
+        Assert.False(RelayHelper.IsTrackerCommandRelay(2, tracker with { Tracker2 = false }, supportsTracker: true));
     }
 
     [Fact]
@@ -1347,16 +1245,6 @@ public sealed class DomainHelpersTests
     }
 
     [Fact]
-    public void RelayHelper_GetOpenableRelays_PrefersServerProvidedList()
-    {
-        var tracker = new GateTrackerDto { Enabled = true, Tracker1 = true, Tracker2 = true };
-        Assert.Equal([0, 3, 4], RelayHelper.GetOpenableRelays([0, 3, 4], tracker, SystemFamilies.Series30));
-        Assert.Equal([0, 1, 2, 3, 4, 5, 6, 7], RelayHelper.GetOpenableRelays(null, tracker, SystemFamilies.Series1812));
-        Assert.Equal([], RelayHelper.GetOpenableRelays([], tracker, SystemFamilies.Series1812));
-
-    }
-
-    [Fact]
     public void TransactionHelper_GetEmailSentBadgeText_ReturnsBadgeOnlyWhenTrue()
     {
         Assert.Equal("Email Sent", TransactionHelper.GetEmailSentBadgeText(new TransactionRowDto { EmailSent = true }));
@@ -1382,13 +1270,6 @@ public sealed class DomainHelpersTests
         Assert.False(Series1812Helper.IsUnknownRelay(null));
 
         var fw5 = new BoardInfoDto(1812, 5, "A");
-        Assert.Contains("SMTP port is limited to 25", Series1812Helper.BoardFirmwareNotice(fw5)!);
-        Assert.Contains("speaker during dialing", Series1812Helper.BoardFirmwareNotice(fw5)!);
-        Assert.Contains("speaker during dialing", Series1812Helper.BoardFirmwareNotice(new BoardInfoDto(1812, 11))!);
-        Assert.Null(Series1812Helper.BoardFirmwareNotice(new BoardInfoDto(1812, 15)));
-        Assert.Contains("above 20", Series1812Helper.BoardFirmwareNotice(new BoardInfoDto(1812, 21))!);
-        Assert.Null(Series1812Helper.BoardFirmwareNotice(null));
-
         var setting = new GateSettingRowDto { Key = "smtpPort", MinFwRev = 6 };
         Assert.Equal("Requires firmware 6 or newer (board is on 5).", Series1812Helper.SettingFirmwareNotice(setting, fw5));
         Assert.Null(Series1812Helper.SettingFirmwareNotice(setting, new BoardInfoDto(1812, 6)));
@@ -1405,7 +1286,7 @@ public sealed class DomainHelpersTests
             ["1"] = "Very Long Relay Name Here",
             ["2"] = "Relay 2",
         };
-        var patch = Series1812Helper.ChangedRelayNameSettings(prev, next);
+        var patch = Series1812Helper.ChangedRelayNameSettings(prev, next, maxRelays: 8);
         Assert.Equal(2, patch.Count);
         Assert.False(patch.ContainsKey("relay0Name"));
         Assert.Equal("Very Long Relay", patch["relay1Name"]);

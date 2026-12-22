@@ -68,7 +68,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
     private bool _deferredReleaseLoad;
     private bool _closed;
 
-    public BridgeProvisionDialog(SystemSettingsViewModel settings, string? defaultServerUrl)
+    public BridgeProvisionDialog(SystemSettingsViewModel settings, string? defaultServerHost)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         var services = App.CurrentApp.Services;
@@ -78,7 +78,13 @@ public sealed partial class BridgeProvisionDialog : UserControl
         InitializeComponent();
         LanList.ItemsSource = _lanCandidates;
         BleList.ItemsSource = _bleCandidates;
-        ServerUrlBox.Text = defaultServerUrl ?? string.Empty;
+        ServerHostBox.Text = BridgeAdminHelpers.IsValidBridgeServerHost(defaultServerHost)
+            ? BridgeAdminHelpers.HostOf(defaultServerHost)
+            : string.Empty;
+        if (string.IsNullOrWhiteSpace(defaultServerHost))
+        {
+            ShowFeedback(InfoBarSeverity.Warning, "Bridge server host not configured.");
+        }
         ClaimNameBox.Text = string.IsNullOrWhiteSpace(settings.GatePhone) ? "Main Gate Bridge" : $"Bridge {settings.GatePhone}";
         var hasGate = !string.IsNullOrWhiteSpace(settings.GatePhone);
         OtaGithubRadio.IsEnabled = hasGate;
@@ -417,7 +423,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
     {
         if (_info is { } info)
         {
-            ClaimCodeBox.Text = ConnTypeHelper.FormatClaimCode(info.ClaimCode);
+            ClaimCodeBox.Text = CrockfordCodeHelper.FormatPartial(info.ClaimCode);
             ClaimPanel.Visibility = Visibility.Visible;
             ClaimNameBox.Focus(FocusState.Programmatic);
         }
@@ -426,7 +432,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
     private void ApplyInfo(BridgeProvisionInfo info, bool prefill)
     {
         _info = info;
-        var claim = ConnTypeHelper.FormatClaimCode(info.ClaimCode);
+        var claim = CrockfordCodeHelper.FormatPartial(info.ClaimCode);
         InfoText.Text = string.Join(
             Environment.NewLine,
             new[]
@@ -440,9 +446,10 @@ public sealed partial class BridgeProvisionDialog : UserControl
 
         if (prefill)
         {
-            if (!string.IsNullOrEmpty(info.Server.Url))
+            var infoHost = info.Server.EffectiveHost;
+            if (!string.IsNullOrEmpty(infoHost))
             {
-                ServerUrlBox.Text = info.Server.Url;
+                ServerHostBox.Text = infoHost;
             }
 
             HostnameBox.Text = info.Network.Hostname;
@@ -451,7 +458,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
         }
 
         var unlocked = IsUnlocked;
-        var wifiCapable = info.BoardVariant != BridgeWire.BoardP4Eth && info.Features.Contains("wifi");
+        var wifiCapable = info.Features.Contains("wifi");
         // Wi-Fi may travel over the direct BLE link even unlinked; over plain LAN only inside a Security 2 session.
         var wifiAllowed = wifiCapable && (_bleSession is not null || info.IsSec2Required);
         ConnectedPanel.Visibility = Visibility.Visible;
@@ -504,7 +511,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
         var useStatic = StaticIpBox.IsChecked == true;
         var request = new BridgeConfigureRequest
         {
-            ServerUrl = Blank(ServerUrlBox.Text),
+            ServerHost = Blank(ServerHostBox.Text),
             Hostname = Blank(HostnameBox.Text),
             EthUseStatic = useStatic,
             EthIp = useStatic ? Blank(EthIpBox.Text) : null,
@@ -536,8 +543,12 @@ public sealed partial class BridgeProvisionDialog : UserControl
             return false;
         }
 
-        return string.IsNullOrEmpty(info.Server.Url)
-            || (request.ServerUrl is { } url && url != info.Server.Url)
+        var currentHost = info.Server.EffectiveHost;
+        var hostChanged = request.ServerHost is { } nextHost
+            && (!BridgeAdminHelpers.IsValidBridgeServerHost(nextHost)
+                || !string.Equals(BridgeAdminHelpers.HostOf(nextHost), currentHost, StringComparison.OrdinalIgnoreCase));
+        return string.IsNullOrEmpty(currentHost)
+            || hostChanged
             || (request.Hostname is { } host && host != info.Network.Hostname)
             || (request.EthUseStatic == true) != (info.Network.Ipv4Mode == "static")
             || request.EthIp is not null
@@ -604,7 +615,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
             }
 
             var name = ClaimNameBox.Text.Trim();
-            var code = ConnTypeHelper.FormatClaimCode(ClaimCodeBox.Text);
+            var code = CrockfordCodeHelper.FormatPartial(ClaimCodeBox.Text);
             if (name.Length == 0 || code.Length != 9)
             {
                 ShowFeedback(InfoBarSeverity.Error, "Enter a bridge name and the 8-character claim code (XXXX-XXXX).");

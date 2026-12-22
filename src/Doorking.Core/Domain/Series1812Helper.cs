@@ -2,7 +2,7 @@ using Doorking.Core.Models;
 
 namespace Doorking.Core.Domain;
 
-// Pure DoorKing 1812 board-family limits, labels, firmware notices, and relay-rename helpers.
+// DoorKing 1812 setting limits, labels, and relay-rename helpers.
 public static class Series1812Helper
 {
     public const int Series1812RelayNameMaxLength = 15;
@@ -47,41 +47,6 @@ public static class Series1812Helper
         return trimmed;
     }
 
-    // Build top-level firmware compatibility warnings for an 1812 board (matches web-ui firmwareBanners1812).
-    public static IReadOnlyList<string> BoardFirmwareNotices(BoardInfoDto? boardInfo)
-    {
-        if (boardInfo is null)
-        {
-            return [];
-        }
-
-        var fwRev = boardInfo.FwRev;
-        var notices = new List<string>(2);
-        if (fwRev <= 5)
-        {
-            notices.Add($"Firmware revision {fwRev}: SMTP port is limited to 25.");
-        }
-
-        if (fwRev < 12)
-        {
-            notices.Add($"Firmware revision {fwRev}: speaker during dialing must stay on, and 192.168.* cellular email addresses require firmware 12 or newer.");
-        }
-
-        if (fwRev > 20)
-        {
-            notices.Add($"Firmware revision {fwRev} is above 20. Verify board compatibility before sending changes.");
-        }
-
-        return notices;
-    }
-
-    // Single combined firmware compatibility notice for an 1812 board, or null when compatible.
-    public static string? BoardFirmwareNotice(BoardInfoDto? boardInfo)
-    {
-        var notices = BoardFirmwareNotices(boardInfo);
-        return notices.Count == 0 ? null : string.Join(" ", notices);
-    }
-
     // Plain-English firmware compatibility notice for an individual setting row, or null when compatible.
     public static string? SettingFirmwareNotice(GateSettingRowDto? setting, BoardInfoDto? boardInfo)
     {
@@ -118,10 +83,11 @@ public static class Series1812Helper
     // Builds a PUT /settings patch containing only changed relay0Name..relay7Name keys ('' when cleared, never literal 'Relay N').
     public static IReadOnlyDictionary<string, string> ChangedRelayNameSettings(
         IReadOnlyDictionary<string, string>? previous,
-        IReadOnlyDictionary<string, string>? current)
+        IReadOnlyDictionary<string, string>? current,
+        int maxRelays)
     {
         var patch = new Dictionary<string, string>(StringComparer.Ordinal);
-        for (var relay = 0; relay < Series1812MaxRelays; relay++)
+        for (var relay = 0; relay < maxRelays; relay++)
         {
             var indexKey = relay.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var prev = NormalizeForPatch(relay, previous?.GetValueOrDefault(indexKey));

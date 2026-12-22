@@ -87,14 +87,11 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
     public bool IsSeries1812 => SystemFamilies.IsSeries1812(SystemFamily);
 
     public GateCapabilities Capabilities =>
-        Me?.Gate?.Capabilities ?? new GateCapabilities { SystemFamily = SystemFamily };
+        Me?.Gate?.Capabilities ?? GateCapabilities.EmptyRestricted;
 
-    public bool SupportsHiddenDirectory => !IsSeries1812 && Capabilities.SupportsHiddenDirectory;
+    public bool SupportsHiddenDirectory => Capabilities.SupportsHiddenDirectory;
 
-    public int MaxRelays =>
-        IsSeries1812
-            ? Math.Clamp(Capabilities.MaxRelays, 1, Series1812Helper.Series1812MaxRelays)
-            : Math.Max(1, Capabilities.MaxRelays);
+    public int MaxRelays => Capabilities.MaxRelays;
 
     public int EntryCodeDigits =>
         IsSeries1812
@@ -187,21 +184,24 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
-    public partial bool SupportsLiveRelays { get; set; } = true;
+    public partial bool SupportsLiveRelays { get; set; }
 
     public string LiveRelaysUnavailableNote =>
         SupportsLiveRelays ? string.Empty : "Buzz Me In is not available for this gate's connection type.";
 
-    partial void OnMeChanged(PortalMeReply? value) => UpdateLiveRelaysSupport();
+    partial void OnMeChanged(PortalMeReply? value) => UpdateLiveRelaysSupport(refreshRelays: true);
 
     partial void OnStatusChanged(PortalStatusReply value) => UpdateLiveRelaysSupport();
 
-    private void UpdateLiveRelaysSupport()
+    private void UpdateLiveRelaysSupport(bool refreshRelays = false)
     {
-        var supported = (Status?.LiveRelaysSupported ?? true) && ConnTypeHelper.SupportsLiveRelays(Me?.Gate);
-        if (!supported)
+        var supported = Capabilities.LiveRelays && Status?.LiveRelaysSupported == true;
+        if (refreshRelays || SupportsLiveRelays != supported)
         {
-            ViewModelSyncHelper.SafeReplace(_syncLock, Relays, Array.Empty<BuzzRelayLabelDto>());
+            var options = supported && Me is { } me
+                ? me.Portal.BuzzRelayLabels.Where(relay => relay.Relay >= 0 && relay.Relay < MaxRelays)
+                : null;
+            ViewModelSyncHelper.SafeReplace(_syncLock, Relays, options);
         }
 
         SupportsLiveRelays = supported;
@@ -571,20 +571,16 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
         try
         {
             var meTask = _api.GetPortalMeAsync(targetPhone, codeOverride, loadToken);
-            var statusTask = SafeCallAsync(() => _api.GetPortalStatusAsync(targetPhone, loadToken), new PortalStatusReply(), loadToken);
-            var requestsTask = SafeCallAsync<PortalRequestsReply?>(
-                async () => await _api.GetPortalRequestsAsync(targetPhone, loadToken).ConfigureAwait(false),
-                null,
-                loadToken);
+            var statusTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetPortalStatusAsync(targetPhone, loadToken), loadToken);
+            var requestsTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetPortalRequestsAsync(targetPhone, loadToken), loadToken);
 
             Task<PortalActivityReply?> activityTask;
             PortalMeReply me;
 
             if (!string.IsNullOrWhiteSpace(codeOverride))
             {
-                activityTask = SafeCallAsync<PortalActivityReply?>(
-                    async () => await _api.GetPortalActivityAsync(targetPhone, codeOverride, loadToken).ConfigureAwait(false),
-                    null,
+                activityTask = ViewModelApiHelper.TryApiCallAsync(
+                    () => _api.GetPortalActivityAsync(targetPhone, codeOverride, loadToken),
                     loadToken);
 
                 await Task.WhenAll(meTask, statusTask, requestsTask, activityTask);
@@ -594,9 +590,8 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
             {
                 me = await meTask;
                 var activeCode = me.Unit.DirectoryCode;
-                activityTask = SafeCallAsync<PortalActivityReply?>(
-                    async () => await _api.GetPortalActivityAsync(targetPhone, activeCode, loadToken).ConfigureAwait(false),
-                    null,
+                activityTask = ViewModelApiHelper.TryApiCallAsync(
+                    () => _api.GetPortalActivityAsync(targetPhone, activeCode, loadToken),
                     loadToken);
 
                 await Task.WhenAll(statusTask, requestsTask, activityTask);
@@ -609,16 +604,9 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
 
             Me = me;
             SelectedUnitCode = me.Unit.DirectoryCode;
-            Status = statusTask.Result;
+            Status = statusTask.Result ?? new PortalStatusReply { Available = false };
 
             ViewModelSyncHelper.SafeReplace(_syncLock, Units, me.Units);
-            var maxRelays = MaxRelays;
-            var boundedRelays = SupportsLiveRelays
-                ? me.Portal.BuzzRelayLabels
-                    .Where(relay => relay.Relay >= 0 && relay.Relay < maxRelays)
-                    .ToList()
-                : [];
-            ViewModelSyncHelper.SafeReplace(_syncLock, Relays, boundedRelays);
             ViewModelSyncHelper.SafeReplace(_syncLock, Cards, me.Unit.Cards);
 
             var activityReply = activityTask.Result;
@@ -654,22 +642,6 @@ public sealed partial class ResidentPortalViewModel : ObservableObject, IDisposa
             }
 
             _loadScope.End(loadCts);
-        }
-    }
-
-    private static async Task<T> SafeCallAsync<T>(Func<Task<T>> action, T fallback, CancellationToken ct)
-    {
-        try
-        {
-            return await action().ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            return fallback;
         }
     }
 

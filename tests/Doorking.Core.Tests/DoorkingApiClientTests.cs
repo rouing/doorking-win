@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Doorking.Core.Auth;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
@@ -57,8 +58,34 @@ public sealed class DoorkingApiClientTests
         Assert.True(buzz.Ok);
         Assert.Equal(10, buzz.CooldownSeconds);
 
-        var pdf = await api.DownloadResidentInstructionsPdfAsync("5550100", new InstructionsPdfRequest("101", "4829"));
+        var pdf = await api.DownloadResidentInstructionsPdfAsync("5550100", new InstructionsPdfRequest(directoryCode: "101"));
         Assert.Equal("%PDF-1.7", Encoding.ASCII.GetString(pdf));
+        Assert.Equal("""{"directoryCode":"101"}""", stub.Requests[4].Body);
+    }
+
+    [Theory]
+    [InlineData(null, true, null)]
+    [InlineData(3, false, "2026-12-22T15:00:03.000Z")]
+    public async Task PulseRelayAsync_SendsOnePulseRequestAndReadsServerOutcome(int? seconds, bool alreadyOpen, string? releaseAt)
+    {
+        var store = new InMemorySessionStore(new SessionState(ServerUrl: "https://gate.example.com"));
+        var releaseAtJson = JsonSerializer.Serialize(releaseAt, DoorkingJsonContext.Default.String);
+        var stub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse(
+            $$"""{"ok":true,"relay":2,"pulseSeconds":3,"alreadyOpen":{{(alreadyOpen ? "true" : "false")}},"releaseAt":{{releaseAtJson}}}"""));
+        using var httpClient = new HttpClient(stub);
+        var api = new DoorkingApiClient(httpClient, store);
+
+        var reply = await api.PulseRelayAsync("5550100", 2, seconds);
+
+        var sent = Assert.Single(stub.Requests);
+        Assert.Equal(HttpMethod.Post, sent.Method);
+        Assert.Equal("/api/gates/5550100/relays/2/pulse", sent.RequestUri!.AbsolutePath);
+        Assert.Equal(seconds.HasValue ? """{"pulseSeconds":3}""" : "{}", sent.Body);
+        Assert.True(reply.Ok);
+        Assert.Equal(2, reply.Relay);
+        Assert.Equal(3, reply.PulseSeconds);
+        Assert.Equal(alreadyOpen, reply.AlreadyOpen);
+        Assert.Equal(releaseAt, reply.ReleaseAt);
     }
 
     [Fact]

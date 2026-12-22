@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices.WindowsRuntime;
-using System.Text.Json;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 using Doorking.WinUI.Helpers;
@@ -15,15 +14,7 @@ namespace Doorking.WinUI.Services;
 
 public sealed class MediaPreviewService
 {
-    private static readonly string[] PortalFallbackFiles =
-    [
-        "ch1.mp4",
-        "ch1-00.jpg",
-        "ch1-05.jpg",
-        "ch1.jpg",
-        "ch2.mp4",
-        "ch2-00.jpg",
-    ];
+    private enum MediaKind { Unsupported, Image, Video }
 
     private readonly DoorkingApiClient _api;
     private readonly DialogService _dialogService;
@@ -55,7 +46,7 @@ public sealed class MediaPreviewService
         }
 
         var tempFiles = new List<string>();
-        var prefetchedBytes = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var downloadedBytes = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         MediaPlayerElement? activePlayer = null;
         MediaSource? activeSource = null;
         CancellationTokenSource? dialogCts = null;
@@ -176,11 +167,11 @@ public sealed class MediaPreviewService
 
                 try
                 {
-                    if (!prefetchedBytes.TryGetValue(fileName, out var bytes))
+                    if (!downloadedBytes.TryGetValue(fileName, out var bytes))
                     {
                         var relativePath = BuildMediaPath(gatePhone, row.Minute, fileName, isPortal);
                         bytes = await _api.DownloadBytesAsync(relativePath, token);
-                        prefetchedBytes[fileName] = bytes;
+                        downloadedBytes[fileName] = bytes;
                     }
 
                     if (generation != loadGeneration || token.IsCancellationRequested)
@@ -188,7 +179,7 @@ public sealed class MediaPreviewService
                         return;
                     }
 
-                    if (fileName.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
+                    if (GetMediaKind(fileName) == MediaKind.Video)
                     {
                         var tempPath = Path.Combine(Path.GetTempPath(), $"doorking-clip-{Guid.NewGuid():N}.mp4");
                         await File.WriteAllBytesAsync(tempPath, bytes, token);
@@ -301,7 +292,7 @@ public sealed class MediaPreviewService
             {
                 await UiErrorGuard.RunAsync(async () =>
                 {
-                    var files = await ResolveMinuteFilesAsync(gatePhone, row, isPortal, prefetchedBytes, token);
+                    var files = await ResolveMinuteFilesAsync(gatePhone, row, isPortal, token);
                     if (token.IsCancellationRequested)
                     {
                         return;
@@ -333,7 +324,20 @@ public sealed class MediaPreviewService
                     }
 
                     await LoadSelectedFileAsync(files[0]);
-                }, context: "MediaPreviewService.DialogOpened");
+                }, message =>
+                {
+                    if (!token.IsCancellationRequested)
+                    {
+                        statusRing.IsActive = false;
+                        mediaHost.Child = new TextBlock
+                        {
+                            Text = $"Unable to load camera media: {message}",
+                            TextWrapping = TextWrapping.Wrap,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                        };
+                    }
+                }, "MediaPreviewService.DialogOpened");
             };
 
             dialog.Closed += (_, _) =>
@@ -402,103 +406,45 @@ public sealed class MediaPreviewService
         string gatePhone,
         TransactionRowDto row,
         bool isPortal,
-        Dictionary<string, byte[]> prefetchedBytes,
         CancellationToken ct)
     {
-        var results = new List<string>();
+        var files = GetSupportedMediaFiles(row.SnapshotFiles ?? []);
 
-        // 1. Use server-provided snapshotFiles directly (instant for Resident Portal activity).
-        if (row.SnapshotFiles is { Count: > 0 })
+        // Portal activity already carries its authorized files. Only staff can read the gate manifest.
+        if (files.Count == 0 && !isPortal)
         {
-            foreach (var f in row.SnapshotFiles)
+            var manifest = await _api.GetSnapshotsAsync(gatePhone, ct);
+            if (manifest.Snapshots.TryGetValue(row.Minute, out var minute))
             {
-                if (!string.IsNullOrWhiteSpace(f))
-                {
-                    results.Add(f);
-                }
-            }
-
-            if (results.Count > 0)
-            {
-                SortMediaFiles(results);
-                return results;
+                files = GetSupportedMediaFiles(minute.Files);
             }
         }
 
-        // 2. Staff view: fetch snapshot index for this gate.
-        var escapedPhone = Uri.EscapeDataString(gatePhone);
-        if (!isPortal)
-        {
-            try
-            {
-                var logBytes = await _api.DownloadBytesAsync($"api/gates/{escapedPhone}/snapshots", ct);
-                using var doc = JsonDocument.Parse(logBytes);
-                if (doc.RootElement.TryGetProperty("snapshots", out var snapshotsEl)
-                    && snapshotsEl.ValueKind == JsonValueKind.Object
-                    && snapshotsEl.TryGetProperty(row.Minute, out var minuteEl)
-                    && minuteEl.TryGetProperty("files", out var filesEl)
-                    && filesEl.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var fileItem in filesEl.EnumerateArray())
-                    {
-                        var fileName = fileItem.GetString();
-                        if (!string.IsNullOrWhiteSpace(fileName))
-                        {
-                            results.Add(fileName);
-                        }
-                    }
-                }
-            }
-            catch
-            {
-                // Fall back to probing standard clip/snapshot filenames below.
-            }
-        }
-
-        if (results.Count > 0)
-        {
-            SortMediaFiles(results);
-            return results;
-        }
-
-        // 3. Fallback probe: cache downloaded bytes so we never download the same file twice.
-        foreach (var candidate in PortalFallbackFiles)
-        {
-            ct.ThrowIfCancellationRequested();
-            try
-            {
-                var path = BuildMediaPath(gatePhone, row.Minute, candidate, isPortal);
-                var probe = await _api.DownloadBytesAsync(path, ct);
-                if (probe.Length > 0)
-                {
-                    prefetchedBytes[candidate] = probe;
-                    results.Add(candidate);
-                    break;
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch
-            {
-                // Try next candidate filename.
-            }
-        }
-
-        return results;
-    }
-
-    private static void SortMediaFiles(List<string> files)
-    {
         files.Sort((a, b) =>
         {
-            var aVideo = a.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
-            var bVideo = b.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
+            var aVideo = GetMediaKind(a) == MediaKind.Video;
+            var bVideo = GetMediaKind(b) == MediaKind.Video;
             return aVideo == bVideo
                 ? string.Compare(a, b, StringComparison.OrdinalIgnoreCase)
                 : aVideo ? -1 : 1;
         });
+        return files;
+    }
+
+    private static List<string> GetSupportedMediaFiles(IReadOnlyList<string> files) =>
+        files.Where(static file => GetMediaKind(file) != MediaKind.Unsupported).ToList();
+
+    private static MediaKind GetMediaKind(string fileName)
+    {
+        var extension = Path.GetExtension(fileName.AsSpan());
+        if (extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase))
+        {
+            return MediaKind.Video;
+        }
+
+        return extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+            ? MediaKind.Image
+            : MediaKind.Unsupported;
     }
 
     private static string BuildMediaPath(string gatePhone, string minute, string fileName, bool isPortal)

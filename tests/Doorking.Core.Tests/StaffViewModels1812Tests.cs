@@ -21,6 +21,7 @@ public sealed class StaffViewModels1812Tests
             connType: connType,
             systemFamily: SystemFamilies.Series1812,
             boardInfo: new BoardInfoDto(1971, 14, "A"),
+            openableRelays: [0, 1, 2, 3, 4, 5, 6, 7],
             capabilities: new GateCapabilities(
                 liveRelays: connType is ConnTypes.DksCellular or ConnTypes.NetworkTcp,
                 serverInitiated: connType is ConnTypes.DksCellular or ConnTypes.NetworkTcp or ConnTypes.ImServerModem,
@@ -45,7 +46,8 @@ public sealed class StaffViewModels1812Tests
                 entryCodeDigits: 5,
                 allowedConnTypes: ConnTypes.Series1812Allowed,
                 supportsCards: false,
-                supportsSecurityLevels: false));
+                supportsSecurityLevels: false,
+                manualRelayRefreshOnly: connType == ConnTypes.NetworkTcp));
 
     private static (StaffGateViewModel Vm, IDisposable Cleanup) CreateStaffVm(
         Func<HttpRequestMessage, HttpResponseMessage> handler)
@@ -94,32 +96,87 @@ public sealed class StaffViewModels1812Tests
     }
 
     [Fact]
-    public async Task StaffGateViewModel_ToggleTrackerExpansion_StillWorksOnSeries30()
+    public async Task StaffGateViewModel_ToggleTrackerExpansion_OnlyPatchesTheSelectedSwitchAndRefreshesOpenability()
     {
         var calledPaths = new List<string>();
+        string? prefsBody = null;
         var (vm, cleanup) = CreateStaffVm(req =>
         {
             calledPaths.Add($"{req.Method} {req.RequestUri!.AbsolutePath}");
             return req.RequestUri.AbsolutePath switch
             {
-                "/api/gates/5550130/settings" when req.Method == HttpMethod.Get =>
-                    StubHttpMessageHandler.JsonResponse("""{"pulled":"","saved":"","cache":{"exists":true,"edited":false},"fields":[{"key":"relay1Time","value":"05"}]}"""),
-                "/api/gates/5550130/settings" when req.Method == HttpMethod.Put =>
-                    StubHttpMessageHandler.JsonResponse("""{"ok":true,"saved":["relay1Time"]}"""),
                 "/api/gates/5550130/prefs" when req.Method == HttpMethod.Put =>
-                    StubHttpMessageHandler.JsonResponse("""{"tracker":{"enabled":true,"tracker1":true,"prevTime1":"05"}}"""),
+                    SavePrefs(req),
+                "/api/gates" => StubHttpMessageHandler.JsonResponse("""{"gates":[{"phoneNumber":"5550130","openableRelays":[0,2,11]}]}"""),
                 _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
             };
         });
         using var _ = cleanup;
 
         vm.GatePhone = "5550130";
-        vm.ApplyGateConnection(new GateInfoDto("5550130", "Series 30 Gate", connType: ConnTypes.DksCellular));
+        vm.Prefs = new GatePrefsDto { Tracker = new GateTrackerDto { PrevTime1 = "05" } };
+        vm.ApplyGateConnection(new GateInfoDto("5550130", "Series 30 Gate", connType: ConnTypes.DksCellular,
+            systemFamily: SystemFamilies.Series30, capabilities: new GateCapabilities { SupportsTracker = true },
+            openableRelays: [0, 1, 2]));
 
         await vm.ToggleTrackerExpansionAsync(1, enabled: true);
 
-        Assert.Contains("PUT /api/gates/5550130/settings", calledPaths);
-        Assert.Contains("PUT /api/gates/5550130/prefs", calledPaths);
+        Assert.Equal(["PUT /api/gates/5550130/prefs", "GET /api/gates"], calledPaths);
+        Assert.Equal("""{"tracker":{"enabled":true,"tracker1":true}}""", prefsBody);
+        Assert.Equal([0, 2, 11], vm.OpenableRelays);
+
+        HttpResponseMessage SavePrefs(HttpRequestMessage request)
+        {
+            prefsBody = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return StubHttpMessageHandler.JsonResponse("""{"tracker":{"enabled":true,"tracker1":true,"prevTime1":"05"}}""");
+        }
+    }
+
+    [Fact]
+    public async Task StaffGateViewModel_ToggleTrackerExpansion_PreservesOpenableRelaysWhenRefreshFails()
+    {
+        var (vm, cleanup) = CreateStaffVm(req =>
+            req.RequestUri!.AbsolutePath switch
+            {
+                "/api/gates/5550130/prefs" when req.Method == HttpMethod.Put =>
+                    StubHttpMessageHandler.JsonResponse("""{"tracker":{"enabled":true,"tracker1":true}}"""),
+                "/api/gates" => StubHttpMessageHandler.JsonResponse("""{"error":"transient"}""", HttpStatusCode.InternalServerError),
+                _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
+            });
+        using var _ = cleanup;
+
+        vm.GatePhone = "5550130";
+        vm.ApplyGateConnection(new GateInfoDto("5550130", "Series 30 Gate", connType: ConnTypes.DksCellular,
+            systemFamily: SystemFamilies.Series30, capabilities: new GateCapabilities { SupportsTracker = true },
+            openableRelays: [0, 1, 2]));
+
+        await vm.ToggleTrackerExpansionAsync(1, enabled: true);
+
+        Assert.Equal([0, 1, 2], vm.OpenableRelays);
+        Assert.True(vm.Prefs?.Tracker?.Enabled);
+        Assert.NotNull(vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task StaffGateViewModel_PulseRelay_RequiresServerOpenabilityAndReportsAlreadyOpen()
+    {
+        var calls = new List<string>();
+        var (vm, cleanup) = CreateStaffVm(request =>
+        {
+            calls.Add($"{request.Method} {request.RequestUri!.AbsolutePath}");
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true,"relay":1,"pulseSeconds":4,"alreadyOpen":true,"releaseAt":null}""");
+        });
+        using var _ = cleanup;
+
+        vm.GatePhone = "5550112";
+        vm.ApplyGateConnection(Create1812Gate() with { OpenableRelays = [1] });
+
+        await vm.PulseRelayAsync(2);
+        await vm.PulseRelayAsync(1);
+
+        Assert.Equal("POST /api/gates/5550112/relays/1/pulse", Assert.Single(calls));
+        Assert.Contains("already open", vm.BannerMessage);
+        Assert.Null(vm.ErrorMessage);
     }
 
     [Fact]
@@ -225,7 +282,7 @@ public sealed class StaffViewModels1812Tests
     }
 
     [Fact]
-    public async Task StaffGateViewModel_1812Relays_Openable0To7_UnknownCommError_NoPulse_ManualRefreshOnTcp()
+    public async Task StaffGateViewModel_1812Relays_UseServerOpenabilityAndShowUnknownCommError()
     {
         var (vm, cleanup) = CreateStaffVm(req => req.RequestUri!.AbsolutePath switch
         {
@@ -258,13 +315,18 @@ public sealed class StaffViewModels1812Tests
         Assert.True(vm.IsManualRelayRefreshOnly);
         Assert.False(vm.ShouldAutoRefreshRelays);
         Assert.Equal(Series1812Helper.TcpEmailPauseNote, vm.RelayStatusModeNote);
+        vm.Capabilities = vm.Capabilities with { ManualRelayRefreshOnly = false };
+        Assert.False(vm.IsManualRelayRefreshOnly);
+        Assert.True(vm.ShouldAutoRefreshRelays);
+        vm.Capabilities = vm.Capabilities with { ManualRelayRefreshOnly = true };
 
         await vm.RefreshRelaysAsync();
         Assert.Equal(4, vm.VisibleRelays.Count);
-        Assert.False(vm.VisibleRelays[0].CanPulse);
+        Assert.True(vm.VisibleRelays[0].CanPulse);
         Assert.True(vm.VisibleRelays[0].CanControl);
         Assert.True(vm.VisibleRelays[2].IsUnknown);
         Assert.False(vm.VisibleRelays[2].CanControl);
+        Assert.False(vm.VisibleRelays[2].CanPulse);
         Assert.Equal(Series1812Helper.UnknownRelayCommErrorLabel, vm.VisibleRelays[2].State);
     }
 
@@ -472,7 +534,7 @@ public sealed class StaffViewModels1812Tests
                     """);
             }
 
-            return StubHttpMessageHandler.JsonResponse("""{"available":true}""");
+            return StubHttpMessageHandler.JsonResponse("""{"available":true,"liveRelaysSupported":true}""");
         });
         using var _ = cleanup;
 

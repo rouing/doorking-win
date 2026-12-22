@@ -684,10 +684,13 @@ public sealed partial class SystemSettingsControl
         var (maxWidth, maxHeight) = BrandSlots.MaxDimensionsFor(slot);
         var maxBytes = BrandSlots.MaxBytesFor(slot);
         var rawBytes = await File.ReadAllBytesAsync(filePath);
-        if (rawBytes.Length == 0)
+        var sniffedType = SniffLogoContentType(rawBytes);
+        if (sniffedType is null)
         {
             return null;
         }
+
+        var rawLogo = rawBytes.Length <= maxBytes ? (rawBytes, sniffedType) : ((byte[], string)?)null;
 
         try
         {
@@ -702,7 +705,7 @@ public sealed partial class SystemSettingsControl
             var orientedHeight = decoder.OrientedPixelHeight;
             if (pixelWidth == 0 || pixelHeight == 0 || orientedWidth == 0 || orientedHeight == 0)
             {
-                return FallbackRawLogo(filePath, rawBytes, maxBytes);
+                return rawLogo;
             }
 
             var swappedAxes = orientedWidth != pixelWidth
@@ -733,7 +736,7 @@ public sealed partial class SystemSettingsControl
             var pixels = pixelData.DetachPixelData();
             if (pixels.Length != finalWidth * finalHeight * 4)
             {
-                return FallbackRawLogo(filePath, rawBytes, maxBytes);
+                return rawLogo;
             }
 
             using var outputStream = new InMemoryRandomAccessStream();
@@ -759,30 +762,21 @@ public sealed partial class SystemSettingsControl
                 return (pngBytes, "image/png");
             }
 
-            return FallbackRawLogo(filePath, rawBytes, maxBytes) ?? (pngBytes, "image/png");
+            return rawLogo ?? (pngBytes, "image/png");
         }
         catch
         {
-            return FallbackRawLogo(filePath, rawBytes, maxBytes);
+            return rawLogo;
         }
     }
 
-    private static (byte[] Bytes, string ContentType)? FallbackRawLogo(string filePath, byte[] rawBytes, int maxBytes)
-    {
-        if (rawBytes.Length == 0 || rawBytes.Length > maxBytes)
+    private static string? SniffLogoContentType(ReadOnlySpan<byte> bytes) =>
+        bytes switch
         {
-            return null;
-        }
-
-        var ext = Path.GetExtension(filePath);
-        string? contentType = ext.ToLowerInvariant() switch
-        {
-            ".png" => "image/png",
-            ".jpg" or ".jpeg" => "image/jpeg",
-            ".webp" => "image/webp",
+            [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, ..] => "image/png",
+            [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
+            _ when bytes.Length >= 12 && bytes.StartsWith("RIFF"u8)
+                && bytes[8..12].SequenceEqual("WEBP"u8) => "image/webp",
             _ => null,
         };
-
-        return contentType is null ? null : (rawBytes, contentType);
-    }
 }

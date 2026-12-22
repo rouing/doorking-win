@@ -243,7 +243,8 @@ public sealed class WinRtBridgeBleSession : IAsyncDisposable
                 }
                 catch (JsonException)
                 {
-                    // Fall back to the Control op below.
+                    // Windows WinRT can return a truncated Info characteristic payload before ATT MTU negotiates up from 23 B;
+                    // Control {"op":"info"} chunks safely over notifications using (s_conn_mtu - 3).
                 }
             }
         }
@@ -262,8 +263,9 @@ public sealed class WinRtBridgeBleSession : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(command);
         // Wi-Fi may travel over the direct BLE link even unlinked (Android parity); only the board must have Wi-Fi.
         BridgeLanClient.EnsureConfigureAllowed(command, Info, sec2: true);
+        var wireCommand = BridgeAdminHelpers.ForDirectProvisioning(command, Info);
         var reply = await SendControlJsonAsync(
-            JsonSerializer.SerializeToUtf8Bytes(command, DoorkingJsonContext.Default.BridgeConfigureRequest),
+            JsonSerializer.SerializeToUtf8Bytes(wireCommand, DoorkingJsonContext.Default.BridgeConfigureRequest),
             BridgeBleProtocol.CommandTimeout,
             ct);
         var result = Deserialize(reply, DoorkingJsonContext.Default.BridgeConfigureReply);

@@ -110,7 +110,7 @@ public sealed partial class BridgeConsoleApproveDialog : ContentDialog
     private void OnCodeTextChanged(object sender, TextChangedEventArgs e)
     {
         LookupButton.IsEnabled = CanLookUp();
-        if (_info is not null && !string.Equals(_info.Code, BridgeAdminHelpers.NormalizeConsoleAuthCode(CodeBox.Text), StringComparison.Ordinal))
+        if (_info is not null && !string.Equals(_info.Code, CrockfordCodeHelper.Normalize(CodeBox.Text), StringComparison.Ordinal))
         {
             ShowInfo(null);
         }
@@ -119,7 +119,7 @@ public sealed partial class BridgeConsoleApproveDialog : ContentDialog
     private async void OnLookupClick(object sender, RoutedEventArgs e) =>
         await UiErrorGuard.RunAsync(LookupAsync, ShowError, "BridgeConsoleApproveDialog.OnLookupClick");
 
-    private bool CanLookUp() => BridgeAdminHelpers.NormalizeConsoleAuthCode(CodeBox.Text) is not null;
+    private bool CanLookUp() => CrockfordCodeHelper.Normalize(CodeBox.Text) is not null;
 
     private void OnLinkConfirmChanged(object sender, RoutedEventArgs e) => UpdatePrimaryButtonEnabled();
 
@@ -163,7 +163,7 @@ public sealed partial class BridgeConsoleApproveDialog : ContentDialog
 
     private async Task LookupAsync()
     {
-        var code = BridgeAdminHelpers.NormalizeConsoleAuthCode(CodeBox.Text);
+        var code = CrockfordCodeHelper.Normalize(CodeBox.Text);
         if (code is null)
         {
             ShowError("Enter the 8-character code shown on the bridge console.");

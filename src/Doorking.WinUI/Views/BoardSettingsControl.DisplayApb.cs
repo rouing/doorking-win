@@ -289,13 +289,13 @@ public sealed partial class BoardSettingsControl
             mode = "Off";
         }
 
-        SelectComboItemByTag(ApbModeComboBox, mode, fallbackIndex: 0);
+        XamlHelpers.SelectComboByTag(ApbModeComboBox, mode, fallbackIndex: 0);
         ApbModeModifiedBadge.Visibility = IsFieldModified("apbMode") ? Visibility.Visible : Visibility.Collapsed;
 
         var isApbEnabled = !string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase);
         ApbDetailsPanel.Visibility = isApbEnabled ? Visibility.Visible : Visibility.Collapsed;
 
-        var openable = RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily);
+        var openable = _vm.OpenableRelays;
         var labels = _vm.Prefs?.RelayLabels;
         var sig = BuildRelaySignature(openable, labels);
         if (!string.Equals(_apbRelaysSignature, sig, StringComparison.Ordinal))
@@ -329,7 +329,7 @@ public sealed partial class BoardSettingsControl
 
         // Counter Reset
         var counterEvery = _vm.GetEffectiveValue("apbCounterEvery");
-        SelectComboItemByTag(ApbCounterEveryComboBox, string.IsNullOrWhiteSpace(counterEvery) ? "Off" : counterEvery, fallbackIndex: 0);
+        XamlHelpers.SelectComboByTag(ApbCounterEveryComboBox, string.IsNullOrWhiteSpace(counterEvery) ? "Off" : counterEvery, fallbackIndex: 0);
 
         var counterResetRaw = _vm.GetEffectiveValue("apbCounterReset");
         ApbCounterResetNumberBox.Value = int.TryParse(counterResetRaw, NumberStyles.None, CultureInfo.InvariantCulture, out var resetVal)

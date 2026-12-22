@@ -180,7 +180,7 @@ public sealed partial class BoardSettingsControl
             return;
         }
 
-        var openableRelays = RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily);
+        var openableRelays = _vm.OpenableRelays;
         var relayLabels = _vm.Prefs?.RelayLabels;
         var sig = BuildRelaySignature(openableRelays, relayLabels);
 
@@ -468,7 +468,7 @@ public sealed partial class BoardSettingsControl
             return;
         }
 
-        var openableRelays = RelayHelper.GetOpenableRelays(_vm.OpenableRelays, _vm.Prefs?.Tracker, _vm.SystemFamily);
+        var openableRelays = _vm.OpenableRelays;
         var relayLabels = _vm.Prefs?.RelayLabels;
         var sig = BuildRelaySignature(openableRelays, relayLabels);
 

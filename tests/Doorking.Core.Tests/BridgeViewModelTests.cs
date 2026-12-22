@@ -355,7 +355,7 @@ public sealed class BridgeViewModelTests
     private static BridgeAdminConfig ValidConfig(string hostname) => new()
     {
         Hostname = hostname,
-        ServerUrl = "wss://bridge.example.test/api/bridge/v1",
+        ServerHost = "bridge.example.test",
         Timezone = "UTC0",
     };
 

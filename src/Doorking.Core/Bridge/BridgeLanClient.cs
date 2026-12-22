@@ -147,7 +147,7 @@ public sealed class BridgeLanClient : IDisposable
     }
 
     /// <summary>
-    /// <c>CP-5</c>: refuses <c>baudRate</c>-style unknown writes and Wi-Fi fields on plain LAN HTTP, on <c>p4-eth</c>, or when the
+    /// <c>CP-5</c>: refuses <c>baudRate</c>-style unknown writes and Wi-Fi fields on plain LAN HTTP or when the
     /// bridge does not advertise <c>wifi</c>. <paramref name="sec2"/> is true for an encrypted Security 2 session.
     /// </summary>
     public static void EnsureConfigureAllowed(BridgeConfigureRequest request, BridgeProvisionInfo info, bool sec2)
@@ -159,7 +159,7 @@ public sealed class BridgeLanClient : IDisposable
             return;
         }
 
-        var wifiCapable = info.Features.Contains("wifi") && info.BoardVariant != BridgeWire.BoardP4Eth;
+        var wifiCapable = info.Features.Contains("wifi");
         if (sec2 && wifiCapable)
         {
             return;
@@ -182,7 +182,7 @@ public sealed class BridgeLanClient : IDisposable
             "invalid_json" => "The bridge could not read the request.",
             "unknown_op" => "The bridge's firmware does not support this.",
             "field_not_allowed" => "That field cannot be set this way.",
-            "invalid_server_url" => "The server address is not valid.",
+            "invalid_server_url" or "invalid_server_host" => "The server address is not valid.",
             "invalid_hostname" => "Use 1 to 32 characters: lowercase letters, digits and hyphens.",
             "invalid_ipv4" => "Enter a valid IPv4 address.",
             "invalid_wifi" => "Check the network name and password (8 to 63 characters, or 64 hex digits).",
@@ -222,7 +222,8 @@ public sealed class BridgeLanClient : IDisposable
         var host = ValidateLanTarget(hostOrIp);
         EnsureConfigureAllowed(command, info, sec2: false);
         using var request = NewRequest(HttpMethod.Post, host, CmdPath);
-        request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(command, DoorkingJsonContext.Default.BridgeConfigureRequest));
+        var wireCommand = BridgeAdminHelpers.ForDirectProvisioning(command, info);
+        request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(wireCommand, DoorkingJsonContext.Default.BridgeConfigureRequest));
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         var (_, bytes) = await SendAsync(request, ct).ConfigureAwait(false);
         return ParseConfigureReply(bytes);

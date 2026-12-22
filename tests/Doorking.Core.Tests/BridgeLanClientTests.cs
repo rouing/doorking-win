@@ -107,41 +107,45 @@ public sealed class BridgeLanClientTests
         using var client = new BridgeLanClient(stub);
         var info = new BridgeProvisionInfo { BoardVariant = "p4-eth" };
         var ex = await Assert.ThrowsAsync<BridgeLanException>(() =>
-            client.SendCommandAsync("192.168.1.20", new BridgeConfigureRequest { ServerUrl = "wss://bridge.example.test/api/bridge/v1" }, info));
+            client.SendCommandAsync("192.168.1.20", new BridgeConfigureRequest { ServerHost = "bridge.example.test" }, info));
         Assert.Equal("auth_required", ex.Code);
         Assert.Contains("linked to a server", ex.Message);
     }
 
-    [Fact]
-    public async Task SendCommandAsync_PostsJsonWithoutNulls()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SendCommandAsync_PostsOnlyTheHostFieldAdvertisedByFirmware(bool hasServerHost)
     {
         var stub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse(
             """{"ok":true,"op":"configure","configured":true,"restart":true}"""));
         using var client = new BridgeLanClient(stub);
-        var info = new BridgeProvisionInfo { BoardVariant = "p4-eth" };
+        var info = new BridgeProvisionInfo { BoardVariant = "p4-eth", Features = hasServerHost ? ["serverHost"] : [] };
 
         var reply = await client.SendCommandAsync(
             "dks-bridge.local",
-            new BridgeConfigureRequest { ServerUrl = "wss://bridge.example.test/api/bridge/v1", EthUseStatic = false },
+            new BridgeConfigureRequest { ServerHost = "bridge.example.test", EthUseStatic = false },
             info);
 
         Assert.True(reply.Restart);
         var sent = Assert.Single(stub.Requests);
         Assert.Equal("/api/prov/cmd", sent.RequestUri!.AbsolutePath);
-        Assert.Equal("""{"op":"configure","serverUrl":"wss://bridge.example.test/api/bridge/v1","ethUseStatic":false}""", sent.Body);
+        using var body = System.Text.Json.JsonDocument.Parse(sent.Body!);
+        var payload = body.RootElement;
+        Assert.False(payload.GetProperty("ethUseStatic").GetBoolean());
+        Assert.False(payload.TryGetProperty(hasServerHost ? "serverUrl" : "serverHost", out _));
+        Assert.Equal(hasServerHost ? "bridge.example.test" : "wss://bridge.example.test/api/bridge/v1",
+            payload.GetProperty(hasServerHost ? "serverHost" : "serverUrl").GetString());
         Assert.Equal("1", sent.Headers["X-DKS-Bridge"]);
     }
 
     [Theory]
-    [InlineData("p4-wifi6", true, false)]
-    [InlineData("p4-nano", true, false)]
-    [InlineData("p4-eth", true, true)]
-    [InlineData("p4-wifi6", false, true)]
-    [InlineData("p4-nano", false, true)]
-    [InlineData("p4-eth", false, true)]
-    public void EnsureConfigureAllowed_GuardsWifiFields(string board, bool sec2, bool refused)
+    [InlineData("p4-eth", true, true, false)]
+    [InlineData("p4-wifi6", false, true, true)]
+    [InlineData("p4-wifi6", true, false, true)]
+    public void EnsureConfigureAllowed_GuardsWifiByFeatureAndSecurity(string board, bool hasWifi, bool sec2, bool refused)
     {
-        var info = new BridgeProvisionInfo { BoardVariant = board, Features = board != "p4-eth" ? ["wifi"] : [] };
+        var info = new BridgeProvisionInfo { BoardVariant = board, Features = hasWifi ? ["wifi"] : [] };
         var request = new BridgeConfigureRequest { WifiSsid = "Office", WifiPass = "password123" };
 
         if (refused)

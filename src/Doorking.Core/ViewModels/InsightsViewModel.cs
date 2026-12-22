@@ -144,10 +144,10 @@ public sealed partial class InsightsViewModel : ObservableObject
         try
         {
             var auditTask = _api.GetAuditAsync(targetPhone, targetDays, loadToken);
-            var reportsTask = SafeCallAsync(() => _api.GetSuspiciousReportsAsync(targetPhone, loadToken), loadToken);
-            var requestsTask = SafeCallAsync(() => _api.GetAdminResidentRequestsAsync(targetPhone, loadToken), loadToken);
-            var snapshotsTask = SafeCallAsync(() => _api.GetSnapshotsAsync(targetPhone, loadToken), loadToken);
-            var txTask = SafeCallAsync(() => _api.GetTransactionsAsync(targetPhone, null, loadToken), loadToken);
+            var reportsTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetSuspiciousReportsAsync(targetPhone, loadToken), loadToken);
+            var requestsTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetAdminResidentRequestsAsync(targetPhone, loadToken), loadToken);
+            var snapshotsTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetSnapshotsAsync(targetPhone, loadToken), loadToken);
+            var txTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetTransactionsAsync(targetPhone, null, loadToken), loadToken);
 
             await Task.WhenAll(auditTask, reportsTask, requestsTask, snapshotsTask, txTask);
 
@@ -376,20 +376,4 @@ public sealed partial class InsightsViewModel : ObservableObject
         return items;
     }
 
-    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action, CancellationToken ct)
-        where T : class
-    {
-        try
-        {
-            return await action().ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            return null;
-        }
-    }
 }

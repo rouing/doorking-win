@@ -207,7 +207,7 @@
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
                             <StackPanel Spacing="8">
                                 <TextBlock Text="Server and discovery" Style="{StaticResource AdminSectionTitleStyle}" />
-                                <TextBox x:Name="ServerUrlBox" AutomationProperties.AutomationId="BridgeAdminServerUrlBox" Header="Server WebSocket URL (wss://)" MaxLength="191" />
+                                <TextBox x:Name="ServerHostBox" AutomationProperties.AutomationId="BridgeAdminServerHostBox" Header="Server host (optional :443)" PlaceholderText="gates.example.com" MaxLength="131" />
                                 <ToggleSwitch x:Name="MdnsToggle" AutomationProperties.AutomationId="BridgeAdminMdnsToggle" Header="mDNS (.local) announcement" />
                                 <TextBox x:Name="MdnsHostnameBox" AutomationProperties.AutomationId="BridgeAdminMdnsHostnameBox" Header="mDNS hostname override (optional)" MaxLength="32" />
                                 <TextBlock

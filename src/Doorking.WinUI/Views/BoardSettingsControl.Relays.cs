@@ -86,7 +86,7 @@ public sealed partial class BoardSettingsControl
 
         var tracker = _vm.Prefs?.Tracker;
         var relayLabels = _vm.Prefs?.RelayLabels;
-        var visibleRelays = RelayHelper.GetTrackerRelays(tracker, _vm.SystemFamily);
+        var visibleRelays = _vm.VisibleRelayIndices;
         var hasPostal = _vm.HasField("relayPostalSwitch");
         var hasRotary = _vm.HasField("relayRotaryDial9");
 
@@ -97,7 +97,7 @@ public sealed partial class BoardSettingsControl
         };
         foreach (var relayNum in visibleRelays)
         {
-            sigParts.Add($"{relayNum}:{(RelayHelper.IsTrackerCommandRelay(relayNum, tracker, _vm.SystemFamily) ? 1 : 0)}");
+            sigParts.Add($"{relayNum}:{(RelayHelper.IsTrackerCommandRelay(relayNum, tracker, _vm.SupportsTracker) ? 1 : 0)}");
         }
 
         var sig = string.Join('|', sigParts);
@@ -185,7 +185,7 @@ public sealed partial class BoardSettingsControl
         foreach (var relayNum in visibleRelays)
         {
             var r = relayNum;
-            var isCommand = RelayHelper.IsTrackerCommandRelay(r, tracker, _vm.SystemFamily);
+            var isCommand = RelayHelper.IsTrackerCommandRelay(r, tracker, _vm.SupportsTracker);
 
             var cardBody = new StackPanel { Spacing = 10 };
 

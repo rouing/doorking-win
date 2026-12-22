@@ -153,7 +153,7 @@
                 <Border x:Name="SettingsPanel" Style="{StaticResource DoorkingCardBorderStyle}" Visibility="Collapsed">
                     <StackPanel Spacing="8">
                         <TextBlock Text="Bridge Settings" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <TextBox x:Name="ServerUrlBox" AutomationProperties.AutomationId="BridgeProvisionServerUrlBox" Header="Server WebSocket URL (wss://)" />
+                        <TextBox x:Name="ServerHostBox" AutomationProperties.AutomationId="BridgeProvisionServerHostBox" Header="Server host (optional :443)" PlaceholderText="gates.example.com" MaxLength="131" />
                         <TextBox x:Name="HostnameBox" AutomationProperties.AutomationId="BridgeProvisionHostnameBox" Header="Hostname" PlaceholderText="dks-bridge-01" MaxLength="32" />
                         <CheckBox
                             x:Name="StaticIpBox"

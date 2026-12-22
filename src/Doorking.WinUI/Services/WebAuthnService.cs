@@ -135,10 +135,15 @@ public static class WebAuthnService
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(origin);
 
-        var fallbackRpId = Uri.TryCreate(origin, UriKind.Absolute, out var originUri)
-            ? originUri.Host
-            : null;
-        var parsed = WebAuthnPayloadHelper.ParseAssertionOptions(requestOptions, fallbackRpId);
+        if (requestOptions.ValueKind != JsonValueKind.Object
+            || !requestOptions.TryGetProperty("rpId", out var rpId)
+            || rpId.ValueKind != JsonValueKind.String
+            || string.IsNullOrWhiteSpace(rpId.GetString()))
+        {
+            throw new InvalidOperationException("The server did not provide a valid passkey relying party ID (rpId).");
+        }
+
+        var parsed = WebAuthnPayloadHelper.ParseAssertionOptions(requestOptions);
         var clientDataBytes = WebAuthnPayloadHelper.BuildClientDataJsonBytes(
             WebAuthnPayloadHelper.ClientDataTypeGet,
             parsed.Challenge,

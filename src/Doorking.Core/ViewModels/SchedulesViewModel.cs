@@ -27,22 +27,22 @@ public sealed partial class SchedulesViewModel : ObservableObject
     public partial string GatePhone { get; set; }
 
     public const string WritesDisabledSchedulesNote =
-        "Sending to this 1812 gate is currently disabled, so scheduled \"Send to gate\" actions are unavailable.";
+        "Sending to this gate is currently disabled, so scheduled \"Send to gate\" actions are unavailable.";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ServerInitiatedUnavailableNote))]
-    public partial bool SupportsServerInitiated { get; set; } = true;
+    public partial bool SupportsServerInitiated { get; set; }
 
     [ObservableProperty]
-    public partial bool WritesEnabled { get; set; } = true;
+    public partial bool WritesEnabled { get; set; }
 
     public string ServerInitiatedUnavailableNote =>
         SupportsServerInitiated ? string.Empty : ConnTypeHelper.LocalSerialSchedulesNote;
 
     public void ApplyGateConnection(GateInfoDto? gate)
     {
-        SupportsServerInitiated = ConnTypeHelper.SupportsServerInitiated(gate);
-        WritesEnabled = gate?.Capabilities?.WritesEnabled != false;
+        SupportsServerInitiated = gate?.Capabilities.ServerInitiated == true;
+        WritesEnabled = gate?.Capabilities.WritesEnabled == true;
     }
 
     public static bool IsSnapshotAction(string? action) =>

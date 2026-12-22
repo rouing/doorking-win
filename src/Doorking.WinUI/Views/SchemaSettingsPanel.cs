@@ -47,15 +47,24 @@ internal static class SchemaSettingsPanelBuilder
             });
         }
 
-        foreach (var notice in Series1812Helper.BoardFirmwareNotices(boardInfo))
+        if (boardInfo is not null)
         {
-            host.Children.Add(new InfoBar
+            foreach (var notice in boardInfo.Notices)
             {
-                Severity = InfoBarSeverity.Warning,
-                IsClosable = false,
-                IsOpen = true,
-                Message = notice,
-            });
+                var severity = notice.Severity switch
+                {
+                    "error" => InfoBarSeverity.Error,
+                    "info" => InfoBarSeverity.Informational,
+                    _ => InfoBarSeverity.Warning,
+                };
+                host.Children.Add(new InfoBar
+                {
+                    Severity = severity,
+                    IsClosable = false,
+                    IsOpen = true,
+                    Message = notice.Message,
+                });
+            }
         }
 
         foreach (var row in rows)

@@ -69,7 +69,7 @@ public sealed partial class BoardSettingsControl
 
         // Outside Line Digit
         var digit = _vm.GetEffectiveValue("outsideLineDigit").Trim();
-        SelectComboItemByTag(OutsideLineDigitComboBox, digit, fallbackIndex: 0);
+        XamlHelpers.SelectComboByTag(OutsideLineDigitComboBox, digit, fallbackIndex: 0);
         OutsideLineModifiedBadge.Visibility = IsFieldModified("outsideLineDigit") ? Visibility.Visible : Visibility.Collapsed;
 
         var subtleBrush = Application.Current.Resources.TryGetValue("SubtleTextBrush", out var brushObj)
@@ -122,17 +122,17 @@ public sealed partial class BoardSettingsControl
 
         if (!seconds.HasValue)
         {
-            SelectComboItemByTag(TalkTimePresetComboBox, "unset", fallbackIndex: TalkTimePresetComboBox.Items.Count - 1);
+            XamlHelpers.SelectComboByTag(TalkTimePresetComboBox, "unset", fallbackIndex: TalkTimePresetComboBox.Items.Count - 1);
             return;
         }
 
         if (Array.IndexOf(TalkTimePresetValues, seconds.Value) >= 0)
         {
-            SelectComboItemByTag(TalkTimePresetComboBox, seconds.Value.ToString(CultureInfo.InvariantCulture), fallbackIndex: 0);
+            XamlHelpers.SelectComboByTag(TalkTimePresetComboBox, seconds.Value.ToString(CultureInfo.InvariantCulture), fallbackIndex: 0);
         }
         else
         {
-            SelectComboItemByTag(TalkTimePresetComboBox, "custom", fallbackIndex: TalkTimePresetComboBox.Items.Count - 2);
+            XamlHelpers.SelectComboByTag(TalkTimePresetComboBox, "custom", fallbackIndex: TalkTimePresetComboBox.Items.Count - 2);
         }
     }
 
@@ -317,24 +317,6 @@ public sealed partial class BoardSettingsControl
 
         var formatted = TimestampFormatter.FormatLocalDateTime(trimmed);
         return string.IsNullOrWhiteSpace(formatted) ? raw.Trim() : formatted;
-    }
-
-    private static void SelectComboItemByTag(ComboBox comboBox, string targetTag, int fallbackIndex)
-    {
-        for (var i = 0; i < comboBox.Items.Count; i++)
-        {
-            if (comboBox.Items[i] is ComboBoxItem { Tag: string tag }
-                && string.Equals(tag, targetTag, StringComparison.OrdinalIgnoreCase))
-            {
-                comboBox.SelectedIndex = i;
-                return;
-            }
-        }
-
-        if (fallbackIndex >= 0 && fallbackIndex < comboBox.Items.Count)
-        {
-            comboBox.SelectedIndex = fallbackIndex;
-        }
     }
 
     private static Grid BuildTwoColumnCheckBoxGrid(

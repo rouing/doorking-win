@@ -153,14 +153,17 @@ public sealed class ViewModelsAndDiTests
         {
             "/api/portal/gates/5550100/me" => StubHttpMessageHandler.JsonResponse("""
                 {
-                  "gate": { "phoneNumber": "5550100", "siteName": "North Gate" },
+                  "gate": {
+                    "phoneNumber": "5550100", "siteName": "North Gate", "systemFamily": "series30",
+                    "capabilities": { "liveRelays": true, "maxRelays": 19 }
+                  },
                   "units": [{ "directoryCode": "101", "name": "Unit 101" }],
                   "unit": { "directoryCode": "101", "name": "Unit 101", "entryCode": "4829" },
                   "portal": { "enabled": true, "buzzEnabled": true, "buzzRelayLabels": [{ "relay": 0, "name": "Main Gate" }] },
                   "reroll": { "usedToday": 0, "maxPerDay": 2, "remainingToday": 2 }
                 }
                 """),
-            "/api/portal/gates/5550100/status" => StubHttpMessageHandler.JsonResponse("""{"available":true,"cooldownSeconds":0}"""),
+            "/api/portal/gates/5550100/status" => StubHttpMessageHandler.JsonResponse("""{"available":true,"cooldownSeconds":0,"liveRelaysSupported":true}"""),
             "/api/portal/gates/5550100/activity" => StubHttpMessageHandler.JsonResponse("""{"rows":[],"showSnapshots":false}"""),
             "/api/portal/gates/5550100/requests" => StubHttpMessageHandler.JsonResponse("""{"requests":[]}"""),
             "/api/portal/gates/5550100/buzz" => StubHttpMessageHandler.JsonResponse("""{"ok":true,"alreadyOpen":false,"cooldownSeconds":12}"""),
@@ -590,6 +593,8 @@ public sealed class ViewModelsAndDiTests
         using var httpClient = new HttpClient(stub);
         var api = new DoorkingApiClient(httpClient, store);
         var vm = new SchedulesViewModel(api);
+        vm.ApplyGateConnection(new GateInfoDto("5550100",
+            capabilities: new GateCapabilities(serverInitiated: true, writesEnabled: true)));
 
         await vm.LoadAsync("5550100");
         Assert.Empty(vm.Schedules);
@@ -733,7 +738,7 @@ public sealed class ViewModelsAndDiTests
         await vm.RemoveGateUserAsync("bob");
         Assert.Single(vm.GateUsers);
 
-        await vm.SavePortalPrefsAsync(new ResidentPortalPrefsDto { Enabled = true, BuzzEnabled = true, BuzzRelays = [0] });
+        await vm.SavePortalPrefsAsync(new ResidentPortalPrefsUpdate { Enabled = true, BuzzEnabled = true, BuzzRelays = [0] });
         Assert.True(vm.Prefs?.ResidentPortal?.Enabled);
 
         var createdKey = await vm.CreateApiKeyAsync(new CreateApiKeyRequest("CI", "editor", 90));
@@ -948,6 +953,9 @@ public sealed class ViewModelsAndDiTests
         using var vm = new StaffGateViewModel(api, sse);
 
         var visibleRelaysRef = vm.VisibleRelays;
+        vm.ApplyGateConnection(new GateInfoDto("5550100", systemFamily: SystemFamilies.Series30,
+            capabilities: new GateCapabilities { LiveRelays = true, ServerInitiated = true, SupportsTracker = true, MaxRelays = 19 },
+            openableRelays: [0, 1, 3, 4, 5, 6, 7, 8, 9, 10]));
 
         await vm.LoadAsync("5550100");
         Assert.NotNull(vm.Prefs);
@@ -976,13 +984,16 @@ public sealed class ViewModelsAndDiTests
         Assert.True(relay3.CanControl);
         Assert.DoesNotContain(vm.VisibleRelays, r => r.Relay >= 11);
 
-        // Updating Prefs reactively updates VisibleRelays in-place
+        // Pref changes rename relays, but only fresh server metadata updates openability.
         vm.Prefs = new GatePrefsDto
         {
             RelayLabels = new Dictionary<string, string> { ["0"] = "South Gate" },
             Tracker = new GateTrackerDto { Enabled = false },
         };
         Assert.Same(visibleRelaysRef, vm.VisibleRelays);
+        Assert.Equal(10, vm.VisibleRelays.Count);
+        Assert.Equal("South Gate", vm.VisibleRelays[0].Name);
+        vm.OpenableRelays = [0, 1, 2];
         Assert.Equal(3, vm.VisibleRelays.Count);
         Assert.Equal("South Gate", vm.VisibleRelays[0].Name);
 
@@ -4500,7 +4511,7 @@ public sealed class ViewModelsAndDiTests
         vm.Prefs = loaded;
         Assert.False(vm.PortalAllowSocialLogin);
 
-        await vm.SavePortalPrefsAsync(new ResidentPortalPrefsDto
+        await vm.SavePortalPrefsAsync(new ResidentPortalPrefsUpdate
         {
             ShowSnapshots = true,
             AllowRequests = true,
@@ -4543,6 +4554,13 @@ public sealed class ViewModelsAndDiTests
         Assert.Empty(vm.VisibleRelays);
 
         vm.ApplyGateConnection(gate! with { ConnType = "dks_data_ip", Capabilities = null });
+        Assert.False(vm.SupportsLiveRelays);
+        Assert.False(vm.UsesFullImageSync);
+        vm.ApplyGateConnection(gate with
+        {
+            ConnType = "dks_data_ip",
+            Capabilities = new GateCapabilities { LiveRelays = true, ServerInitiated = true, FullImageSync = true },
+        });
         Assert.True(vm.SupportsLiveRelays);
         Assert.True(vm.UsesFullImageSync);
         Assert.Equal("This connection type syncs the full board image (131 KB) on send.", vm.FullImageSyncNote);
@@ -4749,11 +4767,22 @@ public sealed class ViewModelsAndDiTests
         var vm = new SystemSettingsViewModel(api, bridgeLocks) { GatePhone = "5550100" };
 
         vm.ApplySessionContext(new SessionResponse { Transports = new TransportsInfo(networkEnabled: true, allowedPorts: [1040]) });
+        Assert.Empty(vm.ConnTypeOptions);
+        vm.GateLogin = new GateLoginDto
+        {
+            Capabilities = new GateCapabilities { AllowedConnTypes = [ConnTypes.DksCellular, ConnTypes.NetworkTcp, ConnTypes.Rs232] },
+        };
         Assert.Contains(vm.ConnTypeOptions, o => o.Value == ConnTypes.NetworkTcp);
         Assert.DoesNotContain(vm.ConnTypeOptions, o => o.Value == ConnTypes.Rs232);
         Assert.Equal("Allowed ports: 1040", vm.AllowedPortsHint);
 
-        vm.GateLogin = new GateLoginDto { ConnType = ConnTypes.Rs232, SerialDevice = "COM3", SerialBaud = 19200 };
+        vm.GateLogin = vm.GateLogin with
+        {
+            ConnType = ConnTypes.Rs232,
+            SerialDevice = "COM3",
+            SerialBaud = 19200,
+            Capabilities = vm.GateLogin.Capabilities! with { LiveRelays = true },
+        };
         Assert.Contains(vm.ConnTypeOptions, o => o.Value == ConnTypes.Rs232);
         Assert.True(vm.LiveRelaysSupported);
         Assert.Equal("RS-232 Direct", vm.GateConnTypeLabel);
@@ -5129,6 +5158,7 @@ public sealed class ViewModelsAndDiTests
         var (api, sse, http) = NewBridgeTestClients(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
         using var _http = http;
         using var vm = new StaffGateViewModel(api, sse);
+        vm.ApplyGateConnection(new GateInfoDto("5550100", capabilities: new GateCapabilities { WritesEnabled = true }));
 
         vm.SendPreview = new SendPreviewDto { BridgeUnsafeSection = "cards" };
         Assert.False(vm.CanConfirmSend);

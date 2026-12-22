@@ -573,7 +573,7 @@ public sealed partial class SystemSettingsControl
                 _isSyncingForms = true;
                 try
                 {
-                    SelectComboByTag(EmailSmtpSecurityComboBox, _vm.EmailSmtpSecurity, 0);
+                    XamlHelpers.SelectComboByTag(EmailSmtpSecurityComboBox, _vm.EmailSmtpSecurity, 0);
                 }
                 finally
                 {

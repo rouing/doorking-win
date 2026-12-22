@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Text.Json;
 using Doorking.Core.Models;
+using Doorking.Core.Network;
 
 namespace Doorking.Core.Auth;
 
@@ -419,13 +419,6 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
             return null;
         }
 
-        try
-        {
-            return JsonSerializer.Deserialize(bytes, DoorkingJsonContext.Default.ApiErrorResponse);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
+        return ApiErrorReader.Parse(bytes.AsSpan());
     }
 }

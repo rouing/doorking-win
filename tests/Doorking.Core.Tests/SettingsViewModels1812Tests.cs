@@ -46,7 +46,7 @@ public sealed class SettingsViewModels1812Tests
             connType: ConnTypes.NetworkTcp,
             netHost: "192.0.2.11",
             netPort: null,
-            systemFamily: null));
+            systemFamily: SystemFamilies.Series30));
 
         Assert.Equal(SystemFamilies.Series30, series30.SystemFamily);
         Assert.Equal(ConnTypeHelper.DefaultNetPort, series30.NetPort);
@@ -146,7 +146,7 @@ public sealed class SettingsViewModels1812Tests
         {
             GatePhone = "5550100",
             SystemFamily = SystemFamilies.Series1812,
-            WritesEnabled = true,
+            Capabilities = new GateCapabilities { MaxRelays = 8, WritesEnabled = true },
             Prefs = new GatePrefsDto
             {
                 RelayLabels = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -192,12 +192,12 @@ public sealed class SettingsViewModels1812Tests
     }
 
     [Fact]
-    public async Task BoardSettingsViewModel_SaveRelayLabelsAsync_OnSeries30_UsesUpdatePrefsAsync()
+    public async Task BoardSettingsViewModel_SaveRelayLabelsAsync_OnlyPatchesChangedAndClearedLabels()
     {
-        var calls = new List<(HttpMethod Method, string Path)>();
+        var calls = new List<(HttpMethod Method, string Path, string Body)>();
         var api = CreateApi(req =>
         {
-            calls.Add((req.Method, req.RequestUri!.AbsolutePath));
+            calls.Add((req.Method, req.RequestUri!.AbsolutePath, req.Content!.ReadAsStringAsync().GetAwaiter().GetResult()));
             return StubHttpMessageHandler.JsonResponse("""{"relayLabels":{"0":"Main"}}""");
         });
 
@@ -205,36 +205,28 @@ public sealed class SettingsViewModels1812Tests
         {
             GatePhone = "5550101",
             SystemFamily = SystemFamilies.Series30,
-            Prefs = new GatePrefsDto(),
+            Prefs = new GatePrefsDto
+            {
+                AdminPhone = "5550199",
+                RelayLabels = new() { ["1"] = "Clear me", ["2"] = "Keep me" },
+            },
         };
 
-        await vm.SaveRelayLabelsAsync(new Dictionary<string, string>(StringComparer.Ordinal) { ["0"] = "Main" });
-
-        Assert.Single(calls);
-        Assert.Equal(HttpMethod.Put, calls[0].Method);
-        Assert.Equal("/api/gates/5550101/prefs", calls[0].Path);
-    }
-
-    [Fact]
-    public async Task BoardSettingsViewModel_ToggleTrackerExpansionAsync_NoOpsOn1812()
-    {
-        var called = false;
-        var api = CreateApi(_ =>
+        await vm.SaveRelayLabelsAsync(new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            called = true;
-            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+            ["0"] = "Main",
+            ["2"] = "Keep me",
         });
 
-        var vm = new BoardSettingsViewModel(api)
-        {
-            GatePhone = "5550100",
-            SystemFamily = SystemFamilies.Series1812,
-        };
-
-        await vm.ToggleTrackerExpansionAsync(1, enabled: true);
-        await vm.ToggleTrackerExpansionAsync(2, enabled: true);
-
-        Assert.False(called);
+        var call = Assert.Single(calls);
+        Assert.Equal(HttpMethod.Put, call.Method);
+        Assert.Equal("/api/gates/5550101/prefs", call.Path);
+        using var body = JsonDocument.Parse(call.Body);
+        Assert.Equal("relayLabels", Assert.Single(body.RootElement.EnumerateObject()).Name);
+        var labels = body.RootElement.GetProperty("relayLabels");
+        Assert.Equal("Main", labels.GetProperty("0").GetString());
+        Assert.Equal(string.Empty, labels.GetProperty("1").GetString());
+        Assert.False(labels.TryGetProperty("2", out _));
     }
 
     [Fact]
@@ -254,7 +246,10 @@ public sealed class SettingsViewModels1812Tests
             {
                 ConnType = ConnTypes.NetworkTcp,
                 SystemFamily = SystemFamilies.Series1812,
-                BoardInfo = new BoardInfoDto(boardId: 1812, fwRev: 5),
+                BoardInfo = new BoardInfoDto(boardId: 1812, fwRev: 5)
+                {
+                    Notices = [new BoardNoticeDto("warning", "fixture_notice", "A server-supplied notice.")],
+                },
                 Capabilities = new GateCapabilities(
                     systemFamily: SystemFamilies.Series1812,
                     maxRelays: 8,
@@ -266,7 +261,7 @@ public sealed class SettingsViewModels1812Tests
         Assert.False(vm.SupportsHiddenDirectory);
         Assert.Equal(8, vm.MaxRelays);
         Assert.NotEmpty(vm.BoardSummaryText);
-        Assert.NotEmpty(vm.BoardFirmwareNotices);
+        Assert.Equal("A server-supplied notice.", vm.BoardFirmwareNoticeText);
 
         await vm.SaveGateConfigAsync(new GateConfigDto { SiteName = "Ignored" });
         await vm.SaveTrackerEnabledAsync(true);
@@ -283,7 +278,7 @@ public sealed class SettingsViewModels1812Tests
     }
 
     [Fact]
-    public void BoardSettingsViewModel_ApplyGateCapabilities_NullResetsToSeries30Defaults()
+    public void BoardSettingsViewModel_ApplyGateCapabilities_NullClearsStateAndDisablesWrites()
     {
         var api = CreateApi(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
         var vm = new BoardSettingsViewModel(api);
@@ -295,8 +290,8 @@ public sealed class SettingsViewModels1812Tests
 
         vm.ApplyGateCapabilities(null);
         Assert.False(vm.IsSeries1812);
-        Assert.Equal(SystemFamilies.Series30, vm.SystemFamily);
-        Assert.True(vm.WritesEnabled);
+        Assert.Empty(vm.SystemFamily);
+        Assert.False(vm.WritesEnabled);
         Assert.Null(vm.BoardInfo);
 
         // Switching to a different gate with non-null capabilities and no BoardInfo clears stale BoardInfo.
@@ -374,7 +369,7 @@ public sealed class SettingsViewModels1812Tests
         {
             GatePhone = "5550100",
             SystemFamily = SystemFamilies.Series1812,
-            WritesEnabled = false,
+            Capabilities = new GateCapabilities { MaxRelays = 8, WritesEnabled = false },
             Prefs = new GatePrefsDto(),
         };
 
@@ -592,7 +587,7 @@ public sealed class SettingsViewModels1812Tests
             PhoneNumber = "5550100",
             ConnType = ConnTypes.NetworkTcp,
             SystemFamily = SystemFamilies.Series1812,
-            Capabilities = new GateCapabilities(systemFamily: SystemFamilies.Series1812, writesEnabled: false),
+            Capabilities = new GateCapabilities(systemFamily: SystemFamilies.Series1812, serverInitiated: true, writesEnabled: false),
         });
 
         Assert.False(vm.WritesEnabled);
@@ -605,6 +600,7 @@ public sealed class SettingsViewModels1812Tests
             PhoneNumber = "5550101",
             ConnType = ConnTypes.DksCellular,
             SystemFamily = SystemFamilies.Series30,
+            Capabilities = new GateCapabilities(serverInitiated: true, writesEnabled: true),
         });
 
         Assert.True(vm.WritesEnabled);
@@ -690,5 +686,94 @@ public sealed class SettingsViewModels1812Tests
         Assert.Equal("North Gate", values.GetProperty("accountName").GetString());
         Assert.False(values.TryGetProperty("password", out _));
         Assert.False(values.TryGetProperty("dslPassword", out _));
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_EditorWith403Login_UsesGateCapabilitiesForTrackerSave()
+    {
+        var savedBodies = new List<string>();
+        var api = CreateApi(req =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/gates/5550130/login")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"error":"Admin required"}""", HttpStatusCode.Forbidden);
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/gates")
+            {
+                return StubHttpMessageHandler.JsonResponse(
+                    """{"gates":[{"phoneNumber":"5550130","role":"editor","systemFamily":"series30","openableRelays":[0,1,2],"capabilities":{"systemFamily":"series30","supportsTracker":true,"maxRelays":19}}]}""");
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/gates/5550130/prefs" && req.Method == HttpMethod.Put)
+            {
+                savedBodies.Add(req.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+                return StubHttpMessageHandler.JsonResponse("""{"tracker":{"enabled":true}}""");
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{}""");
+        });
+
+        var vm = new SystemSettingsViewModel(api, new BridgeAdminLockRegistry()) { GatePhone = "5550130", IsAdmin = false };
+        await vm.LoadAsync("5550130");
+
+        Assert.Null(vm.GateLogin);
+        Assert.True(vm.SupportsTracker);
+        Assert.False(vm.IsSeries1812);
+        Assert.Equal([0, 1, 2], vm.OpenableRelays);
+
+        await vm.SaveTrackerEnabledAsync(true);
+
+        var body = Assert.Single(savedBodies);
+        using var doc = JsonDocument.Parse(body);
+        Assert.True(doc.RootElement.GetProperty("tracker").GetProperty("enabled").GetBoolean());
+    }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_PortalSaveAfterFailedLoginAndGates_SendsOnlyChangedKeyAndPreservesRelays()
+    {
+        var savedBodies = new List<string>();
+        var failGates = false;
+        var api = CreateApi(req =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/gates/5550130/login")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"error":"Unavailable"}""", HttpStatusCode.BadGateway);
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/gates")
+            {
+                return failGates
+                    ? StubHttpMessageHandler.JsonResponse("""{"error":"Unavailable"}""", HttpStatusCode.BadGateway)
+                    : StubHttpMessageHandler.JsonResponse(
+                        """{"gates":[{"phoneNumber":"5550130","role":"admin","systemFamily":"series30","openableRelays":[0,1,2],"capabilities":{"systemFamily":"series30","supportsTracker":true,"maxRelays":19}}]}""");
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/gates/5550130/prefs" && req.Method == HttpMethod.Put)
+            {
+                savedBodies.Add(req.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+                return StubHttpMessageHandler.JsonResponse("""{"residentPortal":{"allowRequests":false,"buzzRelays":[0,1]}}""");
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{}""");
+        });
+
+        var vm = new SystemSettingsViewModel(api, new BridgeAdminLockRegistry()) { GatePhone = "5550130", IsAdmin = true };
+        await vm.LoadAsync("5550130");
+        Assert.Equal([0, 1, 2], vm.OpenableRelays);
+
+        failGates = true;
+        await vm.RefreshAsync();
+        Assert.Equal([0, 1, 2], vm.OpenableRelays);
+        Assert.True(vm.SupportsTracker);
+
+        await vm.SavePortalPrefsAsync(new ResidentPortalPrefsUpdate { AllowRequests = false });
+
+        var body = Assert.Single(savedBodies);
+        using var doc = JsonDocument.Parse(body);
+        var portal = doc.RootElement.GetProperty("residentPortal");
+        Assert.Equal("allowRequests", Assert.Single(portal.EnumerateObject()).Name);
+        Assert.False(portal.GetProperty("allowRequests").GetBoolean());
+        Assert.False(portal.TryGetProperty("buzzRelays", out _));
     }
 }

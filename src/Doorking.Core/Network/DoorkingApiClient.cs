@@ -56,6 +56,9 @@ public sealed class DoorkingApiClient
 
     // --- Session & Auth ---
 
+    public Task<VersionInfoDto> GetVersionAsync(CancellationToken ct = default) =>
+        SendJsonAsync(HttpMethod.Get, "api/version", DoorkingJsonContext.Default.VersionInfoDto, ct);
+
     public Task<SessionResponse> GetSessionAsync(CancellationToken ct = default) =>
         GetSessionAsync(gateSlug: null, ct);
 
@@ -635,6 +638,15 @@ public sealed class DoorkingApiClient
             DoorkingJsonContext.Default.RelaysReply,
             ct);
 
+    public Task<PulseRelayReply> PulseRelayAsync(string phone, int relay, int? pulseSeconds = null, CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            $"api/gates/{EscapeSegment(phone)}/relays/{relay.ToString(CultureInfo.InvariantCulture)}/pulse",
+            new PulseRelayRequest(pulseSeconds),
+            DoorkingJsonContext.Default.PulseRelayRequest,
+            DoorkingJsonContext.Default.PulseRelayReply,
+            ct);
+
     public Task<RelaysReply> CancelRelayTimerAsync(string phone, int relay, CancellationToken ct = default) =>
         SendJsonAsync(
             HttpMethod.Delete,
@@ -727,21 +739,6 @@ public sealed class DoorkingApiClient
             $"api/gates/{EscapeSegment(phone)}/prefs",
             DoorkingJsonContext.Default.GatePrefsDto,
             ct);
-
-    public Task<GatePrefsDto> UpdatePrefsAsync(
-        string phone,
-        GatePrefsDto prefs,
-        CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(prefs);
-        return SendJsonAsync(
-            HttpMethod.Put,
-            $"api/gates/{EscapeSegment(phone)}/prefs",
-            prefs,
-            DoorkingJsonContext.Default.GatePrefsDto,
-            DoorkingJsonContext.Default.GatePrefsDto,
-            ct);
-    }
 
     public Task<GatePrefsDto> UpdatePrefsAsync(
         string phone,
@@ -2262,20 +2259,8 @@ public sealed class DoorkingApiClient
             return;
         }
 
-        ApiErrorResponse? parsedError = null;
-        string? rawBody = null;
-        try
-        {
-            rawBody = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            if (!string.IsNullOrWhiteSpace(rawBody))
-            {
-                parsedError = JsonSerializer.Deserialize(rawBody, DoorkingJsonContext.Default.ApiErrorResponse);
-            }
-        }
-        catch (JsonException)
-        {
-            // Non-JSON error body; fall back to status/text message below.
-        }
+        var rawBody = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        var parsedError = ApiErrorReader.Parse(text: rawBody);
 
         var message = !string.IsNullOrWhiteSpace(parsedError?.Error)
             ? parsedError.Error

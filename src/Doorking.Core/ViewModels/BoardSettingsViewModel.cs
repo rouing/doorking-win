@@ -39,28 +39,52 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     public bool IsEightLineDisplayPreferred => DisplayModeHelper.PreferEightLineDisplay(Snapshot(AllFields));
 
     public bool IsSeries1812 => SystemFamilies.IsSeries1812(SystemFamily);
-    public int MaxRelays => IsSeries1812 ? Series1812Helper.Series1812MaxRelays : 19;
+    public int MaxRelays => Capabilities.MaxRelays;
+    public bool SupportsTracker => Capabilities.SupportsTracker;
     public int RelayNameMaxLength => Series1812Helper.RelayNameMaxLength(SystemFamily);
-    public IReadOnlyList<string> BoardFirmwareNotices => Series1812Helper.BoardFirmwareNotices(BoardInfo);
+    public IReadOnlyList<string> BoardFirmwareNotices => BoardInfo?.Notices.Select(notice => notice.Message).ToArray() ?? [];
     public bool HasSchemaFields => Snapshot(AllFields).Any(static f => !string.IsNullOrWhiteSpace(f.Kind));
+
+    public IReadOnlyList<int> VisibleRelayIndices
+    {
+        get
+        {
+            var tracker = Prefs?.Tracker;
+            if (!SupportsTracker || tracker is not { Enabled: true })
+            {
+                return OpenableRelays;
+            }
+
+            return Enumerable.Range(0, MaxRelays)
+                .Where(relay => OpenableRelays.Contains(relay) || RelayHelper.IsTrackerCommandRelay(relay, tracker, SupportsTracker))
+                .ToArray();
+        }
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSeries1812))]
-    [NotifyPropertyChangedFor(nameof(MaxRelays))]
     [NotifyPropertyChangedFor(nameof(RelayNameMaxLength))]
-    public partial string SystemFamily { get; set; } = SystemFamilies.Series30;
+    public partial string SystemFamily { get; set; } = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(BoardFirmwareNotices))]
     public partial BoardInfoDto? BoardInfo { get; set; }
 
     [ObservableProperty]
-    public partial bool WritesEnabled { get; set; } = true;
+    [NotifyPropertyChangedFor(nameof(MaxRelays))]
+    [NotifyPropertyChangedFor(nameof(SupportsTracker))]
+    [NotifyPropertyChangedFor(nameof(WritesEnabled))]
+    [NotifyPropertyChangedFor(nameof(VisibleRelayIndices))]
+    public partial GateCapabilities Capabilities { get; set; } = GateCapabilities.EmptyRestricted;
+
+    public bool WritesEnabled => Capabilities.WritesEnabled;
 
     [ObservableProperty]
-    public partial IReadOnlyList<int>? OpenableRelays { get; set; }
+    [NotifyPropertyChangedFor(nameof(VisibleRelayIndices))]
+    public partial IReadOnlyList<int> OpenableRelays { get; set; } = [];
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VisibleRelayIndices))]
     public partial GatePrefsDto? Prefs { get; set; }
 
     [ObservableProperty]
@@ -142,7 +166,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         try
         {
             var settingsTask = _api.GetSettingsAsync(targetPhone, loadToken);
-            var prefsTask = SafeCallAsync(() => _api.GetPrefsAsync(targetPhone, loadToken), loadToken);
+            var prefsTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetPrefsAsync(targetPhone, loadToken), loadToken);
             await Task.WhenAll(settingsTask, prefsTask);
 
             if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
@@ -322,8 +346,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     public void ClearRelayElevator()
     {
-        var visibleRelays = RelayHelper.GetTrackerRelays(Prefs?.Tracker, SystemFamily);
-        foreach (var relay in visibleRelays)
+        foreach (var relay in VisibleRelayIndices)
         {
             var key = $"relay{relay}Elevators";
             if (GetField(key) is { Editable: true })
@@ -335,17 +358,11 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     public (HashSet<string> ClashKeys, List<string> ClashMessages) GetToneClashes()
     {
-        var tracker = Prefs?.Tracker;
         var byDigit = new Dictionary<string, List<GateSettingRowDto>>(StringComparer.Ordinal);
         string[] suffixes = ["ToneMomentary", "ToneHold", "ToneRelease", "ToneHold1Hr"];
 
-        for (var relay = 0; relay <= 2; relay++)
+        foreach (var relay in OpenableRelays)
         {
-            if (RelayHelper.IsTrackerCommandRelay(relay, tracker, SystemFamily))
-            {
-                continue;
-            }
-
             foreach (var suffix in suffixes)
             {
                 var key = $"relay{relay}{suffix}";
@@ -392,7 +409,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         return (clashKeys, clashMessages);
     }
 
-    // Applies gate capabilities and board info (such as WritesEnabled on 1812); null resets to Series-30 defaults.
+    // Applies server capabilities and board info; a missing capability reply cannot enable controls.
     // Preserves BoardInfo loaded from SettingsReply when called with boardInfo: null for the same gate.
     public void ApplyGateCapabilities(
         GateCapabilities? capabilities,
@@ -402,10 +419,10 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     {
         if (capabilities is null)
         {
-            SystemFamily = SystemFamilies.Series30;
-            WritesEnabled = true;
+            SystemFamily = string.Empty;
+            Capabilities = GateCapabilities.EmptyRestricted;
             BoardInfo = null;
-            OpenableRelays = null;
+            OpenableRelays = [];
             return;
         }
 
@@ -418,7 +435,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             || !string.Equals(nextFamily, SystemFamily, StringComparison.Ordinal);
 
         SystemFamily = nextFamily;
-        WritesEnabled = capabilities.WritesEnabled;
+        Capabilities = capabilities;
         if (boardInfo is not null)
         {
             BoardInfo = boardInfo;
@@ -428,7 +445,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             BoardInfo = null;
         }
 
-        OpenableRelays = openableRelays;
+        OpenableRelays = openableRelays ?? [];
     }
 
 
@@ -442,7 +459,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
         if (IsSeries1812)
         {
-            var patch = Series1812Helper.ChangedRelayNameSettings(Prefs?.RelayLabels, relayLabels);
+            var patch = Series1812Helper.ChangedRelayNameSettings(Prefs?.RelayLabels, relayLabels, MaxRelays);
             if (patch.Count == 0)
             {
                 return;
@@ -455,7 +472,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             try
             {
                 await _api.SaveSettingsAsync(GatePhone, new Dictionary<string, string>(patch), ct);
-                var refreshed = await SafeCallAsync(() => _api.GetPrefsAsync(GatePhone, ct), ct);
+                var refreshed = await ViewModelApiHelper.TryApiCallAsync(() => _api.GetPrefsAsync(GatePhone, ct), ct);
                 if (refreshed is not null)
                 {
                     Prefs = refreshed;
@@ -486,71 +503,31 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             foreach (var (k, v) in relayLabels)
             {
                 var trimmed = (v ?? string.Empty).Trim();
-                if (trimmed.Length > 0)
+                if (trimmed != (Prefs?.RelayLabels.GetValueOrDefault(k)?.Trim() ?? string.Empty))
                 {
                     cleaned[k] = trimmed;
                 }
             }
 
-            var nextPrefs = (Prefs ?? new GatePrefsDto()) with { RelayLabels = cleaned };
-            Prefs = await _api.UpdatePrefsAsync(GatePhone, nextPrefs, ct);
+            if (Prefs is { } prefs)
+            {
+                foreach (var (key, value) in prefs.RelayLabels)
+                {
+                    if (!string.IsNullOrWhiteSpace(value) && !relayLabels.ContainsKey(key))
+                    {
+                        cleaned[key] = string.Empty;
+                    }
+                }
+            }
+
+            if (cleaned.Count == 0)
+            {
+                return;
+            }
+
+            Prefs = await _api.UpdatePrefsAsync(GatePhone, new GatePrefsUpdate { RelayLabels = cleaned }, ct);
             PrefsUpdated?.Invoke(this, Prefs);
             BannerMessage = "Relay names saved.";
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsSaving = false;
-        }
-    }
-
-    public async Task ToggleTrackerExpansionAsync(int trackerIndex, bool enabled, CancellationToken ct = default)
-    {
-        if (IsSeries1812 || IsSaving || string.IsNullOrWhiteSpace(GatePhone) || trackerIndex is not (1 or 2))
-        {
-            return;
-        }
-
-        IsSaving = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
-        {
-            var relayNum = trackerIndex == 1 ? 1 : 2;
-            var timeKey = $"relay{relayNum}Time";
-            var timeField = GetField(timeKey);
-            if (enabled && timeField is not null && !string.Equals(timeField.Value, "0", StringComparison.Ordinal))
-            {
-                await _api.SaveSettingsAsync(GatePhone, new Dictionary<string, string>(StringComparer.Ordinal) { [timeKey] = "0" }, ct);
-                _draftValues.Remove(timeKey);
-                PendingDraftCount = _draftValues.Count;
-            }
-
-            var currentTracker = Prefs?.Tracker ?? new GateTrackerDto { Enabled = true };
-            var nextTracker = trackerIndex == 1
-                ? currentTracker with { Tracker1 = enabled }
-                : currentTracker with { Tracker2 = enabled };
-
-            var nextPrefs = (Prefs ?? new GatePrefsDto()) with { Tracker = nextTracker };
-            Prefs = await _api.UpdatePrefsAsync(GatePhone, nextPrefs, ct);
-            PrefsUpdated?.Invoke(this, Prefs);
-
-            if (enabled)
-            {
-                var reply = await _api.GetSettingsAsync(GatePhone, ct);
-                PulledAt = reply.Pulled;
-                SavedAt = reply.Saved;
-                ViewModelSyncHelper.SafeReplace(_syncLock, AllFields, reply.Fields);
-                RebuildVisibleFields();
-            }
-
-            BannerMessage = enabled
-                ? $"Tracker {trackerIndex} enabled. Relay {relayNum} strike time set to 00 in working copy; Send to update the gate."
-                : $"Tracker {trackerIndex} disabled.";
         }
         catch (Exception ex)
         {
@@ -696,20 +673,4 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         ViewModelSyncHelper.SafeReplace(_syncLock, VisibleFields, filtered);
     }
 
-    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action, CancellationToken ct)
-        where T : class
-    {
-        try
-        {
-            return await action().ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            return null;
-        }
-    }
 }

@@ -141,18 +141,17 @@ public static class UiDispatcherHelper
 
     public static void SyncCollection<T>(
         ObservableCollection<T> target,
-        IEnumerable<T> source,
+        IReadOnlyList<T> snapshot,
         IEqualityComparer<T>? comparer = null)
     {
         ArgumentNullException.ThrowIfNull(target);
-        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(snapshot);
 
-        if (ReferenceEquals(target, source))
+        if (ReferenceEquals(target, snapshot))
         {
             return;
         }
 
-        var snapshot = SafeSnapshot(source);
         var eq = comparer ?? EqualityComparer<T>.Default;
 
         if (target.Count == snapshot.Count)
@@ -208,23 +207,6 @@ public static class UiDispatcherHelper
         {
             target.Add(snapshot[i]);
         }
-    }
-
-    private static List<T> SafeSnapshot<T>(IEnumerable<T> source)
-    {
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            try
-            {
-                return [.. source];
-            }
-            catch (InvalidOperationException ex) when (attempt < 2)
-            {
-                UiErrorGuard.Report(ex, "UiDispatcherHelper.SyncCollection.Retry");
-            }
-        }
-
-        return [];
     }
 
     internal static void InvokeGuarded(Action action, string context)

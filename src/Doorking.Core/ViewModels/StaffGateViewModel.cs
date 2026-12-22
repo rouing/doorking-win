@@ -164,7 +164,6 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSeries1812))]
-    [NotifyPropertyChangedFor(nameof(IsManualRelayRefreshOnly))]
     [NotifyPropertyChangedFor(nameof(ShouldAutoRefreshRelays))]
     [NotifyPropertyChangedFor(nameof(SupportsTracker))]
     [NotifyPropertyChangedFor(nameof(SupportsElevators))]
@@ -180,12 +179,15 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
     [NotifyPropertyChangedFor(nameof(MaxRelays))]
     [NotifyPropertyChangedFor(nameof(EntryCodeDigits))]
-    public partial string SystemFamily { get; set; } = SystemFamilies.Series30;
+    public partial string SystemFamily { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial BoardInfoDto? BoardInfo { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsManualRelayRefreshOnly))]
+    [NotifyPropertyChangedFor(nameof(ShouldAutoRefreshRelays))]
+    [NotifyPropertyChangedFor(nameof(RelayStatusModeNote))]
     [NotifyPropertyChangedFor(nameof(SupportsTracker))]
     [NotifyPropertyChangedFor(nameof(SupportsElevators))]
     [NotifyPropertyChangedFor(nameof(ShowElevators))]
@@ -201,16 +203,14 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
     [NotifyPropertyChangedFor(nameof(MaxRelays))]
     [NotifyPropertyChangedFor(nameof(EntryCodeDigits))]
-    public partial GateCapabilities Capabilities { get; set; } = new();
+    public partial GateCapabilities Capabilities { get; set; } = GateCapabilities.EmptyRestricted;
 
     [ObservableProperty]
-    public partial IReadOnlyList<int>? OpenableRelays { get; set; }
+    public partial IReadOnlyList<int> OpenableRelays { get; set; } = [];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
-    [NotifyPropertyChangedFor(nameof(IsManualRelayRefreshOnly))]
     [NotifyPropertyChangedFor(nameof(ShouldAutoRefreshRelays))]
-    [NotifyPropertyChangedFor(nameof(RelayStatusModeNote))]
     public partial string ConnType { get; set; } = ConnTypes.DksCellular;
 
     /// <summary>False for client-initiated connection types (Local RS-232 / Web Serial): server pulls, sends, and live relays are disabled.</summary>
@@ -218,13 +218,13 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(ServerInitiatedUnavailableNote))]
     [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
     [NotifyPropertyChangedFor(nameof(ShouldAutoRefreshRelays))]
-    public partial bool SupportsServerInitiated { get; set; } = true;
+    public partial bool SupportsServerInitiated { get; set; }
 
     /// <summary>False for connection types without live relays (IM Server Modem, Local RS-232): relay reads and changes are skipped.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LiveRelaysUnavailableNote))]
     [NotifyPropertyChangedFor(nameof(ShouldAutoRefreshRelays))]
-    public partial bool SupportsLiveRelays { get; set; } = true;
+    public partial bool SupportsLiveRelays { get; set; }
 
     /// <summary>True when sends move the full board image (DKS Data over IP, DKS VoIP Voice + Data).</summary>
     [ObservableProperty]
@@ -233,33 +233,29 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     public bool IsSeries1812 => SystemFamilies.IsSeries1812(SystemFamily);
 
-    public bool IsManualRelayRefreshOnly =>
-        IsSeries1812 && string.Equals(ConnType, ConnTypes.NetworkTcp, StringComparison.OrdinalIgnoreCase);
+    public bool IsManualRelayRefreshOnly => Capabilities.ManualRelayRefreshOnly;
 
     public bool ShouldAutoRefreshRelays => SupportsLiveRelays && !IsManualRelayRefreshOnly;
 
-    public bool SupportsTracker => !IsSeries1812 && Capabilities.SupportsTracker;
+    public bool SupportsTracker => Capabilities.SupportsTracker;
 
-    public bool SupportsElevators => !IsSeries1812 && Capabilities.SupportsElevators;
+    public bool SupportsElevators => Capabilities.SupportsElevators;
 
-    public bool SupportsApb => !IsSeries1812 && Capabilities.SupportsApb;
+    public bool SupportsApb => Capabilities.SupportsApb;
 
-    public bool SupportsAreaCodes => !IsSeries1812 && Capabilities.SupportsAreaCodes;
+    public bool SupportsAreaCodes => Capabilities.SupportsAreaCodes;
 
-    public bool SupportsDirDigits => !IsSeries1812 && Capabilities.SupportsDirDigits;
+    public bool SupportsDirDigits => Capabilities.SupportsDirDigits;
 
-    public bool SupportsHiddenDirectory => !IsSeries1812 && Capabilities.SupportsHiddenDirectory;
+    public bool SupportsHiddenDirectory => Capabilities.SupportsHiddenDirectory;
 
     public bool SupportsCards => Capabilities.SupportsCards;
 
     public bool SupportsSecurityLevels => Capabilities.SupportsSecurityLevels;
 
-    public bool WritesEnabled => !IsSeries1812 || Capabilities.WritesEnabled;
+    public bool WritesEnabled => Capabilities.WritesEnabled;
 
-    public int MaxRelays =>
-        IsSeries1812
-            ? Math.Clamp(Capabilities.MaxRelays, 1, Series1812Helper.Series1812MaxRelays)
-            : Math.Max(1, Capabilities.MaxRelays);
+    public int MaxRelays => Capabilities.MaxRelays;
 
     public int EntryCodeDigits =>
         IsSeries1812
@@ -267,7 +263,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             : (Capabilities.EntryCodeDigits > 0 ? Capabilities.EntryCodeDigits : 4);
 
     public string WritesDisabledNote =>
-        WritesEnabled ? string.Empty : "Sending to this 1812 gate is currently disabled.";
+        WritesEnabled ? string.Empty : "Sending to this gate is currently disabled.";
 
     public string RelayStatusModeNote =>
         IsManualRelayRefreshOnly ? Series1812Helper.TcpEmailPauseNote : string.Empty;
@@ -297,12 +293,12 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         SystemFamily = nextFamily;
         BoardInfo = gate?.BoardInfo;
-        Capabilities = gate?.Capabilities ?? new GateCapabilities { SystemFamily = SystemFamily };
-        OpenableRelays = gate?.OpenableRelays;
+        Capabilities = gate?.Capabilities ?? GateCapabilities.EmptyRestricted;
+        OpenableRelays = gate?.OpenableRelays ?? [];
         ConnType = nextConnType;
-        SupportsServerInitiated = ConnTypeHelper.SupportsServerInitiated(gate);
-        SupportsLiveRelays = SupportsServerInitiated && ConnTypeHelper.SupportsLiveRelays(gate);
-        UsesFullImageSync = ConnTypeHelper.UsesFullImageSync(gate);
+        SupportsServerInitiated = Capabilities.ServerInitiated;
+        SupportsLiveRelays = Capabilities.LiveRelays;
+        UsesFullImageSync = Capabilities.FullImageSync;
         if (!SupportsServerInitiated)
         {
             SendPreview = null;
@@ -445,6 +441,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     partial void OnSelectedDirectoryFilterChanged(string value) => ApplyResidentFilter();
 
     partial void OnShowEmptySlotsChanged(bool value) => ApplyResidentFilter();
+
+    partial void OnOpenableRelaysChanged(IReadOnlyList<int> value) => RebuildVisibleRelays();
 
     partial void OnPrefsChanged(GatePrefsDto? value)
     {
@@ -703,10 +701,11 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         }
     }
 
-    // Toggles Series-30 Tracker expansion relay groups; no-ops on 1812 boards.
+    // The server owns Tracker strike-time changes and their history.
     public async Task ToggleTrackerExpansionAsync(int trackerIndex, bool enabled, CancellationToken ct = default)
     {
-        if (!SupportsTracker || IsSeries1812 || IsRelaysBusy || string.IsNullOrWhiteSpace(GatePhone) || trackerIndex is not (1 or 2))
+        var phone = GatePhone;
+        if (!SupportsTracker || IsRelaysBusy || string.IsNullOrWhiteSpace(phone) || trackerIndex is not (1 or 2))
         {
             return;
         }
@@ -717,42 +716,44 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            var relayNum = trackerIndex == 1 ? 1 : 2;
-            var timeKey = $"relay{relayNum}Time";
-            var currentTracker = Prefs?.Tracker ?? new GateTrackerDto { Enabled = true };
-
-            var settingsReply = await SafeCallAsync(() => _api.GetSettingsAsync(GatePhone, ct), ct);
-            var timeField = settingsReply?.Fields.FirstOrDefault(f => string.Equals(f.Key, timeKey, StringComparison.Ordinal));
-            var currentTime = timeField?.Value ?? string.Empty;
-
-            var prevTime = trackerIndex == 1 ? currentTracker.PrevTime1 : currentTracker.PrevTime2;
-            var nextPrev = enabled
-                ? (!string.IsNullOrWhiteSpace(currentTime) && currentTime != "0" ? currentTime : prevTime)
-                : null;
-            var desiredTime = enabled ? "0" : prevTime;
-
-            if (timeField is not null && desiredTime is not null && !string.Equals(desiredTime, currentTime, StringComparison.Ordinal))
-            {
-                await _api.SaveSettingsAsync(
-                    GatePhone,
-                    new Dictionary<string, string>(StringComparer.Ordinal) { [timeKey] = desiredTime },
-                    ct);
-            }
-
+            bool? enableExpansion = enabled ? true : null;
             var nextTracker = trackerIndex == 1
-                ? currentTracker with { Tracker1 = enabled, PrevTime1 = nextPrev }
-                : currentTracker with { Tracker2 = enabled, PrevTime2 = nextPrev };
+                ? new TrackerPrefsUpdate(Enabled: enableExpansion, Tracker1: enabled)
+                : new TrackerPrefsUpdate(Enabled: enableExpansion, Tracker2: enabled);
 
-            Prefs = await _api.UpdatePrefsAsync(
-                GatePhone,
+            var prefs = await _api.UpdatePrefsAsync(
+                phone,
                 new GatePrefsUpdate { Tracker = nextTracker },
                 ct);
+            if (GatePhone != phone)
+            {
+                return;
+            }
 
+            Prefs = prefs;
             BannerMessage = enabled
-                ? $"Tracker {trackerIndex} enabled. Relay {relayNum} strike time set to 00 in working copy; Send to update the gate."
-                : desiredTime is not null
-                    ? $"Tracker {trackerIndex} disabled. Relay {relayNum} strike time restored to {desiredTime} in working copy."
-                    : $"Tracker {trackerIndex} disabled.";
+                ? $"Tracker {trackerIndex} enabled. Send to update the gate."
+                : $"Tracker {trackerIndex} disabled. Send to update the gate.";
+
+            try
+            {
+                var gates = await _api.ListGatesAsync(ct);
+                if (GatePhone == phone && gates.Gates.FirstOrDefault(gate => gate.PhoneNumber == phone)?.OpenableRelays is { } refreshedRelays)
+                {
+                    OpenableRelays = refreshedRelays;
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                if (GatePhone == phone)
+                {
+                    ErrorMessage = $"Saved Tracker setting, but could not refresh relays: {ex.Message}";
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -926,7 +927,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         int? holdMinutes = null,
         CancellationToken ct = default)
     {
-        if (!SupportsLiveRelays || IsRelaysBusy || string.IsNullOrWhiteSpace(GatePhone))
+        if (!SupportsLiveRelays || IsRelaysBusy || string.IsNullOrWhiteSpace(GatePhone)
+            || (active && !OpenableRelays.Contains(relay)))
         {
             return;
         }
@@ -944,6 +946,37 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             ApplyRelaysReply(reply);
             var label = GetRelayDisplayName(relay);
             BannerMessage = active ? $"{label} held open." : $"{label} released.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsRelaysBusy = false;
+        }
+    }
+
+    public async Task PulseRelayAsync(int relay, int? pulseSeconds = null, CancellationToken ct = default)
+    {
+        var phone = GatePhone;
+        if (!SupportsLiveRelays || IsRelaysBusy || string.IsNullOrWhiteSpace(phone) || !OpenableRelays.Contains(relay))
+        {
+            return;
+        }
+
+        IsRelaysBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var reply = await _api.PulseRelayAsync(phone, relay, pulseSeconds, ct);
+            if (GatePhone == phone)
+            {
+                var label = GetRelayDisplayName(relay);
+                BannerMessage = reply.AlreadyOpen ? $"{label} is already open." : $"{label} pulsed.";
+            }
         }
         catch (Exception ex)
         {
@@ -984,8 +1017,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         }
     }
 
-    public IReadOnlyList<int> GetOpenableRelays() =>
-        RelayHelper.GetOpenableRelays(OpenableRelays, Prefs?.Tracker, SystemFamily);
+    public IReadOnlyList<int> GetOpenableRelays() => OpenableRelays;
 
     public string GetRelayDisplayName(int relay)
     {
@@ -1319,11 +1351,11 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            var residentsTask = SafeCallAsync(() => _api.GetResidentsAsync(targetPhone, loadToken), loadToken);
-            var txTask = SafeCallAsync(() => _api.GetTransactionsAsync(targetPhone, null, loadToken), loadToken);
-            var jobTask = SafeCallAsync(() => _api.GetJobAsync(targetPhone, loadToken), loadToken);
-            var camerasTask = SafeCallAsync(() => _api.GetCamerasAsync(targetPhone, loadToken), loadToken);
-            var prefsTask = SafeCallAsync(() => _api.GetPrefsAsync(targetPhone, loadToken), loadToken);
+            var residentsTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetResidentsAsync(targetPhone, loadToken), loadToken);
+            var txTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetTransactionsAsync(targetPhone, null, loadToken), loadToken);
+            var jobTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetJobAsync(targetPhone, loadToken), loadToken);
+            var camerasTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetCamerasAsync(targetPhone, loadToken), loadToken);
+            var prefsTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetPrefsAsync(targetPhone, loadToken), loadToken);
 
             await Task.WhenAll(residentsTask, txTask, jobTask, camerasTask, prefsTask);
 
@@ -1568,22 +1600,17 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         var tracker = Prefs?.Tracker;
         var labels = Prefs?.RelayLabels;
         var is1812 = IsSeries1812;
-        var allowedOrder = RelayHelper.GetTrackerRelays(tracker, SystemFamily);
-        var byRelay = new Dictionary<int, RelayDto>(relaysSnapshot.Count);
-        foreach (var relay in relaysSnapshot)
+        var items = new List<RelayDisplayItem>(relaysSnapshot.Count);
+        foreach (var dto in relaysSnapshot)
         {
-            byRelay[relay.Relay] = relay;
-        }
-
-        var items = new List<RelayDisplayItem>(allowedOrder.Count);
-        foreach (var relayIndex in allowedOrder)
-        {
-            if (!byRelay.TryGetValue(relayIndex, out var dto))
+            var isOpenable = OpenableRelays.Contains(dto.Relay);
+            var isCommand = !isOpenable && dto.Relay < MaxRelays
+                && RelayHelper.IsTrackerCommandRelay(dto.Relay, tracker, SupportsTracker);
+            if (!isOpenable && !isCommand)
             {
                 continue;
             }
 
-            var isCommand = RelayHelper.IsTrackerCommandRelay(relayIndex, tracker, SystemFamily);
             var isUnknown = is1812 && Series1812Helper.IsUnknownRelay(dto.Code);
             var state = isUnknown ? Series1812Helper.UnknownRelayCommErrorLabel : dto.State;
             var unknownDetail = isUnknown ? Series1812Helper.UnknownRelayCommErrorDetail : string.Empty;
@@ -1593,12 +1620,12 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 state: state,
                 code: dto.Code,
                 isTrackerCommandRelay: isCommand,
-                trackerNote: RelayHelper.GetTrackerCommandNote(relayIndex, tracker, SystemFamily),
+                trackerNote: isCommand ? RelayHelper.GetTrackerCommandNote(dto.Relay) : string.Empty,
                 isUnknown: isUnknown,
-                unknownDetail: unknownDetail,
-                canPulse: !is1812));
+                unknownDetail: unknownDetail));
         }
 
+        items.Sort(static (left, right) => left.Relay.CompareTo(right.Relay));
         ViewModelSyncHelper.SafeReplace(_syncLock, VisibleRelays, items);
     }
 
@@ -1608,22 +1635,6 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         return trimmed.Length == 0 ? "0" : trimmed;
     }
 
-    private static async Task<T?> SafeCallAsync<T>(Func<Task<T>> action, CancellationToken ct)
-        where T : class
-    {
-        try
-        {
-            return await action().ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            return null;
-        }
-    }
 
     public void Dispose()
     {

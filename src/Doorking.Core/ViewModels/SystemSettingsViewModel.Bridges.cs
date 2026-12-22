@@ -112,7 +112,7 @@ public sealed partial class SystemSettingsViewModel
         try
         {
             var listTask = _api.ListBridgesAsync(phone, ct);
-            var latestTask = SafeCallAsync(() => _api.GetGithubBridgeOtaLatestAsync(false, ct), ct);
+            var latestTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetGithubBridgeOtaLatestAsync(false, ct), ct);
             var list = await listTask;
             var latest = await latestTask;
             if (phone == GatePhone)
@@ -186,7 +186,7 @@ public sealed partial class SystemSettingsViewModel
     {
         var id = (deviceId ?? string.Empty).Trim();
         var label = (name ?? string.Empty).Trim();
-        var code = ConnTypeHelper.FormatClaimCode(claimCode);
+        var code = CrockfordCodeHelper.FormatPartial(claimCode);
         if (id.Length == 0 || label.Length == 0 || code.Length != 9)
         {
             BridgeErrorMessage = "Enter the bridge device ID, a name, and the 8-character claim code (XXXX-XXXX).";
@@ -206,7 +206,7 @@ public sealed partial class SystemSettingsViewModel
         if (assign)
         {
             // The server switched the gate to serial_bridge; refresh the saved connection shown in Gate Login.
-            var saved = await SafeCallAsync(() => _api.GetGateLoginAsync(phone, ct), ct);
+            var saved = await ViewModelApiHelper.TryApiCallAsync(() => _api.GetGateLoginAsync(phone, ct), ct);
             if (saved is not null && phone == GatePhone)
             {
                 GateLogin = saved;
@@ -376,7 +376,7 @@ public sealed partial class SystemSettingsViewModel
                 var imported = await _api.ImportGithubBridgeOtaAsync(GithubLatest?.Tag, bridge.BoardVariant, ct);
                 releaseId = imported.Imported.FirstOrDefault(r => string.Equals(r.BoardVariant, bridge.BoardVariant, StringComparison.Ordinal))?.Id
                     ?? imported.Skipped.FirstOrDefault(r => string.Equals(r.BoardVariant, bridge.BoardVariant, StringComparison.Ordinal))?.Id;
-                GithubLatest = await SafeCallAsync(() => _api.GetGithubBridgeOtaLatestAsync(true, ct), ct) ?? GithubLatest;
+                GithubLatest = await ViewModelApiHelper.TryApiCallAsync(() => _api.GetGithubBridgeOtaLatestAsync(true, ct), ct) ?? GithubLatest;
                 releaseId ??= FindLatestVariant(bridge)?.ReleaseId;
             }
 
