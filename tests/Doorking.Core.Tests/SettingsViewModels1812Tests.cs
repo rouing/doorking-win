@@ -483,6 +483,45 @@ public sealed class SettingsViewModels1812Tests
         Assert.NotNull(SettingValue1812.ValidateDate("13-01"));
         Assert.NotNull(SettingValue1812.ValidateDate("7/4"));
 
+        // time, monthDay, bitMask, floorMask
+        Assert.Null(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "time", Editable = true }, ""));
+        Assert.Null(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "time", Editable = true }, "8:05"));
+        Assert.Null(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "time", Editable = true }, "23:59"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "time", Editable = true }, "24:00"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "time", Editable = true }, "12:60"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "time", Editable = true }, "0800"));
+
+        Assert.Null(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "monthDay", Editable = true }, ""));
+        Assert.Null(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "monthDay", Editable = true }, "7/4"));
+        Assert.Null(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "monthDay", Editable = true }, "12/31"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "monthDay", Editable = true }, "0/10"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "monthDay", Editable = true }, "13/1"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "monthDay", Editable = true }, "7/32"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "monthDay", Editable = true }, "07-04"));
+
+        Assert.Null(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "bitMask", Editable = true }, ""));
+        Assert.Null(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "bitMask", Editable = true }, "0101010"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "bitMask", Editable = true }, "0120"));
+
+        Assert.Null(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "floorMask", Editable = true }, ""));
+        Assert.Null(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "floorMask", Editable = true }, "1, 16, 64"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "floorMask", Editable = true }, "0,1"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "floorMask", Editable = true }, "65"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(new GateSettingRowDto { Kind = "floorMask", Editable = true }, "1,two"));
+
+        // unedited raw board bytes and integers
+        var rawNumRow = new GateSettingRowDto { Kind = "number", Value = "? (0xFF)", Min = 1, Max = 10, Editable = true };
+        Assert.Null(SettingValue1812.ValidateSettingValue(rawNumRow, "? (0xFF)"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(rawNumRow, "? (0xFE)"));
+
+        var outOfRangeNumRow = new GateSettingRowDto { Kind = "number", Value = "99", Min = 1, Max = 10, Editable = true };
+        Assert.Null(SettingValue1812.ValidateSettingValue(outOfRangeNumRow, "99"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(outOfRangeNumRow, "98"));
+
+        var rawTimeRow = new GateSettingRowDto { Kind = "time", Value = "? (0xAA)", Editable = true };
+        Assert.Null(SettingValue1812.ValidateSettingValue(rawTimeRow, "? (0xAA)"));
+        Assert.NotNull(SettingValue1812.ValidateSettingValue(rawTimeRow, "? (0xAB)"));
+
         // device
         Assert.Equal(("card", "12345"), SettingValue1812.ParseDevice("card:12345"));
         Assert.Equal("access_code:00042", SettingValue1812.FormatDevice("access_code", "00042"));

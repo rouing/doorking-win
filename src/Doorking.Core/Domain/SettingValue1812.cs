@@ -43,8 +43,17 @@ public static partial class SettingValue1812
     [GeneratedRegex(@"^(\d{2}):(\d{2})-(\d{2}):(\d{2})$")]
     private static partial Regex TimeRangeRegex();
 
+    [GeneratedRegex(@"^(\d{1,2}):(\d{2})$")]
+    private static partial Regex TimeRegex();
+
     [GeneratedRegex(@"^(\d{2})-(\d{2})$")]
     private static partial Regex DateRegex();
+
+    [GeneratedRegex(@"^(\d{1,2})/(\d{1,2})$")]
+    private static partial Regex MonthDayRegex();
+
+    [GeneratedRegex(@"^[01]+$")]
+    private static partial Regex BitMaskRegex();
 
     // True when a string contains only bullet mask characters (U+2022).
     public static bool IsMaskedSecret(string? value) =>
@@ -328,6 +337,100 @@ public static partial class SettingValue1812
         return null;
     }
 
+    // Validate a 24-hour 'HH:MM' time string (or blank).
+    public static string? ValidateTime(string? value)
+    {
+        var trimmed = (value ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+
+        var match = TimeRegex().Match(trimmed);
+        if (!match.Success)
+        {
+            return "Use HH:MM format (00:00–23:59).";
+        }
+
+        var hour = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+        var minute = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
+        if (hour > 23 || minute > 59)
+        {
+            return "Time must be between 00:00 and 23:59.";
+        }
+
+        return null;
+    }
+
+    // Validate a 'M/D' month/day string (or blank).
+    public static string? ValidateMonthDay(string? value)
+    {
+        var trimmed = (value ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+
+        var match = MonthDayRegex().Match(trimmed);
+        if (!match.Success)
+        {
+            return "Use M/D format (for example, 7/4).";
+        }
+
+        var month = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+        var day = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
+        if (month < 1 || month > 12 || day < 1 || day > 31)
+        {
+            return "Month must be 1–12 and day must be 1–31.";
+        }
+
+        return null;
+    }
+
+    // Validate a binary bitMask string of '0'/'1' characters (or blank).
+    public static string? ValidateBitMask(string? value)
+    {
+        var text = value ?? string.Empty;
+        if (text.Length == 0)
+        {
+            return null;
+        }
+
+        return BitMaskRegex().IsMatch(text) ? null : "Use only 0 and 1 characters.";
+    }
+
+    // Validate a comma-separated list of floor numbers in 1..64 (or blank).
+    public static string? ValidateFloorMask(string? value)
+    {
+        var trimmed = (value ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+
+        foreach (var part in trimmed.Split(','))
+        {
+            var token = part.Trim();
+            if (token.Length == 0)
+            {
+                continue;
+            }
+
+            if (!IntRegex().IsMatch(token)
+                || !int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var floor))
+            {
+                return "Floors must be numbers from 1 to 64.";
+            }
+
+            if (floor < 1 || floor > 64)
+            {
+                return $"Floor {floor} is out of range (1–64).";
+            }
+        }
+
+        return null;
+    }
+
     // Maximum allowed device number for a given 1812 device type.
     public static long DeviceNumberMax(string? devType) =>
         string.Equals(devType, "card", StringComparison.OrdinalIgnoreCase)
@@ -424,6 +527,13 @@ public static partial class SettingValue1812
             return null;
         }
 
+        // Unedited raw board bytes stay valid so unrelated saves are not blocked.
+        if (string.Equals(text, setting.Value, StringComparison.Ordinal)
+            && text.StartsWith("? (", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
         if (string.IsNullOrWhiteSpace(setting.Kind))
         {
             return null;
@@ -450,6 +560,11 @@ public static partial class SettingValue1812
                     || !int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var num))
                 {
                     return "Enter a whole number.";
+                }
+
+                if (string.Equals(text, setting.Value, StringComparison.Ordinal))
+                {
+                    return null;
                 }
 
                 if (setting.Min is int min && num < min)
@@ -481,6 +596,9 @@ public static partial class SettingValue1812
             case "timerange":
                 return ValidateTimeRange(text);
 
+            case "time":
+                return ValidateTime(text);
+
             case "daymask":
                 return ValidateDayMask(text);
 
@@ -489,6 +607,15 @@ public static partial class SettingValue1812
 
             case "date":
                 return ValidateDate(text);
+
+            case "monthday":
+                return ValidateMonthDay(text);
+
+            case "bitmask":
+                return ValidateBitMask(text);
+
+            case "floormask":
+                return ValidateFloorMask(text);
 
             case "device":
                 return ValidateDevice(text);

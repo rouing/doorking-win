@@ -205,9 +205,13 @@ internal static class SchemaSettingsPanelBuilder
             "enum" => BuildEnumEditor(row, value, onValueChanged),
             "number" => BuildNumberEditor(row, value, onValueChanged),
             "timerange" => BuildTimeRangeEditor(row, value, onValueChanged),
+            "time" => BuildTextEditor(row, value, onValueChanged, "HH:MM"),
             "daymask" => BuildDayMaskEditor(row, value, onValueChanged),
             "relaymask" => BuildRelayMaskEditor(row, value, onValueChanged, maxRelays),
             "date" => BuildDateEditor(row, value, onValueChanged),
+            "monthday" => BuildTextEditor(row, value, onValueChanged, "M/D"),
+            "bitmask" => BuildTextEditor(row, value, onValueChanged, "0101010"),
+            "floormask" => BuildTextEditor(row, value, onValueChanged, "1,2,3"),
             "device" => BuildDeviceEditor(row, value, onValueChanged),
             _ => BuildTextEditor(row, value, onValueChanged),
         };
@@ -473,7 +477,8 @@ internal static class SchemaSettingsPanelBuilder
     private static FrameworkElement BuildTextEditor(
         GateSettingRowDto row,
         string value,
-        Action<string> onValueChanged)
+        Action<string> onValueChanged,
+        string? placeholder = null)
     {
         var box = new TextBox
         {
@@ -481,6 +486,7 @@ internal static class SchemaSettingsPanelBuilder
             MinWidth = 220,
             MaxWidth = 380,
             HorizontalAlignment = HorizontalAlignment.Left,
+            PlaceholderText = placeholder ?? string.Empty,
         };
         if (row.MaxLength is int maxLen && maxLen > 0)
         {
