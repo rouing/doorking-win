@@ -209,14 +209,15 @@ GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) ru
 ## Related Repositories
 
 | Repository | Description |
-| --- | --- |
-| [`rouing/doorking-api`](https://github.com/rouing/doorking-api) | Headless Fastify REST API, DKS Cloud sync engine, Dahua P2P camera capture, and PostgreSQL backend |
-| [`rouing/doorking-webui`](https://github.com/rouing/doorking-webui) | React 19 + Material 3 Progressive Web App for staff administration and the Resident Self-Service Portal |
-| [`rouing/doorking-mcp`](https://github.com/rouing/doorking-mcp) | Model Context Protocol (MCP) server for AI assistants (`stdio` and Streamable HTTP with OAuth 2.1) |
-| [`rouing/doorking-android`](https://github.com/rouing/doorking-android) | Native Android app (Jetpack Compose, Glance home-screen widgets, Wear OS companion, Android Auto) |
-| [`rouing/doorking-win`](https://github.com/rouing/doorking-win) | Native Windows 11 desktop client (WinUI 3, Windows App SDK, .NET 10 for ARM64 and x64) |
-| [`rouing/doorking-docker`](https://github.com/rouing/doorking-docker) | Prebuilt multi-arch Docker Compose stack with PostgreSQL 18 and Caddy On-Demand TLS |
-| [`rouing/doorking-docker-dev`](https://github.com/rouing/doorking-docker-dev) | Source-build Docker Compose stack with Git submodules and customizable frontend build arguments |
+|---|---|
+| [`rouing/doorking-api`](https://github.com/rouing/doorking-api) | Headless Fastify REST API, PostgreSQL 18 store, DKS Cloud SOAP & direct transports, Series 30 / 4E / 1812 binary codecs, and OpenAPI docs |
+| [`rouing/doorking-webui`](https://github.com/rouing/doorking-webui) | React 19 + Material 3 (`floor/material`) + Vite 8 PWA with Web Serial (`local_serial`) and live bridge provisioning |
+| [`rouing/doorking-mcp`](https://github.com/rouing/doorking-mcp) | REST-backed MCP server (`@rouing/doorking-mcp`) with stdio & Streamable HTTP, OAuth 2.1, and per-relay scopes |
+| [`rouing/doorking-protocol`](https://github.com/rouing/doorking-protocol) | Shared browser-safe TypeScript package (`@rouing/doorking-protocol`) for Series 30/4E & 1812 byte streams, bridge-host helpers, and API contracts |
+| [`rouing/doorking-android`](https://github.com/rouing/doorking-android) | Native Kotlin + Jetpack Compose Material 3 app for Android, Wear OS widgets, Android Auto, and AppFunctions |
+| **[`rouing/doorking-win`](https://github.com/rouing/doorking-win)** | Native Windows 11 WinUI 3 + Windows App SDK + .NET 10 desktop client (ARM64 & x64) |
+| [`rouing/doorking-lora-bridge`](https://github.com/rouing/doorking-lora-bridge) | ESP32-P4 Rev 3.x RS-232/LoRa USB-to-WSS bridge firmware (ESP-IDF v6.1.1; `p4-eth`, `p4-wifi6`, `p4-nano`) |
+| [`rouing/doorking-docker`](https://github.com/rouing/doorking-docker) | Public Docker Compose + Caddy On-Demand TLS deployment consuming multi-arch GHCR images |
 
 ---
 
@@ -236,4 +237,6 @@ DoorKing Gate Manager is an independent open-source project and is not affiliate
 
 ## License
 
-Licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
+Licensed under the [MIT License](LICENSE).
+
+*Last reviewed: 2026-12-22*
