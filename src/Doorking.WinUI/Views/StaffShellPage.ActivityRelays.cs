@@ -517,11 +517,6 @@ public sealed partial class StaffShellPage
 
     private async void OnPulseRelayClick(object sender, RoutedEventArgs e)
     {
-        if (_vm.IsSeries1812)
-        {
-            return;
-        }
-
         if (sender is Button { Tag: RelayDisplayItem { CanPulse: true } relay })
         {
             await UiErrorGuard.RunAsync(async () =>

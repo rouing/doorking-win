@@ -420,6 +420,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(BoardFirmwareNoticeText))]
     [NotifyPropertyChangedFor(nameof(SupportsHiddenDirectory))]
     [NotifyPropertyChangedFor(nameof(SupportsTracker))]
+    [NotifyPropertyChangedFor(nameof(SupportsElevators))]
     [NotifyPropertyChangedFor(nameof(MaxRelays))]
     [NotifyPropertyChangedFor(nameof(AllowedPortsHint))]
     public partial GateLoginDto? GateLogin { get; set; }
@@ -477,6 +478,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(BoardFirmwareNoticeText));
         OnPropertyChanged(nameof(SupportsHiddenDirectory));
         OnPropertyChanged(nameof(SupportsTracker));
+        OnPropertyChanged(nameof(SupportsElevators));
         OnPropertyChanged(nameof(MaxRelays));
         OnPropertyChanged(nameof(AllowedPortsHint));
     }
@@ -519,13 +521,15 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     public bool SupportsTracker => Capabilities.SupportsTracker;
 
+    public bool SupportsElevators => Capabilities.SupportsElevators;
+
     public int MaxRelays => Capabilities.MaxRelays;
 
     public bool HasLoadedOpenableRelays { get; private set; }
 
     public void ApplyOpenableRelays(IReadOnlyList<int>? openableRelays)
     {
-        HasLoadedOpenableRelays = openableRelays is { Count: > 0 };
+        HasLoadedOpenableRelays = openableRelays is not null;
         OpenableRelays = openableRelays ?? [];
     }
 
@@ -926,7 +930,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 MatchedGate = null;
             }
 
-            HasLoadedOpenableRelays = MatchesCurrentGate(_activeGate) && _activeGate?.OpenableRelays is { Count: > 0 };
+            HasLoadedOpenableRelays = MatchesCurrentGate(_activeGate) && _activeGate?.OpenableRelays is not null;
             OpenableRelays = HasLoadedOpenableRelays ? _activeGate!.OpenableRelays : [];
             ApiKeyScopes = [];
             AvailableWebhookEventsError = null;

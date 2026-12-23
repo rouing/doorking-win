@@ -79,6 +79,7 @@ public sealed partial class SystemSettingsControl
             OnPropertyChanged(nameof(IsSeries1812));
             OnPropertyChanged(nameof(SupportsHiddenDirectory));
             OnPropertyChanged(nameof(SupportsTracker));
+            OnPropertyChanged(nameof(SupportsElevators));
             OnPropertyChanged(nameof(SupportsMemPlus));
             OnPropertyChanged(nameof(SupportsApb));
             OnPropertyChanged(nameof(ShowTrackerCard));
@@ -402,6 +403,7 @@ public sealed partial class SystemSettingsControl
         if ((flags & SyncFlags.PrefsGateConfig) != 0)
         {
             OnPropertyChanged(nameof(SupportsApb));
+            OnPropertyChanged(nameof(SupportsElevators));
             OnPropertyChanged(nameof(ShowTrackerCard));
             OnPropertyChanged(nameof(TrackerCardDescription));
             if (!IsGateConfigSectionLoaded)

@@ -226,7 +226,7 @@ public sealed partial class BoardSettingsControl
 
             cardBody.Children.Add(headerGrid);
 
-            if (r > 2 && !_vm.IsSeries1812)
+            if (r > 2 && _vm.SupportsTracker)
             {
                 var trackerHint = r <= 10
                     ? "Tracker relay (Tracker 2, commanded by Relay 2): strike times are configured at the hardware."

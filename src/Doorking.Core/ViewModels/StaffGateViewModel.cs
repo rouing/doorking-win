@@ -720,9 +720,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         if (!SupportsSecurityLevels && string.Equals(action, "setSecurityLevel", StringComparison.OrdinalIgnoreCase))
         {
-            ErrorMessage = IsSeries1812
-                ? "Security levels are not supported on 1812 gates."
-                : "Security levels are not supported on this gate.";
+            ErrorMessage = "Security levels are not supported on this gate.";
             return null;
         }
 

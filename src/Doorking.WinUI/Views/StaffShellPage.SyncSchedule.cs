@@ -408,7 +408,7 @@ public sealed partial class StaffShellPage
 
     private void UpdateTrayQuickBuzzItems()
     {
-        IReadOnlyList<int> openable = _vm.SupportsLiveRelays && !_vm.IsSeries1812
+        IReadOnlyList<int> openable = _vm.SupportsLiveRelays
             ? _vm.GetOpenableRelays()
             : [];
         var signature = string.Join("|", openable.Select(r => $"{r}:{_vm.GetRelayDisplayName(r)}"));

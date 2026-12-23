@@ -107,6 +107,7 @@ public sealed partial class SystemSettingsControl
         ShowFloorsToggle.IsOn = _vm.Prefs?.Features?.Floors ?? true;
         ShowElevatorsToggle.IsOn = _vm.Prefs?.Features?.Elevators ?? true;
         OnPropertyChanged(nameof(SupportsApb));
+        OnPropertyChanged(nameof(SupportsElevators));
         OnPropertyChanged(nameof(ShowTrackerCard));
         OnPropertyChanged(nameof(TrackerCardDescription));
 
@@ -726,7 +727,7 @@ public sealed partial class SystemSettingsControl
             var existing = _vm.Prefs?.ResidentPortal;
             var maxRerolls = Math.Clamp((int)Math.Round(PortalMaxRerollsPerDay), 0, 20);
             List<int>? buzzRelays = null;
-            if (_portalBuzzRelaysDirty && _vm.HasLoadedOpenableRelays && _vm.OpenableRelays.Count > 0)
+            if (_portalBuzzRelaysDirty && _vm.HasLoadedOpenableRelays)
             {
                 var maxRelays = _vm.MaxRelays;
                 var openableSet = new HashSet<int>(_vm.OpenableRelays.Where(r => r < maxRelays));

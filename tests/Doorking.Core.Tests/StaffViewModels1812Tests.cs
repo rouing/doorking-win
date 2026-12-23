@@ -200,7 +200,46 @@ public sealed class StaffViewModels1812Tests
         var reply = await vm.BulkResidentsAsync("setSecurityLevel", ["01"], securityLevel: 2);
         Assert.Null(reply);
         Assert.Equal(0, bulkCalls);
-        Assert.NotNull(vm.ErrorMessage);
+        Assert.Equal("Security levels are not supported on this gate.", vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task StaffGateViewModel_Series1812LiveRelays_PulseAndCanPulse()
+    {
+        var calls = new List<string>();
+        var (vm, cleanup) = CreateStaffVm(req =>
+        {
+            calls.Add($"{req.Method} {req.RequestUri!.AbsolutePath}");
+            if (req.RequestUri.AbsolutePath == "/api/gates/5550112/relays")
+            {
+                return StubHttpMessageHandler.JsonResponse(
+                    """{"relays":[{"relay":0,"name":"Main Gate","state":"OFF","code":"0"}]}""");
+            }
+
+            return StubHttpMessageHandler.JsonResponse(
+                """{"ok":true,"relay":0,"pulseSeconds":4,"alreadyOpen":false,"releaseAt":null}""");
+        });
+        using var _ = cleanup;
+
+        vm.GatePhone = "5550112";
+        vm.ApplyGateConnection(Create1812Gate() with
+        {
+            OpenableRelays = [0],
+            Capabilities = new GateCapabilities
+            {
+                SystemFamily = SystemFamilies.Series1812,
+                LiveRelays = true,
+                MaxRelays = 8,
+            },
+        });
+
+        await vm.RefreshRelaysAsync();
+        var relayItem = Assert.Single(vm.VisibleRelays);
+        Assert.True(relayItem.CanPulse);
+
+        await vm.PulseRelayAsync(0);
+        Assert.Contains("POST /api/gates/5550112/relays/0/pulse", calls);
+        Assert.Null(vm.ErrorMessage);
     }
 
     [Fact]

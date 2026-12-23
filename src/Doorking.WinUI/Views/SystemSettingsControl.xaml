@@ -2771,7 +2771,7 @@
                     <controls:SettingsCard
                         Header="Show Floors"
                         Description="Show Floor columns and fields in Directory and Security Levels."
-                        Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(IsSeries1812), Mode=OneWay}">
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsElevators), Mode=OneWay}">
                         <ToggleSwitch
                             x:Name="ShowFloorsToggle"
                             AutomationProperties.AutomationId="SysShowFloorsToggle"
@@ -2784,7 +2784,7 @@
                     <controls:SettingsCard
                         Header="Show Elevators"
                         Description="Show Elevator fields and the Elevator Reference / Relay / Elevator sidebar pages."
-                        Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(IsSeries1812), Mode=OneWay}">
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsElevators), Mode=OneWay}">
                         <ToggleSwitch
                             x:Name="ShowElevatorsToggle"
                             AutomationProperties.AutomationId="SysShowElevatorsToggle"

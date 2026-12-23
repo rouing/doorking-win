@@ -237,6 +237,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public bool IsSeries1812 => _vm.IsSeries1812;
     public bool SupportsHiddenDirectory => _vm.SupportsHiddenDirectory;
     public bool SupportsTracker => _vm.SupportsTracker;
+    public bool SupportsElevators => _vm.SupportsElevators;
     public bool SupportsMemPlus => _vm.SupportsMemPlus;
     public bool SupportsApb => _vm.SupportsApb;
     public bool ShowTrackerCard => _vm.SupportsTracker || (_vm.Prefs?.Tracker?.Enabled == true);
@@ -739,6 +740,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             nameof(SystemSettingsViewModel.Transports)
                 or nameof(SystemSettingsViewModel.AvailableSerialBauds) => SyncFlags.ConnTypeOptions | SyncFlags.Bridges,
             nameof(SystemSettingsViewModel.SupportsApb)
+                or nameof(SystemSettingsViewModel.SupportsElevators)
                 or nameof(SystemSettingsViewModel.AreaCodeModes) => SyncFlags.PrefsGateConfig,
             nameof(SystemSettingsViewModel.Prefs) =>
                 SyncFlags.PrefsGeneral | SyncFlags.PrefsPortal | SyncFlags.PrefsGateConfig | SyncFlags.Cameras | SyncFlags.RelayHolds,

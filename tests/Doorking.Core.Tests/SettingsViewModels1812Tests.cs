@@ -780,4 +780,58 @@ public sealed class SettingsViewModels1812Tests
         Assert.False(portal.GetProperty("allowRequests").GetBoolean());
         Assert.False(portal.TryGetProperty("buzzRelays", out _));
     }
+
+    [Fact]
+    public async Task SystemSettingsViewModel_ApplyOpenableRelays_AndLoadAsync_DistinguishEmptyFromNull()
+    {
+        var api = CreateApi(req =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/gates")
+            {
+                return StubHttpMessageHandler.JsonResponse(
+                    """{"gates":[{"phoneNumber":"5550131","role":"admin","systemFamily":"series30","openableRelays":[],"capabilities":{"systemFamily":"series30","supportsTracker":true,"supportsElevators":true,"maxRelays":19}}]}""");
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{}""");
+        });
+
+        var vm = new SystemSettingsViewModel(api, new BridgeAdminLockRegistry()) { GatePhone = "5550131", IsAdmin = true };
+        vm.ApplyOpenableRelays([]);
+        Assert.True(vm.HasLoadedOpenableRelays);
+        Assert.Empty(vm.OpenableRelays);
+
+        vm.ApplyOpenableRelays(null);
+        Assert.False(vm.HasLoadedOpenableRelays);
+        Assert.Empty(vm.OpenableRelays);
+
+        await vm.LoadAsync("5550131");
+        Assert.True(vm.HasLoadedOpenableRelays);
+        Assert.Empty(vm.OpenableRelays);
+    }
+
+    [Theory]
+    [InlineData("series30", true, true)]
+    [InlineData("series4e", false, false)]
+    [InlineData("series30", false, false)]
+    public void ViewModels_SupportsTrackerAndSupportsElevators_ReflectCapabilities(
+        string systemFamily,
+        bool supportsTracker,
+        bool supportsElevators)
+    {
+        var api = CreateApi(_ => StubHttpMessageHandler.JsonResponse("""{}"""));
+        var caps = new GateCapabilities
+        {
+            SystemFamily = systemFamily,
+            SupportsTracker = supportsTracker,
+            SupportsElevators = supportsElevators,
+        };
+
+        var boardVm = new BoardSettingsViewModel(api);
+        boardVm.ApplyGateCapabilities(caps);
+        Assert.Equal(supportsTracker, boardVm.SupportsTracker);
+
+        var sysVm = new SystemSettingsViewModel(api, new BridgeAdminLockRegistry());
+        sysVm.GateLogin = new GateLoginDto { SystemFamily = systemFamily, Capabilities = caps };
+        Assert.Equal(supportsElevators, sysVm.SupportsElevators);
+    }
 }
