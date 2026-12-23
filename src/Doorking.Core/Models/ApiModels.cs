@@ -39,41 +39,6 @@ public sealed class FlexibleStringConverter : JsonConverter<string?>
     }
 }
 
-// Firmware strings are hex; older servers can return numeric IDs.
-public sealed class BridgeUsbIdConverter : JsonConverter<string?>
-{
-    public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-    {
-        if (reader.TokenType == JsonTokenType.Number && reader.TryGetUInt16(out var value))
-        {
-            return value.ToString("x4", CultureInfo.InvariantCulture);
-        }
-
-        if (reader.TokenType is JsonTokenType.StartArray or JsonTokenType.StartObject)
-        {
-            reader.Skip();
-        }
-
-        return reader.TokenType == JsonTokenType.String ? Normalize(reader.GetString()) : null;
-    }
-
-    public override void Write(Utf8JsonWriter writer, string? value, JsonSerializerOptions options) =>
-        writer.WriteStringValue(Normalize(value));
-
-    private static string? Normalize(string? value)
-    {
-        var hex = value.AsSpan().Trim();
-        if (hex.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-        {
-            hex = hex[2..];
-        }
-
-        return hex.Length is >= 1 and <= 4 && ushort.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var id)
-            ? id.ToString("x4", CultureInfo.InvariantCulture)
-            : null;
-    }
-}
-
 /// <summary>
 /// Serializes <see cref="SetRelayRequest"/> to the DoorKing Fastify wire format:
 /// <c>{ "&lt;relay&gt;": true|false, "holdMinutes": ..., "releaseAt": ... }</c>.
@@ -659,13 +624,6 @@ public sealed record TransportsInfo
 
     public string? BridgeHost { get; set; }
 
-    /// <summary>The <c>wss://</c> address bridges connect to, when the server publishes one.</summary>
-    [JsonPropertyName("bridgeUrl")]
-    public string? BridgeUrl { get; set; }
-
-    [JsonIgnore]
-    public string EffectiveBridgeHost => BridgeHost ?? Bridge.BridgeAdminHelpers.HostOf(BridgeUrl);
-
     [JsonPropertyName("radioUpdateEnabled")]
     public bool RadioUpdateEnabled { get; set; }
 
@@ -675,11 +633,10 @@ public sealed record TransportsInfo
         && SerialEnabled == other.SerialEnabled
         && BridgeEnabled == other.BridgeEnabled
         && BridgeHost == other.BridgeHost
-        && BridgeUrl == other.BridgeUrl
         && RadioUpdateEnabled == other.RadioUpdateEnabled
         && AllowedPorts.SequenceEqual(other.AllowedPorts);
 
-    public override int GetHashCode() => HashCode.Combine(NetworkEnabled, SerialEnabled, AllowedPorts.Count, BridgeEnabled, BridgeHost, BridgeUrl, RadioUpdateEnabled);
+    public override int GetHashCode() => HashCode.Combine(NetworkEnabled, SerialEnabled, AllowedPorts.Count, BridgeEnabled, BridgeHost, RadioUpdateEnabled);
 }
 
 /// <summary>What the gate's connection type allows.</summary>
@@ -4391,12 +4348,6 @@ public sealed record BridgeServerStatus
 {
     public string? Host { get; set; }
 
-    [JsonPropertyName("url")]
-    public string Url { get; set; } = string.Empty;
-
-    [JsonIgnore]
-    public string EffectiveHost => Host ?? Bridge.BridgeAdminHelpers.HostOf(Url);
-
     [JsonPropertyName("state")]
     public string State { get; set; } = string.Empty;
 }
@@ -4410,11 +4361,9 @@ public sealed record BridgeSerialStatus
     public int Baud { get; set; }
 
     [JsonPropertyName("usbVid")]
-    [JsonConverter(typeof(BridgeUsbIdConverter))]
     public string? UsbVid { get; set; }
 
     [JsonPropertyName("usbPid")]
-    [JsonConverter(typeof(BridgeUsbIdConverter))]
     public string? UsbPid { get; set; }
 
     [JsonPropertyName("rxBytes")]
@@ -4817,19 +4766,11 @@ public sealed record BridgeProvisionServer
     [JsonPropertyName("host")]
     public string? Host { get; set; }
 
-    [JsonPropertyName("url")]
-    public string Url { get; set; } = string.Empty;
-
     [JsonPropertyName("stage")]
     public string Stage { get; set; } = "no_network";
 
     [JsonPropertyName("state")]
     public string State { get; set; } = "unknown";
-
-    [JsonIgnore]
-    public string EffectiveHost => !string.IsNullOrWhiteSpace(Host)
-        ? Doorking.Core.Bridge.BridgeAdminHelpers.HostOf(Host)
-        : Doorking.Core.Bridge.BridgeAdminHelpers.HostOf(Url);
 }
 
 /// <summary>Reply of the local <c>info</c> op. <see cref="Ok"/> false carries <see cref="Error"/> / <see cref="Field"/>.</summary>
@@ -4901,10 +4842,6 @@ public sealed record BridgeConfigureRequest
     public string Op { get; set; } = "configure";
 
     public string? ServerHost { get; set; }
-
-    [JsonInclude]
-    [JsonPropertyName("serverUrl")]
-    internal string? ServerUrl { get; init; }
 
     [JsonPropertyName("wifiSsid")]
     public string? WifiSsid { get; set; }
@@ -5001,15 +4938,7 @@ public sealed record BridgeAdminConfig
     [JsonPropertyName("dns")]
     public string Dns { get; set; } = string.Empty;
 
-    [JsonPropertyName("serverUrl")]
-    public string ServerUrl { get; set; } = string.Empty;
-
     public string? ServerHost { get; set; }
-
-    [JsonIgnore]
-    public string EffectiveServerHost => ServerHost is not null
-        ? Bridge.BridgeAdminHelpers.HostOf(ServerHost)
-        : Bridge.BridgeAdminHelpers.HostOf(ServerUrl);
 
     [JsonPropertyName("configured")]
     public bool Configured { get; set; }

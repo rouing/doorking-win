@@ -68,7 +68,7 @@
                 <PivotItem Header="Bluetooth" AutomationProperties.AutomationId="BridgeProvisionBleTab">
                     <StackPanel Spacing="8" Padding="0,8,0,0">
                         <TextBlock
-                            Text="Connect directly to an ESP32-P4 Wi-Fi 6 / Nano bridge over Bluetooth LE to set Wi-Fi, Ethernet, Server URL, or flash local OTA."
+                            Text="Connect directly to an ESP32-P4 Wi-Fi 6 / Nano bridge over Bluetooth LE to set Wi-Fi, Ethernet, server host, or flash local OTA."
                             Style="{StaticResource BodyTextBlockStyle}"
                             TextWrapping="Wrap" />
                         <StackPanel Orientation="Horizontal" Spacing="8">

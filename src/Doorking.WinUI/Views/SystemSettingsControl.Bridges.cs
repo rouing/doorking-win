@@ -350,7 +350,7 @@ public sealed partial class SystemSettingsControl
     private async void OnBridgeProvisionLanClick(object sender, RoutedEventArgs e) =>
         await UiErrorGuard.RunAsync(async () =>
         {
-            var bridgeHost = _shellVm.Session?.Transports?.EffectiveBridgeHost;
+            var bridgeHost = _shellVm.Session?.Transports?.BridgeHost;
             if (string.IsNullOrWhiteSpace(bridgeHost))
             {
                 BridgeErrorText = "Bridge server host not configured";

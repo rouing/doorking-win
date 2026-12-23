@@ -556,7 +556,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
     private void ApplyConfig(BridgeAdminConfig config)
     {
         Config = config;
-        ConfigDraft = config with { ServerHost = config.EffectiveServerHost };
+        ConfigDraft = config;
     }
 
     public async Task<bool> SaveConfigAsync(BridgeAdminConfig draft, CancellationToken ct = default)

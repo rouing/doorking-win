@@ -14,7 +14,7 @@ public sealed class BridgeLanClientTests
         {"ok":true,"deviceId":"A1B2C3D4E5F6","firmware":"1.2.0","boardVariant":"p4-eth","chipRev":"v1.0",
          "keySource":"ecdsa_efuse","features":["identify_led"],"configured":false,"linked":false,
          "claimCode":"ABCD-EFGH","network":{"link":"ethernet","ipv4Mode":"dhcp","hostname":"dks-bridge"},
-         "server":{"url":"","stage":"no_network","state":"pending"},"serialReady":true}
+         "server":{"host":"","stage":"no_network","state":"pending"},"serialReady":true}
         """;
 
     [Theory]
@@ -112,19 +112,17 @@ public sealed class BridgeLanClientTests
         Assert.Contains("linked to a server", ex.Message);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task SendCommandAsync_PostsOnlyTheHostFieldAdvertisedByFirmware(bool hasServerHost)
+    [Fact]
+    public async Task SendCommandAsync_PostsServerHostOnly()
     {
         var stub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse(
             """{"ok":true,"op":"configure","configured":true,"restart":true}"""));
         using var client = new BridgeLanClient(stub);
-        var info = new BridgeProvisionInfo { BoardVariant = "p4-eth", Features = hasServerHost ? ["serverHost"] : [] };
+        var info = new BridgeProvisionInfo { BoardVariant = "p4-eth", Features = [] };
 
         var reply = await client.SendCommandAsync(
             "dks-bridge.local",
-            new BridgeConfigureRequest { ServerHost = "bridge.example.test", EthUseStatic = false },
+            new BridgeConfigureRequest { ServerHost = "Bridge.Example.Test", EthUseStatic = false },
             info);
 
         Assert.True(reply.Restart);
@@ -133,9 +131,8 @@ public sealed class BridgeLanClientTests
         using var body = System.Text.Json.JsonDocument.Parse(sent.Body!);
         var payload = body.RootElement;
         Assert.False(payload.GetProperty("ethUseStatic").GetBoolean());
-        Assert.False(payload.TryGetProperty(hasServerHost ? "serverUrl" : "serverHost", out _));
-        Assert.Equal(hasServerHost ? "bridge.example.test" : "wss://bridge.example.test/api/bridge/v1",
-            payload.GetProperty(hasServerHost ? "serverHost" : "serverUrl").GetString());
+        Assert.False(payload.TryGetProperty("serverUrl", out _));
+        Assert.Equal("bridge.example.test", payload.GetProperty("serverHost").GetString());
         Assert.Equal("1", sent.Headers["X-DKS-Bridge"]);
     }
 

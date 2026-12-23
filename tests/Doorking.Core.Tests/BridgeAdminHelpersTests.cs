@@ -9,10 +9,9 @@ namespace Doorking.Core.Tests;
 public sealed class BridgeAdminHelpersTests
 {
     [Theory]
-    [InlineData("\"0x10C4\"", "\"0xEA60\"", UsbRadioKind.ShL1a)]
-    [InlineData("4292", "60000", UsbRadioKind.ShL1a)]
-    [InlineData("6790", "\"55D3\"", UsbRadioKind.Waveshare)]
-    public void DetectUsbRadioKind_UsesNormalizedWireIds(string vid, string pid, UsbRadioKind expected)
+    [InlineData("\"10c4\"", "\"ea60\"", UsbRadioKind.ShL1a)]
+    [InlineData("\"1a86\"", "\"55d3\"", UsbRadioKind.Waveshare)]
+    public void DetectUsbRadioKind_MatchesLowercaseStringWireIds(string vid, string pid, UsbRadioKind expected)
     {
         var serial = JsonSerializer.Deserialize(
             $$"""{"ready":true,"usbVid":{{vid}},"usbPid":{{pid}}}""", DoorkingJsonContext.Default.BridgeSerialStatus)!;
@@ -187,22 +186,17 @@ public sealed class BridgeAdminHelpersTests
         Assert.False(BridgeAdminHelpers.IsValidBridgeServerHost("bridge..example.test"));
         Assert.False(BridgeAdminHelpers.IsValidBridgeServerHost("brídge.example.test"));
         Assert.True(BridgeAdminHelpers.IsValidBridgeServerHost("  bridge.example.test  "));
-        Assert.Equal("bridge.example.test", BridgeAdminHelpers.HostOf("wss://Bridge.Example.Test.:443/api/bridge/v1"));
-        Assert.Empty(BridgeAdminHelpers.HostOf("wss://bridge.example.test:8443/api/bridge/v1"));
-        Assert.Empty(BridgeAdminHelpers.HostOf("wss://user@bridge.example.test/api/bridge/v1"));
-        Assert.Empty(BridgeAdminHelpers.HostOf("wss://[::1]/api/bridge/v1"));
-        Assert.Empty(BridgeAdminHelpers.HostOf("ws://bridge.example.test/api/bridge/v1"));
     }
 
     [Fact]
-    public void BuildConfigDiff_PrefersServerHostAndDoesNotRewriteALegacyEquivalentHost()
+    public void BuildConfigDiff_TrimsAndComparesServerHostCaseInsensitively()
     {
-        var current = new BridgeAdminConfig { ServerUrl = "wss://Bridge.Example.Test.:443/api/bridge/v1" };
+        var current = new BridgeAdminConfig { ServerHost = "Bridge.Example.Test" };
         Assert.Null(BridgeAdminHelpers.BuildConfigDiff(current, current with { ServerHost = "bridge.example.test" }).ServerHost);
+        Assert.Null(BridgeAdminHelpers.BuildConfigDiff(current, current with { ServerHost = "  BRIDGE.example.test  " }).ServerHost);
         Assert.Null(BridgeAdminHelpers.BuildConfigDiff(current, current with { ServerHost = "  Bridge.Example.Test.:443  " }).ServerHost);
         Assert.Equal("new.example.test", BridgeAdminHelpers.BuildConfigDiff(
-            current, current with { ServerHost = "  New.Example.Test.:443 " }).ServerHost);
-        Assert.Empty((current with { ServerHost = "" }).EffectiveServerHost);
+            current, current with { ServerHost = "  New.Example.Test:443 " }).ServerHost);
     }
 
     [Fact]
@@ -216,14 +210,13 @@ public sealed class BridgeAdminHelpersTests
         };
         var draft = current with
         {
-            ServerHost = current.EffectiveServerHost,
+            ServerHost = current.ServerHost,
             NtpEnabled = true,
             NtpServer = "time.example.test",
         };
 
         var diff = BridgeAdminHelpers.BuildConfigDiff(current, draft);
 
-        Assert.Equal("bridge.example.test", current.EffectiveServerHost);
         Assert.Null(diff.ServerHost);
         Assert.True(diff.NtpEnabled);
         Assert.Equal("time.example.test", diff.NtpServer);
@@ -255,7 +248,7 @@ public sealed class BridgeAdminHelpersTests
             Mask = "255.255.255.0",
             Gw = "",
             Dns = "",
-            ServerUrl = "wss://bridge.example.test/api/bridge/v1",
+            ServerHost = "bridge.example.test",
             WifiSsid = "IgnoredWifi",
             WifiPassSet = true,
             WatchdogEnabled = false,

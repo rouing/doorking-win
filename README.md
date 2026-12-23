@@ -59,7 +59,7 @@
     - **Inventory & Claiming:** View all bridges owned by the gate with live online/revoked status, board-variant badges (**P4 PoE Ethernet** `p4-eth` / **P4 Wi-Fi 6 + PoE** `p4-wifi6`), hardware-key source badges (**ECDSA eFuse** `ecdsa_efuse` / **Software NVS** `nvs_sw`), firmware version, and available update badges (`Update vX.Y.Z`). Claim a pending bridge with its 16-hex `deviceId`, display `name`, and 8-character Crockford Base32 `claimCode` (`XXXX-XXXX`, auto-formatted as you type, with optional immediate assignment to `serial_bridge`), switch a standby bridge to active (`PUT /api/gates/:phone/login`), rename, trigger capability-gated **Identify** (`identify_led`), **Revoke** (step-up), or **Forget** (step-up).
     - **Bridge Admin Overlay:** Each bridge opens a full-window overlay with seven tabs:
       - **Status & Logs:** Live hardware, network, USB serial, and LoRa radio status (Wi-Fi SSID/RSSI shown only on `p4-wifi6`), **Recover radio**, **Restart bridge**, and live bridge logs.
-      - **Network & Server:** Hostname, server host (`serverHost`, with transitional `serverUrl` support for older bridge firmware), IPv4 DHCP/static settings (empty gateway/DNS clears saved static values), Wi-Fi credentials on wireless-capable bridges, and automatic-rollback trial polling.
+      - **Network & Server:** Hostname, server host (`serverHost`), IPv4 DHCP/static settings (empty gateway/DNS clears saved static values), Wi-Fi credentials on wireless-capable bridges, and automatic-rollback trial polling.
       - **Device Settings:** Bridge configuration and local Security 2 credentials—issue a one-time local sign-in grant or reveal the offline break-glass user, with a **Hide** button that clears them from view.
       - **Radio & AT:** Configure **SH-L1A (E220)** radio settings (with DoorKing preset), **Waveshare** LoRa radio settings (sends only changed fields, up to 8 per save), or run the **AT console** (1 to 8 commands per batch, at most 6 `AT+VER` or `AT+HELP` commands).
       - **Firmware OTA & Audit:** Check GitHub Releases (`Update vX.Y.Z` badge), import releases in one click, run or abort board-variant-matched server OTA updates with live progress polling, push local OTA images over LAN or BLE (4 MiB max), and view bridge audit events.
@@ -239,4 +239,4 @@ DoorKing Gate Manager is an independent open-source project and is not affiliate
 
 Licensed under the [MIT License](LICENSE).
 
-*Last reviewed: 2026-12-22*
+*Last reviewed: 2026-12-23*

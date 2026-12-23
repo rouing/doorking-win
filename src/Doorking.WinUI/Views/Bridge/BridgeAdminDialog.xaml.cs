@@ -194,7 +194,7 @@ public sealed partial class BridgeAdminDialog : UserControl
         EthPhyCombo.SelectedIndex = Math.Clamp(config.EthPhyMode ?? 0, 0, 4);
         DnsPrimaryBox.Text = config.DnsPrimary ?? string.Empty;
         DnsBackupBox.Text = config.DnsBackup ?? string.Empty;
-        ServerHostBox.Text = config.EffectiveServerHost;
+        ServerHostBox.Text = config.ServerHost ?? string.Empty;
         MdnsToggle.IsOn = config.MdnsEnabled ?? true;
         MdnsHostnameBox.Text = config.MdnsHostname ?? string.Empty;
         NtpToggle.IsOn = config.NtpEnabled ?? true;
@@ -692,7 +692,7 @@ public sealed partial class BridgeAdminDialog : UserControl
             sb.AppendLine(CultureInfo.InvariantCulture, $"Wi-Fi:         {n.WifiSsid}{(n.WifiRssi is { } rssi ? $" ({rssi} dBm)" : string.Empty)}");
         }
 
-        sb.AppendLine(CultureInfo.InvariantCulture, $"Server:        {s.Server.State} — {s.Server.EffectiveHost}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Server:        {s.Server.State} — {s.Server.Host}");
         var serial = s.Serial;
         var usb = serial is { UsbVid: { } vid, UsbPid: { } pid } ? $"USB {vid}:{pid}" : "no USB radio";
         sb.AppendLine(CultureInfo.InvariantCulture, $"Serial:        {(serial.Ready ? "ready" : "not ready")} at {serial.Baud} baud, {usb}");

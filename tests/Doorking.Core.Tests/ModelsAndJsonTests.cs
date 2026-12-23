@@ -1279,10 +1279,10 @@ public sealed class ModelsAndJsonTests
     public void TransportsJobAndPreview_CarryBridgeFields()
     {
         var transports = JsonSerializer.Deserialize(
-            """{"networkEnabled":true,"allowedPorts":[1040],"serialEnabled":false,"bridgeEnabled":true,"bridgeUrl":"wss://bridge.example.test/api/bridge/v1","radioUpdateEnabled":true}""",
+            """{"networkEnabled":true,"allowedPorts":[1040],"serialEnabled":false,"bridgeEnabled":true,"bridgeHost":"bridge.example.test","radioUpdateEnabled":true}""",
             DoorkingJsonContext.Default.TransportsInfo)!;
         Assert.True(transports.BridgeEnabled);
-        Assert.Equal("wss://bridge.example.test/api/bridge/v1", transports.BridgeUrl);
+        Assert.Equal("bridge.example.test", transports.BridgeHost);
         Assert.True(transports.RadioUpdateEnabled);
         Assert.NotEqual(transports, transports with { BridgeEnabled = false });
 
@@ -1312,7 +1312,7 @@ public sealed class ModelsAndJsonTests
             """
             {"deviceId":"d","firmware":"1.2.0","idf":"v6.1.1","boardVariant":"p4-eth","keySource":"ecdsa_efuse","uptimeS":10,"resetReason":"power_on",
              "network":{"link":"ethernet","ethLinkUp":true,"ipv4Mode":"dhcp","ipv4":"192.0.2.10","gateway":"192.0.2.1","dns":"192.0.2.1"},
-             "server":{"url":"wss://bridge.example.test/api/bridge/v1","state":"connected"},
+             "server":{"host":"bridge.example.test","state":"connected"},
              "serial":{"ready":true,"baud":19200,"rxBytes":1,"txBytes":2,"dropped":0},
              "radio":{"state":"ok","profileVerified":true,"lastResult":null},
              "config":{"configured":true,"linked":true,"lastChange":"committed"},
@@ -1372,7 +1372,7 @@ public sealed class ModelsAndJsonTests
     public void BridgeProvisioningDtos_RoundTrip()
     {
         var info = JsonSerializer.Deserialize(
-            """{"ok":true,"deviceId":"d","firmware":"1","boardVariant":"p4-wifi6","chipRev":"v1","keySource":"nvs_sw","features":["wifi"],"configured":true,"linked":true,"network":{"link":"wifi","ipv4Mode":"static","hostname":"h"},"server":{"url":"u","stage":"connected","state":"assigned"},"serialReady":true,"unknownField":1}""",
+            """{"ok":true,"deviceId":"d","firmware":"1","boardVariant":"p4-wifi6","chipRev":"v1","keySource":"nvs_sw","features":["wifi"],"configured":true,"linked":true,"network":{"link":"wifi","ipv4Mode":"static","hostname":"h"},"server":{"host":"bridge.example.test","stage":"connected","state":"assigned"},"serialReady":true,"unknownField":1}""",
             DoorkingJsonContext.Default.BridgeProvisionInfo)!;
         Assert.True(info.IsSec2Required);
         Assert.Equal("static", info.Network.Ipv4Mode);

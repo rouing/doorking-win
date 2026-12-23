@@ -56,7 +56,7 @@ public sealed class BridgeViewModelTests
                 case ("GET", "/api/gates/5550100/bridges/pending/0123456789abcdef"):
                     return StubHttpMessageHandler.JsonResponse("""{"deviceId":"0123456789abcdef","ready":true,"boardVariant":"p4-eth","firmware":"1.20.1"}""");
                 case ("GET", "/api/gates/5550100/bridges/0123456789abcdef/config"):
-                    return StubHttpMessageHandler.JsonResponse("""{"hostname":"bridge-1","netMode":"dhcp","ip":"","mask":"","gw":"","dns":"","serverUrl":"wss://gate.example.com/api/bridge/v1","configured":true}""");
+                    return StubHttpMessageHandler.JsonResponse("""{"hostname":"bridge-1","netMode":"dhcp","ip":"","mask":"","gw":"","dns":"","serverHost":"gate.example.com","configured":true}""");
                 case ("PUT", "/api/gates/5550100/bridges/0123456789abcdef/config"):
                     return StubHttpMessageHandler.JsonResponse("""{"ok":true,"trialId":"tr-1","trialSeconds":300,"restarting":true}""");
                 case ("GET", "/api/gates/5550100/bridges/0123456789abcdef/config/trial"):
@@ -187,7 +187,7 @@ public sealed class BridgeViewModelTests
                  "features":["admin","device_admin","e220_config"],"uptimeS":5,"resetReason":"power_on",
                  "heap":{"internalFree":1,"internalMinFree":1,"psramFree":1},
                  "network":{"link":"ethernet","ethLinkUp":true,"ipv4Mode":"dhcp","ipv4":"10.0.0.2","gateway":"10.0.0.1","dns":"1.1.1.1"},
-                 "server":{"url":"wss://gate.example.com/api/bridge/v1","state":"connected"},
+                 "server":{"host":"gate.example.com","state":"connected"},
                  "serial":{"ready":true,"baud":19200,"usbVid":"10c4","usbPid":"ea60","rxBytes":0,"txBytes":0,"dropped":0},
                  "radio":{"state":"ok","profileVerified":true},"config":{"configured":true,"linked":true,"lastChange":"none"},
                  "clock":{"floorSet":true}}
@@ -315,7 +315,7 @@ public sealed class BridgeViewModelTests
                      "features":["admin","e220_config"],"uptimeS":5,"resetReason":"power_on",
                      "heap":{"internalFree":1,"internalMinFree":1,"psramFree":1},
                      "network":{"link":"ethernet","ethLinkUp":true,"ipv4Mode":"dhcp","ipv4":"10.0.0.2","gateway":"10.0.0.1","dns":"1.1.1.1"},
-                     "server":{"url":"wss://gate.example.com/api/bridge/v1","state":"connected"},
+                     "server":{"host":"gate.example.com","state":"connected"},
                      "serial":{"ready":false,"baud":19200,"rxBytes":0,"txBytes":0,"dropped":0},
                      "radio":{"state":"ok","profileVerified":true},"config":{"configured":true,"linked":true,"lastChange":"none"},
                      "clock":{"floorSet":true}}
@@ -393,7 +393,7 @@ public sealed class BridgeViewModelTests
                 await releaseResponse.Task.WaitAsync(ct);
                 return StubHttpMessageHandler.JsonResponse($$"""{"status":"{{status}}","trialId":"trial-1"}""");
             }
-            return StubHttpMessageHandler.JsonResponse($$"""{"hostname":"{{actualHostname}}","netMode":"dhcp","serverUrl":"wss://bridge.example.test/api/bridge/v1","timezone":"UTC0"}""");
+            return StubHttpMessageHandler.JsonResponse($$"""{"hostname":"{{actualHostname}}","netMode":"dhcp","serverHost":"bridge.example.test","timezone":"UTC0"}""");
         });
 
         using var locks = new BridgeAdminLockRegistry();

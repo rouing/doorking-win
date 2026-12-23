@@ -17,8 +17,8 @@ public sealed class DoorkingJsonContextTests
               "uptimeS":42,"resetReason":"power_on","bleActive":true,
               "heap":{"internalFree":100,"internalMinFree":90,"psramFree":200},
               "network":{"link":"wifi","ethLinkUp":false,"ipv4Mode":"dhcp","ipv4":"192.168.1.50","gateway":"192.168.1.1","dns":"1.1.1.1","wifiSsid":"SiteWifi","wifiRssi":-55},
-              "server":{"url":"wss://bridge.example.test/api/bridge/v1","state":"connected"},
-              "serial":{"ready":true,"baud":19200,"usbVid":4292,"usbPid":60000,"rxBytes":10,"txBytes":20,"dropped":0},
+              "server":{"host":"bridge.example.test","state":"connected"},
+              "serial":{"ready":true,"baud":19200,"usbVid":"10c4","usbPid":"ea60","rxBytes":10,"txBytes":20,"dropped":0},
               "radio":{"state":"ok","profileVerified":true,"lastResult":null},
               "config":{"configured":true,"linked":true,"lastChange":"committed"},
               "clock":{"floorSet":true,"lastServerTimeAt":1767225600000}
@@ -36,7 +36,7 @@ public sealed class DoorkingJsonContextTests
         Assert.Equal("p4-eth", pending.BoardVariant);
 
         var cfg = JsonSerializer.Deserialize(
-            """{"hostname":"gate-1","netMode":"static","ip":"10.0.0.5","mask":"255.255.255.0","gw":"10.0.0.1","dns":"1.1.1.1","serverUrl":"wss://b.example.test/api/bridge/v1","configured":true,"mdnsEnabled":true,"mdnsHostname":"","dnsPrimary":"1.1.1.1","dnsBackup":"8.8.8.8","ethPhyMode":1,"watchdogEnabled":true,"watchdogTimeoutS":300,"ntpEnabled":true,"ntpServer":"pool.ntp.org","timezone":"UTC0","syslogEnabled":true,"syslogHost":"10.0.0.2","syslogPort":514}""",
+            """{"hostname":"gate-1","netMode":"static","ip":"10.0.0.5","mask":"255.255.255.0","gw":"10.0.0.1","dns":"1.1.1.1","serverHost":"b.example.test","configured":true,"mdnsEnabled":true,"mdnsHostname":"","dnsPrimary":"1.1.1.1","dnsBackup":"8.8.8.8","ethPhyMode":1,"watchdogEnabled":true,"watchdogTimeoutS":300,"ntpEnabled":true,"ntpServer":"pool.ntp.org","timezone":"UTC0","syslogEnabled":true,"syslogHost":"10.0.0.2","syslogPort":514}""",
             DoorkingJsonContext.Default.BridgeAdminConfig)!;
         Assert.Equal(514, cfg.SyslogPort);
         Assert.Equal("", cfg.MdnsHostname);

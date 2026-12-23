@@ -224,6 +224,11 @@ public static partial class BridgeAdminHelpers
     // DC-1 counts the host before stripping a trailing dot and only permits explicit port 443.
     public static bool IsValidBridgeServerHost(string? value) => TryGetBridgeHostname(value.AsSpan().Trim(), out _);
 
+    public static string? NormalizeBridgeHost(string? raw) =>
+        TryGetBridgeHostname(raw.AsSpan().Trim(), out var hostname)
+            ? hostname.ToString().ToLowerInvariant()
+            : null;
+
     private static bool TryGetBridgeHostname(ReadOnlySpan<char> authority, out ReadOnlySpan<char> hostname)
     {
         hostname = default;
@@ -266,43 +271,19 @@ public static partial class BridgeAdminHelpers
         return true;
     }
 
-    // Only old bridge replies need URL-to-host conversion. Enforces DC-1 (wss/https, port 443, no userinfo, valid host).
-    public static string HostOf(string? value)
-    {
-        var trimmed = value.AsSpan().Trim();
-        if (TryGetBridgeHostname(trimmed, out var hostname))
-        {
-            return hostname.ToString().ToLowerInvariant();
-        }
-
-        if (!Uri.TryCreate(trimmed.ToString(), UriKind.Absolute, out var url)
-            || url.Scheme is not ("wss" or "https")
-            || !string.IsNullOrEmpty(url.UserInfo)
-            || url.Port != 443
-            || !TryGetBridgeHostname(url.Host.AsSpan(), out var parsedHost))
-        {
-            return string.Empty;
-        }
-
-        return parsedHost.ToString().ToLowerInvariant();
-    }
-
-    public static BridgeConfigureRequest ForDirectProvisioning(BridgeConfigureRequest request, BridgeProvisionInfo info)
+    public static BridgeConfigureRequest ForDirectProvisioning(BridgeConfigureRequest request)
     {
         if (request.ServerHost is not { } host)
         {
             return request;
         }
 
-        if (!IsValidBridgeServerHost(host))
+        if (NormalizeBridgeHost(host) is not { } normalized)
         {
             throw new BridgeLanException("invalid_server_host", "serverHost");
         }
 
-        var normalized = HostOf(host);
-        return info.Features.Contains("serverHost")
-            ? request with { ServerHost = normalized }
-            : request with { ServerHost = null, ServerUrl = $"wss://{normalized}/api/bridge/v1" };
+        return request with { ServerHost = normalized };
     }
 
     private static bool IsValidBridgeLabel(string value) =>
@@ -490,13 +471,10 @@ public static partial class BridgeAdminHelpers
             }
         }
 
-        var trimmedServerHost = draft.ServerHost?.Trim();
-        var normalizedServerHost = string.IsNullOrEmpty(trimmedServerHost)
-            ? trimmedServerHost
-            : (IsValidBridgeServerHost(trimmedServerHost) ? HostOf(trimmedServerHost) : trimmedServerHost);
-        var serverHost = normalizedServerHost is not null
-            && !string.Equals(normalizedServerHost, current.EffectiveServerHost, StringComparison.OrdinalIgnoreCase)
-            ? normalizedServerHost
+        var nextServerHost = NormalizeBridgeHost(draft.ServerHost);
+        var currentServerHost = NormalizeBridgeHost(current.ServerHost);
+        var serverHost = nextServerHost is not null && nextServerHost != currentServerHost
+            ? nextServerHost
             : null;
 
         var mdnsEnabled = draft.MdnsEnabled is { } me && me != current.MdnsEnabled ? me : (bool?)null;

@@ -79,7 +79,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
         LanList.ItemsSource = _lanCandidates;
         BleList.ItemsSource = _bleCandidates;
         ServerHostBox.Text = BridgeAdminHelpers.IsValidBridgeServerHost(defaultServerHost)
-            ? BridgeAdminHelpers.HostOf(defaultServerHost)
+            ? defaultServerHost!.Trim()
             : string.Empty;
         if (string.IsNullOrWhiteSpace(defaultServerHost))
         {
@@ -446,7 +446,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
 
         if (prefill)
         {
-            var infoHost = info.Server.EffectiveHost;
+            var infoHost = info.Server.Host;
             if (!string.IsNullOrEmpty(infoHost))
             {
                 ServerHostBox.Text = infoHost;
@@ -543,10 +543,10 @@ public sealed partial class BridgeProvisionDialog : UserControl
             return false;
         }
 
-        var currentHost = info.Server.EffectiveHost;
+        var currentHost = info.Server.Host;
         var hostChanged = request.ServerHost is { } nextHost
-            && (!BridgeAdminHelpers.IsValidBridgeServerHost(nextHost)
-                || !string.Equals(BridgeAdminHelpers.HostOf(nextHost), currentHost, StringComparison.OrdinalIgnoreCase));
+            && (BridgeAdminHelpers.NormalizeBridgeHost(nextHost) is not { } normalizedNext
+                || normalizedNext != BridgeAdminHelpers.NormalizeBridgeHost(currentHost));
         return string.IsNullOrEmpty(currentHost)
             || hostChanged
             || (request.Hostname is { } host && host != info.Network.Hostname)

@@ -263,7 +263,7 @@ public sealed class WinRtBridgeBleSession : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(command);
         // Wi-Fi may travel over the direct BLE link even unlinked (Android parity); only the board must have Wi-Fi.
         BridgeLanClient.EnsureConfigureAllowed(command, Info, sec2: true);
-        var wireCommand = BridgeAdminHelpers.ForDirectProvisioning(command, Info);
+        var wireCommand = BridgeAdminHelpers.ForDirectProvisioning(command);
         var reply = await SendControlJsonAsync(
             JsonSerializer.SerializeToUtf8Bytes(wireCommand, DoorkingJsonContext.Default.BridgeConfigureRequest),
             BridgeBleProtocol.CommandTimeout,
