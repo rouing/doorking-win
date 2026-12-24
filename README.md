@@ -127,6 +127,33 @@ The WinUI project (XAML, WinRT Bluetooth, DNS-SD) is not covered by these tests.
 
 The suite covers Series 30, Series 4E, 1812, and capability logic in `Doorking.Core`: JSON round-trips through `DoorkingJsonContext` (including fail-closed `GateCapabilities.EmptyRestricted` defaults, `SystemFamilies.Series4e`, `profileCheck`, `profileBlockers`, and `BOARD_CHANGED_OUT_OF_BAND`), API client calls (`GET /api/gate-capabilities` and `DELETE /api/gates/:phone/relays/:relay/hold-record`), domain helpers (`Series1812Helper`, `SettingValue1812`, `Series1812ResidentHelper`, `RelayHelper`, `ConnTypeHelper`, `TransactionHelper`, `DeviceAssociationHelper` default range `00000–65405`, and `BoardFieldCodec.ValidateRelayEntryCodeRanges`), and view models (`SettingsViewModels1812Tests`, `StaffViewModels1812Tests`, `ViewModelsAndDiTests`, and `CoreApiContractTests`), including relay renames sent as changed `relayNNName` keys and server-owned `openableRelays` / Tracker expansion guards.
 
+### Formatting, Static Checks & Compiler Warnings
+
+`Directory.Build.props` enables `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>`, `EnforceCodeStyleInBuild=true`, and `AnalysisLevel=latest-recommended` (NuGet audit warnings `NU1901`–`NU1904` remain non-fatal). Run the CI formatting and static checks locally:
+
+```powershell
+# Verify C# formatting (Core and tests run on Linux or Windows)
+dotnet format src/Doorking.Core/Doorking.Core.csproj --verify-no-changes
+dotnet format tests/Doorking.Core.Tests/Doorking.Core.Tests.csproj --verify-no-changes
+
+# Verify WinUI project formatting (Windows x64 Release)
+dotnet format src/Doorking.WinUI/Doorking.WinUI.csproj --no-restore --verify-no-changes
+
+# Verify XAML formatting with XamlStyler (.config/dotnet-tools.json)
+dotnet tool restore
+dotnet xstyler --directory src --recursive --passive
+
+# Run ast-grep rule tests and scan
+npx --yes --package=@ast-grep/cli@0.51.3 -- ast-grep test --skip-snapshot-tests
+npx --yes --package=@ast-grep/cli@0.51.3 -- ast-grep scan
+```
+
+To skip formatting-only commits in `git blame`:
+
+```powershell
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+```
+
 ### Build and Launch (`winapp run`)
 
 ```powershell
@@ -197,7 +224,7 @@ doorking-win/
 
 GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs on every push, pull request, and `v*` release tag:
 
-1. **Cross-Platform Core Tests:** Runs `Doorking.Core.Tests` on `ubuntu-latest`.
+1. **Cross-Platform Core Tests & Checks:** Runs `Doorking.Core.Tests` (`-c Release`), `dotnet format --verify-no-changes`, `dotnet xstyler --directory src --recursive --passive`, and `ast-grep` on `ubuntu-latest`.
 2. **ARM64 & x64 WinUI Compilation:** Builds `Doorking.WinUI` on `windows-latest` for both `ARM64` and `x64`, including XAML compilation, ReadyToRun (`PublishReadyToRun=true`), and `WinUIAnalyzer` checks.
 3. **Dual Packaging Tracks & Code Signing:**
    - **Direct / GitHub Release track:** Packages `DoorkingGate-win-{arm64,x64}.msix` and self-contained `DoorkingGate-win-{arm64,x64}-portable.zip` archives, then Authenticode-signs the portable binaries, `.msix` installers, and `DoorkingGate-win.msixbundle` via Certum Open Source Code Signing (`.github/scripts/certum-sign.ps1`, SimplySign Cloud HSM + `signtool.exe` with RFC 3161 timestamping).
@@ -223,10 +250,14 @@ GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) ru
 
 ## Contributing
 
-Issues and pull requests are welcome. Before opening a pull request, verify that cross-platform core tests pass:
+Issues and pull requests are welcome. Before opening a pull request, verify that cross-platform core tests and formatting checks pass:
 
 ```powershell
 dotnet test .\tests\Doorking.Core.Tests\Doorking.Core.Tests.csproj -c Release
+dotnet format src/Doorking.Core/Doorking.Core.csproj --verify-no-changes
+dotnet format tests/Doorking.Core.Tests/Doorking.Core.Tests.csproj --verify-no-changes
+dotnet tool restore
+dotnet xstyler --directory src --recursive --passive
 ```
 
 ---
