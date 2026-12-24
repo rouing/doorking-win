@@ -101,7 +101,6 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
 
     private readonly AppShellViewModel _shellVm;
     private readonly AccountSettingsViewModel _vm;
-    private readonly WindowsHelloService _helloService;
     private readonly DialogService _dialogService;
 
     private int _syncQueued;
@@ -131,7 +130,6 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         var services = App.CurrentApp.Services;
         _shellVm = services.GetRequiredService<AppShellViewModel>();
         _vm = services.GetRequiredService<AccountSettingsViewModel>();
-        _helloService = services.GetRequiredService<WindowsHelloService>();
         _dialogService = services.GetRequiredService<DialogService>();
 
         InitializeComponent();
@@ -414,8 +412,8 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
 
     private async Task CheckWindowsHelloCapabilitiesAsync()
     {
-        var available = await _helloService.IsAvailableAsync();
-        var keySupported = await _helloService.IsKeyCredentialSupportedAsync();
+        var available = await WindowsHelloService.IsAvailableAsync();
+        var keySupported = await WindowsHelloService.IsKeyCredentialSupportedAsync();
 
         IsWindowsHelloAvailable = available;
         WindowsHelloDescription = available
@@ -1044,13 +1042,13 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             var desired = WindowsHelloToggleSwitch.IsOn;
             if (desired)
             {
-                var helloResult = await _helloService.VerifyUserAsync("Confirm Windows Hello to enable app lock.");
+                var helloResult = await WindowsHelloService.VerifyUserAsync("Confirm Windows Hello to enable app lock.");
                 var failureMessage = helloResult switch
                 {
                     WindowsHelloResult.Success => null,
                     WindowsHelloResult.Cancelled => "Windows Hello verification was cancelled.",
                     WindowsHelloResult.Unavailable => "Windows Hello is unavailable on this device. Set it up in Windows Settings first.",
-                    WindowsHelloResult.Error err => err.Message,
+                    WindowsHelloResult.Failed err => err.Message,
                     _ => "Windows Hello verification failed.",
                 };
                 if (failureMessage is not null)

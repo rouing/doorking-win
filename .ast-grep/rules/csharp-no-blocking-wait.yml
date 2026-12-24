@@ -1,0 +1,21 @@
+id: csharp-no-blocking-wait
+language: csharp
+severity: error
+message: Avoid blocking .Wait() or .GetAwaiter().GetResult() in Doorking.Core/WinUI; blocking on tasks or locks can deadlock the WinUI 3 DispatcherQueue.
+note: Make the enclosing method `async Task` and `await` the task instead of blocking synchronously. Zero-timeout non-blocking try-acquire `.Wait(0)` is allowed.
+files:
+  - "src/**/*.cs"
+ignores:
+  - "src/**/Program.cs"
+rule:
+  any:
+    - all:
+        - any:
+            - pattern: $TASK.Wait($$$)
+            - pattern: $TASK?.Wait($$$)
+        - not:
+            any:
+              - pattern: $TASK.Wait(0)
+              - pattern: $TASK?.Wait(0)
+    - pattern: $TASK.GetAwaiter().GetResult()
+    - pattern: $TASK?.GetAwaiter().GetResult()

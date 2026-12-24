@@ -22,7 +22,7 @@ public sealed class Sec2ClientTests
     private static byte[] Bytes(string hex) => Convert.FromHexString(hex);
 
     private static Sec2Client NewClient() =>
-        new(User, Password, BigInteger.Parse("0" + A, System.Globalization.NumberStyles.HexNumber));
+        new(User, Password, BigInteger.Parse("0" + A, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture));
 
     [Fact]
     public void Handshake_MatchesTypeScriptClientByteForByte()

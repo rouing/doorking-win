@@ -458,7 +458,7 @@ public sealed partial class StaffShellPage
     {
         await UiErrorGuard.RunAsync(async () =>
         {
-            var csv = _vm.ExportTransactionsCsv(TransactionItems);
+            var csv = StaffGateViewModel.ExportTransactionsCsv(TransactionItems);
             var bytes = Encoding.UTF8.GetBytes(csv);
             await SaveFileBytesAsync(
                 $"doorking-activity-{_vm.GatePhone}",

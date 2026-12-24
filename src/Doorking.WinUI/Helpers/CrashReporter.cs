@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
@@ -185,23 +186,23 @@ internal static class CrashReporter
     {
         var sb = new StringBuilder(2048);
         sb.AppendLine("========================================================================");
-        sb.AppendLine($"Timestamp (UTC): {DateTimeOffset.UtcNow:O}");
-        sb.AppendLine($"App Version:     {GetAppVersion()}");
-        sb.AppendLine($"Packaging:       {GetPackagingLabel()}");
-        sb.AppendLine($"OS:              {RuntimeInformation.OSDescription}");
-        sb.AppendLine($"Process Arch:    {RuntimeInformation.ProcessArchitecture}");
-        sb.AppendLine($"Source:          {source}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Timestamp (UTC): {DateTimeOffset.UtcNow:O}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"App Version:     {GetAppVersion()}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Packaging:       {GetPackagingLabel()}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"OS:              {RuntimeInformation.OSDescription}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Process Arch:    {RuntimeInformation.ProcessArchitecture}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Source:          {source}");
 
         if (!string.IsNullOrWhiteSpace(extraMessage))
         {
-            sb.AppendLine($"Extra Message:   {extraMessage}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Extra Message:   {extraMessage}");
         }
 
         if (ex is not null)
         {
-            sb.AppendLine($"Exception Type:  {ex.GetType().FullName ?? ex.GetType().Name}");
-            sb.AppendLine($"HResult:         0x{ex.HResult:X8}");
-            sb.AppendLine($"Message:         {ex.Message}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Exception Type:  {ex.GetType().FullName ?? ex.GetType().Name}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"HResult:         0x{ex.HResult:X8}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Message:         {ex.Message}");
         }
 
         sb.AppendLine();
@@ -212,7 +213,7 @@ internal static class CrashReporter
         {
             var recent = SnapshotFirstChanceRecords();
             sb.AppendLine();
-            sb.AppendLine($"Recent First-Chance Exceptions ({recent.Count}, oldest to newest):");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Recent First-Chance Exceptions ({recent.Count}, oldest to newest):");
 
             if (recent.Count == 0)
             {
@@ -224,10 +225,11 @@ internal static class CrashReporter
                 {
                     var item = recent[i];
                     sb.AppendLine(
+                        CultureInfo.InvariantCulture,
                         $"  [{i + 1}] {item.TimestampUtc:O} [T{item.ManagedThreadId}] {item.ExceptionType} ({item.HResultHex}): {item.Message}");
                     foreach (var line in item.TopStackLines)
                     {
-                        sb.AppendLine($"      {line}");
+                        sb.AppendLine(CultureInfo.InvariantCulture, $"      {line}");
                     }
                 }
             }
@@ -246,18 +248,18 @@ internal static class CrashReporter
         var header = new StringBuilder(512);
         header.AppendLine("DoorKing Gate Manager encountered an unexpected error and must close.");
         header.AppendLine();
-        header.AppendLine($"Source: {source}");
-        header.AppendLine($"Exception: {typeName} ({hresult})");
+        header.AppendLine(CultureInfo.InvariantCulture, $"Source: {source}");
+        header.AppendLine(CultureInfo.InvariantCulture, $"Exception: {typeName} ({hresult})");
 
         if (!string.IsNullOrWhiteSpace(primaryMessage))
         {
-            header.AppendLine($"Message: {primaryMessage}");
+            header.AppendLine(CultureInfo.InvariantCulture, $"Message: {primaryMessage}");
         }
 
         if (!string.IsNullOrWhiteSpace(extraMessage)
             && !string.Equals(extraMessage.Trim(), primaryMessage.Trim(), StringComparison.Ordinal))
         {
-            header.AppendLine($"Details: {extraMessage.Trim()}");
+            header.AppendLine(CultureInfo.InvariantCulture, $"Details: {extraMessage.Trim()}");
         }
 
         var footer = $"\nLog file:\n{LatestCrashLogPath}\n\nClick Yes to copy the full crash report (including recent internal exceptions) to your clipboard.";

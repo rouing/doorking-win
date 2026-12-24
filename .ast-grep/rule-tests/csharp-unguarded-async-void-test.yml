@@ -1,0 +1,31 @@
+id: csharp-unguarded-async-void
+valid:
+  - |
+    class Page {
+        private async void OnClick(object sender, RoutedEventArgs e) {
+            await UiErrorGuard.RunAsync(async () => await DoWorkAsync());
+        }
+    }
+  - |
+    class Page {
+        private async void OnClick(object sender, RoutedEventArgs e) {
+            try {
+                await DoWorkAsync();
+            } catch (Exception ex) {
+                UiErrorGuard.Report(ex);
+            }
+        }
+    }
+  - |
+    class Page {
+        private async Task DoWorkAsync() {
+            await Task.Delay(10);
+        }
+    }
+invalid:
+  - |
+    class Page {
+        private async void OnClick(object sender, RoutedEventArgs e) {
+            await DoWorkAsync();
+        }
+    }

@@ -1,0 +1,56 @@
+id: csharp-no-blocking-wait
+valid:
+  - |
+    class Vm {
+        public async Task LoadAsync() {
+            await Task.WhenAll(t1, t2);
+            var a = t1.Result;
+        }
+    }
+  - |
+    class Session {
+        public void TryRelease() {
+            if (_gate.Wait(0)) {
+                _gate.Release();
+            }
+        }
+    }
+  - |
+    class Session {
+        public void TryReleaseNullable() {
+            if (_gate?.Wait(0) == true) {
+                _gate.Release();
+            }
+        }
+    }
+invalid:
+  - |
+    class Vm {
+        public void Load() {
+            LoadAsync().Wait();
+        }
+    }
+  - |
+    class Vm {
+        public void LoadWithTimeout() {
+            LoadAsync().Wait(1000);
+        }
+    }
+  - |
+    class Vm {
+        public string Fetch() {
+            return FetchAsync().GetAwaiter().GetResult();
+        }
+    }
+  - |
+    class Vm {
+        public void LoadNullable(Task? t) {
+            t?.Wait();
+        }
+    }
+  - |
+    class Vm {
+        public void FetchNullable(Task? t) {
+            t?.GetAwaiter().GetResult();
+        }
+    }

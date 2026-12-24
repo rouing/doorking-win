@@ -107,8 +107,8 @@ public sealed class BridgeLanSec2Session : IDisposable, IAsyncDisposable
 
             _gate.Release();
 
-            // Close the race where Dispose() sets _disposed between the check above and _gate.Release().
-            if (Volatile.Read(ref _disposed) != 0 && _gate.Wait(0))
+            // Zero-timeout non-blocking try-acquire: closes the race where Dispose() sets _disposed between the check above and _gate.Release().
+            if (Volatile.Read(ref _disposed) != 0 && TryAcquireGate())
             {
                 try
                 {
@@ -141,6 +141,8 @@ public sealed class BridgeLanSec2Session : IDisposable, IAsyncDisposable
             }
             catch (Exception ex) when (ex is BridgeLanException or Sec2Exception or ObjectDisposedException)
             {
+                // Best-effort logout during teardown; bridge expires sessions automatically if undelivered.
+                System.Diagnostics.Debug.WriteLine($"BridgeLanSec2Session.LogoutAsync ignored {ex.GetType().Name}: {ex.Message}");
             }
         }
         finally
@@ -148,6 +150,9 @@ public sealed class BridgeLanSec2Session : IDisposable, IAsyncDisposable
             _gate.Release();
         }
     }
+
+    // Helper avoids CA2016 when called from CommandAsync's finally block where forwarding ct would leak _cipher.
+    private bool TryAcquireGate() => _gate.Wait(0);
 
     private void InvalidateCipher() => Interlocked.Exchange(ref _cipher, null)?.Dispose();
 
@@ -158,8 +163,8 @@ public sealed class BridgeLanSec2Session : IDisposable, IAsyncDisposable
             return;
         }
 
-        // Skip waiting if an exchange or logout is in flight; its finally block invalidates the cipher.
-        if (!_gate.Wait(0))
+        // Zero-timeout non-blocking try-acquire: skip waiting if an exchange or logout is in flight; its finally block invalidates the cipher.
+        if (!TryAcquireGate())
         {
             return;
         }

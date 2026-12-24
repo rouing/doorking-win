@@ -424,7 +424,7 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
         });
     }
 
-    private Task RunOpAsync(
+    private Task<bool> RunOpAsync(
         Func<bool> isBusy, Action<bool> setBusy, string errorPrefix, Func<Task> operation, CancellationToken ct,
         bool offerStatusRefresh = false, Func<Exception, string>? formatError = null) =>
         RunOpAsync(isBusy, setBusy, errorPrefix, async () =>
@@ -1142,7 +1142,8 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
 
             var variant = Status?.BoardVariant ?? bridge.BoardVariant;
             var result = await _api.ImportGithubBridgeOtaAsync(GithubLatest?.Tag, variant, ct);
-            var importedId = result.Imported.FirstOrDefault()?.Id ?? result.Skipped.FirstOrDefault()?.Id;
+            var importedId = (result.Imported.Count > 0 ? result.Imported[0].Id : null)
+                ?? (result.Skipped.Count > 0 ? result.Skipped[0].Id : null);
             if (!string.IsNullOrEmpty(importedId))
             {
                 SelectedReleaseId = importedId;

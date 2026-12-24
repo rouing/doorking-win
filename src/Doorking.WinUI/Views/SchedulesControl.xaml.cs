@@ -83,11 +83,11 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
         private set => SetField(ref _isSeries1812Tcp, value);
     }
 
-    public string Series1812TcpNote => Series1812ScheduleTcpNote;
+    public string Series1812TcpNote { get; } = Series1812ScheduleTcpNote;
 
     public bool ShowWritesDisabledNote => SupportsServerInitiated && !_writesEnabled;
 
-    public string WritesDisabledNote => SchedulesViewModel.WritesDisabledSchedulesNote;
+    public string WritesDisabledNote { get; } = SchedulesViewModel.WritesDisabledSchedulesNote;
 
     public void ApplyGateConnection(GateInfoDto? gate)
     {

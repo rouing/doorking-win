@@ -5,7 +5,7 @@ using Doorking.Core.Models;
 namespace Doorking.Core.Domain;
 
 // Pure DoorKing 1812 schema setting parsers, formatters, secret-mask guards, and validators.
-// Mirrors web-ui/src/settings/settingValue1812.ts.
+// Mirrors web-ui/src/settings/setting-value-1812.ts.
 public static partial class SettingValue1812
 {
     public const char MaskChar = '\u2022';

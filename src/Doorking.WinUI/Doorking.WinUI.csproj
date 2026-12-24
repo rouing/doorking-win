@@ -25,6 +25,8 @@
     <DebugSymbols Condition="'$(Configuration)' == 'Release'">true</DebugSymbols>
     <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
     <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
+    <!-- WUI2003 falsely flags Pivot/PivotItem, which remain shipped in the referenced Microsoft.UI.Xaml.winmd. -->
+    <NoWarn>$(NoWarn);WUI2003</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

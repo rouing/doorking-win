@@ -13,7 +13,7 @@ namespace Doorking.WinUI.Views.Bridge;
 /// <c>AC-33</c>: approve or deny a bridge USB-C console sign-in code. The dialog only looks the code up (a read);
 /// the step-up-gated approve POST runs after it closes so <see cref="WinUiStepUpCoordinator"/> can show its own dialog.
 /// </summary>
-public sealed partial class BridgeConsoleApproveDialog : ContentDialog
+public sealed partial class BridgeConsoleApproveDialog : ContentDialog, IDisposable
 {
     private const string ConsoleMenuTag = "";
 
@@ -102,6 +102,11 @@ public sealed partial class BridgeConsoleApproveDialog : ContentDialog
     {
         Opened -= OnOpened;
         Closed -= OnClosed;
+        Dispose();
+    }
+
+    public void Dispose()
+    {
         _lookupCts?.Cancel();
         _lookupCts?.Dispose();
         _lookupCts = null;
@@ -224,7 +229,7 @@ public sealed partial class BridgeConsoleApproveDialog : ContentDialog
             return;
         }
 
-        if (GateCombo.Items.FirstOrDefault() is ComboBoxItem unassignedItem)
+        if ((GateCombo.Items.Count > 0 ? GateCombo.Items[0] : null) is ComboBoxItem unassignedItem)
         {
             unassignedItem.Content = !info.Linked && _firstAdminGateLabel is not null
                 ? $"First admin gate ({_firstAdminGateLabel})"

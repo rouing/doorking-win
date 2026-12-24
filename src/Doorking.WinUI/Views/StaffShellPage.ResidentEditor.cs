@@ -378,7 +378,7 @@ public sealed partial class StaffShellPage
         var emptyCodes = isEdit
             ? Array.Empty<string>()
             : Series1812ResidentHelper.ComputeEmptySlotKeys(_vm.Snapshot(_vm.Residents));
-        var initialSlot = existing?.DirectoryCode ?? emptyCodes.FirstOrDefault() ?? string.Empty;
+        var initialSlot = existing?.DirectoryCode ?? (emptyCodes.Count > 0 ? emptyCodes[0] : null) ?? string.Empty;
         var entryCodeDigits = _vm.EntryCodeDigits;
 
         var slotCombo = new ComboBox

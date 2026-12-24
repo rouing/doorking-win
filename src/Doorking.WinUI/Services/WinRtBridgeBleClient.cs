@@ -18,13 +18,13 @@ public sealed record BridgeBleAdvertisement(ulong Address, string Name, short Rs
 /// WinRT BLE GATT transport for Serial Bridge provisioning and OTA (<c>prov_ble.c</c>). Framing, chunking, MTU rules
 /// and the 16 KiB OTA ACK window come from <see cref="BridgeBleProtocol"/>; this class only moves bytes over WinRT.
 /// </summary>
-public sealed class WinRtBridgeBleClient
+public static class WinRtBridgeBleClient
 {
     /// <summary>
     /// Starts an active scan for <c>DKS-Bridge-*</c> advertisers. <paramref name="onFound"/> runs on a background
     /// thread for every matching advertisement (callers de-duplicate by address). Dispose the result to stop.
     /// </summary>
-    public IDisposable StartScan(Action<BridgeBleAdvertisement> onFound, Action<string> onError)
+    public static IDisposable StartScan(Action<BridgeBleAdvertisement> onFound, Action<string> onError)
     {
         ArgumentNullException.ThrowIfNull(onFound);
         var watcher = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
@@ -48,7 +48,7 @@ public sealed class WinRtBridgeBleClient
     }
 
     /// <summary>Connects, discovers the bridge service, subscribes to notifications and reads <c>info</c>.</summary>
-    public Task<WinRtBridgeBleSession> ConnectAsync(ulong address, CancellationToken ct = default) =>
+    public static Task<WinRtBridgeBleSession> ConnectAsync(ulong address, CancellationToken ct = default) =>
         WinRtBridgeBleSession.ConnectAsync(address, ct);
 
     private sealed class ScanHandle(BluetoothLEAdvertisementWatcher watcher) : IDisposable
@@ -586,7 +586,7 @@ public sealed class WinRtBridgeBleSession : IAsyncDisposable
         }
     }
 
-    private async Task<T> AwaitReplyAsync<T>(Task<T> reply, TimeSpan timeout, CancellationToken ct)
+    private static async Task<T> AwaitReplyAsync<T>(Task<T> reply, TimeSpan timeout, CancellationToken ct)
     {
         try
         {

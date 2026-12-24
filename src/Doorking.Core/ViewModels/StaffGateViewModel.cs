@@ -1283,7 +1283,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     public string ExportResidentsCsv() => CsvResidentExporter.Export(Snapshot(Residents), IsSeries1812);
 
-    public string ExportTransactionsCsv(IEnumerable<TransactionRowDto> rows)
+    public static string ExportTransactionsCsv(IEnumerable<TransactionRowDto> rows)
     {
         ArgumentNullException.ThrowIfNull(rows);
 

@@ -102,7 +102,7 @@ public sealed partial class SystemSettingsControl
         }
     }
 
-    private static string BuildDeviceAssociationSignature(IReadOnlyList<DeviceRangeDto>? ranges)
+    private static string BuildDeviceAssociationSignature(List<DeviceRangeDto>? ranges)
     {
         if (ranges is null || ranges.Count == 0)
         {
@@ -128,7 +128,7 @@ public sealed partial class SystemSettingsControl
         return relaysPart;
     }
 
-    private string BuildCameraChannelsSignature(IReadOnlyList<CameraChannelDto>? channels)
+    private string BuildCameraChannelsSignature(List<CameraChannelDto>? channels)
     {
         var openable = _vm.OpenableRelays;
         var labels = _vm.Prefs?.RelayLabels;

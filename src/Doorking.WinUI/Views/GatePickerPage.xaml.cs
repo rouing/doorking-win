@@ -299,8 +299,8 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         memPlusBox.SelectedIndex = 0;
         AutomationProperties.SetAutomationId(memPlusBox, "AddGateMemPlusBox");
 
-        IReadOnlyList<string> boardModelValues = [];
-        IReadOnlyList<string> boardRevisionValues = [];
+        List<string> boardModelValues = [];
+        List<string> boardRevisionValues = [];
         IReadOnlyList<int> serialBaudOptions = ConnTypeHelper.SerialBaudRates;
         var currentSupportsMemPlus = false;
         var isSyncingAddGate = false;

@@ -457,7 +457,7 @@ public sealed class MediaPreviewService
             : $"api/gates/{escapedPhone}/snapshots/{escapedMinute}/{escapedFile}";
     }
 
-    private Task ShowErrorDialogAsync(XamlRoot xamlRoot, string title, string message)
+    private Task<ContentDialogResult> ShowErrorDialogAsync(XamlRoot xamlRoot, string title, string message)
     {
         var dialog = new ContentDialog
         {

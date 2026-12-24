@@ -440,7 +440,7 @@ public static class WebAuthnPayloadHelper
         return list;
     }
 
-    private static IReadOnlyList<ParsedWebAuthnCredentialDescriptor> ParseCredentialDescriptors(
+    private static List<ParsedWebAuthnCredentialDescriptor> ParseCredentialDescriptors(
         JsonElement parent,
         string propertyName)
     {

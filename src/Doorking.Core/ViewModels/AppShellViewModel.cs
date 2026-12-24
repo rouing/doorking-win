@@ -1188,7 +1188,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         }
     }
 
-    private Task SaveCachedSummaryIfChangedAsync(
+    private Task<SessionState> SaveCachedSummaryIfChangedAsync(
         SessionResponse? session,
         GateInfoDto? gate,
         CancellationToken ct) =>
@@ -1209,10 +1209,10 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             },
             ct);
 
-    private Task ClearCachedSummaryAsync(CancellationToken ct = default) =>
+    private Task<SessionState> ClearCachedSummaryAsync(CancellationToken ct = default) =>
         _sessionStore.UpdateAsync(static current => current.WithoutCachedSummary(), ct);
 
-    private Task ClearCachedGateSummaryAsync(CancellationToken ct = default) =>
+    private Task<SessionState> ClearCachedGateSummaryAsync(CancellationToken ct = default) =>
         _sessionStore.UpdateAsync(
             static current => current with
             {

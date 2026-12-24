@@ -96,8 +96,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private string _connTypeHelpText = string.Empty;
     private string _selectedGateConnType = ConnTypes.DksCellular;
     private IReadOnlyList<ConnTypeOption> _gateConnTypeOptions = [];
-    private IReadOnlyList<string> _gateBoardModelValues = [];
-    private IReadOnlyList<string> _gateBoardRevisionValues = [];
+    private List<string> _gateBoardModelValues = [];
+    private List<string> _gateBoardRevisionValues = [];
     private IReadOnlyList<int> _gateSerialBaudOptions = ConnTypeHelper.SerialBaudRates;
     private readonly List<Button> _relayHoldRemoveButtons = [];
     private string? _selectedGateBoardModel;
@@ -397,7 +397,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     public bool IsMasterCodeEditable => IsGateLoginEditable && !ConnTypeHelper.IsClient(_selectedGateConnType);
 
-    public string LocalSerialMasterCodeNote => ConnTypeHelper.LocalSerialMasterCodeError;
+    public string LocalSerialMasterCodeNote { get; } = ConnTypeHelper.LocalSerialMasterCodeError;
 
     public string GateDksPhone
     {

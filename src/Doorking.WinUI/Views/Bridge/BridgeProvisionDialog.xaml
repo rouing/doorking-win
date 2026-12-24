@@ -43,8 +43,8 @@
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="local:LanBridgeCandidate">
                                     <StackPanel Padding="0,4">
-                                        <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock Text="{x:Bind Address}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                        <TextBlock Text="{x:Bind Name, Mode=OneTime}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="{x:Bind Address, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}" />
                                     </StackPanel>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
@@ -95,8 +95,8 @@
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="local:BleBridgeCandidate">
                                     <StackPanel Padding="0,4">
-                                        <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock Text="{x:Bind Detail}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                        <TextBlock Text="{x:Bind Name, Mode=OneTime}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="{x:Bind Detail, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}" />
                                     </StackPanel>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
@@ -232,7 +232,7 @@
                             Visibility="Collapsed">
                             <ComboBox.ItemTemplate>
                                 <DataTemplate x:DataType="models:BridgeOtaRelease">
-                                    <TextBlock Text="{x:Bind local:BridgeAdminDialog.FormatRelease(Version, CreatedAt, SizeBytes)}" />
+                                    <TextBlock Text="{x:Bind local:BridgeAdminDialog.FormatRelease(Version, CreatedAt, SizeBytes), Mode=OneTime}" />
                                 </DataTemplate>
                             </ComboBox.ItemTemplate>
                         </ComboBox>

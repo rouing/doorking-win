@@ -73,7 +73,7 @@ internal static class SchemaSettingsPanelBuilder
         }
     }
 
-    private static FrameworkElement BuildRowCard(
+    private static Border BuildRowCard(
         GateSettingRowDto row,
         string value,
         Action<string, string> onValueChanged,
@@ -226,7 +226,7 @@ internal static class SchemaSettingsPanelBuilder
         };
     }
 
-    private static FrameworkElement BuildBoolEditor(
+    private static ToggleSwitch BuildBoolEditor(
         GateSettingRowDto row,
         string value,
         Action<string> onValueChanged)
@@ -242,7 +242,7 @@ internal static class SchemaSettingsPanelBuilder
         return toggle;
     }
 
-    private static FrameworkElement BuildEnumEditor(
+    private static ComboBox BuildEnumEditor(
         GateSettingRowDto row,
         string value,
         Action<string> onValueChanged)
@@ -281,7 +281,7 @@ internal static class SchemaSettingsPanelBuilder
         return combo;
     }
 
-    private static FrameworkElement BuildNumberEditor(
+    private static TextBox BuildNumberEditor(
         GateSettingRowDto row,
         string value,
         Action<string> onValueChanged)
@@ -299,7 +299,7 @@ internal static class SchemaSettingsPanelBuilder
         return box;
     }
 
-    private static FrameworkElement BuildTimeRangeEditor(
+    private static StackPanel BuildTimeRangeEditor(
         GateSettingRowDto row,
         string value,
         Action<string> onValueChanged)
@@ -345,7 +345,7 @@ internal static class SchemaSettingsPanelBuilder
         return panel;
     }
 
-    private static FrameworkElement BuildDayMaskEditor(
+    private static StackPanel BuildDayMaskEditor(
         GateSettingRowDto row,
         string value,
         Action<string> onValueChanged)
@@ -373,7 +373,7 @@ internal static class SchemaSettingsPanelBuilder
         return panel;
     }
 
-    private static FrameworkElement BuildRelayMaskEditor(
+    private static StackPanel BuildRelayMaskEditor(
         GateSettingRowDto row,
         string value,
         Action<string> onValueChanged,
@@ -411,7 +411,7 @@ internal static class SchemaSettingsPanelBuilder
         return panel;
     }
 
-    private static FrameworkElement BuildDateEditor(
+    private static TextBox BuildDateEditor(
         GateSettingRowDto row,
         string value,
         Action<string> onValueChanged)
@@ -429,7 +429,7 @@ internal static class SchemaSettingsPanelBuilder
         return box;
     }
 
-    private static FrameworkElement BuildDeviceEditor(
+    private static StackPanel BuildDeviceEditor(
         GateSettingRowDto row,
         string value,
         Action<string> onValueChanged)
@@ -483,7 +483,7 @@ internal static class SchemaSettingsPanelBuilder
         return panel;
     }
 
-    private static FrameworkElement BuildTextEditor(
+    private static TextBox BuildTextEditor(
         GateSettingRowDto row,
         string value,
         Action<string> onValueChanged,

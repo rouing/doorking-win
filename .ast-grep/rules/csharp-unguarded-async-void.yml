@@ -1,0 +1,24 @@
+id: csharp-unguarded-async-void
+language: csharp
+severity: error
+message: WinUI async void handler lacks UiErrorGuard (RunAsync/Report) or try/catch; unhandled exceptions in async void crash the process (0xc000027b).
+note: Wrap the body in `await UiErrorGuard.RunAsync(async () => { ... })` or an explicit `try { ... } catch (Exception ex) { UiErrorGuard.Report(ex); }`.
+files:
+  - "src/**/*.cs"
+rule:
+  kind: method_declaration
+  all:
+    - has:
+        kind: modifier
+        regex: "^async$"
+    - has:
+        kind: predefined_type
+        regex: "^void$"
+    - not:
+        any:
+          - has:
+              pattern: UiErrorGuard.$METHOD($$$)
+              stopBy: end
+          - has:
+              kind: try_statement
+              stopBy: end

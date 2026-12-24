@@ -240,7 +240,7 @@ public sealed partial class SystemSettingsViewModel
         }
     }
 
-    public Task<BridgeActionOutcome> IdentifyBridgeAsync(BridgeDeviceInfo bridge, CancellationToken ct = default, bool showInList = true) =>
+    public Task<BridgeActionOutcome> IdentifyBridgeAsync(BridgeDeviceInfo bridge, bool showInList = true, CancellationToken ct = default) =>
         RunRegistrationOpAsync(bridge.Id, async (phone, token) =>
         {
             if (bridge.Features?.Contains("identify_led") != true)
@@ -254,7 +254,7 @@ public sealed partial class SystemSettingsViewModel
                 : new BridgeActionOutcome(false, "This bridge has no identify LED.");
         }, showInList, ct);
 
-    public async Task<BridgeActionOutcome> RevokeBridgeAsync(BridgeDeviceInfo bridge, CancellationToken ct = default, bool showInList = true)
+    public async Task<BridgeActionOutcome> RevokeBridgeAsync(BridgeDeviceInfo bridge, bool showInList = true, CancellationToken ct = default)
     {
         var phone = GatePhone;
         var outcome = await RunRegistrationOpAsync(bridge.Id, async (gate, token) =>
@@ -271,7 +271,7 @@ public sealed partial class SystemSettingsViewModel
         return outcome;
     }
 
-    public Task<BridgeActionOutcome> ForgetBridgeAsync(BridgeDeviceInfo bridge, CancellationToken ct = default, bool showInList = true) =>
+    public Task<BridgeActionOutcome> ForgetBridgeAsync(BridgeDeviceInfo bridge, bool showInList = true, CancellationToken ct = default) =>
         RunRegistrationOpAsync(bridge.Id, async (phone, token) =>
         {
             var list = await _api.ForgetBridgeAsync(phone, bridge.Id, token);

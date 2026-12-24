@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Doorking.Core.Models;
@@ -199,11 +200,11 @@ public static class BridgeBleProtocol
 /// <summary>Incrementally reassembles <c>\n</c>-delimited NDJSON lines from BLE Control notifications.</summary>
 public sealed class BleNdjsonReassembler(int maxBytes = BridgeBleProtocol.MaxNdjsonLineBytes)
 {
-    private readonly MemoryStream _buffer = new();
+    private readonly List<byte> _buffer = [];
 
-    public bool IsEmpty => _buffer.Length == 0;
+    public bool IsEmpty => _buffer.Count == 0;
 
-    public void Reset() => _buffer.SetLength(0);
+    public void Reset() => _buffer.Clear();
 
     public IReadOnlyList<string> Push(ReadOnlySpan<byte> chunk)
     {
@@ -217,25 +218,24 @@ public sealed class BleNdjsonReassembler(int maxBytes = BridgeBleProtocol.MaxNdj
         {
             if (b == (byte)'\n')
             {
-                var raw = _buffer.GetBuffer();
-                var len = (int)_buffer.Length;
-                if (len > 0 && raw[len - 1] == (byte)'\r')
+                var span = CollectionsMarshal.AsSpan(_buffer);
+                if (span.Length > 0 && span[^1] == (byte)'\r')
                 {
-                    len--;
+                    span = span[..^1];
                 }
 
-                lines.Add(Encoding.UTF8.GetString(raw, 0, len));
-                _buffer.SetLength(0);
+                lines.Add(Encoding.UTF8.GetString(span));
+                _buffer.Clear();
             }
             else
             {
-                if (_buffer.Length + 1 > maxBytes)
+                if (_buffer.Count + 1 > maxBytes)
                 {
-                    _buffer.SetLength(0);
+                    _buffer.Clear();
                     throw new BridgeBleException("request_too_large");
                 }
 
-                _buffer.WriteByte(b);
+                _buffer.Add(b);
             }
         }
 

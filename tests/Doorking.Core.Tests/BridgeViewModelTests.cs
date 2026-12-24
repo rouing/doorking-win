@@ -705,7 +705,7 @@ public sealed class BridgeViewModelTests
         Task<BridgeActionOutcome> pending;
         try
         {
-            pending = settings.IdentifyBridgeAsync(bridge, cancellation.Token, showInList: false);
+            pending = settings.IdentifyBridgeAsync(bridge, showInList: false, ct: cancellation.Token);
             Assert.False(pending.IsCompleted);
             Assert.Empty(stub.Requests);
         }

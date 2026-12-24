@@ -10,7 +10,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace Doorking.WinUI.Services;
 
-public sealed class WinUiStepUpCoordinator : IStepUpCoordinator
+public sealed class WinUiStepUpCoordinator : IStepUpCoordinator, IDisposable
 {
     private readonly IServiceProvider _serviceProvider;
     private readonly DialogService _dialogService;
@@ -276,4 +276,6 @@ public sealed class WinUiStepUpCoordinator : IStepUpCoordinator
 
         return PasskeyStepUpOutcome.Cancelled;
     }
+
+    public void Dispose() => _dialogGate.Dispose();
 }

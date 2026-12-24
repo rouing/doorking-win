@@ -10,12 +10,12 @@ public abstract record WindowsHelloResult
     public sealed record Success : WindowsHelloResult;
     public sealed record Cancelled : WindowsHelloResult;
     public sealed record Unavailable : WindowsHelloResult;
-    public sealed record Error(string Message) : WindowsHelloResult;
+    public sealed record Failed(string Message) : WindowsHelloResult;
 }
 
-public sealed class WindowsHelloService
+public static class WindowsHelloService
 {
-    public async Task<bool> IsAvailableAsync()
+    public static async Task<bool> IsAvailableAsync()
     {
         try
         {
@@ -28,7 +28,7 @@ public sealed class WindowsHelloService
         }
     }
 
-    public async Task<bool> IsKeyCredentialSupportedAsync()
+    public static async Task<bool> IsKeyCredentialSupportedAsync()
     {
         try
         {
@@ -40,14 +40,14 @@ public sealed class WindowsHelloService
         }
     }
 
-    public async Task<WindowsHelloResult> VerifyUserAsync(string prompt)
+    public static async Task<WindowsHelloResult> VerifyUserAsync(string prompt)
     {
         try
         {
             var availability = await UserConsentVerifier.CheckAvailabilityAsync();
             if (availability == UserConsentVerifierAvailability.DeviceBusy)
             {
-                return new WindowsHelloResult.Error("Windows Hello is busy. Try again.");
+                return new WindowsHelloResult.Failed("Windows Hello is busy. Try again.");
             }
 
             if (availability != UserConsentVerifierAvailability.Available)
@@ -63,10 +63,10 @@ public sealed class WindowsHelloService
                 UserConsentVerificationResult.DeviceNotPresent
                     or UserConsentVerificationResult.NotConfiguredForUser
                     or UserConsentVerificationResult.DisabledByPolicy => new WindowsHelloResult.Unavailable(),
-                UserConsentVerificationResult.DeviceBusy => new WindowsHelloResult.Error("Windows Hello is busy. Try again."),
+                UserConsentVerificationResult.DeviceBusy => new WindowsHelloResult.Failed("Windows Hello is busy. Try again."),
                 UserConsentVerificationResult.RetriesExhausted =>
-                    new WindowsHelloResult.Error("Too many Windows Hello attempts. Try again."),
-                _ => new WindowsHelloResult.Error("Windows Hello verification failed."),
+                    new WindowsHelloResult.Failed("Too many Windows Hello attempts. Try again."),
+                _ => new WindowsHelloResult.Failed("Windows Hello verification failed."),
             };
         }
         catch (OperationCanceledException)
@@ -75,7 +75,7 @@ public sealed class WindowsHelloService
         }
         catch (Exception ex)
         {
-            return new WindowsHelloResult.Error($"Windows Hello verification failed: {ex.Message}");
+            return new WindowsHelloResult.Failed($"Windows Hello verification failed: {ex.Message}");
         }
     }
 }

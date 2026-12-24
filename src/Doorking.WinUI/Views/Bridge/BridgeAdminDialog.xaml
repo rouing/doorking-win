@@ -306,13 +306,13 @@
                                         Header="Tag"
                                         IsEditable="True"
                                         MinWidth="200"
-                                        ItemsSource="{x:Bind bridge:BridgeAdminHelpers.BridgeLogTagPresets}" />
+                                        ItemsSource="{x:Bind bridge:BridgeAdminHelpers.BridgeLogTagPresets, Mode=OneTime}" />
                                     <ComboBox
                                         x:Name="LogLevelCombo"
                                         AutomationProperties.AutomationId="BridgeAdminLogLevelCombo"
                                         Header="Level"
                                         MinWidth="140"
-                                        ItemsSource="{x:Bind bridge:BridgeAdminHelpers.BridgeLogLevels}" />
+                                        ItemsSource="{x:Bind bridge:BridgeAdminHelpers.BridgeLogLevels, Mode=OneTime}" />
                                     <Button
                                         AutomationProperties.AutomationId="BridgeAdminLogLevelApplyButton"
                                         Content="Apply"
@@ -435,12 +435,12 @@
                                         Message="{x:Bind helpers:XamlHelpers.SafeText(Vm.E220Error), Mode=OneWay}" />
                                     <NumberBox x:Name="E220AddressBox" AutomationProperties.AutomationId="BridgeAdminE220AddressBox" Header="Address (0-65535)" Minimum="0" Maximum="65535" SpinButtonPlacementMode="Compact" />
                                     <NumberBox x:Name="E220ChannelBox" AutomationProperties.AutomationId="BridgeAdminE220ChannelBox" Header="Channel" Minimum="0" SpinButtonPlacementMode="Compact" />
-                                    <ComboBox x:Name="E220BaudCombo" AutomationProperties.AutomationId="BridgeAdminE220BaudCombo" Header="UART baud" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220BaudOptions}" />
-                                    <ComboBox x:Name="E220ParityCombo" AutomationProperties.AutomationId="BridgeAdminE220ParityCombo" Header="UART parity" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220ParityOptions}" />
-                                    <ComboBox x:Name="E220AirRateCombo" AutomationProperties.AutomationId="BridgeAdminE220AirRateCombo" Header="Air data rate" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220AirRateOptions}" />
-                                    <ComboBox x:Name="E220PacketSizeCombo" AutomationProperties.AutomationId="BridgeAdminE220PacketSizeCombo" Header="Packet size (bytes)" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220PacketSizeOptions}" />
+                                    <ComboBox x:Name="E220BaudCombo" AutomationProperties.AutomationId="BridgeAdminE220BaudCombo" Header="UART baud" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220BaudOptions, Mode=OneTime}" />
+                                    <ComboBox x:Name="E220ParityCombo" AutomationProperties.AutomationId="BridgeAdminE220ParityCombo" Header="UART parity" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220ParityOptions, Mode=OneTime}" />
+                                    <ComboBox x:Name="E220AirRateCombo" AutomationProperties.AutomationId="BridgeAdminE220AirRateCombo" Header="Air data rate" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220AirRateOptions, Mode=OneTime}" />
+                                    <ComboBox x:Name="E220PacketSizeCombo" AutomationProperties.AutomationId="BridgeAdminE220PacketSizeCombo" Header="Packet size (bytes)" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220PacketSizeOptions, Mode=OneTime}" />
                                     <ComboBox x:Name="E220PowerCombo" AutomationProperties.AutomationId="BridgeAdminE220PowerCombo" Header="Transmit power (dBm)" />
-                                    <ComboBox x:Name="E220WorCycleCombo" AutomationProperties.AutomationId="BridgeAdminE220WorCycleCombo" Header="WOR cycle (ms)" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220WorCycleOptions}" />
+                                    <ComboBox x:Name="E220WorCycleCombo" AutomationProperties.AutomationId="BridgeAdminE220WorCycleCombo" Header="WOR cycle (ms)" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220WorCycleOptions, Mode=OneTime}" />
                                     <CheckBox x:Name="E220ChannelRssiBox" AutomationProperties.AutomationId="BridgeAdminE220ChannelRssiBox" Content="Ambient noise RSSI" />
                                     <CheckBox x:Name="E220RssiByteBox" AutomationProperties.AutomationId="BridgeAdminE220RssiByteBox" Content="Append RSSI byte" />
                                     <CheckBox x:Name="E220FixedModeBox" AutomationProperties.AutomationId="BridgeAdminE220FixedModeBox" Content="Fixed-point transmission" />
@@ -450,7 +450,7 @@
                                         x:Name="E220KeyBox"
                                         AutomationProperties.AutomationId="BridgeAdminE220KeyBox"
                                         Header="Encryption key"
-                                        PlaceholderText="{x:Bind bridge:BridgeAdminHelpers.E220KeyHelperCopy}" />
+                                        PlaceholderText="{x:Bind bridge:BridgeAdminHelpers.E220KeyHelperCopy, Mode=OneTime}" />
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <Button
                                             AutomationProperties.AutomationId="BridgeAdminE220PresetButton"
@@ -557,7 +557,7 @@
                                     SelectionChanged="OnOtaReleaseChanged">
                                     <ComboBox.ItemTemplate>
                                         <DataTemplate x:DataType="models:BridgeOtaRelease">
-                                            <TextBlock Text="{x:Bind local:BridgeAdminDialog.FormatRelease(Version, CreatedAt, SizeBytes)}" />
+                                            <TextBlock Text="{x:Bind local:BridgeAdminDialog.FormatRelease(Version, CreatedAt, SizeBytes), Mode=OneTime}" />
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
@@ -618,9 +618,9 @@
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="models:BridgeAuditEvent">
                                 <StackPanel Spacing="2" Padding="0,6">
-                                    <TextBlock Text="{x:Bind local:BridgeAdminDialog.FormatAuditHeadline(Action, Actor, CreatedAt)}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Text="{x:Bind local:BridgeAdminDialog.FormatAuditHeadline(Action, Actor, CreatedAt), Mode=OneTime}" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                     <TextBlock
-                                        Text="{x:Bind local:BridgeAdminDialog.FormatAuditDetail(Detail)}"
+                                        Text="{x:Bind local:BridgeAdminDialog.FormatAuditDetail(Detail), Mode=OneTime}"
                                         Style="{StaticResource CaptionTextBlockStyle}"
                                         FontFamily="Consolas"
                                         TextWrapping="Wrap"

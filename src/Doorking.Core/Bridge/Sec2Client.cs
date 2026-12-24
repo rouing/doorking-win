@@ -145,7 +145,7 @@ public sealed class Sec2Client
         "D87602733EC86A64521F2B18177B200CBBE117577A615D6C770988C0BAD946E2" +
         "08E24FA074E5AB3143DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF";
 
-    public static readonly BigInteger SrpN = BigInteger.Parse("0" + SrpNHex, System.Globalization.NumberStyles.HexNumber);
+    public static readonly BigInteger SrpN = BigInteger.Parse("0" + SrpNHex, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture);
     public static readonly BigInteger SrpG = new(5);
 
     private static readonly byte[] NBytes = ToBytes(SrpN, SrpByteLength);
@@ -159,6 +159,8 @@ public sealed class Sec2Client
     private byte[]? _sessionKey;
     private byte[]? _expectedM2;
 
+    /// <param name="username">SRP username sent in <c>SessionCmd0</c>.</param>
+    /// <param name="password">SRP password used to derive the session verifier.</param>
     /// <param name="clientPrivateA">Fixed private value for test vectors; random when omitted.</param>
     public Sec2Client(string username, string password, BigInteger? clientPrivateA = null)
     {

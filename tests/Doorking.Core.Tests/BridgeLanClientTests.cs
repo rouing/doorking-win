@@ -621,14 +621,16 @@ public sealed class BridgeLanClientTests
     }
 
     /// <summary>A minimal in-process bridge: independent SRP6a server side, protobuf framing and AES-GCM session.</summary>
-    private sealed class FakeSec2Device
+    private sealed class FakeSec2Device : IDisposable
     {
         private static readonly BigInteger N = Sec2Client.SrpN;
         private static readonly BigInteger G = Sec2Client.SrpG;
         private readonly string _user;
         private readonly string _password;
         private readonly byte[] _salt = Enumerable.Range(1, 16).Select(i => (byte)i).ToArray();
-        private readonly BigInteger _b = BigInteger.Parse("0fedcba0987654321fedcba0987654321", System.Globalization.NumberStyles.HexNumber);
+        private readonly BigInteger _b = BigInteger.Parse("0fedcba0987654321fedcba0987654321", System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture);
+
+        public void Dispose() => _cipher?.Dispose();
         private byte[]? _a;
         private byte[]? _bPub;
         private byte[]? _k;
@@ -746,7 +748,7 @@ public sealed class BridgeLanClientTests
 
             var m2 = SHA512.HashData([.. _a!, .. m1, .. _k!]);
             byte[] nonce = [9, 8, 7, 6, 5, 4, 3, 2, 0, 0, 0, 1];
-            _cipher = new Sec2Cipher(_k![..32], nonce);
+            _cipher = new Sec2Cipher(_k!.AsSpan(0, 32), nonce);
             return Octets(Session(3, 23, [.. Field(2, 0, m2), .. Field(3, 0, nonce)]));
         }
 

@@ -27,7 +27,7 @@ public sealed partial class SystemSettingsControl
 
     public ObservableCollection<BridgeRowItem> BridgeItems { get; } = [];
 
-    public string UnknownConnTypeNote => SystemSettingsViewModel.UnknownConnTypeNote;
+    public string UnknownConnTypeNote { get; } = SystemSettingsViewModel.UnknownConnTypeNote;
 
     public bool IsGateLoginEditable
     {

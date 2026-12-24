@@ -30,7 +30,7 @@ public sealed record BleBridgeCandidate(ulong Address, string Name, short Rssi)
 /// Security 2 on linked bridges, saves network/server settings, runs Save &amp; Claim, and flashes local OTA.
 /// Hosted by <see cref="OverlayHostService"/>.
 /// </summary>
-public sealed partial class BridgeProvisionDialog : UserControl
+public sealed partial class BridgeProvisionDialog : UserControl, IDisposable
 {
     // DNS-SD protocol id from "Enumerate devices over a network" (Windows.Devices.Enumeration).
     private const string DnssdAqs =
@@ -47,7 +47,6 @@ public sealed partial class BridgeProvisionDialog : UserControl
     private readonly SystemSettingsViewModel _settings;
     private readonly DoorkingApiClient _api;
     private readonly DialogService _dialogs;
-    private readonly WinRtBridgeBleClient _bleClient;
     private readonly BridgeLanClient _lan = new();
     private readonly CancellationTokenSource _lifetime = new();
     private readonly TaskCompletionSource _transportsClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -67,6 +66,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
     private bool _disconnectAfterOperation;
     private bool _deferredReleaseLoad;
     private bool _closed;
+    private int _disposed;
 
     public BridgeProvisionDialog(SystemSettingsViewModel settings, string? defaultServerHost)
     {
@@ -74,7 +74,6 @@ public sealed partial class BridgeProvisionDialog : UserControl
         var services = App.CurrentApp.Services;
         _api = services.GetRequiredService<DoorkingApiClient>();
         _dialogs = services.GetRequiredService<DialogService>();
-        _bleClient = services.GetRequiredService<WinRtBridgeBleClient>();
         InitializeComponent();
         LanList.ItemsSource = _lanCandidates;
         BleList.ItemsSource = _bleCandidates;
@@ -103,18 +102,25 @@ public sealed partial class BridgeProvisionDialog : UserControl
 
     private async void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        if (_closed)
+        try
         {
-            return;
-        }
+            if (_closed)
+            {
+                return;
+            }
 
-        _closed = true;
-        _lifetime.Cancel();
-        StopLanDiscovery();
-        StopBleScan();
-        if (!_busy)
+            _closed = true;
+            _lifetime.Cancel();
+            StopLanDiscovery();
+            StopBleScan();
+            if (!_busy)
+            {
+                await CloseTransportsAsync();
+            }
+        }
+        catch (Exception ex)
         {
-            await CloseTransportsAsync();
+            UiErrorGuard.Report(ex, "BridgeProvisionDialog.OnUnloaded");
         }
     }
 
@@ -225,7 +231,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
         var generation = ++_bleScanGeneration;
         try
         {
-            _bleScan = _bleClient.StartScan(ad => OnUi(() =>
+            _bleScan = WinRtBridgeBleClient.StartScan(ad => OnUi(() =>
             {
                 if (generation != _bleScanGeneration)
                 {
@@ -288,7 +294,7 @@ public sealed partial class BridgeProvisionDialog : UserControl
         Run(async ct =>
         {
             await DisconnectAsync();
-            var session = await _bleClient.ConnectAsync(candidate.Address, ct);
+            var session = await WinRtBridgeBleClient.ConnectAsync(candidate.Address, ct);
             if (_closed)
             {
                 await session.DisposeAsync();
@@ -350,29 +356,32 @@ public sealed partial class BridgeProvisionDialog : UserControl
 
     private async void OnDisconnectClick(object sender, RoutedEventArgs e)
     {
-        if (_otaCts is not null)
+        await UiErrorGuard.RunAsync(async () =>
         {
-            if (await ConfirmOtaCancellationAsync("Disconnect from bridge?",
-                "Disconnecting cancels the firmware update.", "Cancel update and disconnect", "BridgeProvisionOtaDisconnectDialog"))
+            if (_otaCts is not null)
             {
-                if (_otaCts is { } ota)
+                if (await ConfirmOtaCancellationAsync("Disconnect from bridge?",
+                    "Disconnecting cancels the firmware update.", "Cancel update and disconnect", "BridgeProvisionOtaDisconnectDialog"))
                 {
-                    _disconnectAfterOperation = true;
-                    ota.Cancel();
+                    if (_otaCts is { } ota)
+                    {
+                        _disconnectAfterOperation = true;
+                        ota.Cancel();
+                        return;
+                    }
+                }
+                else
+                {
                     return;
                 }
             }
-            else
-            {
-                return;
-            }
-        }
 
-        Run(async _ =>
-        {
-            await DisconnectAsync();
-            FeedbackBar.IsOpen = false;
-        });
+            Run(async _ =>
+            {
+                await DisconnectAsync();
+                FeedbackBar.IsOpen = false;
+            });
+        }, context: "BridgeProvisionDialog.OnDisconnectClick");
     }
 
     private async Task DisconnectAsync()
@@ -413,10 +422,20 @@ public sealed partial class BridgeProvisionDialog : UserControl
         }
         finally
         {
-            _lan.Dispose();
-            _lifetime.Dispose();
+            Dispose();
             _transportsClosed.TrySetResult();
         }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _lan.Dispose();
+        _lifetime.Dispose();
     }
 
     private void OnUseForClaimClick(object sender, RoutedEventArgs e)

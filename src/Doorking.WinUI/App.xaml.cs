@@ -21,11 +21,9 @@ public partial class App : Application
         var services = new ServiceCollection();
         services.AddSingleton<ISessionStore, DpapiSessionStore>();
         services.AddSingleton<DialogService>();
-        services.AddSingleton<WindowsHelloService>();
         services.AddSingleton<WinUiStepUpCoordinator>();
         services.AddSingleton<IStepUpCoordinator>(sp => sp.GetRequiredService<WinUiStepUpCoordinator>());
         services.AddSingleton<MediaPreviewService>();
-        services.AddSingleton<WinRtBridgeBleClient>();
         services.AddSingleton<OverlayHostService>();
         services.AddDoorkingCore();
 

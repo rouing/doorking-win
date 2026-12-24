@@ -18,10 +18,10 @@ public abstract record SessionLoadResult
 
     public sealed record Ok(SessionState State) : SessionLoadResult;
     public sealed record Missing : SessionLoadResult;
-    public sealed record Error(Exception Exception, string Message) : SessionLoadResult;
+    public sealed record Failed(Exception Exception, string Message) : SessionLoadResult;
 }
 
-public sealed class DpapiSessionStore : ISessionStore
+public sealed class DpapiSessionStore : ISessionStore, IDisposable
 {
     private static readonly byte[] Entropy = "DoorkingGate.Session.v1"u8.ToArray();
 
@@ -82,17 +82,17 @@ public sealed class DpapiSessionStore : ISessionStore
         catch (CryptographicException ex)
         {
             _lastLoadFailed = true;
-            return new SessionLoadResult.Error(ex, "Saved session could not be decrypted. Please sign in again.");
+            return new SessionLoadResult.Failed(ex, "Saved session could not be decrypted. Please sign in again.");
         }
         catch (JsonException ex)
         {
             _lastLoadFailed = true;
-            return new SessionLoadResult.Error(ex, "Saved session file is corrupted. Please sign in again.");
+            return new SessionLoadResult.Failed(ex, "Saved session file is corrupted. Please sign in again.");
         }
         catch (IOException ex)
         {
             _lastLoadFailed = true;
-            return new SessionLoadResult.Error(ex, $"Saved session could not be read: {ex.Message}");
+            return new SessionLoadResult.Failed(ex, $"Saved session could not be read: {ex.Message}");
         }
         finally
         {
@@ -106,7 +106,7 @@ public sealed class DpapiSessionStore : ISessionStore
     public async Task<SessionState> LoadAsync(CancellationToken ct = default)
     {
         var result = await TryLoadAsync(ct).ConfigureAwait(false);
-        if (result is SessionLoadResult.Error err)
+        if (result is SessionLoadResult.Failed err)
         {
             App.WriteCrashLog("DpapiSessionStore.LoadAsync", err.Exception);
         }
@@ -213,4 +213,6 @@ public sealed class DpapiSessionStore : ISessionStore
             _current = state;
         }
     }
+
+    public void Dispose() => _ioGate.Dispose();
 }

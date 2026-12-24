@@ -235,9 +235,8 @@ public static partial class Series1812ResidentHelper
     public static IReadOnlyList<int> ToggleTimeZone(IReadOnlyList<int>? current, int tz)
     {
         var list = current is null ? new List<int>() : new List<int>(current);
-        if (list.Contains(tz))
+        if (list.Remove(tz))
         {
-            list.Remove(tz);
             list.Sort();
             return list;
         }

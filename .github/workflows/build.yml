@@ -49,6 +49,21 @@ jobs:
       - name: Run Doorking.Core unit tests
         run: dotnet test tests/Doorking.Core.Tests/Doorking.Core.Tests.csproj -c Release --verbosity normal
 
+      - name: Verify Doorking.Core formatting (dotnet format)
+        run: |
+          dotnet format src/Doorking.Core/Doorking.Core.csproj --verify-no-changes
+          dotnet format tests/Doorking.Core.Tests/Doorking.Core.Tests.csproj --verify-no-changes
+
+      - name: Verify XAML formatting (XamlStyler)
+        run: |
+          dotnet tool restore
+          dotnet xstyler --directory src --recursive --passive
+
+      - name: Run ast-grep rules and tests
+        run: |
+          npx --yes --package=@ast-grep/cli@0.51.3 -- ast-grep test --skip-snapshot-tests
+          npx --yes --package=@ast-grep/cli@0.51.3 -- ast-grep scan
+
   build-winui:
     name: Build & Package WinUI (${{ matrix.arch }}, ${{ matrix.flavor }})
     runs-on: windows-latest
@@ -183,6 +198,14 @@ jobs:
           Compress-Archive -Path "symbols-staging\*.pdb" -DestinationPath "artifacts/DoorkingGate-store-${{ matrix.arch }}.appxsym.zip" -Force
           Move-Item -Path "artifacts/DoorkingGate-store-${{ matrix.arch }}.appxsym.zip" -Destination "artifacts/DoorkingGate-store-${{ matrix.arch }}.appxsym" -Force
           Write-Host "Created Store symbols archive with: $(($pdbs | ForEach-Object Name) -join ', ')"
+
+      - name: Verify WinUI formatting (dotnet format)
+        if: matrix.arch == 'x64' && matrix.flavor == 'store'
+        shell: pwsh
+        env:
+          Platform: x64
+          Configuration: Release
+        run: dotnet format src/Doorking.WinUI/Doorking.WinUI.csproj --no-restore --verify-no-changes
 
       - name: Package Direct/GitHub Release MSIX (${{ matrix.arch }})
         if: matrix.flavor == 'direct'

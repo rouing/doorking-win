@@ -45,7 +45,6 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private readonly IServiceProvider _services;
     private readonly AppShellViewModel _shellVm;
     private readonly ISessionStore _sessionStore;
-    private readonly WindowsHelloService _helloService;
     private readonly DialogService _dialogService;
     private readonly OverlayHostService _overlayHost;
     private readonly List<MenuFlyoutItem> _dynamicTrayItems = [];
@@ -72,7 +71,6 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _shellVm = _services.GetRequiredService<AppShellViewModel>();
         _sessionStore = _services.GetRequiredService<ISessionStore>();
-        _helloService = _services.GetRequiredService<WindowsHelloService>();
         _dialogService = _services.GetRequiredService<DialogService>();
 
         ShowWindowCommand = new RelayCommand(BringToFront);
@@ -155,7 +153,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         if (_sessionStore is DpapiSessionStore dpapi)
         {
             var loadResult = await dpapi.TryLoadAsync();
-            if (loadResult is SessionLoadResult.Error err)
+            if (loadResult is SessionLoadResult.Failed err)
             {
                 App.WriteCrashLog("MainWindow.InitializeAsync", err.Exception);
                 loadError = err.Message;
@@ -521,7 +519,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private async Task TryUnlockWithWindowsHelloAsync()
     {
         HelloErrorMessage = string.Empty;
-        switch (await _helloService.VerifyUserAsync("Verify your identity to unlock DoorKing Gate Manager."))
+        switch (await WindowsHelloService.VerifyUserAsync("Verify your identity to unlock DoorKing Gate Manager."))
         {
             case WindowsHelloResult.Success:
                 IsHelloLocked = false;
@@ -533,7 +531,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
             case WindowsHelloResult.Unavailable:
                 HelloErrorMessage = "Windows Hello is unavailable on this device. Sign out or enable Windows Hello in Windows Settings.";
                 break;
-            case WindowsHelloResult.Error err:
+            case WindowsHelloResult.Failed err:
                 HelloErrorMessage = err.Message;
                 break;
         }
@@ -652,7 +650,8 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         BringToFront();
     }
 
-    private async void OnTrayExitClick(object sender, RoutedEventArgs e) => await CloseAfterOverlayAsync();
+    private async void OnTrayExitClick(object sender, RoutedEventArgs e) =>
+        await UiErrorGuard.RunAsync(CloseAfterOverlayAsync, context: "MainWindow.OnTrayExitClick");
 
     private async void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
@@ -662,7 +661,7 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         args.Cancel = true;
-        await CloseAfterOverlayAsync();
+        await UiErrorGuard.RunAsync(CloseAfterOverlayAsync, context: "MainWindow.OnAppWindowClosing");
     }
 
     // A confirmed exit waits for provisioning to abort an active update and release its connections.
