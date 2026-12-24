@@ -745,7 +745,7 @@ public sealed partial class StaffShellPage
                         Phone = phone,
                         DevType = formattedDevice.Length > 0 ? devType : string.Empty,
                         DeviceNumber = formattedDevice,
-                        TimeZones = [.. selectedZones],
+                        TimeZones = (int[])[.. selectedZones],
                         RelayMode = relayModeCombo.SelectedIndex == 1 ? "hold" : "momentary",
                         Email = deviceOnly ? null : nextEmail,
                         PortalEnabled = deviceOnly ? null : (nextEmail is not null && portalToggle.IsOn),
