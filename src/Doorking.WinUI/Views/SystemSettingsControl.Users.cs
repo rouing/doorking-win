@@ -1140,61 +1140,61 @@ public sealed partial class SystemSettingsControl
             switch (pendingAction)
             {
                 case EditGateUserDialogAction.ForcePasswordReset:
-                {
-                    var hasTempPassword = !string.IsNullOrEmpty(draftTempPassword);
-                    var confirmMsg = hasTempPassword
-                        ? $"Set a temporary password for \"{user.Username}\"? Active sessions will be revoked and the user will be required to change their password on next sign-in."
-                        : $"Force a password reset for \"{user.Username}\"? Active sessions will be revoked and a reset email will be sent if configured.";
-
-                    if (!await ConfirmActionAsync("Force Password Reset", confirmMsg, "Force Reset"))
                     {
-                        continue;
-                    }
+                        var hasTempPassword = !string.IsNullOrEmpty(draftTempPassword);
+                        var confirmMsg = hasTempPassword
+                            ? $"Set a temporary password for \"{user.Username}\"? Active sessions will be revoked and the user will be required to change their password on next sign-in."
+                            : $"Force a password reset for \"{user.Username}\"? Active sessions will be revoked and a reset email will be sent if configured.";
 
-                    await _vm.ForcePasswordResetAsync(
-                        user.Username,
-                        hasTempPassword ? draftTempPassword : null);
-                    SyncFromVm(syncFormFields: false);
-                    return;
-                }
+                        if (!await ConfirmActionAsync("Force Password Reset", confirmMsg, "Force Reset"))
+                        {
+                            continue;
+                        }
+
+                        await _vm.ForcePasswordResetAsync(
+                            user.Username,
+                            hasTempPassword ? draftTempPassword : null);
+                        SyncFromVm(syncFormFields: false);
+                        return;
+                    }
 
                 case EditGateUserDialogAction.ClearMfa:
-                {
-                    var confirmMsg =
-                        $"Delete all MFA credentials for \"{user.Username}\" ({XamlHelpers.FormatMfaCounts(user.PasskeyCount, user.BiometricKeyCount)})? The user will need to re-enroll passkeys or biometric keys.";
-                    if (!await ConfirmActionAsync("Delete MFA", confirmMsg, "Delete MFA"))
                     {
-                        continue;
-                    }
+                        var confirmMsg =
+                            $"Delete all MFA credentials for \"{user.Username}\" ({XamlHelpers.FormatMfaCounts(user.PasskeyCount, user.BiometricKeyCount)})? The user will need to re-enroll passkeys or biometric keys.";
+                        if (!await ConfirmActionAsync("Delete MFA", confirmMsg, "Delete MFA"))
+                        {
+                            continue;
+                        }
 
-                    await _vm.ClearUserMfaAsync(user.Username);
-                    SyncFromVm(syncFormFields: false);
-                    return;
-                }
+                        await _vm.ClearUserMfaAsync(user.Username);
+                        SyncFromVm(syncFormFields: false);
+                        return;
+                    }
 
                 case EditGateUserDialogAction.ResendInvite:
-                {
-                    await _vm.ResendInviteAsync(user.Username);
-                    SyncFromVm(syncFormFields: false);
-                    return;
-                }
-
-                case EditGateUserDialogAction.RemoveUser:
-                {
-                    var isResidentTarget = isResident || user.PortalUnits is { Count: > 0 };
-                    var confirmMsg = isResidentTarget
-                        ? $"Remove \"{user.Username}\"? Portal access will be deactivated for their linked unit(s) and the portal user will be removed. The resident directory entry will NOT be deleted."
-                        : $"Remove \"{user.Username}\" ({user.Role}) from this gate? They will lose access to this gate immediately.";
-
-                    if (!await ConfirmActionAsync("Remove User", confirmMsg, "Remove User"))
                     {
-                        continue;
+                        await _vm.ResendInviteAsync(user.Username);
+                        SyncFromVm(syncFormFields: false);
+                        return;
                     }
 
-                    await _vm.RemoveGateUserAsync(user.Username);
-                    SyncFromVm(syncFormFields: false);
-                    return;
-                }
+                case EditGateUserDialogAction.RemoveUser:
+                    {
+                        var isResidentTarget = isResident || user.PortalUnits is { Count: > 0 };
+                        var confirmMsg = isResidentTarget
+                            ? $"Remove \"{user.Username}\"? Portal access will be deactivated for their linked unit(s) and the portal user will be removed. The resident directory entry will NOT be deleted."
+                            : $"Remove \"{user.Username}\" ({user.Role}) from this gate? They will lose access to this gate immediately.";
+
+                        if (!await ConfirmActionAsync("Remove User", confirmMsg, "Remove User"))
+                        {
+                            continue;
+                        }
+
+                        await _vm.RemoveGateUserAsync(user.Username);
+                        SyncFromVm(syncFormFields: false);
+                        return;
+                    }
 
                 default:
                     return;

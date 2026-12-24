@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <UserControl
     x:Class="Doorking.WinUI.Views.BoardSettingsControl"
     x:DefaultBindMode="OneWay"
@@ -14,7 +14,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Top Action Bar -->
+        <!--  Top Action Bar  -->
         <Grid Grid.Row="0" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -25,7 +25,10 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+            <StackPanel
+                Grid.Column="0"
+                Spacing="2"
+                VerticalAlignment="Center">
                 <TextBlock
                     Text="Edit controller settings in your working copy before sending to the board."
                     Style="{StaticResource BodyTextBlockStyle}"
@@ -88,7 +91,7 @@
             </Button>
         </Grid>
 
-        <!-- Section SelectorBar (hidden when driven by left sidebar or in 1812 schema mode) -->
+        <!--  Section SelectorBar (hidden when driven by left sidebar or in 1812 schema mode)  -->
         <SelectorBar
             x:Name="SectionSelectorBar"
             Grid.Row="1"
@@ -148,7 +151,7 @@
                 Tag="system" />
         </SelectorBar>
 
-        <!-- Feedback Banners -->
+        <!--  Feedback Banners  -->
         <StackPanel Grid.Row="2" Spacing="8">
             <InfoBar
                 x:Name="ErrorInfoBar"
@@ -167,16 +170,19 @@
                 Closed="OnBannerClosed" />
         </StackPanel>
 
-        <!-- Structured Section Host -->
+        <!--  Structured Section Host  -->
         <Grid Grid.Row="3">
-            <!-- Empty state when settings have not been pulled -->
+            <!--  Empty state when settings have not been pulled  -->
             <Border
                 Style="{StaticResource DoorkingCardBorderStyle}"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsEmptyState), Mode=OneWay}">
                 <StackPanel Spacing="6" HorizontalAlignment="Center">
-                    <TextBlock Text="No Board Settings Loaded" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+                    <TextBlock
+                        Text="No Board Settings Loaded"
+                        Style="{StaticResource SubtitleTextBlockStyle}"
+                        HorizontalAlignment="Center" />
                     <TextBlock
                         Text="Pull residents or settings from the gate controller first to edit board settings."
                         Style="{StaticResource BodyTextBlockStyle}"
@@ -186,7 +192,7 @@
                 </StackPanel>
             </Border>
 
-            <!-- 1812 Schema-Driven Settings Host -->
+            <!--  1812 Schema-Driven Settings Host  -->
             <Grid
                 x:Name="SchemaSettingsRoot"
                 RowSpacing="12"
@@ -216,14 +222,17 @@
                 </ScrollViewer>
             </Grid>
 
-            <!-- Active Section ScrollViewer (Series-30) -->
+            <!--  Active Section ScrollViewer (Series-30)  -->
             <ScrollViewer
                 x:Name="SectionScrollViewer"
                 VerticalScrollBarVisibility="Auto"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowSeries30Sections), Mode=OneWay}">
-                <StackPanel Spacing="16" HorizontalAlignment="Stretch" Padding="0,0,0,24">
+                <StackPanel
+                    Spacing="16"
+                    HorizontalAlignment="Stretch"
+                    Padding="0,0,0,24">
 
-                    <!-- Section 1: Facility Codes -->
+                    <!--  Section 1: Facility Codes  -->
                     <StackPanel
                         x:Name="FacilitySectionPanel"
                         x:Load="{x:Bind IsFacilitySectionLoaded, Mode=OneWay}"
@@ -237,14 +246,20 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                <StackPanel
+                                    Grid.Column="0"
+                                    Spacing="4"
+                                    VerticalAlignment="Center">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <TextBlock Text="Facility Codes" Style="{StaticResource SubtitleTextBlockStyle}" />
                                         <Border
                                             x:Name="FacilityEnabledModifiedBadge"
                                             Style="{StaticResource StatusBadgeBorderStyle}"
                                             Visibility="Collapsed">
-                                            <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                            <TextBlock
+                                                Text="Modified"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource WarningAccentBrush}" />
                                         </Border>
                                     </StackPanel>
                                     <TextBlock
@@ -273,14 +288,17 @@
                             </Grid>
                         </Border>
 
-                        <!-- Hidden completely when facilityEnabled != "Yes" -->
+                        <!--  Hidden completely when facilityEnabled != "Yes"  -->
                         <Border
                             x:Name="FacilityCodesGridBorder"
                             Style="{StaticResource DoorkingCardBorderStyle}"
                             Visibility="Collapsed">
                             <StackPanel Spacing="12">
                                 <TextBlock Text="Allowed Facility Codes (0–255)" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <Grid x:Name="FacilityCodesGrid" ColumnSpacing="16" RowSpacing="12">
+                                <Grid
+                                    x:Name="FacilityCodesGrid"
+                                    ColumnSpacing="16"
+                                    RowSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="*" />
@@ -290,7 +308,7 @@
                         </Border>
                     </StackPanel>
 
-                    <!-- Section 2: Holidays -->
+                    <!--  Section 2: Holidays  -->
                     <StackPanel
                         x:Name="HolidaysSectionPanel"
                         x:Load="{x:Bind IsHolidaysSectionLoaded, Mode=OneWay}"
@@ -304,14 +322,20 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
-                                    <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                    <StackPanel
+                                        Grid.Column="0"
+                                        Spacing="4"
+                                        VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <TextBlock Text="Holidays for Security Levels" Style="{StaticResource SubtitleTextBlockStyle}" />
                                             <Border
                                                 x:Name="HolidaysForSecurityModifiedBadge"
                                                 Style="{StaticResource StatusBadgeBorderStyle}"
                                                 Visibility="Collapsed">
-                                                <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                                <TextBlock
+                                                    Text="Modified"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource WarningAccentBrush}" />
                                             </Border>
                                         </StackPanel>
                                         <TextBlock
@@ -365,7 +389,7 @@
                         </Border>
                     </StackPanel>
 
-                    <!-- Section 3: Security -->
+                    <!--  Section 3: Security  -->
                     <StackPanel
                         x:Name="SecuritySectionPanel"
                         x:Load="{x:Bind IsSecuritySectionLoaded, Mode=OneWay}"
@@ -378,7 +402,10 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                <StackPanel
+                                    Grid.Column="0"
+                                    Spacing="4"
+                                    VerticalAlignment="Center">
                                     <TextBlock Text="Security Levels" Style="{StaticResource SubtitleTextBlockStyle}" />
                                     <TextBlock
                                         Text="Configure up to 4 time zones per security level (Levels 02–30) specifying permitted hours, days, and relays."
@@ -400,7 +427,7 @@
                         <StackPanel x:Name="SecurityTzPanel" Spacing="12" />
                     </StackPanel>
 
-                    <!-- Section 4: Hold Open -->
+                    <!--  Section 4: Hold Open  -->
                     <StackPanel
                         x:Name="HoldOpenSectionPanel"
                         x:Load="{x:Bind IsHoldOpenSectionLoaded, Mode=OneWay}"
@@ -413,7 +440,10 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                <StackPanel
+                                    Grid.Column="0"
+                                    Spacing="4"
+                                    VerticalAlignment="Center">
                                     <TextBlock Text="Hold Open Schedules" Style="{StaticResource SubtitleTextBlockStyle}" />
                                     <TextBlock
                                         Text="Automatically hold selected openable relays open during scheduled windows (Rows #1–#7 and Holiday)."
@@ -435,7 +465,7 @@
                         <StackPanel x:Name="HoldOpenPanel" Spacing="12" />
                     </StackPanel>
 
-                    <!-- Section 5: Display -->
+                    <!--  Section 5: Display  -->
                     <StackPanel
                         x:Name="DisplaySectionPanel"
                         x:Load="{x:Bind IsDisplaySectionLoaded, Mode=OneWay}"
@@ -448,7 +478,10 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                <StackPanel
+                                    Grid.Column="0"
+                                    Spacing="4"
+                                    VerticalAlignment="Center">
                                     <TextBlock Text="LCD Display Mode" Style="{StaticResource SubtitleTextBlockStyle}" />
                                     <TextBlock
                                         Text="Select your controller's display type. Auto-detected from current board settings."
@@ -477,7 +510,7 @@
                             </Grid>
                         </Border>
 
-                        <!-- 2-Line Display Group (hidden when 8-Line active) -->
+                        <!--  2-Line Display Group (hidden when 8-Line active)  -->
                         <Border
                             x:Name="DisplayTwoLinePanel"
                             Style="{StaticResource DoorkingCardBorderStyle}"
@@ -492,11 +525,28 @@
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="System Message" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                                        <Border x:Name="SystemMessageModifiedBadge" Grid.Column="1" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
-                                            <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                        <TextBlock
+                                            Grid.Column="0"
+                                            Text="System Message"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                            VerticalAlignment="Center" />
+                                        <Border
+                                            x:Name="SystemMessageModifiedBadge"
+                                            Grid.Column="1"
+                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                            Visibility="Collapsed">
+                                            <TextBlock
+                                                Text="Modified"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource WarningAccentBrush}" />
                                         </Border>
-                                        <TextBlock x:Name="SystemMessageCountText" Grid.Column="2" Text="0 / 27" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
+                                        <TextBlock
+                                            x:Name="SystemMessageCountText"
+                                            Grid.Column="2"
+                                            Text="0 / 27"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            VerticalAlignment="Center" />
                                     </Grid>
                                     <TextBox
                                         x:Name="SystemMessageTextBox"
@@ -513,11 +563,28 @@
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="System Instruction" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                                        <Border x:Name="SystemInstructionModifiedBadge" Grid.Column="1" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
-                                            <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                        <TextBlock
+                                            Grid.Column="0"
+                                            Text="System Instruction"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                            VerticalAlignment="Center" />
+                                        <Border
+                                            x:Name="SystemInstructionModifiedBadge"
+                                            Grid.Column="1"
+                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                            Visibility="Collapsed">
+                                            <TextBlock
+                                                Text="Modified"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource WarningAccentBrush}" />
                                         </Border>
-                                        <TextBlock x:Name="SystemInstructionCountText" Grid.Column="2" Text="0 / 52" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
+                                        <TextBlock
+                                            x:Name="SystemInstructionCountText"
+                                            Grid.Column="2"
+                                            Text="0 / 52"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            VerticalAlignment="Center" />
                                     </Grid>
                                     <TextBox
                                         x:Name="SystemInstructionTextBox"
@@ -529,7 +596,7 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- 8-Line Display Group (hidden when 2-Line active) -->
+                        <!--  8-Line Display Group (hidden when 2-Line active)  -->
                         <StackPanel
                             x:Name="DisplayEightLinePanel"
                             Spacing="12"
@@ -550,7 +617,7 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <!-- Section 6: Anti-Pass Back -->
+                    <!--  Section 6: Anti-Pass Back  -->
                     <StackPanel
                         x:Name="ApbSectionPanel"
                         x:Load="{x:Bind IsApbSectionLoaded, Mode=OneWay}"
@@ -563,11 +630,20 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                <StackPanel
+                                    Grid.Column="0"
+                                    Spacing="4"
+                                    VerticalAlignment="Center">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <TextBlock Text="True Anti-Pass Back Mode" Style="{StaticResource SubtitleTextBlockStyle}" />
-                                        <Border x:Name="ApbModeModifiedBadge" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
-                                            <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                        <Border
+                                            x:Name="ApbModeModifiedBadge"
+                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                            Visibility="Collapsed">
+                                            <TextBlock
+                                                Text="Modified"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource WarningAccentBrush}" />
                                         </Border>
                                     </StackPanel>
                                     <TextBlock
@@ -592,9 +668,12 @@
                             </Grid>
                         </Border>
 
-                        <!-- ALL other APB cards hidden when apbMode == "Off" -->
-                        <StackPanel x:Name="ApbDetailsPanel" Spacing="12" Visibility="Collapsed">
-                            <!-- Entry & Exit Relays -->
+                        <!--  ALL other APB cards hidden when apbMode == "Off"  -->
+                        <StackPanel
+                            x:Name="ApbDetailsPanel"
+                            Spacing="12"
+                            Visibility="Collapsed">
+                            <!--  Entry & Exit Relays  -->
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -609,11 +688,28 @@
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="Entry Relays (In)" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                                            <Border x:Name="ApbRelaysInModifiedBadge" Grid.Column="1" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
-                                                <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                            <TextBlock
+                                                Grid.Column="0"
+                                                Text="Entry Relays (In)"
+                                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                VerticalAlignment="Center" />
+                                            <Border
+                                                x:Name="ApbRelaysInModifiedBadge"
+                                                Grid.Column="1"
+                                                Style="{StaticResource StatusBadgeBorderStyle}"
+                                                Visibility="Collapsed">
+                                                <TextBlock
+                                                    Text="Modified"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource WarningAccentBrush}" />
                                             </Border>
-                                            <TextBlock x:Name="ApbRelaysInCountText" Grid.Column="2" Text="0 / 10" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
+                                            <TextBlock
+                                                x:Name="ApbRelaysInCountText"
+                                                Grid.Column="2"
+                                                Text="0 / 10"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}"
+                                                VerticalAlignment="Center" />
                                         </Grid>
                                         <StackPanel x:Name="ApbRelaysInPanel" Spacing="4" />
                                     </StackPanel>
@@ -627,24 +723,47 @@
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="Exit Relays (Out)" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                                            <Border x:Name="ApbRelaysOutModifiedBadge" Grid.Column="1" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
-                                                <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                            <TextBlock
+                                                Grid.Column="0"
+                                                Text="Exit Relays (Out)"
+                                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                VerticalAlignment="Center" />
+                                            <Border
+                                                x:Name="ApbRelaysOutModifiedBadge"
+                                                Grid.Column="1"
+                                                Style="{StaticResource StatusBadgeBorderStyle}"
+                                                Visibility="Collapsed">
+                                                <TextBlock
+                                                    Text="Modified"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource WarningAccentBrush}" />
                                             </Border>
-                                            <TextBlock x:Name="ApbRelaysOutCountText" Grid.Column="2" Text="0 / 10" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
+                                            <TextBlock
+                                                x:Name="ApbRelaysOutCountText"
+                                                Grid.Column="2"
+                                                Text="0 / 10"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}"
+                                                VerticalAlignment="Center" />
                                         </Grid>
                                         <StackPanel x:Name="ApbRelaysOutPanel" Spacing="4" />
                                     </StackPanel>
                                 </Border>
                             </Grid>
 
-                            <!-- Counter Reset -->
+                            <!--  Counter Reset  -->
                             <Border Style="{StaticResource DoorkingCardBorderStyle}">
                                 <StackPanel Spacing="12">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <TextBlock Text="Facility Counter Reset" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <Border x:Name="ApbCounterModifiedBadge" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
-                                            <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                        <Border
+                                            x:Name="ApbCounterModifiedBadge"
+                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                            Visibility="Collapsed">
+                                            <TextBlock
+                                                Text="Modified"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource WarningAccentBrush}" />
                                         </Border>
                                     </StackPanel>
 
@@ -681,7 +800,7 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Re-Sync -->
+                            <!--  Re-Sync  -->
                             <Border Style="{StaticResource DoorkingCardBorderStyle}">
                                 <StackPanel Spacing="12">
                                     <Grid ColumnSpacing="12">
@@ -690,11 +809,20 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
 
-                                        <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                        <StackPanel
+                                            Grid.Column="0"
+                                            Spacing="4"
+                                            VerticalAlignment="Center">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <TextBlock Text="Re-Sync Devices" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                                <Border x:Name="ApbResyncModifiedBadge" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
-                                                    <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                                <Border
+                                                    x:Name="ApbResyncModifiedBadge"
+                                                    Style="{StaticResource StatusBadgeBorderStyle}"
+                                                    Visibility="Collapsed">
+                                                    <TextBlock
+                                                        Text="Modified"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource WarningAccentBrush}" />
                                                 </Border>
                                             </StackPanel>
                                             <TextBlock
@@ -714,8 +842,11 @@
                                             Toggled="OnApbResyncAllToggled" />
                                     </Grid>
 
-                                    <!-- Hidden when apbResyncAll != "Yes" -->
-                                    <StackPanel x:Name="ApbResyncSlotsContainer" Spacing="8" Visibility="Collapsed">
+                                    <!--  Hidden when apbResyncAll != "Yes"  -->
+                                    <StackPanel
+                                        x:Name="ApbResyncSlotsContainer"
+                                        Spacing="8"
+                                        Visibility="Collapsed">
                                         <TextBlock
                                             Text="Re-Sync Unit Slots (optional, up to 5 device IDs 1–65535)"
                                             Style="{StaticResource CaptionTextBlockStyle}"
@@ -733,7 +864,7 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Scheduled Re-Sync -->
+                            <!--  Scheduled Re-Sync  -->
                             <Border Style="{StaticResource DoorkingCardBorderStyle}">
                                 <StackPanel Spacing="12">
                                     <Grid ColumnSpacing="12">
@@ -742,11 +873,20 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
 
-                                        <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                        <StackPanel
+                                            Grid.Column="0"
+                                            Spacing="4"
+                                            VerticalAlignment="Center">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <TextBlock Text="Scheduled Re-Sync All" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                                <Border x:Name="ApbScheduleModifiedBadge" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
-                                                    <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                                <Border
+                                                    x:Name="ApbScheduleModifiedBadge"
+                                                    Style="{StaticResource StatusBadgeBorderStyle}"
+                                                    Visibility="Collapsed">
+                                                    <TextBlock
+                                                        Text="Modified"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource WarningAccentBrush}" />
                                                 </Border>
                                             </StackPanel>
                                             <TextBlock
@@ -766,8 +906,11 @@
                                             Toggled="OnApbScheduleEnabledToggled" />
                                     </Grid>
 
-                                    <!-- Hidden when apbScheduleEnabled != "Yes" -->
-                                    <StackPanel x:Name="ApbScheduleDetailsPanel" Spacing="12" Visibility="Collapsed">
+                                    <!--  Hidden when apbScheduleEnabled != "Yes"  -->
+                                    <StackPanel
+                                        x:Name="ApbScheduleDetailsPanel"
+                                        Spacing="12"
+                                        Visibility="Collapsed">
                                         <TimePicker
                                             x:Name="ApbScheduleTimePicker"
                                             AutomationProperties.AutomationId="BoardApbScheduleTimePicker"
@@ -776,8 +919,14 @@
                                             SelectedTimeChanged="OnApbScheduleTimeChanged" />
 
                                         <StackPanel Spacing="6">
-                                            <TextBlock Text="Days of Week" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
-                                            <StackPanel x:Name="ApbScheduleDaysPanel" Orientation="Horizontal" Spacing="6" />
+                                            <TextBlock
+                                                Text="Days of Week"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}" />
+                                            <StackPanel
+                                                x:Name="ApbScheduleDaysPanel"
+                                                Orientation="Horizontal"
+                                                Spacing="6" />
                                         </StackPanel>
                                     </StackPanel>
                                 </StackPanel>
@@ -785,23 +934,32 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <!-- Section 7: System -->
+                    <!--  Section 7: System  -->
                     <StackPanel
                         x:Name="SystemSectionPanel"
                         x:Load="{x:Bind IsSystemSectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSystemSection), Mode=OneWay}">
-                        <!-- Editable System Settings -->
+                        <!--  Editable System Settings  -->
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
                             <StackPanel Spacing="14">
                                 <TextBlock Text="Controller Calling &amp; Dialing" Style="{StaticResource SubtitleTextBlockStyle}" />
 
-                                <!-- Talk Time -->
+                                <!--  Talk Time  -->
                                 <StackPanel Spacing="6">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <TextBlock Text="Talk Time (m:ss)" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                                        <Border x:Name="TalkTimeModifiedBadge" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
-                                            <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                        <TextBlock
+                                            Text="Talk Time (m:ss)"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                            VerticalAlignment="Center" />
+                                        <Border
+                                            x:Name="TalkTimeModifiedBadge"
+                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                            Visibility="Collapsed">
+                                            <TextBlock
+                                                Text="Modified"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource WarningAccentBrush}" />
                                         </Border>
                                     </StackPanel>
 
@@ -844,12 +1002,21 @@
                                     </Grid>
                                 </StackPanel>
 
-                                <!-- Outside Line Digit -->
+                                <!--  Outside Line Digit  -->
                                 <StackPanel x:Name="OutsideLineDigitPanel" Spacing="6">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <TextBlock Text="Outside Line Digit" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                                        <Border x:Name="OutsideLineModifiedBadge" Style="{StaticResource StatusBadgeBorderStyle}" Visibility="Collapsed">
-                                            <TextBlock Text="Modified" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                        <TextBlock
+                                            Text="Outside Line Digit"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                            VerticalAlignment="Center" />
+                                        <Border
+                                            x:Name="OutsideLineModifiedBadge"
+                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                            Visibility="Collapsed">
+                                            <TextBlock
+                                                Text="Modified"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource WarningAccentBrush}" />
                                         </Border>
                                     </StackPanel>
 
@@ -874,7 +1041,7 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Read-Only Hardware & Diagnostics -->
+                        <!--  Read-Only Hardware & Diagnostics  -->
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
                             <StackPanel Spacing="10">
                                 <TextBlock Text="Hardware &amp; Diagnostics (Read-Only)" Style="{StaticResource SubtitleTextBlockStyle}" />
@@ -883,7 +1050,7 @@
                         </Border>
                     </StackPanel>
 
-                    <!-- Section 8: Relay Settings (Timing, Tones, Entry Code Range & Inline Relay Names) -->
+                    <!--  Section 8: Relay Settings (Timing, Tones, Entry Code Range & Inline Relay Names)  -->
                     <StackPanel
                         x:Name="RelaysSectionPanel"
                         x:Load="{x:Bind IsRelaysSectionLoaded, Mode=OneWay}"
@@ -896,7 +1063,10 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                <StackPanel
+                                    Grid.Column="0"
+                                    Spacing="4"
+                                    VerticalAlignment="Center">
                                     <TextBlock Text="Relay Settings" Style="{StaticResource SubtitleTextBlockStyle}" />
                                     <TextBlock
                                         Text="Configure strike time, open tones, entry code ranges, activation flags, and custom relay display names."
@@ -927,7 +1097,7 @@
                         <StackPanel x:Name="RelaySettingsPanel" Spacing="12" />
                     </StackPanel>
 
-                    <!-- Section 9: Elevator Reference (ER1-ER8) -->
+                    <!--  Section 9: Elevator Reference (ER1-ER8)  -->
                     <StackPanel
                         x:Name="ElevatorSectionPanel"
                         x:Load="{x:Bind IsElevatorSectionLoaded, Mode=OneWay}"
@@ -940,7 +1110,10 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                <StackPanel
+                                    Grid.Column="0"
+                                    Spacing="4"
+                                    VerticalAlignment="Center">
                                     <TextBlock Text="Elevator Reference (ER1–ER8)" Style="{StaticResource SubtitleTextBlockStyle}" />
                                     <TextBlock
                                         Text="Choose which elevators (1–8) a visitor may use and how long the resident's floor button remains active (seconds)."
@@ -964,7 +1137,7 @@
                         </Border>
                     </StackPanel>
 
-                    <!-- Section 10: Relay / Elevator -->
+                    <!--  Section 10: Relay / Elevator  -->
                     <StackPanel
                         x:Name="RelayElevatorSectionPanel"
                         x:Load="{x:Bind IsRelayElevatorSectionLoaded, Mode=OneWay}"
@@ -977,7 +1150,10 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                <StackPanel
+                                    Grid.Column="0"
+                                    Spacing="4"
+                                    VerticalAlignment="Center">
                                     <TextBlock Text="Relay / Elevator Mapping" Style="{StaticResource SubtitleTextBlockStyle}" />
                                     <TextBlock
                                         Text="Select which elevators (1–8) each relay controls. Tracker relays appear when enabled on the Live Relays page."

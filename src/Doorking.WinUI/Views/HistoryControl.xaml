@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <UserControl
     x:Class="Doorking.WinUI.Views.HistoryControl"
     x:DefaultBindMode="OneWay"
@@ -15,7 +15,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Header & SelectorBar -->
+        <!--  Header & SelectorBar  -->
         <Grid Grid.Row="0" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -63,7 +63,7 @@
             </Button>
         </Grid>
 
-        <!-- Feedback Banners -->
+        <!--  Feedback Banners  -->
         <StackPanel Grid.Row="1" Spacing="8">
             <InfoBar
                 Severity="Error"
@@ -80,9 +80,9 @@
                 Closed="OnBannerClosed" />
         </StackPanel>
 
-        <!-- Tab Content Host -->
+        <!--  Tab Content Host  -->
         <Grid Grid.Row="2">
-            <!-- Tab 0: Change History -->
+            <!--  Tab 0: Change History  -->
             <Grid Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsEventsTab), Mode=OneWay}">
                 <ListView
                     x:Name="HistoryEventsListView"
@@ -110,10 +110,21 @@
                                         <StackPanel Grid.Column="0" Spacing="2">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <TextBlock Text="{x:Bind vm:HistoryViewModel.FormatEventAction(Action)}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                                <TextBlock Text="{x:Bind User}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
-                                                <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(Time)}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
+                                                <TextBlock
+                                                    Text="{x:Bind User}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                                    VerticalAlignment="Center" />
+                                                <TextBlock
+                                                    Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(Time)}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Foreground="{ThemeResource SubtleTextBrush}"
+                                                    VerticalAlignment="Center" />
                                             </StackPanel>
-                                            <TextBlock Text="{x:Bind Summary}" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" />
+                                            <TextBlock
+                                                Text="{x:Bind Summary}"
+                                                Style="{StaticResource BodyTextBlockStyle}"
+                                                TextWrapping="Wrap" />
                                         </StackPanel>
 
                                         <Border
@@ -147,10 +158,8 @@
                                         Foreground="{ThemeResource WarningAccentBrush}"
                                         Visibility="{x:Bind helpers:XamlHelpers.RevertedByToVisibility(RevertedBy)}" />
 
-                                    <!-- Field Diffs -->
-                                    <ItemsRepeater
-                                        ItemsSource="{x:Bind Details}"
-                                        Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(Details.Count)}">
+                                    <!--  Field Diffs  -->
+                                    <ItemsRepeater ItemsSource="{x:Bind Details}" Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(Details.Count)}">
                                         <ItemsRepeater.Layout>
                                             <StackLayout Spacing="6" />
                                         </ItemsRepeater.Layout>
@@ -161,12 +170,8 @@
                                                     CornerRadius="{ThemeResource ControlCornerRadius}"
                                                     Padding="10,6">
                                                     <StackPanel Spacing="4">
-                                                        <TextBlock
-                                                            Text="{x:Bind helpers:XamlHelpers.FormatSendChangeSummary(Label, Change)}"
-                                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                                        <ItemsRepeater
-                                                            ItemsSource="{x:Bind Fields}"
-                                                            Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(Fields.Count)}">
+                                                        <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatSendChangeSummary(Label, Change)}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                        <ItemsRepeater ItemsSource="{x:Bind Fields}" Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(Fields.Count)}">
                                                             <ItemsRepeater.Layout>
                                                                 <StackLayout Spacing="2" />
                                                             </ItemsRepeater.Layout>
@@ -200,10 +205,8 @@
                     Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(EventItems.Count), Mode=OneWay}" />
             </Grid>
 
-            <!-- Tab 1: Past Pulls (+ Collapsible Login Audit below) -->
-            <Grid
-                RowSpacing="12"
-                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsPullsTab), Mode=OneWay}">
+            <!--  Tab 1: Past Pulls (+ Collapsible Login Audit below)  -->
+            <Grid RowSpacing="12" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsPullsTab), Mode=OneWay}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
@@ -232,10 +235,11 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
-                                    <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
-                                        <TextBlock
-                                            Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(PulledAt)}"
-                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <StackPanel
+                                        Grid.Column="0"
+                                        Spacing="4"
+                                        VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatLocalDateTime(PulledAt)}" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <TextBlock
                                                 Text="{x:Bind helpers:XamlHelpers.FormatFallback(Actor, 'Scheduled')}"
@@ -279,9 +283,9 @@
                     VerticalAlignment="Center"
                     Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(PullItems.Count), Mode=OneWay}" />
 
-                <!-- Admin Audit & Delivery Logs (collapsed by default, lazy-loaded on expand) -->
+                <!--  Admin Audit & Delivery Logs (collapsed by default, lazy-loaded on expand)  -->
                 <StackPanel Grid.Row="1" Spacing="8">
-                    <!-- Login Audit -->
+                    <!--  Login Audit  -->
                     <Expander
                         x:Name="LoginAuditExpander"
                         AutomationProperties.AutomationId="HistoryLoginAuditExpander"
@@ -340,12 +344,30 @@
                                         <ColumnDefinition Width="116" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="Date &amp; Time" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock Grid.Column="1" Text="User / Identifier" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock Grid.Column="2" Text="Method" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock Grid.Column="3" Text="Outcome" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock Grid.Column="4" Text="IP Address" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock Grid.Column="5" Text="Reason" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        Grid.Column="0"
+                                        Text="Date &amp; Time"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        Text="User / Identifier"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        Grid.Column="2"
+                                        Text="Method"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        Grid.Column="3"
+                                        Text="Outcome"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        Grid.Column="4"
+                                        Text="IP Address"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        Grid.Column="5"
+                                        Text="Reason"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 </Grid>
                             </Border>
 
@@ -426,7 +448,7 @@
                         </StackPanel>
                     </Expander>
 
-                    <!-- Email Delivery Log -->
+                    <!--  Email Delivery Log  -->
                     <Expander
                         x:Name="EmailDeliveryLogExpander"
                         AutomationProperties.AutomationId="HistoryEmailDeliveryLogExpander"
@@ -484,11 +506,26 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="92" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="Date &amp; Time" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock Grid.Column="1" Text="Recipient" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock Grid.Column="2" Text="Category / Kind" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock Grid.Column="3" Text="Subject" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock Grid.Column="4" Text="Status" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        Grid.Column="0"
+                                        Text="Date &amp; Time"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        Text="Recipient"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        Grid.Column="2"
+                                        Text="Category / Kind"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        Grid.Column="3"
+                                        Text="Subject"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        Grid.Column="4"
+                                        Text="Status"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 </Grid>
                             </Border>
 

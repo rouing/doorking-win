@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <UserControl
     x:Class="Doorking.WinUI.Views.Bridge.BridgeAdminDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -12,8 +12,14 @@
     Unloaded="OnUnloaded">
 
     <UserControl.Resources>
-        <Style x:Key="AdminSectionTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextBlockStyle}" />
-        <Style x:Key="AdminMonoTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}">
+        <Style
+            x:Key="AdminSectionTitleStyle"
+            TargetType="TextBlock"
+            BasedOn="{StaticResource BodyStrongTextBlockStyle}" />
+        <Style
+            x:Key="AdminMonoTextStyle"
+            TargetType="TextBlock"
+            BasedOn="{StaticResource BodyTextBlockStyle}">
             <Setter Property="FontFamily" Value="Consolas" />
             <Setter Property="IsTextSelectionEnabled" Value="True" />
             <Setter Property="TextWrapping" Value="Wrap" />
@@ -58,7 +64,7 @@
             AutomationProperties.AutomationId="BridgeAdminTabsPivot"
             SelectionChanged="OnTabSelectionChanged">
 
-            <!-- 1. Status -->
+            <!--  1. Status  -->
             <PivotItem Header="Status" AutomationProperties.AutomationId="BridgeAdminStatusTab">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="12" Padding="0,8,12,12">
@@ -86,10 +92,13 @@
                                 Style="{StaticResource AdminMonoTextStyle}" />
                         </Border>
 
-                        <!-- Registration danger zone -->
+                        <!--  Registration danger zone  -->
                         <Border Style="{StaticResource DoorkingCardBorderStyle}" BorderBrush="{ThemeResource DangerAccentBrush}">
                             <StackPanel Spacing="8">
-                                <TextBlock Text="Registration" Style="{StaticResource AdminSectionTitleStyle}" Foreground="{ThemeResource DangerAccentBrush}" />
+                                <TextBlock
+                                    Text="Registration"
+                                    Style="{StaticResource AdminSectionTitleStyle}"
+                                    Foreground="{ThemeResource DangerAccentBrush}" />
                                 <TextBlock
                                     Text="Revoking disconnects the bridge from this gate immediately. Forgetting removes a revoked bridge from the list."
                                     Style="{StaticResource CaptionTextBlockStyle}"
@@ -114,7 +123,7 @@
                 </ScrollViewer>
             </PivotItem>
 
-            <!-- 2. Logs -->
+            <!--  2. Logs  -->
             <PivotItem Header="Logs" AutomationProperties.AutomationId="BridgeAdminLogsTab">
                 <Grid RowSpacing="8" Padding="0,8,12,12">
                     <Grid.RowDefinitions>
@@ -161,7 +170,7 @@
                 </Grid>
             </PivotItem>
 
-            <!-- 3. Network & Server -->
+            <!--  3. Network & Server  -->
             <PivotItem Header="Network &amp; Server" AutomationProperties.AutomationId="BridgeAdminNetworkTab">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="12" Padding="0,8,12,12">
@@ -181,35 +190,78 @@
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
                             <StackPanel Spacing="8">
                                 <TextBlock Text="Ethernet / IPv4" Style="{StaticResource AdminSectionTitleStyle}" />
-                                <TextBox x:Name="HostnameBox" AutomationProperties.AutomationId="BridgeAdminHostnameBox" Header="Hostname" MaxLength="32" />
-                                <ComboBox x:Name="NetModeCombo" AutomationProperties.AutomationId="BridgeAdminNetModeCombo" Header="IPv4 mode" SelectionChanged="OnNetModeChanged">
+                                <TextBox
+                                    x:Name="HostnameBox"
+                                    AutomationProperties.AutomationId="BridgeAdminHostnameBox"
+                                    Header="Hostname"
+                                    MaxLength="32" />
+                                <ComboBox
+                                    x:Name="NetModeCombo"
+                                    AutomationProperties.AutomationId="BridgeAdminNetModeCombo"
+                                    Header="IPv4 mode"
+                                    SelectionChanged="OnNetModeChanged">
                                     <ComboBoxItem Content="DHCP" Tag="dhcp" />
                                     <ComboBoxItem Content="Static" Tag="static" />
                                 </ComboBox>
                                 <StackPanel x:Name="StaticIpPanel" Spacing="8">
-                                    <TextBox x:Name="IpBox" AutomationProperties.AutomationId="BridgeAdminIpBox" Header="IP address" PlaceholderText="192.168.1.50" />
-                                    <TextBox x:Name="MaskBox" AutomationProperties.AutomationId="BridgeAdminMaskBox" Header="Netmask" PlaceholderText="255.255.255.0" />
-                                    <TextBox x:Name="GwBox" AutomationProperties.AutomationId="BridgeAdminGatewayBox" Header="Gateway" />
-                                    <TextBox x:Name="DnsBox" AutomationProperties.AutomationId="BridgeAdminDnsBox" Header="DNS" />
+                                    <TextBox
+                                        x:Name="IpBox"
+                                        AutomationProperties.AutomationId="BridgeAdminIpBox"
+                                        Header="IP address"
+                                        PlaceholderText="192.168.1.50" />
+                                    <TextBox
+                                        x:Name="MaskBox"
+                                        AutomationProperties.AutomationId="BridgeAdminMaskBox"
+                                        Header="Netmask"
+                                        PlaceholderText="255.255.255.0" />
+                                    <TextBox
+                                        x:Name="GwBox"
+                                        AutomationProperties.AutomationId="BridgeAdminGatewayBox"
+                                        Header="Gateway" />
+                                    <TextBox
+                                        x:Name="DnsBox"
+                                        AutomationProperties.AutomationId="BridgeAdminDnsBox"
+                                        Header="DNS" />
                                 </StackPanel>
-                                <ComboBox x:Name="EthPhyCombo" AutomationProperties.AutomationId="BridgeAdminEthPhyCombo" Header="Ethernet link speed">
+                                <ComboBox
+                                    x:Name="EthPhyCombo"
+                                    AutomationProperties.AutomationId="BridgeAdminEthPhyCombo"
+                                    Header="Ethernet link speed">
                                     <ComboBoxItem Content="Auto" Tag="0" />
                                     <ComboBoxItem Content="100 Mbit full duplex" Tag="1" />
                                     <ComboBoxItem Content="100 Mbit half duplex" Tag="2" />
                                     <ComboBoxItem Content="10 Mbit full duplex" Tag="3" />
                                     <ComboBoxItem Content="10 Mbit half duplex" Tag="4" />
                                 </ComboBox>
-                                <TextBox x:Name="DnsPrimaryBox" AutomationProperties.AutomationId="BridgeAdminDnsPrimaryBox" Header="Primary DNS override (optional)" />
-                                <TextBox x:Name="DnsBackupBox" AutomationProperties.AutomationId="BridgeAdminDnsBackupBox" Header="Backup DNS override (optional)" />
+                                <TextBox
+                                    x:Name="DnsPrimaryBox"
+                                    AutomationProperties.AutomationId="BridgeAdminDnsPrimaryBox"
+                                    Header="Primary DNS override (optional)" />
+                                <TextBox
+                                    x:Name="DnsBackupBox"
+                                    AutomationProperties.AutomationId="BridgeAdminDnsBackupBox"
+                                    Header="Backup DNS override (optional)" />
                             </StackPanel>
                         </Border>
 
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
                             <StackPanel Spacing="8">
                                 <TextBlock Text="Server and discovery" Style="{StaticResource AdminSectionTitleStyle}" />
-                                <TextBox x:Name="ServerHostBox" AutomationProperties.AutomationId="BridgeAdminServerHostBox" Header="Server host (optional :443)" PlaceholderText="gates.example.com" MaxLength="131" />
-                                <ToggleSwitch x:Name="MdnsToggle" AutomationProperties.AutomationId="BridgeAdminMdnsToggle" Header="mDNS (.local) announcement" />
-                                <TextBox x:Name="MdnsHostnameBox" AutomationProperties.AutomationId="BridgeAdminMdnsHostnameBox" Header="mDNS hostname override (optional)" MaxLength="32" />
+                                <TextBox
+                                    x:Name="ServerHostBox"
+                                    AutomationProperties.AutomationId="BridgeAdminServerHostBox"
+                                    Header="Server host (optional :443)"
+                                    PlaceholderText="gates.example.com"
+                                    MaxLength="131" />
+                                <ToggleSwitch
+                                    x:Name="MdnsToggle"
+                                    AutomationProperties.AutomationId="BridgeAdminMdnsToggle"
+                                    Header="mDNS (.local) announcement" />
+                                <TextBox
+                                    x:Name="MdnsHostnameBox"
+                                    AutomationProperties.AutomationId="BridgeAdminMdnsHostnameBox"
+                                    Header="mDNS hostname override (optional)"
+                                    MaxLength="32" />
                                 <TextBlock
                                     AutomationProperties.AutomationId="BridgeAdminWifiText"
                                     Text="{x:Bind local:BridgeAdminDialog.FormatWifi(Vm.Config), Mode=OneWay}"
@@ -223,14 +275,47 @@
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
                             <StackPanel Spacing="8">
                                 <TextBlock Text="Time, watchdog and syslog" Style="{StaticResource AdminSectionTitleStyle}" />
-                                <ToggleSwitch x:Name="NtpToggle" AutomationProperties.AutomationId="BridgeAdminNtpToggle" Header="Network time (SNTP)" />
-                                <TextBox x:Name="NtpServerBox" AutomationProperties.AutomationId="BridgeAdminNtpServerBox" Header="NTP server" MaxLength="64" />
-                                <TextBox x:Name="TimezoneBox" AutomationProperties.AutomationId="BridgeAdminTimezoneBox" Header="Timezone (POSIX TZ)" MaxLength="63" />
-                                <ToggleSwitch x:Name="WatchdogToggle" AutomationProperties.AutomationId="BridgeAdminWatchdogToggle" Header="Server-link watchdog" />
-                                <NumberBox x:Name="WatchdogTimeoutBox" AutomationProperties.AutomationId="BridgeAdminWatchdogTimeoutBox" Header="Watchdog timeout (seconds, 120-3600)" Minimum="120" Maximum="3600" SpinButtonPlacementMode="Compact" />
-                                <ToggleSwitch x:Name="SyslogToggle" AutomationProperties.AutomationId="BridgeAdminSyslogToggle" Header="Remote syslog" />
-                                <TextBox x:Name="SyslogHostBox" AutomationProperties.AutomationId="BridgeAdminSyslogHostBox" Header="Syslog host" MaxLength="64" />
-                                <NumberBox x:Name="SyslogPortBox" AutomationProperties.AutomationId="BridgeAdminSyslogPortBox" Header="Syslog port" Minimum="1" Maximum="65535" SpinButtonPlacementMode="Compact" />
+                                <ToggleSwitch
+                                    x:Name="NtpToggle"
+                                    AutomationProperties.AutomationId="BridgeAdminNtpToggle"
+                                    Header="Network time (SNTP)" />
+                                <TextBox
+                                    x:Name="NtpServerBox"
+                                    AutomationProperties.AutomationId="BridgeAdminNtpServerBox"
+                                    Header="NTP server"
+                                    MaxLength="64" />
+                                <TextBox
+                                    x:Name="TimezoneBox"
+                                    AutomationProperties.AutomationId="BridgeAdminTimezoneBox"
+                                    Header="Timezone (POSIX TZ)"
+                                    MaxLength="63" />
+                                <ToggleSwitch
+                                    x:Name="WatchdogToggle"
+                                    AutomationProperties.AutomationId="BridgeAdminWatchdogToggle"
+                                    Header="Server-link watchdog" />
+                                <NumberBox
+                                    x:Name="WatchdogTimeoutBox"
+                                    AutomationProperties.AutomationId="BridgeAdminWatchdogTimeoutBox"
+                                    Header="Watchdog timeout (seconds, 120-3600)"
+                                    Minimum="120"
+                                    Maximum="3600"
+                                    SpinButtonPlacementMode="Compact" />
+                                <ToggleSwitch
+                                    x:Name="SyslogToggle"
+                                    AutomationProperties.AutomationId="BridgeAdminSyslogToggle"
+                                    Header="Remote syslog" />
+                                <TextBox
+                                    x:Name="SyslogHostBox"
+                                    AutomationProperties.AutomationId="BridgeAdminSyslogHostBox"
+                                    Header="Syslog host"
+                                    MaxLength="64" />
+                                <NumberBox
+                                    x:Name="SyslogPortBox"
+                                    AutomationProperties.AutomationId="BridgeAdminSyslogPortBox"
+                                    Header="Syslog port"
+                                    Minimum="1"
+                                    Maximum="65535"
+                                    SpinButtonPlacementMode="Compact" />
                             </StackPanel>
                         </Border>
 
@@ -247,9 +332,7 @@
                                 Click="OnRevertConfigClick" />
                         </StackPanel>
 
-                        <Border
-                            Style="{StaticResource DoorkingCardBorderStyle}"
-                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Vm.ShowBleToggle), Mode=OneWay}">
+                        <Border Style="{StaticResource DoorkingCardBorderStyle}" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Vm.ShowBleToggle), Mode=OneWay}">
                             <ToggleSwitch
                                 x:Name="BleToggle"
                                 AutomationProperties.AutomationId="BridgeAdminBleToggle"
@@ -261,7 +344,7 @@
                 </ScrollViewer>
             </PivotItem>
 
-            <!-- 4. Device Settings -->
+            <!--  4. Device Settings  -->
             <PivotItem Header="Device Settings" AutomationProperties.AutomationId="BridgeAdminDeviceTab">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="12" Padding="0,8,12,12">
@@ -395,7 +478,7 @@
                 </ScrollViewer>
             </PivotItem>
 
-            <!-- 5. Radio & AT (VID:PID gated) -->
+            <!--  5. Radio & AT (VID:PID gated)  -->
             <PivotItem Header="Radio &amp; AT" AutomationProperties.AutomationId="BridgeAdminRadioTab">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="12" Padding="0,8,12,12">
@@ -415,10 +498,8 @@
                                 Width="20"
                                 Height="20" />
 
-                            <!-- SH-L1A / E220 -->
-                            <Border
-                                Style="{StaticResource DoorkingCardBorderStyle}"
-                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Vm.IsShL1aRadio), Mode=OneWay}">
+                            <!--  SH-L1A / E220  -->
+                            <Border Style="{StaticResource DoorkingCardBorderStyle}" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Vm.IsShL1aRadio), Mode=OneWay}">
                                 <StackPanel Spacing="8">
                                     <TextBlock Text="SH-L1A (E220) radio settings" Style="{StaticResource AdminSectionTitleStyle}" />
                                     <TextBlock
@@ -433,19 +514,68 @@
                                         IsClosable="False"
                                         IsOpen="{x:Bind local:BridgeAdminDialog.HasText(Vm.E220Error), Mode=OneWay}"
                                         Message="{x:Bind helpers:XamlHelpers.SafeText(Vm.E220Error), Mode=OneWay}" />
-                                    <NumberBox x:Name="E220AddressBox" AutomationProperties.AutomationId="BridgeAdminE220AddressBox" Header="Address (0-65535)" Minimum="0" Maximum="65535" SpinButtonPlacementMode="Compact" />
-                                    <NumberBox x:Name="E220ChannelBox" AutomationProperties.AutomationId="BridgeAdminE220ChannelBox" Header="Channel" Minimum="0" SpinButtonPlacementMode="Compact" />
-                                    <ComboBox x:Name="E220BaudCombo" AutomationProperties.AutomationId="BridgeAdminE220BaudCombo" Header="UART baud" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220BaudOptions, Mode=OneTime}" />
-                                    <ComboBox x:Name="E220ParityCombo" AutomationProperties.AutomationId="BridgeAdminE220ParityCombo" Header="UART parity" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220ParityOptions, Mode=OneTime}" />
-                                    <ComboBox x:Name="E220AirRateCombo" AutomationProperties.AutomationId="BridgeAdminE220AirRateCombo" Header="Air data rate" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220AirRateOptions, Mode=OneTime}" />
-                                    <ComboBox x:Name="E220PacketSizeCombo" AutomationProperties.AutomationId="BridgeAdminE220PacketSizeCombo" Header="Packet size (bytes)" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220PacketSizeOptions, Mode=OneTime}" />
-                                    <ComboBox x:Name="E220PowerCombo" AutomationProperties.AutomationId="BridgeAdminE220PowerCombo" Header="Transmit power (dBm)" />
-                                    <ComboBox x:Name="E220WorCycleCombo" AutomationProperties.AutomationId="BridgeAdminE220WorCycleCombo" Header="WOR cycle (ms)" ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220WorCycleOptions, Mode=OneTime}" />
-                                    <CheckBox x:Name="E220ChannelRssiBox" AutomationProperties.AutomationId="BridgeAdminE220ChannelRssiBox" Content="Ambient noise RSSI" />
-                                    <CheckBox x:Name="E220RssiByteBox" AutomationProperties.AutomationId="BridgeAdminE220RssiByteBox" Content="Append RSSI byte" />
-                                    <CheckBox x:Name="E220FixedModeBox" AutomationProperties.AutomationId="BridgeAdminE220FixedModeBox" Content="Fixed-point transmission" />
-                                    <CheckBox x:Name="E220LbtBox" AutomationProperties.AutomationId="BridgeAdminE220LbtBox" Content="Listen before talk" />
-                                    <CheckBox x:Name="E220WorTxBox" AutomationProperties.AutomationId="BridgeAdminE220WorTxBox" Content="WOR transmitter" />
+                                    <NumberBox
+                                        x:Name="E220AddressBox"
+                                        AutomationProperties.AutomationId="BridgeAdminE220AddressBox"
+                                        Header="Address (0-65535)"
+                                        Minimum="0"
+                                        Maximum="65535"
+                                        SpinButtonPlacementMode="Compact" />
+                                    <NumberBox
+                                        x:Name="E220ChannelBox"
+                                        AutomationProperties.AutomationId="BridgeAdminE220ChannelBox"
+                                        Header="Channel"
+                                        Minimum="0"
+                                        SpinButtonPlacementMode="Compact" />
+                                    <ComboBox
+                                        x:Name="E220BaudCombo"
+                                        AutomationProperties.AutomationId="BridgeAdminE220BaudCombo"
+                                        Header="UART baud"
+                                        ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220BaudOptions, Mode=OneTime}" />
+                                    <ComboBox
+                                        x:Name="E220ParityCombo"
+                                        AutomationProperties.AutomationId="BridgeAdminE220ParityCombo"
+                                        Header="UART parity"
+                                        ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220ParityOptions, Mode=OneTime}" />
+                                    <ComboBox
+                                        x:Name="E220AirRateCombo"
+                                        AutomationProperties.AutomationId="BridgeAdminE220AirRateCombo"
+                                        Header="Air data rate"
+                                        ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220AirRateOptions, Mode=OneTime}" />
+                                    <ComboBox
+                                        x:Name="E220PacketSizeCombo"
+                                        AutomationProperties.AutomationId="BridgeAdminE220PacketSizeCombo"
+                                        Header="Packet size (bytes)"
+                                        ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220PacketSizeOptions, Mode=OneTime}" />
+                                    <ComboBox
+                                        x:Name="E220PowerCombo"
+                                        AutomationProperties.AutomationId="BridgeAdminE220PowerCombo"
+                                        Header="Transmit power (dBm)" />
+                                    <ComboBox
+                                        x:Name="E220WorCycleCombo"
+                                        AutomationProperties.AutomationId="BridgeAdminE220WorCycleCombo"
+                                        Header="WOR cycle (ms)"
+                                        ItemsSource="{x:Bind bridge:BridgeAdminHelpers.E220WorCycleOptions, Mode=OneTime}" />
+                                    <CheckBox
+                                        x:Name="E220ChannelRssiBox"
+                                        AutomationProperties.AutomationId="BridgeAdminE220ChannelRssiBox"
+                                        Content="Ambient noise RSSI" />
+                                    <CheckBox
+                                        x:Name="E220RssiByteBox"
+                                        AutomationProperties.AutomationId="BridgeAdminE220RssiByteBox"
+                                        Content="Append RSSI byte" />
+                                    <CheckBox
+                                        x:Name="E220FixedModeBox"
+                                        AutomationProperties.AutomationId="BridgeAdminE220FixedModeBox"
+                                        Content="Fixed-point transmission" />
+                                    <CheckBox
+                                        x:Name="E220LbtBox"
+                                        AutomationProperties.AutomationId="BridgeAdminE220LbtBox"
+                                        Content="Listen before talk" />
+                                    <CheckBox
+                                        x:Name="E220WorTxBox"
+                                        AutomationProperties.AutomationId="BridgeAdminE220WorTxBox"
+                                        Content="WOR transmitter" />
                                     <TextBox
                                         x:Name="E220KeyBox"
                                         AutomationProperties.AutomationId="BridgeAdminE220KeyBox"
@@ -466,10 +596,8 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Waveshare -->
-                            <Border
-                                Style="{StaticResource DoorkingCardBorderStyle}"
-                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Vm.IsWaveshareRadio), Mode=OneWay}">
+                            <!--  Waveshare  -->
+                            <Border Style="{StaticResource DoorkingCardBorderStyle}" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Vm.IsWaveshareRadio), Mode=OneWay}">
                                 <StackPanel Spacing="8">
                                     <TextBlock Text="Waveshare radio settings" Style="{StaticResource AdminSectionTitleStyle}" />
                                     <TextBlock
@@ -492,7 +620,7 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- AT console -->
+                            <!--  AT console  -->
                             <Border Style="{StaticResource DoorkingCardBorderStyle}">
                                 <StackPanel Spacing="8">
                                     <TextBlock Text="AT console" Style="{StaticResource AdminSectionTitleStyle}" />
@@ -531,7 +659,7 @@
                 </ScrollViewer>
             </PivotItem>
 
-            <!-- 6. Firmware OTA -->
+            <!--  6. Firmware OTA  -->
             <PivotItem Header="Firmware OTA" AutomationProperties.AutomationId="BridgeAdminOtaTab">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="12" Padding="0,8,12,12">
@@ -590,7 +718,7 @@
                 </ScrollViewer>
             </PivotItem>
 
-            <!-- 7. Audit -->
+            <!--  7. Audit  -->
             <PivotItem Header="Audit" AutomationProperties.AutomationId="BridgeAdminAuditTab">
                 <Grid RowSpacing="8" Padding="0,8,12,12">
                     <Grid.RowDefinitions>

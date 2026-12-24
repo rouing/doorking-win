@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <ContentDialog
     x:Class="Doorking.WinUI.Views.Bridge.BridgeConsoleApproveDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -82,7 +82,10 @@
                         Style="{StaticResource CaptionTextBlockStyle}"
                         Foreground="{ThemeResource SubtleTextBrush}"
                         TextWrapping="Wrap" />
-                    <StackPanel x:Name="UnlinkedPanel" Spacing="8" Visibility="Collapsed">
+                    <StackPanel
+                        x:Name="UnlinkedPanel"
+                        Spacing="8"
+                        Visibility="Collapsed">
                         <TextBlock
                             Text="This bridge is not yet linked to an account. Approving will claim it to your account and send your admin gates to the bridge's console menu."
                             Style="{StaticResource CaptionTextBlockStyle}"
@@ -101,7 +104,10 @@
                         Header="Assign to gate (optional)"
                         HorizontalAlignment="Stretch"
                         Visibility="Collapsed" />
-                    <StackPanel x:Name="LinkConfirmPanel" Spacing="4" Visibility="Collapsed">
+                    <StackPanel
+                        x:Name="LinkConfirmPanel"
+                        Spacing="4"
+                        Visibility="Collapsed">
                         <TextBlock
                             Text="You opened this from a link. Only approve a code that is showing on the bridge's own USB-C console right now."
                             Style="{StaticResource CaptionTextBlockStyle}"

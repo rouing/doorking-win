@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <UserControl
     x:Class="Doorking.WinUI.Views.InsightsControl"
     x:DefaultBindMode="OneWay"
@@ -16,7 +16,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Header Controls & Feedback Banners -->
+        <!--  Header Controls & Feedback Banners  -->
         <StackPanel Grid.Row="0" Spacing="8">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
@@ -83,7 +83,7 @@
                 Closed="OnBannerClosed" />
         </StackPanel>
 
-        <!-- KPI Summary Cards (4 KPIs matching Android & Mobile WebUI) -->
+        <!--  KPI Summary Cards (4 KPIs matching Android & Mobile WebUI)  -->
         <Grid Grid.Row="1" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -94,34 +94,52 @@
 
             <Border Grid.Column="0" Style="{StaticResource DoorkingCardBorderStyle}">
                 <StackPanel Spacing="4">
-                    <TextBlock Text="Total Events" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                    <TextBlock
+                        Text="Total Events"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource SubtleTextBrush}" />
                     <TextBlock Text="{x:Bind TotalEventsText, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" />
                 </StackPanel>
             </Border>
 
             <Border Grid.Column="1" Style="{StaticResource DoorkingCardBorderStyle}">
                 <StackPanel Spacing="4">
-                    <TextBlock Text="Admits" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
-                    <TextBlock Text="{x:Bind AdmitsText, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" Foreground="{ThemeResource SuccessAccentBrush}" />
+                    <TextBlock
+                        Text="Admits"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource SubtleTextBrush}" />
+                    <TextBlock
+                        Text="{x:Bind AdmitsText, Mode=OneWay}"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        Foreground="{ThemeResource SuccessAccentBrush}" />
                 </StackPanel>
             </Border>
 
             <Border Grid.Column="2" Style="{StaticResource DoorkingCardBorderStyle}">
                 <StackPanel Spacing="4">
-                    <TextBlock Text="Denies" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
-                    <TextBlock Text="{x:Bind DeniesText, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" Foreground="{ThemeResource DangerAccentBrush}" />
+                    <TextBlock
+                        Text="Denies"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource SubtleTextBrush}" />
+                    <TextBlock
+                        Text="{x:Bind DeniesText, Mode=OneWay}"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        Foreground="{ThemeResource DangerAccentBrush}" />
                 </StackPanel>
             </Border>
 
             <Border Grid.Column="3" Style="{StaticResource DoorkingCardBorderStyle}">
                 <StackPanel Spacing="4">
-                    <TextBlock Text="Open Cycles" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                    <TextBlock
+                        Text="Open Cycles"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource SubtleTextBrush}" />
                     <TextBlock Text="{x:Bind OpenCyclesText, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" />
                 </StackPanel>
             </Border>
         </Grid>
 
-        <!-- Activity by Hour (0-23) Bar Chart -->
+        <!--  Activity by Hour (0-23) Bar Chart  -->
         <Border Grid.Row="2" Style="{StaticResource DoorkingCardBorderStyle}">
             <StackPanel Spacing="8">
                 <TextBlock Text="Activity by Hour (0–23)" Style="{StaticResource SubtitleTextBlockStyle}" />
@@ -130,13 +148,11 @@
                     AutomationProperties.AutomationId="InsightsHourlyChartGrid"
                     Height="104"
                     ColumnSpacing="4" />
-                <Grid
-                    x:Name="HourlyAxisGrid"
-                    ColumnSpacing="4" />
+                <Grid x:Name="HourlyAxisGrid" ColumnSpacing="4" />
             </StackPanel>
         </Border>
 
-        <!-- Audit Breakdown SelectorBar + Virtualized List Host -->
+        <!--  Audit Breakdown SelectorBar + Virtualized List Host  -->
         <Border Grid.Row="3" Style="{StaticResource DoorkingCardBorderStyle}">
             <Grid RowSpacing="10">
                 <Grid.RowDefinitions>
@@ -183,7 +199,7 @@
                 </SelectorBar>
 
                 <Grid Grid.Row="1">
-                    <!-- Tab 0: Dormant Residents -->
+                    <!--  Tab 0: Dormant Residents  -->
                     <Grid Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDormantTab), Mode=OneWay}">
                         <ListView
                             ItemsSource="{x:Bind DormantItems}"
@@ -206,11 +222,30 @@
                                             <ColumnDefinition Width="120" />
                                             <ColumnDefinition Width="160" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{x:Bind helpers:XamlHelpers.FormatUnitCode(DirectoryCode)}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind Name}" Style="{StaticResource BodyTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Grid.Column="2" Text="{x:Bind Type}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
-                                        <TextBlock Grid.Column="3" Text="{x:Bind helpers:XamlHelpers.FormatCardsList(Cards)}" Style="{StaticResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Grid.Column="4" Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                        <TextBlock
+                                            Grid.Column="0"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatUnitCode(DirectoryCode)}"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            Text="{x:Bind Name}"
+                                            Style="{StaticResource BodyTextBlockStyle}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            Grid.Column="2"
+                                            Text="{x:Bind Type}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}" />
+                                        <TextBlock
+                                            Grid.Column="3"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatCardsList(Cards)}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            Grid.Column="4"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}" />
                                     </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
@@ -226,7 +261,7 @@
                             Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(DormantItems.Count), Mode=OneWay}" />
                     </Grid>
 
-                    <!-- Tab 1: Dormant Cards -->
+                    <!--  Tab 1: Dormant Cards  -->
                     <Grid
                         x:Name="DormantCardsTabPanel"
                         x:Load="{x:Bind IsDormantCardsTabLoaded, Mode=OneWay}"
@@ -252,11 +287,29 @@
                                             <ColumnDefinition Width="90" />
                                             <ColumnDefinition Width="160" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{x:Bind CardNumber}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind helpers:XamlHelpers.FormatUnitCode(DirectoryCode)}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                        <TextBlock Grid.Column="2" Text="{x:Bind Name}" Style="{StaticResource BodyTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Grid.Column="3" Text="{x:Bind Type}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
-                                        <TextBlock Grid.Column="4" Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                        <TextBlock
+                                            Grid.Column="0"
+                                            Text="{x:Bind CardNumber}"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatUnitCode(DirectoryCode)}"
+                                            Style="{StaticResource CaptionTextBlockStyle}" />
+                                        <TextBlock
+                                            Grid.Column="2"
+                                            Text="{x:Bind Name}"
+                                            Style="{StaticResource BodyTextBlockStyle}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            Grid.Column="3"
+                                            Text="{x:Bind Type}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}" />
+                                        <TextBlock
+                                            Grid.Column="4"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}" />
                                     </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
@@ -272,7 +325,7 @@
                             Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(DormantCardItems.Count), Mode=OneWay}" />
                     </Grid>
 
-                    <!-- Tab 2: Dormant Codes -->
+                    <!--  Tab 2: Dormant Codes  -->
                     <Grid
                         x:Name="DormantCodesTabPanel"
                         x:Load="{x:Bind IsDormantCodesTabLoaded, Mode=OneWay}"
@@ -298,11 +351,29 @@
                                             <ColumnDefinition Width="90" />
                                             <ColumnDefinition Width="160" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{x:Bind EntryCode}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind helpers:XamlHelpers.FormatUnitCode(DirectoryCode)}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                        <TextBlock Grid.Column="2" Text="{x:Bind Name}" Style="{StaticResource BodyTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Grid.Column="3" Text="{x:Bind Type}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
-                                        <TextBlock Grid.Column="4" Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                        <TextBlock
+                                            Grid.Column="0"
+                                            Text="{x:Bind EntryCode}"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatUnitCode(DirectoryCode)}"
+                                            Style="{StaticResource CaptionTextBlockStyle}" />
+                                        <TextBlock
+                                            Grid.Column="2"
+                                            Text="{x:Bind Name}"
+                                            Style="{StaticResource BodyTextBlockStyle}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            Grid.Column="3"
+                                            Text="{x:Bind Type}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}" />
+                                        <TextBlock
+                                            Grid.Column="4"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}" />
                                     </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
@@ -318,7 +389,7 @@
                             Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(DormantCodeItems.Count), Mode=OneWay}" />
                     </Grid>
 
-                    <!-- Tab 3: Unknown Cards -->
+                    <!--  Tab 3: Unknown Cards  -->
                     <Grid
                         x:Name="UnknownCardsTabPanel"
                         x:Load="{x:Bind IsUnknownCardsTabLoaded, Mode=OneWay}"
@@ -343,9 +414,22 @@
                                             <ColumnDefinition Width="180" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{x:Bind CardNumber}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind helpers:XamlHelpers.FormatUnknownCardStats(Uses, Admits, Denies)}" Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="2" Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" VerticalAlignment="Center" />
+                                        <TextBlock
+                                            Grid.Column="0"
+                                            Text="{x:Bind CardNumber}"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                            VerticalAlignment="Center" />
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatUnknownCardStats(Uses, Admits, Denies)}"
+                                            Style="{StaticResource BodyTextBlockStyle}"
+                                            VerticalAlignment="Center" />
+                                        <TextBlock
+                                            Grid.Column="2"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatPrefixedLocalDate('Last seen', LastSeen, 'Never')}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            VerticalAlignment="Center" />
                                         <Button
                                             Grid.Column="3"
                                             AutomationProperties.AutomationId="InsightsViewUnknownSnapshotButton"
@@ -370,7 +454,7 @@
                             Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(UnknownCardItems.Count), Mode=OneWay}" />
                     </Grid>
 
-                    <!-- Tab 4: Entry Codes -->
+                    <!--  Tab 4: Entry Codes  -->
                     <Grid
                         x:Name="EntryCodesTabPanel"
                         x:Load="{x:Bind IsEntryCodesTabLoaded, Mode=OneWay}"
@@ -396,15 +480,32 @@
                                             <ColumnDefinition Width="220" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{x:Bind EntryCode}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind helpers:XamlHelpers.FormatUnitCode(DirectoryCode)}" Style="{StaticResource CaptionTextBlockStyle}" />
-                                        <TextBlock Grid.Column="2" Text="{x:Bind Name}" Style="{StaticResource BodyTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Grid.Column="3" Text="{x:Bind helpers:XamlHelpers.FormatEntryCodeStats(Uses, DistinctDays, OffHoursUses)}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                        <TextBlock
+                                            Grid.Column="0"
+                                            Text="{x:Bind EntryCode}"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatUnitCode(DirectoryCode)}"
+                                            Style="{StaticResource CaptionTextBlockStyle}" />
+                                        <TextBlock
+                                            Grid.Column="2"
+                                            Text="{x:Bind Name}"
+                                            Style="{StaticResource BodyTextBlockStyle}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            Grid.Column="3"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatEntryCodeStats(Uses, DistinctDays, OffHoursUses)}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}" />
                                         <Border
                                             Grid.Column="4"
                                             Style="{StaticResource StatusBadgeBorderStyle}"
                                             Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Flagged)}">
-                                            <TextBlock Text="Flagged" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource WarningAccentBrush}" />
+                                            <TextBlock
+                                                Text="Flagged"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource WarningAccentBrush}" />
                                         </Border>
                                     </Grid>
                                 </DataTemplate>
@@ -421,7 +522,7 @@
                             Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(EntryCodeItems.Count), Mode=OneWay}" />
                     </Grid>
 
-                    <!-- Tab 5: Daily Volume -->
+                    <!--  Tab 5: Daily Volume  -->
                     <Grid
                         x:Name="DailyVolumeTabPanel"
                         x:Load="{x:Bind IsDailyVolumeTabLoaded, Mode=OneWay}"
@@ -444,8 +545,15 @@
                                             <ColumnDefinition Width="160" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{x:Bind helpers:XamlHelpers.FormatLocalDate(Date)}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind helpers:XamlHelpers.FormatAuditDayCounts(Admits, Denies)}" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource SubtleTextBrush}" />
+                                        <TextBlock
+                                            Grid.Column="0"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatLocalDate(Date)}"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            Text="{x:Bind helpers:XamlHelpers.FormatAuditDayCounts(Admits, Denies)}"
+                                            Style="{StaticResource BodyTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}" />
                                     </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>

@@ -813,7 +813,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             case "system":
                 BuildSystemReadOnlyControls();
                 break;
-            // holdopen, relays, elevator, relayelevator build lazily inside their sync methods keyed by relay/field signature
+                // holdopen, relays, elevator, relayelevator build lazily inside their sync methods keyed by relay/field signature
         }
     }
 

@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <Page
     x:Class="Doorking.WinUI.Views.SignInPage"
     x:DefaultBindMode="OneWay"
@@ -16,7 +16,7 @@
                 VerticalAlignment="Center"
                 Padding="24">
                 <StackPanel Spacing="16">
-                    <!-- Brand Header -->
+                    <!--  Brand Header  -->
                     <StackPanel Spacing="8" HorizontalAlignment="Center">
                         <Image
                             x:Name="SignInLogoImage"
@@ -69,10 +69,8 @@
                         IsOpen="{x:Bind HasBanner, Mode=OneWay}"
                         Message="{x:Bind BannerText, Mode=OneWay}" />
 
-                    <!-- Shared Server URL Bar (Standard Sign-In & First Setup) -->
-                    <Grid
-                        ColumnSpacing="8"
-                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsServerUrlVisible), Mode=OneWay}">
+                    <!--  Shared Server URL Bar (Standard Sign-In & First Setup)  -->
+                    <Grid ColumnSpacing="8" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsServerUrlVisible), Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -97,13 +95,9 @@
                             Click="OnCheckServerClick" />
                     </Grid>
 
-                    <!-- First-Time Setup Panel -->
-                    <StackPanel
-                        Spacing="12"
-                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsFirstSetupMode), Mode=OneWay}">
-                        <TextBlock
-                            Text="First-Time Setup"
-                            Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <!--  First-Time Setup Panel  -->
+                    <StackPanel Spacing="12" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsFirstSetupMode), Mode=OneWay}">
+                        <TextBlock Text="First-Time Setup" Style="{StaticResource SubtitleTextBlockStyle}" />
 
                         <TextBlock
                             Text="No accounts exist on this server yet. Enter the setup code from the server log to create the first administrator account."
@@ -159,14 +153,10 @@
                             Click="OnFirstSetupSubmitClick" />
                     </StackPanel>
 
-                    <!-- Standard Sign-In Panel -->
-                    <StackPanel
-                        Spacing="12"
-                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsStandardSignInMode), Mode=OneWay}">
+                    <!--  Standard Sign-In Panel  -->
+                    <StackPanel Spacing="12" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsStandardSignInMode), Mode=OneWay}">
 
-                        <StackPanel
-                            Spacing="12"
-                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(PasswordAllowed), Mode=OneWay}">
+                        <StackPanel Spacing="12" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(PasswordAllowed), Mode=OneWay}">
                             <TextBox
                                 x:Name="UsernameTextBox"
                                 AutomationProperties.AutomationId="SignInUsernameTextBox"
@@ -184,9 +174,7 @@
                                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSsoRequired), Mode=OneWay}"
                                 Message="Your organization requires single sign-on for this account." />
 
-                            <StackPanel
-                                Spacing="12"
-                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowPasswordForm), Mode=OneWay}">
+                            <StackPanel Spacing="12" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowPasswordForm), Mode=OneWay}">
                                 <PasswordBox
                                     x:Name="SignInPasswordBox"
                                     AutomationProperties.AutomationId="SignInPasswordBox"
@@ -217,10 +205,8 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <!-- Required SSO Providers (Promoted Accent Buttons) -->
-                        <StackPanel
-                            Spacing="8"
-                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowRequiredSsoButtons), Mode=OneWay}">
+                        <!--  Required SSO Providers (Promoted Accent Buttons)  -->
+                        <StackPanel Spacing="8" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowRequiredSsoButtons), Mode=OneWay}">
                             <ItemsRepeater ItemsSource="{x:Bind EffectiveSsoProviderItems}">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Spacing="8" />
@@ -255,10 +241,8 @@
                             </StackPanel>
                         </Button>
 
-                        <!-- Optional / Standard SSO Providers -->
-                        <StackPanel
-                            Spacing="8"
-                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowOptionalSsoButtons), Mode=OneWay}">
+                        <!--  Optional / Standard SSO Providers  -->
+                        <StackPanel Spacing="8" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowOptionalSsoButtons), Mode=OneWay}">
                             <TextBlock
                                 Text="Or continue with single sign-on"
                                 Style="{StaticResource CaptionTextBlockStyle}"
@@ -287,7 +271,7 @@
                             </ItemsRepeater>
                         </StackPanel>
 
-                        <!-- Resident Portal Social Sign-In -->
+                        <!--  Resident Portal Social Sign-In  -->
                         <Border
                             Margin="0,8,0,0"
                             Padding="0,12,0,0"
@@ -330,13 +314,9 @@
                         </Border>
                     </StackPanel>
 
-                    <!-- Invite Acceptance Panel -->
-                    <StackPanel
-                        Spacing="12"
-                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsInviteMode), Mode=OneWay}">
-                        <TextBlock
-                            Text="Accept Invitation"
-                            Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <!--  Invite Acceptance Panel  -->
+                    <StackPanel Spacing="12" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsInviteMode), Mode=OneWay}">
+                        <TextBlock Text="Accept Invitation" Style="{StaticResource SubtitleTextBlockStyle}" />
 
                         <TextBlock
                             Text="{x:Bind InviteSummaryText, Mode=OneWay}"
@@ -367,7 +347,7 @@
                             IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
                             Click="OnAcceptInviteClick" />
 
-                        <!-- Resident Social Invite Acceptance -->
+                        <!--  Resident Social Invite Acceptance  -->
                         <Border
                             Margin="0,4,0,0"
                             Padding="0,12,0,0"
@@ -414,13 +394,9 @@
                             Click="OnCancelInviteClick" />
                     </StackPanel>
 
-                    <!-- Forced Password Change Panel -->
-                    <StackPanel
-                        Spacing="12"
-                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsForcedPasswordChangeMode), Mode=OneWay}">
-                        <TextBlock
-                            Text="Password Change Required"
-                            Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <!--  Forced Password Change Panel  -->
+                    <StackPanel Spacing="12" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsForcedPasswordChangeMode), Mode=OneWay}">
+                        <TextBlock Text="Password Change Required" Style="{StaticResource SubtitleTextBlockStyle}" />
 
                         <TextBlock
                             Text="Your account requires a new password before continuing."

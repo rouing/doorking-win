@@ -36,7 +36,10 @@ public sealed class BridgeAdminHelpersTests
     public void ValidateProvisioningConfig_StaticGatewayIsOptional(string? gateway, string? expectedError) =>
         Assert.Equal(expectedError, BridgeAdminHelpers.ValidateProvisioningConfig(new BridgeConfigureRequest
         {
-            EthUseStatic = true, EthIp = "192.0.2.10", EthNetmask = "255.255.255.0", EthGateway = gateway,
+            EthUseStatic = true,
+            EthIp = "192.0.2.10",
+            EthNetmask = "255.255.255.0",
+            EthGateway = gateway,
         }));
 
     [Fact]
@@ -311,11 +314,29 @@ public sealed class BridgeAdminHelpersTests
     {
         var current = new BridgeRadioSettings
         {
-            Sf = 7, Bw = 0, Cr = 1, Pwr = 20, NetId = 1, TxCh = 10, RxCh = 10, Addr = 1, Lbt = 0, Key = 0,
+            Sf = 7,
+            Bw = 0,
+            Cr = 1,
+            Pwr = 20,
+            NetId = 1,
+            TxCh = 10,
+            RxCh = 10,
+            Addr = 1,
+            Lbt = 0,
+            Key = 0,
         };
         var twoChanged = new BridgeRadioSettings
         {
-            Sf = 9, Bw = 0, Cr = 1, Pwr = 22, NetId = 1, TxCh = 10, RxCh = 10, Addr = 1, Lbt = 0, Key = 0,
+            Sf = 9,
+            Bw = 0,
+            Cr = 1,
+            Pwr = 22,
+            NetId = 1,
+            TxCh = 10,
+            RxCh = 10,
+            Addr = 1,
+            Lbt = 0,
+            Key = 0,
         };
         var diff = BridgeAdminHelpers.BuildRadioSettingsDiff(current, twoChanged);
         Assert.Equal(2, diff.Count);
@@ -327,7 +348,16 @@ public sealed class BridgeAdminHelpersTests
 
         var nineChanged = new BridgeRadioSettings
         {
-            Sf = 8, Bw = 1, Cr = 2, Pwr = 21, NetId = 2, TxCh = 11, RxCh = 11, Addr = 2, Lbt = 1, Key = 0,
+            Sf = 8,
+            Bw = 1,
+            Cr = 2,
+            Pwr = 21,
+            NetId = 2,
+            TxCh = 11,
+            RxCh = 11,
+            Addr = 2,
+            Lbt = 1,
+            Key = 0,
         };
         var over = BridgeAdminHelpers.BuildRadioSettingsDiff(current, nineChanged);
         Assert.Equal(9, over.Count);

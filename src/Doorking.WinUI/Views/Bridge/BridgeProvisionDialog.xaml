@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <UserControl
     x:Class="Doorking.WinUI.Views.Bridge.BridgeProvisionDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -77,7 +77,11 @@
                                 AutomationProperties.AutomationId="BridgeProvisionBleScanButton"
                                 Content="Scan Bluetooth"
                                 Click="OnBleScanClick" />
-                            <ProgressRing x:Name="BleScanProgress" Width="20" Height="20" IsActive="False" />
+                            <ProgressRing
+                                x:Name="BleScanProgress"
+                                Width="20"
+                                Height="20"
+                                IsActive="False" />
                         </StackPanel>
                         <TextBlock
                             x:Name="BleScanText"
@@ -105,10 +109,17 @@
                 </PivotItem>
             </Pivot>
 
-            <ProgressBar x:Name="BusyBar" AutomationProperties.AutomationId="BridgeProvisionBusyBar" IsIndeterminate="True" Visibility="Collapsed" />
+            <ProgressBar
+                x:Name="BusyBar"
+                AutomationProperties.AutomationId="BridgeProvisionBusyBar"
+                IsIndeterminate="True"
+                Visibility="Collapsed" />
 
-            <StackPanel x:Name="ConnectedPanel" Spacing="12" Visibility="Collapsed">
-                <!-- Bridge info -->
+            <StackPanel
+                x:Name="ConnectedPanel"
+                Spacing="12"
+                Visibility="Collapsed">
+                <!--  Bridge info  -->
                 <Border Style="{StaticResource DoorkingCardBorderStyle}">
                     <StackPanel Spacing="8">
                         <TextBlock Text="Connected bridge" Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -119,9 +130,18 @@
                             TextWrapping="Wrap"
                             IsTextSelectionEnabled="True" />
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button AutomationProperties.AutomationId="BridgeProvisionRefreshInfoButton" Content="Refresh info" Click="OnRefreshInfoClick" />
-                            <Button AutomationProperties.AutomationId="BridgeProvisionBlinkButton" Content="Blink" Click="OnBlinkClick" />
-                            <Button AutomationProperties.AutomationId="BridgeProvisionDisconnectButton" Content="Disconnect" Click="OnDisconnectClick" />
+                            <Button
+                                AutomationProperties.AutomationId="BridgeProvisionRefreshInfoButton"
+                                Content="Refresh info"
+                                Click="OnRefreshInfoClick" />
+                            <Button
+                                AutomationProperties.AutomationId="BridgeProvisionBlinkButton"
+                                Content="Blink"
+                                Click="OnBlinkClick" />
+                            <Button
+                                AutomationProperties.AutomationId="BridgeProvisionDisconnectButton"
+                                Content="Disconnect"
+                                Click="OnDisconnectClick" />
                             <Button
                                 x:Name="UseForClaimButton"
                                 AutomationProperties.AutomationId="BridgeProvisionUseForClaimButton"
@@ -131,16 +151,25 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Security 2 unlock (linked bridges) -->
-                <Border x:Name="Sec2Panel" Style="{StaticResource DoorkingCardBorderStyle}" Visibility="Collapsed">
+                <!--  Security 2 unlock (linked bridges)  -->
+                <Border
+                    x:Name="Sec2Panel"
+                    Style="{StaticResource DoorkingCardBorderStyle}"
+                    Visibility="Collapsed">
                     <StackPanel Spacing="8">
                         <TextBlock Text="Local Security 2 Sign-In" Style="{StaticResource BodyStrongTextBlockStyle}" />
                         <TextBlock
                             Text="This bridge is linked. Enter a one-time local sign-in grant or offline break-glass credential to unlock settings and local OTA."
                             Style="{StaticResource BodyTextBlockStyle}"
                             TextWrapping="Wrap" />
-                        <TextBox x:Name="Sec2UserBox" AutomationProperties.AutomationId="BridgeProvisionSec2UserBox" Header="Username" />
-                        <PasswordBox x:Name="Sec2PassBox" AutomationProperties.AutomationId="BridgeProvisionSec2PassBox" Header="Password" />
+                        <TextBox
+                            x:Name="Sec2UserBox"
+                            AutomationProperties.AutomationId="BridgeProvisionSec2UserBox"
+                            Header="Username" />
+                        <PasswordBox
+                            x:Name="Sec2PassBox"
+                            AutomationProperties.AutomationId="BridgeProvisionSec2PassBox"
+                            Header="Password" />
                         <Button
                             AutomationProperties.AutomationId="BridgeProvisionSec2UnlockButton"
                             Content="Unlock with Security 2"
@@ -149,27 +178,70 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Bridge settings -->
-                <Border x:Name="SettingsPanel" Style="{StaticResource DoorkingCardBorderStyle}" Visibility="Collapsed">
+                <!--  Bridge settings  -->
+                <Border
+                    x:Name="SettingsPanel"
+                    Style="{StaticResource DoorkingCardBorderStyle}"
+                    Visibility="Collapsed">
                     <StackPanel Spacing="8">
                         <TextBlock Text="Bridge Settings" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <TextBox x:Name="ServerHostBox" AutomationProperties.AutomationId="BridgeProvisionServerHostBox" Header="Server host (optional :443)" PlaceholderText="gates.example.com" MaxLength="131" />
-                        <TextBox x:Name="HostnameBox" AutomationProperties.AutomationId="BridgeProvisionHostnameBox" Header="Hostname" PlaceholderText="dks-bridge-01" MaxLength="32" />
+                        <TextBox
+                            x:Name="ServerHostBox"
+                            AutomationProperties.AutomationId="BridgeProvisionServerHostBox"
+                            Header="Server host (optional :443)"
+                            PlaceholderText="gates.example.com"
+                            MaxLength="131" />
+                        <TextBox
+                            x:Name="HostnameBox"
+                            AutomationProperties.AutomationId="BridgeProvisionHostnameBox"
+                            Header="Hostname"
+                            PlaceholderText="dks-bridge-01"
+                            MaxLength="32" />
                         <CheckBox
                             x:Name="StaticIpBox"
                             AutomationProperties.AutomationId="BridgeProvisionStaticIpBox"
                             Content="Use static IPv4 on Ethernet"
                             Click="OnStaticIpClick" />
-                        <StackPanel x:Name="StaticIpPanel" Spacing="8" Visibility="Collapsed">
-                            <TextBox x:Name="EthIpBox" AutomationProperties.AutomationId="BridgeProvisionEthIpBox" Header="Static IP" />
-                            <TextBox x:Name="EthMaskBox" AutomationProperties.AutomationId="BridgeProvisionEthMaskBox" Header="Netmask" PlaceholderText="255.255.255.0" />
-                            <TextBox x:Name="EthGatewayBox" AutomationProperties.AutomationId="BridgeProvisionEthGatewayBox" Header="Gateway" />
-                            <TextBox x:Name="EthDnsBox" AutomationProperties.AutomationId="BridgeProvisionEthDnsBox" Header="DNS" />
+                        <StackPanel
+                            x:Name="StaticIpPanel"
+                            Spacing="8"
+                            Visibility="Collapsed">
+                            <TextBox
+                                x:Name="EthIpBox"
+                                AutomationProperties.AutomationId="BridgeProvisionEthIpBox"
+                                Header="Static IP" />
+                            <TextBox
+                                x:Name="EthMaskBox"
+                                AutomationProperties.AutomationId="BridgeProvisionEthMaskBox"
+                                Header="Netmask"
+                                PlaceholderText="255.255.255.0" />
+                            <TextBox
+                                x:Name="EthGatewayBox"
+                                AutomationProperties.AutomationId="BridgeProvisionEthGatewayBox"
+                                Header="Gateway" />
+                            <TextBox
+                                x:Name="EthDnsBox"
+                                AutomationProperties.AutomationId="BridgeProvisionEthDnsBox"
+                                Header="DNS" />
                         </StackPanel>
-                        <StackPanel x:Name="WifiPanel" Spacing="8" Visibility="Collapsed">
-                            <TextBox x:Name="WifiSsidBox" AutomationProperties.AutomationId="BridgeProvisionWifiSsidBox" Header="Wi-Fi SSID" MaxLength="32" />
-                            <PasswordBox x:Name="WifiPassBox" AutomationProperties.AutomationId="BridgeProvisionWifiPassBox" Header="Wi-Fi password" MaxLength="64" />
-                            <CheckBox x:Name="WifiClearBox" AutomationProperties.AutomationId="BridgeProvisionWifiClearBox" Content="Clear saved Wi-Fi credentials" />
+                        <StackPanel
+                            x:Name="WifiPanel"
+                            Spacing="8"
+                            Visibility="Collapsed">
+                            <TextBox
+                                x:Name="WifiSsidBox"
+                                AutomationProperties.AutomationId="BridgeProvisionWifiSsidBox"
+                                Header="Wi-Fi SSID"
+                                MaxLength="32" />
+                            <PasswordBox
+                                x:Name="WifiPassBox"
+                                AutomationProperties.AutomationId="BridgeProvisionWifiPassBox"
+                                Header="Wi-Fi password"
+                                MaxLength="64" />
+                            <CheckBox
+                                x:Name="WifiClearBox"
+                                AutomationProperties.AutomationId="BridgeProvisionWifiClearBox"
+                                Content="Clear saved Wi-Fi credentials" />
                         </StackPanel>
                         <TextBlock
                             x:Name="WifiNoteText"
@@ -186,13 +258,29 @@
                     </StackPanel>
                 </Border>
 
-                <!-- One-click claim (unlinked bridges) -->
-                <Border x:Name="ClaimPanel" Style="{StaticResource DoorkingCardBorderStyle}" Visibility="Collapsed">
+                <!--  One-click claim (unlinked bridges)  -->
+                <Border
+                    x:Name="ClaimPanel"
+                    Style="{StaticResource DoorkingCardBorderStyle}"
+                    Visibility="Collapsed">
                     <StackPanel Spacing="8">
                         <TextBlock Text="One-click claim to this gate" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <TextBox x:Name="ClaimNameBox" AutomationProperties.AutomationId="BridgeProvisionClaimNameBox" Header="Bridge name" MaxLength="64" />
-                        <TextBox x:Name="ClaimCodeBox" AutomationProperties.AutomationId="BridgeProvisionClaimCodeBox" Header="Claim code" PlaceholderText="XXXX-XXXX" MaxLength="9" />
-                        <ToggleSwitch x:Name="ClaimAssignToggle" AutomationProperties.AutomationId="BridgeProvisionClaimAssignToggle" Header="Assign to this gate" IsOn="True" />
+                        <TextBox
+                            x:Name="ClaimNameBox"
+                            AutomationProperties.AutomationId="BridgeProvisionClaimNameBox"
+                            Header="Bridge name"
+                            MaxLength="64" />
+                        <TextBox
+                            x:Name="ClaimCodeBox"
+                            AutomationProperties.AutomationId="BridgeProvisionClaimCodeBox"
+                            Header="Claim code"
+                            PlaceholderText="XXXX-XXXX"
+                            MaxLength="9" />
+                        <ToggleSwitch
+                            x:Name="ClaimAssignToggle"
+                            AutomationProperties.AutomationId="BridgeProvisionClaimAssignToggle"
+                            Header="Assign to this gate"
+                            IsOn="True" />
                         <Button
                             AutomationProperties.AutomationId="BridgeProvisionClaimButton"
                             Content="Save &amp; Claim"
@@ -206,8 +294,11 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Local OTA -->
-                <Border x:Name="OtaPanel" Style="{StaticResource DoorkingCardBorderStyle}" Visibility="Collapsed">
+                <!--  Local OTA  -->
+                <Border
+                    x:Name="OtaPanel"
+                    Style="{StaticResource DoorkingCardBorderStyle}"
+                    Visibility="Collapsed">
                     <StackPanel Spacing="8">
                         <TextBlock Text="Local Firmware Update (OTA)" Style="{StaticResource BodyStrongTextBlockStyle}" />
                         <RadioButtons
@@ -215,8 +306,14 @@
                             AutomationProperties.AutomationId="BridgeProvisionOtaSourceButtons"
                             Header="Firmware source"
                             SelectionChanged="OnOtaSourceChanged">
-                            <RadioButton x:Name="OtaGithubRadio" AutomationProperties.AutomationId="BridgeProvisionOtaGithubRadio" Content="GitHub" />
-                            <RadioButton x:Name="OtaServerRadio" AutomationProperties.AutomationId="BridgeProvisionOtaServerRadio" Content="Server release" />
+                            <RadioButton
+                                x:Name="OtaGithubRadio"
+                                AutomationProperties.AutomationId="BridgeProvisionOtaGithubRadio"
+                                Content="GitHub" />
+                            <RadioButton
+                                x:Name="OtaServerRadio"
+                                AutomationProperties.AutomationId="BridgeProvisionOtaServerRadio"
+                                Content="Server release" />
                             <RadioButton AutomationProperties.AutomationId="BridgeProvisionOtaLocalRadio" Content="Local .bin" />
                         </RadioButtons>
                         <TextBlock
@@ -256,7 +353,10 @@
                                 IsEnabled="False"
                                 Click="OnOtaAbortClick" />
                         </StackPanel>
-                        <ProgressBar x:Name="OtaProgressBar" AutomationProperties.AutomationId="BridgeProvisionOtaProgressBar" Maximum="100" />
+                        <ProgressBar
+                            x:Name="OtaProgressBar"
+                            AutomationProperties.AutomationId="BridgeProvisionOtaProgressBar"
+                            Maximum="100" />
                         <TextBlock
                             x:Name="OtaStatusText"
                             AutomationProperties.AutomationId="BridgeProvisionOtaStatusText"

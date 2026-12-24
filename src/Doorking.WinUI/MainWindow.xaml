@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <Window
     x:Class="Doorking.WinUI.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -18,7 +18,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Custom Extended Title Bar -->
+        <!--  Custom Extended Title Bar  -->
         <Grid
             x:Name="AppTitleBar"
             Grid.Row="0"
@@ -53,7 +53,7 @@
                 Margin="8,0,0,0" />
         </Grid>
 
-        <!-- Shell-level Banners -->
+        <!--  Shell-level Banners  -->
         <StackPanel Grid.Row="1">
             <InfoBar
                 x:Name="ShellErrorBar"
@@ -76,14 +76,14 @@
                 Closed="OnShellNoticeBarClosed" />
         </StackPanel>
 
-        <!-- Primary Content Host -->
+        <!--  Primary Content Host  -->
         <Grid Grid.Row="2">
             <Frame x:Name="RootFrame" />
 
-            <!-- Full-window modal panels (Bridge Admin / Provisioning); ContentDialogs still open above this layer -->
+            <!--  Full-window modal panels (Bridge Admin / Provisioning); ContentDialogs still open above this layer  -->
             <Grid x:Name="OverlayLayer" Visibility="Collapsed" />
 
-            <!-- Initial Loading Overlay -->
+            <!--  Initial Loading Overlay  -->
             <Grid
                 x:Name="LoadingOverlay"
                 Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
@@ -104,7 +104,7 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Optional Windows Hello Lock Overlay -->
+            <!--  Optional Windows Hello Lock Overlay  -->
             <Grid
                 x:Name="HelloLockOverlay"
                 Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
@@ -162,7 +162,7 @@
             </Grid>
         </Grid>
 
-        <!-- System Tray Icon with Quick Buzz Menu -->
+        <!--  System Tray Icon with Quick Buzz Menu  -->
         <tb:TaskbarIcon
             x:Name="TrayIcon"
             ToolTipText="DoorKing Gate Manager"

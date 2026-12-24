@@ -974,27 +974,27 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                 break;
 
             case DeepLinkResult.ConsoleApprove approve:
-            {
-                var isStaffSession = (Session?.LoggedIn == true || (Session is null && _sessionStore.Current.HasToken))
-                    && Session?.IsResidentOnly != true
-                    && _sessionStore.Current.CachedUserIsResidentOnly != true;
-                if (!isStaffSession)
                 {
-                    const string msg = "Sign in with a staff account to approve a bridge console sign-in.";
-                    StatusNotice = null;
-                    ErrorMessage = msg;
-                    DeepLinkFailed?.Invoke(this, msg);
+                    var isStaffSession = (Session?.LoggedIn == true || (Session is null && _sessionStore.Current.HasToken))
+                        && Session?.IsResidentOnly != true
+                        && _sessionStore.Current.CachedUserIsResidentOnly != true;
+                    if (!isStaffSession)
+                    {
+                        const string msg = "Sign in with a staff account to approve a bridge console sign-in.";
+                        StatusNotice = null;
+                        ErrorMessage = msg;
+                        DeepLinkFailed?.Invoke(this, msg);
+                        break;
+                    }
+
+                    await ViewModelSyncHelper.InvokeOnContextAsync(_syncContext, () =>
+                    {
+                        ErrorMessage = null;
+                        PendingConsoleApproveCode = approve.Code ?? string.Empty;
+                        ConsoleApproveRequested?.Invoke(this, PendingConsoleApproveCode);
+                    });
                     break;
                 }
-
-                await ViewModelSyncHelper.InvokeOnContextAsync(_syncContext, () =>
-                {
-                    ErrorMessage = null;
-                    PendingConsoleApproveCode = approve.Code ?? string.Empty;
-                    ConsoleApproveRequested?.Invoke(this, PendingConsoleApproveCode);
-                });
-                break;
-            }
 
             case DeepLinkResult.Invalid invalid:
                 StatusNotice = null;

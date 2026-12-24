@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <UserControl
     x:Class="Doorking.WinUI.Views.SchedulesControl"
     x:DefaultBindMode="OneWay"
@@ -14,7 +14,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Header -->
+        <!--  Header  -->
         <Grid Grid.Row="0" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -64,7 +64,7 @@
             </Button>
         </Grid>
 
-        <!-- Feedback Banners -->
+        <!--  Feedback Banners  -->
         <StackPanel Grid.Row="1" Spacing="8">
             <InfoBar
                 x:Name="LocalSerialSchedulesInfoBar"
@@ -107,7 +107,7 @@
                 Closed="OnBannerClosed" />
         </StackPanel>
 
-        <!-- Schedule List -->
+        <!--  Schedule List  -->
         <Grid Grid.Row="2">
             <ListView
                 x:Name="SchedulesListView"
@@ -133,22 +133,14 @@
 
                                 <StackPanel Grid.Column="0" Spacing="4">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <TextBlock
-                                            Text="{x:Bind helpers:XamlHelpers.FormatDays(Days)}"
-                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock
-                                            Text="{x:Bind Time}"
-                                            Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                        <Border
-                                            Style="{StaticResource StatusBadgeBorderStyle}"
-                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Queued)}">
+                                        <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatDays(Days)}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="{x:Bind Time}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <Border Style="{StaticResource StatusBadgeBorderStyle}" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(Queued)}">
                                             <TextBlock Text="Queued" Style="{StaticResource CaptionTextBlockStyle}" />
                                         </Border>
                                     </StackPanel>
 
-                                    <TextBlock
-                                        Text="{x:Bind helpers:XamlHelpers.FormatScheduleActions(Actions)}"
-                                        Style="{StaticResource BodyTextBlockStyle}" />
+                                    <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatScheduleActions(Actions)}" Style="{StaticResource BodyTextBlockStyle}" />
 
                                     <StackPanel Orientation="Horizontal" Spacing="16">
                                         <TextBlock
@@ -179,7 +171,11 @@
                                     Tag="{x:Bind}"
                                     Toggled="OnScheduleToggled" />
 
-                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <StackPanel
+                                    Grid.Column="2"
+                                    Orientation="Horizontal"
+                                    Spacing="8"
+                                    VerticalAlignment="Center">
                                     <Button
                                         AutomationProperties.AutomationId="ScheduleRunNowButton"
                                         Content="Run Now"

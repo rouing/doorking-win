@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8" ?>
 <Page
     x:Class="Doorking.WinUI.Views.GatePickerPage"
     x:DefaultBindMode="OneWay"
@@ -16,7 +16,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Header -->
+        <!--  Header  -->
         <Grid Grid.Row="0" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -28,9 +28,7 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" Spacing="4">
-                <TextBlock
-                    Text="{x:Bind HeaderTitle, Mode=OneWay}"
-                    Style="{StaticResource TitleTextBlockStyle}" />
+                <TextBlock Text="{x:Bind HeaderTitle, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" />
                 <TextBlock
                     Text="{x:Bind HeaderSubtitle, Mode=OneWay}"
                     Style="{StaticResource BodyTextBlockStyle}"
@@ -101,7 +99,7 @@
                 Click="OnSignOutClick" />
         </Grid>
 
-        <!-- Banners -->
+        <!--  Banners  -->
         <StackPanel
             Grid.Row="1"
             Spacing="8"
@@ -138,7 +136,7 @@
                 Closed="OnBannerClosed" />
         </StackPanel>
 
-        <!-- Gate List & User Settings Host -->
+        <!--  Gate List & User Settings Host  -->
         <Grid Grid.Row="2">
             <Grid Visibility="{x:Bind helpers:XamlHelpers.InvertBoolToVisibility(IsShowingUserSettings), Mode=OneWay}">
                 <ListView
@@ -165,10 +163,12 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
-                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                        <Border
-                                            Style="{StaticResource BrandingLogoPillBorderStyle}"
-                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowLogo), Mode=OneWay}">
+                                    <StackPanel
+                                        Grid.Column="0"
+                                        Orientation="Horizontal"
+                                        Spacing="12"
+                                        VerticalAlignment="Center">
+                                        <Border Style="{StaticResource BrandingLogoPillBorderStyle}" Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowLogo), Mode=OneWay}">
                                             <Image
                                                 Source="{x:Bind helpers:XamlHelpers.UriToImageSource(LogoUri), Mode=OneWay}"
                                                 MaxHeight="{x:Bind LogoMaxHeight, Mode=OneWay}"
@@ -201,24 +201,16 @@
                                             Style="{StaticResource StatusBadgeBorderStyle}"
                                             VerticalAlignment="Center"
                                             Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowFamilyBadge)}">
-                                            <TextBlock
-                                                Text="{x:Bind FamilyBadgeText}"
-                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                            <TextBlock Text="{x:Bind FamilyBadgeText}" Style="{StaticResource CaptionTextBlockStyle}" />
                                         </Border>
                                         <Border
                                             Style="{StaticResource StatusBadgeBorderStyle}"
                                             VerticalAlignment="Center"
                                             Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(FormattedPhoneNumber)}">
-                                            <TextBlock
-                                                Text="{x:Bind FormattedPhoneNumber}"
-                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                            <TextBlock Text="{x:Bind FormattedPhoneNumber}" Style="{StaticResource CaptionTextBlockStyle}" />
                                         </Border>
-                                        <Border
-                                            Style="{StaticResource StatusBadgeBorderStyle}"
-                                            VerticalAlignment="Center">
-                                            <TextBlock
-                                                Text="{x:Bind Role}"
-                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                        <Border Style="{StaticResource StatusBadgeBorderStyle}" VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind Role}" Style="{StaticResource CaptionTextBlockStyle}" />
                                         </Border>
                                     </StackPanel>
 
@@ -245,7 +237,7 @@
                     </ListView.ItemTemplate>
                 </ListView>
 
-                <!-- Loading State -->
+                <!--  Loading State  -->
                 <ProgressRing
                     IsActive="{x:Bind IsLoading, Mode=OneWay}"
                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsLoading), Mode=OneWay}"
@@ -254,7 +246,7 @@
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center" />
 
-                <!-- Empty State -->
+                <!--  Empty State  -->
                 <Border
                     Style="{StaticResource DoorkingCardBorderStyle}"
                     MaxWidth="420"
@@ -276,7 +268,7 @@
                 </Border>
             </Grid>
 
-            <!-- Inline User Settings View -->
+            <!--  Inline User Settings View  -->
             <views:AccountSettingsControl
                 x:Name="GatePickerAccountSettingsControl"
                 IsResidentMode="{x:Bind IsResidentOnlyUser, Mode=OneWay}"

@@ -32,18 +32,18 @@ public sealed class BridgeViewModelTests
         string variant = BridgeWire.BoardP4Eth,
         string firmware = "1.20.0",
         bool online = true) => new()
-    {
-        Id = id,
-        DisplayId = id[..8],
-        Name = "Gate Bridge",
-        State = BridgeWire.StateAssigned,
-        Online = online,
-        SerialReady = true,
-        BoardVariant = variant,
-        KeySource = BridgeWire.KeyEcdsaEfuse,
-        Firmware = firmware,
-        Features = ["admin", "device_admin", "e220_config", "radio_at", "ota", "local_auth", "console_auth", "identify_led"],
-    };
+        {
+            Id = id,
+            DisplayId = id[..8],
+            Name = "Gate Bridge",
+            State = BridgeWire.StateAssigned,
+            Online = online,
+            SerialReady = true,
+            BoardVariant = variant,
+            KeySource = BridgeWire.KeyEcdsaEfuse,
+            Firmware = firmware,
+            Features = ["admin", "device_admin", "e220_config", "radio_at", "ota", "local_auth", "console_auth", "identify_led"],
+        };
 
     [Fact]
     public async Task DoorkingApiClient_Wave14RoutesAndBinaryDownloads_RoundTrip()
@@ -84,11 +84,11 @@ public sealed class BridgeViewModelTests
                 case ("GET", "/api/gates/5550100/bridges/0123456789abcdef/admin/coredump?format=json"):
                     return StubHttpMessageHandler.JsonResponse("""{"coredump":{"present":true,"totalBytes":4096,"summary":{"task":"main","pc":"0x400"}}}""");
                 case ("GET", "/api/gates/5550100/bridges/0123456789abcdef/admin/coredump"):
-                {
-                    var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([0x7F, (byte)'E', (byte)'L', (byte)'F']) };
-                    resp.Content.Headers.ContentDisposition = new System.Net.Http.Headers.ContentDispositionHeaderValue("attachment") { FileName = "coredump-0123456789abcdef.elf" };
-                    return resp;
-                }
+                    {
+                        var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([0x7F, (byte)'E', (byte)'L', (byte)'F']) };
+                        resp.Content.Headers.ContentDisposition = new System.Net.Http.Headers.ContentDispositionHeaderValue("attachment") { FileName = "coredump-0123456789abcdef.elf" };
+                        return resp;
+                    }
                 case ("DELETE", "/api/gates/5550100/bridges/0123456789abcdef/admin/coredump"):
                     return StubHttpMessageHandler.JsonResponse("""{"erased":true}""");
                 case ("GET", "/api/gates/5550100/bridges/0123456789abcdef/audit?limit=20&before=5"):
@@ -96,22 +96,22 @@ public sealed class BridgeViewModelTests
                 case ("GET", "/api/admin/bridge-ota/releases?boardVariant=p4-eth"):
                     return StubHttpMessageHandler.JsonResponse("""{"releases":[{"id":"r1","version":"1.20.1","boardVariant":"p4-eth","sha256":"abc","sizeBytes":100,"createdAt":"t"}]}""");
                 case ("GET", "/api/gates/5550100/bridges/github-ota/app-bin?variant=p4-eth&version=1.20.1"):
-                {
-                    var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3, 4]) };
-                    resp.Headers.TryAddWithoutValidation("X-Bridge-Version", "1.20.1");
-                    resp.Headers.TryAddWithoutValidation("X-Bridge-Variant", "p4-eth");
-                    resp.Headers.TryAddWithoutValidation("X-Bridge-Sha256", Convert.ToHexString(SHA256.HashData(new byte[] { 1, 2, 3, 4 })));
-                    resp.Content.Headers.ContentDisposition = new System.Net.Http.Headers.ContentDispositionHeaderValue("attachment") { FileName = "dks-bridge-p4-eth-v1.20.1.bin" };
-                    return resp;
-                }
+                    {
+                        var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3, 4]) };
+                        resp.Headers.TryAddWithoutValidation("X-Bridge-Version", "1.20.1");
+                        resp.Headers.TryAddWithoutValidation("X-Bridge-Variant", "p4-eth");
+                        resp.Headers.TryAddWithoutValidation("X-Bridge-Sha256", Convert.ToHexString(SHA256.HashData(new byte[] { 1, 2, 3, 4 })));
+                        resp.Content.Headers.ContentDisposition = new System.Net.Http.Headers.ContentDispositionHeaderValue("attachment") { FileName = "dks-bridge-p4-eth-v1.20.1.bin" };
+                        return resp;
+                    }
                 case ("GET", "/api/gates/5550100/bridges/ota/releases/r1/bin"):
-                {
-                    var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([5, 6, 7]) };
-                    resp.Headers.TryAddWithoutValidation("X-Bridge-Version", "1.20.1");
-                    resp.Headers.TryAddWithoutValidation("X-Bridge-Variant", "p4-eth");
-                    resp.Headers.TryAddWithoutValidation("X-Bridge-Sha256", Convert.ToHexString(SHA256.HashData(new byte[] { 5, 6, 7 })));
-                    return resp;
-                }
+                    {
+                        var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([5, 6, 7]) };
+                        resp.Headers.TryAddWithoutValidation("X-Bridge-Version", "1.20.1");
+                        resp.Headers.TryAddWithoutValidation("X-Bridge-Variant", "p4-eth");
+                        resp.Headers.TryAddWithoutValidation("X-Bridge-Sha256", Convert.ToHexString(SHA256.HashData(new byte[] { 5, 6, 7 })));
+                        return resp;
+                    }
                 case ("GET", "/api/bridge/console-auth/ABCD-EFGH"):
                     return StubHttpMessageHandler.JsonResponse("""{"code":"ABCD-EFGH","deviceId":"0123456789abcdef","linked":false,"status":"pending","expiresAt":"t"}""");
                 case ("POST", "/api/bridge/console-auth/ABCD-EFGH/approve"):
@@ -518,7 +518,16 @@ public sealed class BridgeViewModelTests
         // >8 changed fields are rejected client-side without hitting the server.
         var tooManyDraft = new BridgeRadioSettings
         {
-            Sf = 9, Bw = 1, Cr = 2, Pwr = 22, NetId = 2, TxCh = 11, RxCh = 11, Addr = 2, Lbt = 1, Key = 1,
+            Sf = 9,
+            Bw = 1,
+            Cr = 2,
+            Pwr = 22,
+            NetId = 2,
+            TxCh = 11,
+            RxCh = 11,
+            Addr = 2,
+            Lbt = 1,
+            Key = 1,
         };
         Assert.Null(await vm.UpdateWaveshareRadioAsync(tooManyDraft, farUnitAcknowledged: true));
         Assert.Empty(radioPutBodies);
