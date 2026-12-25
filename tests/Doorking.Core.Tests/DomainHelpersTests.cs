@@ -1335,14 +1335,30 @@ public sealed class DomainHelpersTests
         Assert.Equal((null, null, ""), ConnTypeHelper.BuildBoardProfileDiff("1815", null, "Y", "1815", null, "", supportsMemPlus: true));
 
         Assert.Equal([4800, 9600], ConnTypeHelper.NormalizeSerialBauds([4800, 9600]));
-        Assert.Equal(ConnTypeHelper.SerialBaudRates, ConnTypeHelper.NormalizeSerialBauds([]));
-        Assert.Equal(ConnTypeHelper.SerialBaudRates, ConnTypeHelper.NormalizeSerialBauds(null));
+        Assert.Empty(ConnTypeHelper.NormalizeSerialBauds([]));
+        Assert.Empty(ConnTypeHelper.NormalizeSerialBauds(null));
+        Assert.Empty(ConnTypeHelper.NormalizeSerialBauds([0, -9600]));
+        Assert.Equal([9600], ConnTypeHelper.NormalizeSerialBauds([0, 9600]));
 
         Assert.Equal(9600, ConnTypeHelper.ResolveSerialBaud([9600], null));
         Assert.Equal(9600, ConnTypeHelper.ResolveSerialBaud([9600], 19200));
         Assert.Equal(9600, ConnTypeHelper.ResolveSerialBaud([9600, 19200], 9600));
-        Assert.Equal(ConnTypeHelper.DefaultSerialBaud, ConnTypeHelper.ResolveSerialBaud([], 9600));
-        Assert.Equal(ConnTypeHelper.DefaultSerialBaud, ConnTypeHelper.ResolveSerialBaud([], null));
+        Assert.Null(ConnTypeHelper.ResolveSerialBaud([], 9600));
+        Assert.Null(ConnTypeHelper.ResolveSerialBaud([], null));
+    }
+
+    [Theory]
+    [InlineData("http://localhost:3000", true)]
+    [InlineData("http://127.0.0.1:8080", true)]
+    [InlineData("http://[::1]:8080", true)]
+    [InlineData("https://gate.example.test", true)]
+    [InlineData("http://gate.example.test", false)]
+    [InlineData("http://192.168.1.50", false)]
+    public void ServerUrlHelper_TryParseServerUri_AllowsHttpOnlyOnLoopback(string raw, bool expected)
+    {
+        var ok = ServerUrlHelper.TryParseServerUri(raw, out var uri);
+        Assert.Equal(expected, ok);
+        Assert.Equal(expected, uri is not null);
     }
 
     [Fact]

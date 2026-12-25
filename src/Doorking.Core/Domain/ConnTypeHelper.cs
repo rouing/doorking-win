@@ -47,9 +47,7 @@ public static class ConnTypeHelper
 
     public const int DefaultNetPort = 1040;
 
-    public const int DefaultSerialBaud = 19200;
-
-    public static IReadOnlyList<int> SerialBaudRates { get; } = [9600, 19200];
+    public const string NoSerialBaudAvailableError = "No baud rate is available for this gate.";
 
     public static IReadOnlyList<ConnTypeOption> Options { get; } =
     [
@@ -251,11 +249,12 @@ public static class ConnTypeHelper
         return (modelDiff, revisionDiff, memPlusDiff);
     }
 
+    /// <summary>Returns only positive baud rates, or an empty list when none are provided or valid.</summary>
     public static IReadOnlyList<int> NormalizeSerialBauds(IReadOnlyList<int>? serialBauds) =>
-        serialBauds is { Count: > 0 } ? serialBauds : SerialBaudRates;
+        serialBauds?.Where(static rate => rate > 0).ToArray() ?? [];
 
-    // Picks selected if allowed, otherwise the highest allowed rate (or DefaultSerialBaud when empty).
-    public static int ResolveSerialBaud(IReadOnlyList<int> allowed, int? selected)
+    /// <summary>Picks <paramref name="selected"/> if allowed, otherwise the highest allowed rate, or null when empty.</summary>
+    public static int? ResolveSerialBaud(IReadOnlyList<int> allowed, int? selected)
     {
         ArgumentNullException.ThrowIfNull(allowed);
         if (selected is int value && allowed.Contains(value))
@@ -263,7 +262,7 @@ public static class ConnTypeHelper
             return value;
         }
 
-        return allowed.Count > 0 ? allowed.Max() : DefaultSerialBaud;
+        return allowed.Count > 0 ? allowed.Max() : null;
     }
 
 

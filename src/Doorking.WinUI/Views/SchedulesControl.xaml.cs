@@ -37,10 +37,10 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
     private bool _isBusy;
     private const string Series1812ScheduleTcpNote =
         "Scheduled pulls on this 1812 Network (TCP) connection open one short connection ending with a disconnect (0x0C), which briefly pauses board transaction emails during the pull.";
-    private bool _supportsServerInitiated = true;
+    private bool _supportsServerInitiated;
     private string _serverInitiatedUnavailableNote = string.Empty;
     private bool _isSeries1812Tcp;
-    private bool _writesEnabled = true;
+    private bool _writesEnabled;
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
 
@@ -94,10 +94,10 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
         _vm.ApplyGateConnection(gate);
         SupportsServerInitiated = _vm.SupportsServerInitiated;
         ServerInitiatedUnavailableNote = _vm.ServerInitiatedUnavailableNote;
-        var is1812 = SystemFamilies.IsSeries1812(gate?.SystemFamily ?? gate?.Capabilities?.SystemFamily);
+        var is1812 = SystemFamilies.IsSeries1812(gate?.SystemFamily ?? gate?.Capabilities.SystemFamily);
         var isTcp = string.Equals(ConnTypeHelper.Normalize(gate?.ConnType), ConnTypes.NetworkTcp, StringComparison.Ordinal);
         IsSeries1812Tcp = is1812 && isTcp;
-        _writesEnabled = gate?.Capabilities?.WritesEnabled != false;
+        _writesEnabled = _vm.WritesEnabled;
         OnPropertyChanged(nameof(ShowWritesDisabledNote));
     }
 

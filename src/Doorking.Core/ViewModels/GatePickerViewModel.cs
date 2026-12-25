@@ -331,8 +331,6 @@ public sealed partial class GatePickerViewModel : ObservableObject
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
 
-    public event EventHandler<GateInfoDto>? GateOpened;
-
     public IReadOnlyList<ConnTypeOption> ConnTypeOptions =>
         ConnTypeHelper.GetAvailableOptions(
             Transports,
@@ -384,7 +382,7 @@ public sealed partial class GatePickerViewModel : ObservableObject
                 NetHost = null,
                 NetPort = null,
                 SerialDevice = Blank(request.SerialDevice),
-                SerialBaud = request.SerialBaud ?? ConnTypeHelper.DefaultSerialBaud,
+                SerialBaud = request.SerialBaud,
             },
             ConnTypes.SerialBridge => normalized with
             {
@@ -456,6 +454,16 @@ public sealed partial class GatePickerViewModel : ObservableObject
                 if (normalized.SerialDevice is null)
                 {
                     return "Serial device is required for an RS-232 link (e.g. COM3 or /dev/ttyUSB0).";
+                }
+
+                if (!HasAddGateCapabilities)
+                {
+                    return "Gate capabilities are still loading.";
+                }
+
+                if (AvailableSerialBauds.Count == 0)
+                {
+                    return ConnTypeHelper.NoSerialBaudAvailableError;
                 }
 
                 if (normalized.SerialBaud is not { } baud || !AvailableSerialBauds.Contains(baud))
@@ -586,17 +594,22 @@ public sealed partial class GatePickerViewModel : ObservableObject
             return;
         }
 
+        if (_shell is null)
+        {
+            ErrorMessage = "Unable to open gate because the app shell is unavailable.";
+            return;
+        }
+
         OpeningPhone = gate.PhoneNumber;
         ErrorMessage = null;
 
         try
         {
-            await _api.OpenGateAsync(gate.PhoneNumber, ct);
-            await _sessionStore.UpdateAsync(
-                current => current with { LastGatePhone = gate.PhoneNumber },
-                ct);
-
-            GateOpened?.Invoke(this, gate);
+            var result = await _shell.OpenGateAsync(gate, ct);
+            if (result is OpenGateResult.Failed failed)
+            {
+                ErrorMessage = failed.Message;
+            }
         }
         catch (Exception ex)
         {

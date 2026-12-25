@@ -1593,5 +1593,14 @@ public sealed class ModelsAndJsonTests
         Assert.Equal("""{"confirm":true}""", sendNormal);
         var sendForce = JsonSerializer.Serialize(new SendGateRequest(true, true), DoorkingJsonContext.Default.SendGateRequest);
         Assert.Equal("""{"confirm":true,"forceOverwrite":true}""", sendForce);
+
+        var openReply = JsonSerializer.Deserialize(
+            """{"gate":{"phoneNumber":"5550100","siteName":"North"}}""",
+            DoorkingJsonContext.Default.OpenGateReply)!;
+        Assert.Equal("5550100", openReply.Gate!.PhoneNumber);
+        Assert.Equal("North", openReply.Gate.SiteName);
+
+        var nullOpenReply = JsonSerializer.Deserialize("""{"gate":null}""", DoorkingJsonContext.Default.OpenGateReply)!;
+        Assert.Null(nullOpenReply.Gate);
     }
 }

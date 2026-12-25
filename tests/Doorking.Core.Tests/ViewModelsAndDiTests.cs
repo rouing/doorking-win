@@ -4732,7 +4732,7 @@ public sealed class ViewModelsAndDiTests
 
         var serial = GatePickerViewModel.NormalizeAddGateRequest(
             new AddGateRequest(null, "1234", "u", "p", connType: ConnTypes.Rs232, serialDevice: "COM3"));
-        Assert.Equal(19200, serial.SerialBaud);
+        Assert.Null(serial.SerialBaud);
         Assert.Null(serial.DksUser);
         Assert.Null(serial.DksPassword);
 
@@ -4770,7 +4770,11 @@ public sealed class ViewModelsAndDiTests
         Assert.Empty(vm.ConnTypeOptions);
         vm.GateLogin = new GateLoginDto
         {
-            Capabilities = new GateCapabilities { AllowedConnTypes = [ConnTypes.DksCellular, ConnTypes.NetworkTcp, ConnTypes.Rs232] },
+            Capabilities = new GateCapabilities
+            {
+                AllowedConnTypes = [ConnTypes.DksCellular, ConnTypes.NetworkTcp, ConnTypes.Rs232],
+                SerialBauds = [9600, 19200],
+            },
         };
         Assert.Contains(vm.ConnTypeOptions, o => o.Value == ConnTypes.NetworkTcp);
         Assert.DoesNotContain(vm.ConnTypeOptions, o => o.Value == ConnTypes.Rs232);
@@ -4927,7 +4931,7 @@ public sealed class ViewModelsAndDiTests
             {
                 ConnType = ConnTypes.LocalSerial,
                 SerialBaud = 19200,
-                Capabilities = new GateCapabilities(liveRelays: false, fullImageSync: true, incrementalTransactions: false, serverInitiated: false),
+                Capabilities = new GateCapabilities(liveRelays: false, fullImageSync: true, incrementalTransactions: false, serverInitiated: false, serialBauds: [9600, 19200]),
             },
         };
 
@@ -5616,7 +5620,7 @@ public sealed class ViewModelsAndDiTests
 
             if (req.Method == HttpMethod.Put && path == "/api/session/gate")
             {
-                return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+                return StubHttpMessageHandler.JsonResponse("""{"gate":{"phoneNumber":"5550200","connType":"network_tcp","systemFamily":"series30","boardModel":"1837","openableRelays":[3]}}""");
             }
 
             if (req.Method == HttpMethod.Get && path == "/api/session")
@@ -5920,6 +5924,255 @@ public sealed class ViewModelsAndDiTests
         Assert.Equal(1, vm.PendingDraftCount);
         Assert.True(vm.DraftValues.ContainsKey("siteName"));
         Assert.False(vm.DraftValues.ContainsKey("holidaysForSecurity"));
+    }
+
+    [Fact]
+    public async Task GatePickerAndShell_OpenGateAsync_SingleOwnerValidatesReplyAndHandlesRaces()
+    {
+        var store = new DeferredUpdateSessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        var putCalls = 0;
+        Func<HttpRequestMessage, Task<HttpResponseMessage>> responder = _ =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse("""{"gate":{"phoneNumber":"5550100","siteName":"Refreshed","connType":"network_tcp","openableRelays":[0,1]}}"""));
+
+        var stub = new StubHttpMessageHandler(async (req, _) =>
+        {
+            if (req.Method == HttpMethod.Put && req.RequestUri!.AbsolutePath == "/api/session/gate")
+            {
+                putCalls++;
+                return await responder(req);
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        });
+
+        using var http = new HttpClient(stub);
+        using var auth = new DoorkingAuthHandler(store, stub);
+        var api = new DoorkingApiClient(http, store);
+        using var shell = new AppShellViewModel(api, store, auth)
+        {
+            Session = new SessionResponse { LoggedIn = true, User = "admin" },
+            CurrentScreen = AppScreen.GatePicker,
+        };
+        var picker = new GatePickerViewModel(api, store, shell);
+        var gateA = new GateInfoDto("5550100", siteName: "Old");
+        var gateB = new GateInfoDto("5550200", siteName: "Other");
+
+        // 1. Single PUT and refreshed server Gate committed to ActiveGate and LastGatePhone.
+        await picker.OpenGateAsync(gateA);
+        Assert.Equal(1, putCalls);
+        Assert.Null(picker.OpeningPhone);
+        Assert.Null(picker.ErrorMessage);
+        Assert.Equal("Refreshed", shell.ActiveGate?.SiteName);
+        Assert.Equal([0, 1], shell.ActiveGate?.OpenableRelays);
+        Assert.Equal("5550100", store.Current.LastGatePhone);
+        Assert.Equal(AppScreen.StaffConsole, shell.CurrentScreen);
+
+        // 2. Failed PUT propagates error and resets OpeningPhone.
+        responder = _ => Task.FromResult(StubHttpMessageHandler.JsonResponse("""{"error":"gate offline"}""", HttpStatusCode.BadGateway));
+        await picker.OpenGateAsync(gateB);
+        Assert.Equal(2, putCalls);
+        Assert.Null(picker.OpeningPhone);
+        Assert.Equal("gate offline", picker.ErrorMessage);
+        Assert.Null(shell.ErrorMessage);
+        Assert.Equal("5550100", shell.ActiveGate?.PhoneNumber);
+
+        // 3. Missing or phone-mismatched reply.Gate is rejected without falling back to requested gate.
+        responder = _ => Task.FromResult(StubHttpMessageHandler.JsonResponse("""{}"""));
+        await picker.OpenGateAsync(gateB);
+        Assert.Null(picker.OpeningPhone);
+        Assert.Contains("invalid gate selection", picker.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(shell.ErrorMessage);
+        Assert.Equal("5550100", shell.ActiveGate?.PhoneNumber);
+
+        responder = _ => Task.FromResult(StubHttpMessageHandler.JsonResponse("""{"gate":{"phoneNumber":"9999999"}}"""));
+        await picker.OpenGateAsync(gateB);
+        Assert.Null(picker.OpeningPhone);
+        Assert.Contains("invalid gate selection", picker.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(shell.ErrorMessage);
+        Assert.Equal("5550100", shell.ActiveGate?.PhoneNumber);
+
+        // 4. Stale _navigationVersion after cache persistence returns Superseded and leaves newer gate intact.
+        var cacheWriteStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCacheWrite = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.BlockNextUpdate(cacheWriteStarted, releaseCacheWrite);
+        responder = _ => Task.FromResult(StubHttpMessageHandler.JsonResponse("""{"gate":{"phoneNumber":"5550100","siteName":"Stale"}}"""));
+
+        var staleOpen = shell.OpenGateAsync(gateA);
+        await cacheWriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        responder = _ => Task.FromResult(StubHttpMessageHandler.JsonResponse("""{"gate":{"phoneNumber":"5550200","siteName":"Winner"}}"""));
+        var winnerResult = await shell.OpenGateAsync(gateB);
+        Assert.IsType<OpenGateResult.Opened>(winnerResult);
+        Assert.Equal("Winner", shell.ActiveGate?.SiteName);
+
+        releaseCacheWrite.TrySetResult();
+        var staleResult = await staleOpen;
+        Assert.IsType<OpenGateResult.Superseded>(staleResult);
+        Assert.Equal("5550200", shell.ActiveGate?.PhoneNumber);
+        Assert.Equal("Winner", shell.ActiveGate?.SiteName);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadGateway, """{"error":"gate offline"}""")]
+    [InlineData(HttpStatusCode.OK, """{}""")]
+    [InlineData(HttpStatusCode.OK, """{"gate":{"phoneNumber":"9999999"}}""")]
+    public async Task AppShellViewModel_SingleGateAutoOpenFailure_FallsBackToGatePickerWithError(
+        HttpStatusCode putStatus,
+        string putBody)
+    {
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/api/gates")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"gates":[{"phoneNumber":"5550100","siteName":"Only Gate"}]}""");
+            }
+
+            if (req.Method == HttpMethod.Put && req.RequestUri!.AbsolutePath == "/api/session/gate")
+            {
+                return StubHttpMessageHandler.JsonResponse(putBody, putStatus);
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        });
+
+        using var http = new HttpClient(stub);
+        using var auth = new DoorkingAuthHandler(store, stub);
+        var api = new DoorkingApiClient(http, store);
+        using var shell = new AppShellViewModel(api, store, auth);
+
+        await shell.ApplySessionAsync(new SessionResponse { LoggedIn = true, User = "admin" });
+
+        Assert.Equal(AppScreen.GatePicker, shell.CurrentScreen);
+        Assert.Null(shell.ActiveGate);
+        Assert.False(string.IsNullOrWhiteSpace(shell.ErrorMessage));
+    }
+
+    [Theory]
+    [InlineData("""{"gate":{"phoneNumber":"9999999"}}""")]
+    [InlineData("""{"gate":[]}""")]
+    public async Task AppShellViewModel_CachedGateReplacedBySingleInvalidGate_ClearsCacheAndShowsPickerWithError(string invalidReplyJson)
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "dks_test_token",
+            LastGatePhone: "5550100",
+            CachedUserName: "admin",
+            CachedGateSiteName: "Gate A",
+            CachedGateRole: "admin"));
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/api/session")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"loggedIn":true,"user":"admin"}""");
+            }
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/api/gates")
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"gates":[{"phoneNumber":"5550200","siteName":"Gate B"}]}""");
+            }
+
+            if (req.Method == HttpMethod.Put && req.RequestUri!.AbsolutePath == "/api/session/gate")
+            {
+                return StubHttpMessageHandler.JsonResponse(invalidReplyJson);
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        });
+
+        using var http = new HttpClient(stub);
+        using var auth = new DoorkingAuthHandler(store, stub);
+        var api = new DoorkingApiClient(http, store);
+        using var shell = new AppShellViewModel(api, store, auth);
+
+        await shell.InitializeAsync();
+        Assert.NotNull(shell.BackgroundValidationTask);
+        await shell.BackgroundValidationTask;
+
+        Assert.Equal(AppScreen.GatePicker, shell.CurrentScreen);
+        Assert.Null(shell.ActiveGate);
+        Assert.Null(store.Current.LastGatePhone);
+        Assert.False(string.IsNullOrWhiteSpace(shell.ErrorMessage));
+    }
+
+    [Fact]
+    public async Task SerialBaudValidation_FailsClosedWhenCapabilitiesLoadOrAllowNoBauds()
+    {
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        var stub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse(
+            """{"connType":"rs232","capabilities":{"systemFamily":"series30","allowedConnTypes":["rs232"],"serialBauds":[0,-9600]}}"""));
+        using var http = new HttpClient(stub);
+        var api = new DoorkingApiClient(http, store);
+
+        var picker = new GatePickerViewModel(api, store)
+        {
+            Transports = new TransportsInfo { SerialEnabled = true },
+        };
+        var rs232Request = new AddGateRequest(null, "1234", null, null, connType: ConnTypes.Rs232, serialDevice: "COM3", serialBaud: 9600);
+
+        Assert.False(picker.HasAddGateCapabilities);
+        Assert.Equal("Gate capabilities are still loading.", picker.GetAddGateValidationError(rs232Request));
+
+        await picker.FetchAddGateCapabilitiesAsync(SystemFamilies.Series30, ConnTypes.Rs232);
+        Assert.True(picker.HasAddGateCapabilities);
+        Assert.Empty(picker.AvailableSerialBauds);
+        Assert.Equal(ConnTypeHelper.NoSerialBaudAvailableError, picker.GetAddGateValidationError(rs232Request));
+
+        using var bridgeLocks = new BridgeAdminLockRegistry();
+        var settings = new SystemSettingsViewModel(api, bridgeLocks)
+        {
+            GatePhone = "5550100",
+            GateLogin = new GateLoginDto
+            {
+                ConnType = ConnTypes.Rs232,
+                SerialDevice = "COM3",
+                SerialBaud = 9600,
+                Capabilities = new GateCapabilities { AllowedConnTypes = [ConnTypes.Rs232, ConnTypes.LocalSerial], SerialBauds = [] },
+            },
+        };
+        Assert.Equal(
+            ConnTypeHelper.NoSerialBaudAvailableError,
+            settings.GetGateLoginValidationError(new GateLoginUpdateRequest(null, connType: ConnTypes.Rs232, serialDevice: "COM3")));
+        Assert.Equal(
+            ConnTypeHelper.NoSerialBaudAvailableError,
+            settings.GetGateLoginValidationError(new GateLoginUpdateRequest(null, connType: ConnTypes.LocalSerial)));
+    }
+
+    private sealed class DeferredUpdateSessionStore(SessionState initialState) : ISessionStore
+    {
+        private sealed record PendingBlock(TaskCompletionSource Started, TaskCompletionSource Release);
+
+        private readonly InMemorySessionStore _inner = new(initialState);
+        private PendingBlock? _pendingBlock;
+
+        public SessionState Current => _inner.Current;
+
+        public event EventHandler<SessionState>? StateChanged
+        {
+            add => _inner.StateChanged += value;
+            remove => _inner.StateChanged -= value;
+        }
+
+        public void BlockNextUpdate(TaskCompletionSource started, TaskCompletionSource release) =>
+            _pendingBlock = new PendingBlock(started, release);
+
+        public Task<SessionState> LoadAsync(CancellationToken ct = default) => _inner.LoadAsync(ct);
+
+        public Task SaveAsync(SessionState state, CancellationToken ct = default) => _inner.SaveAsync(state, ct);
+
+        public async Task<SessionState> UpdateAsync(Func<SessionState, SessionState> updater, CancellationToken ct = default)
+        {
+            var block = Interlocked.Exchange(ref _pendingBlock, null);
+            if (block is not null)
+            {
+                block.Started.TrySetResult();
+                await block.Release.Task.WaitAsync(ct);
+            }
+
+            return await _inner.UpdateAsync(updater, ct);
+        }
+
+        public Task ClearAuthAsync(CancellationToken ct = default) => _inner.ClearAuthAsync(ct);
     }
 
     private static HttpResponseMessage Execute(Func<HttpResponseMessage> action) => action();

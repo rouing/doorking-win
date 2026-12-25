@@ -420,15 +420,20 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         return (clashKeys, clashMessages);
     }
 
-    // Applies server capabilities and board info; a missing capability reply cannot enable controls.
+    // Applies server capabilities and board info; EmptyRestricted with no gatePhone/boardInfo clears stale gate state.
     // Preserves BoardInfo loaded from SettingsReply when called with boardInfo: null for the same gate.
     public void ApplyGateCapabilities(
-        GateCapabilities? capabilities,
+        GateCapabilities capabilities,
         BoardInfoDto? boardInfo = null,
         IReadOnlyList<int>? openableRelays = null,
         string? gatePhone = null)
     {
-        if (capabilities is null)
+        ArgumentNullException.ThrowIfNull(capabilities);
+
+        var isNoGateReset = gatePhone is null
+            && boardInfo is null
+            && capabilities == GateCapabilities.EmptyRestricted;
+        if (isNoGateReset)
         {
             SystemFamily = string.Empty;
             Capabilities = GateCapabilities.EmptyRestricted;
@@ -439,12 +444,13 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             return;
         }
 
+        var isGatePhoneSwitch = gatePhone is not null
+            && !string.Equals(gatePhone, GatePhone, StringComparison.Ordinal)
+            && !string.Equals(gatePhone, _loadedGatePhone, StringComparison.Ordinal);
         var nextFamily = !string.IsNullOrWhiteSpace(capabilities.SystemFamily)
             ? SystemFamilies.Normalize(capabilities.SystemFamily)
-            : SystemFamily;
-        var isGateSwitch = (gatePhone is not null
-            && !string.Equals(gatePhone, GatePhone, StringComparison.Ordinal)
-            && !string.Equals(gatePhone, _loadedGatePhone, StringComparison.Ordinal))
+            : (isGatePhoneSwitch ? string.Empty : SystemFamily);
+        var isGateSwitch = isGatePhoneSwitch
             || !string.Equals(nextFamily, SystemFamily, StringComparison.Ordinal);
 
         SystemFamily = nextFamily;

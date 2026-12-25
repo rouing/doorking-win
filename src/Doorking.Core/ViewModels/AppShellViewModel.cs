@@ -9,6 +9,20 @@ using Doorking.Core.Network;
 
 namespace Doorking.Core.ViewModels;
 
+/// <summary>Outcome of a shell-owned gate selection (<see cref="AppShellViewModel.OpenGateAsync"/>).</summary>
+public abstract record OpenGateResult
+{
+    private OpenGateResult()
+    {
+    }
+
+    public sealed record Opened : OpenGateResult;
+
+    public sealed record Superseded : OpenGateResult;
+
+    public sealed record Failed(string Message) : OpenGateResult;
+}
+
 public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 {
     private readonly DoorkingApiClient _api;
@@ -538,7 +552,13 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
         if (autoGate is not null)
         {
-            await OpenGateAsync(autoGate, ct);
+            if (await OpenGateAsync(autoGate, ct) is OpenGateResult.Failed failed)
+            {
+                ActiveGate = null;
+                CurrentScreen = AppScreen.GatePicker;
+                ErrorMessage = failed.Message;
+            }
+
             return;
         }
 
@@ -547,12 +567,26 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         CurrentScreen = AppScreen.GatePicker;
     }
 
-    [RelayCommand]
-    public async Task OpenGateAsync(GateInfoDto? gate, CancellationToken ct = default)
+    private const string InvalidOpenGateReplyMessage = "The server returned an invalid gate selection response.";
+
+    private static GateInfoDto? ValidatedReplyGate(OpenGateReply? reply, string expectedPhone)
+    {
+        var returned = reply?.Gate;
+        if (returned is null
+            || string.IsNullOrWhiteSpace(returned.PhoneNumber)
+            || !string.Equals(returned.PhoneNumber.Trim(), expectedPhone.Trim(), StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return returned;
+    }
+
+    public async Task<OpenGateResult> OpenGateAsync(GateInfoDto? gate, CancellationToken ct = default)
     {
         if (gate is null)
         {
-            return;
+            return new OpenGateResult.Failed("No gate was selected.");
         }
 
         var version = Interlocked.Increment(ref _navigationVersion);
@@ -561,27 +595,40 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
         try
         {
-            await _api.OpenGateAsync(gate.PhoneNumber, ct);
-            if (!IsCurrentVersion(version))
+            var reply = await _api.OpenGateAsync(gate.PhoneNumber, ct);
+            if (!IsCurrentVersion(version) || _disposed)
             {
-                return;
+                return new OpenGateResult.Superseded();
             }
 
-            await SaveCachedSummaryIfChangedAsync(Session, gate, ct);
+            var openedGate = ValidatedReplyGate(reply, gate.PhoneNumber);
+            if (openedGate is null)
+            {
+                return new OpenGateResult.Failed(InvalidOpenGateReplyMessage);
+            }
 
-            ActiveGate = gate;
-            CurrentScreen = ResolveGateScreen(Session, gate);
+            await SaveCachedSummaryIfChangedAsync(Session, openedGate, ct);
+            if (!IsCurrentVersion(version) || _disposed)
+            {
+                return new OpenGateResult.Superseded();
+            }
+
+            ActiveGate = openedGate;
+            CurrentScreen = ResolveGateScreen(Session, openedGate);
+            return new OpenGateResult.Opened();
         }
         catch (Exception ex)
         {
-            if (IsCurrentVersion(version))
+            if (IsCurrentVersion(version) && !_disposed)
             {
-                ErrorMessage = ex.Message;
+                return new OpenGateResult.Failed(ex.Message);
             }
+
+            return new OpenGateResult.Superseded();
         }
         finally
         {
-            if (IsCurrentVersion(version))
+            if (IsCurrentVersion(version) && !_disposed)
             {
                 IsBusy = false;
             }
@@ -1095,8 +1142,13 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             if (session.Gate is not null
                 && string.Equals(session.Gate.PhoneNumber, cachedGatePhone, StringComparison.Ordinal))
             {
-                ApplyValidatedGate(session, session.Gate);
                 await SaveCachedSummaryIfChangedAsync(session, session.Gate, CancellationToken.None);
+                if (!IsCurrentVersion(version) || _disposed)
+                {
+                    return;
+                }
+
+                ApplyValidatedGate(session, session.Gate);
                 return;
             }
 
@@ -1109,39 +1161,63 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             var matchingGate = gatesReply.Gates.FirstOrDefault(
                 g => string.Equals(g.PhoneNumber, cachedGatePhone, StringComparison.Ordinal));
 
-            if (matchingGate is not null)
+            var candidate = matchingGate ?? (gatesReply.Gates.Count == 1 ? gatesReply.Gates[0] : null);
+            if (candidate is not null)
             {
-                await _api.OpenGateAsync(matchingGate.PhoneNumber);
+                OpenGateReply? reply;
+                try
+                {
+                    reply = await _api.OpenGateAsync(candidate.PhoneNumber);
+                }
+                catch (JsonException)
+                {
+                    reply = null;
+                }
+
                 if (!IsCurrentVersion(version) || _disposed)
                 {
                     return;
                 }
 
-                ApplyValidatedGate(session, matchingGate);
-                await SaveCachedSummaryIfChangedAsync(session, matchingGate, CancellationToken.None);
-                return;
+                var openedGate = reply is not null ? ValidatedReplyGate(reply, candidate.PhoneNumber) : null;
+                if (openedGate is not null)
+                {
+                    await SaveCachedSummaryIfChangedAsync(session, openedGate, CancellationToken.None);
+                    if (!IsCurrentVersion(version) || _disposed)
+                    {
+                        return;
+                    }
+
+                    if (matchingGate is not null)
+                    {
+                        ApplyValidatedGate(session, openedGate);
+                    }
+                    else
+                    {
+                        Session = session;
+                        ActiveGate = openedGate;
+                        CurrentScreen = ResolveGateScreen(session, openedGate);
+                    }
+
+                    return;
+                }
+
+                ErrorMessage = InvalidOpenGateReplyMessage;
+                if (matchingGate is not null)
+                {
+                    return;
+                }
             }
 
-            if (gatesReply.Gates.Count == 1)
+            await ClearCachedGateSummaryAsync(CancellationToken.None);
+            if (!IsCurrentVersion(version) || _disposed)
             {
-                var remainingGate = gatesReply.Gates[0];
-                await _api.OpenGateAsync(remainingGate.PhoneNumber);
-                if (!IsCurrentVersion(version) || _disposed)
-                {
-                    return;
-                }
-
-                Session = session;
-                ActiveGate = remainingGate;
-                CurrentScreen = ResolveGateScreen(session, remainingGate);
-                await SaveCachedSummaryIfChangedAsync(session, remainingGate, CancellationToken.None);
                 return;
             }
 
             Session = session;
             ActiveGate = null;
             CurrentScreen = AppScreen.GatePicker;
-            await ClearCachedGateSummaryAsync(CancellationToken.None);
         }
         catch (DoorkingApiException ex) when (ex.IsUnauthorized)
         {

@@ -98,7 +98,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private IReadOnlyList<ConnTypeOption> _gateConnTypeOptions = [];
     private List<string> _gateBoardModelValues = [];
     private List<string> _gateBoardRevisionValues = [];
-    private IReadOnlyList<int> _gateSerialBaudOptions = ConnTypeHelper.SerialBaudRates;
+    private IReadOnlyList<int> _gateSerialBaudOptions = [];
     private readonly List<Button> _relayHoldRemoveButtons = [];
     private string? _selectedGateBoardModel;
     private string? _selectedGateBoardRevision;
@@ -207,7 +207,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         _dialogService = services.GetRequiredService<DialogService>();
         InitializeComponent();
 
-        RebuildGateSerialBaudItems(_vm.AvailableSerialBauds, ConnTypeHelper.DefaultSerialBaud);
+        RebuildGateSerialBaudItems(_vm.AvailableSerialBauds, null);
         RebuildGateConnTypeItems(ConnTypes.DksCellular);
 
         Loaded += OnLoaded;
@@ -295,6 +295,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public bool CanTestOrDeleteCameras => !IsBusy && _vm.Cameras is not null;
     public bool IsRepeatedDeniedRuleEditable => !IsBusy && RepeatedDeniedEnabled;
     public bool CanAddExtraRecipient => !IsBusy && ExtraRecipientItems.Count < SystemSettingsViewModel.MaxExtraAlertRecipients;
+    public bool IsGateSerialBaudEnabled => !IsBusy && _gateSerialBaudOptions.Count > 0;
 
     public bool RepeatedDeniedEnabled
     {
@@ -350,6 +351,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 OnPropertyChanged(nameof(CanTestOrDeleteCameras));
                 OnPropertyChanged(nameof(IsRepeatedDeniedRuleEditable));
                 OnPropertyChanged(nameof(CanAddExtraRecipient));
+                OnPropertyChanged(nameof(IsGateSerialBaudEnabled));
             }
         }
     }

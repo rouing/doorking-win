@@ -804,6 +804,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                     return ConnTypeHelper.LocalSerialMasterCodeError;
                 }
 
+                if (AvailableSerialBauds.Count == 0)
+                {
+                    return ConnTypeHelper.NoSerialBaudAvailableError;
+                }
+
                 return request.SerialBaud is { } localBaud && !AvailableSerialBauds.Contains(localBaud)
                     ? $"Serial baud rate must be {string.Join(" or ", AvailableSerialBauds)}."
                     : null;
@@ -818,6 +823,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 if (!Has(request.SerialDevice ?? saved?.SerialDevice))
                 {
                     return "Serial device is required for an RS-232 link (e.g. COM3 or /dev/ttyUSB0).";
+                }
+
+                if (AvailableSerialBauds.Count == 0)
+                {
+                    return ConnTypeHelper.NoSerialBaudAvailableError;
                 }
 
                 return request.SerialBaud is { } baud && !AvailableSerialBauds.Contains(baud)

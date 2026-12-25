@@ -1164,6 +1164,21 @@ public sealed record OpenGateRequest
     public string PhoneNumber { get; set; } = string.Empty;
 }
 
+public sealed record OpenGateReply
+{
+    public OpenGateReply()
+    {
+    }
+
+    [JsonConstructor]
+    public OpenGateReply(GateInfoDto? gate)
+    {
+        Gate = gate;
+    }
+
+    public GateInfoDto? Gate { get; init; }
+}
+
 public sealed record ChangePasswordRequest
 {
     public ChangePasswordRequest()

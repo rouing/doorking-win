@@ -1010,4 +1010,32 @@ public sealed class DoorkingApiClientTests
         await api.StartSendAsync("5550100", forceOverwrite: true);
         Assert.Equal("""{"confirm":true,"forceOverwrite":true}""", stub.Requests[^1].Body);
     }
+
+    [Fact]
+    public async Task OpenGateAsync_DeserializesOpenGateReply()
+    {
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "dks_test_token"));
+        var calls = 0;
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            Assert.Equal(HttpMethod.Put, req.Method);
+            Assert.Equal("/api/session/gate", req.RequestUri!.AbsolutePath);
+            calls++;
+            return calls == 1
+                ? StubHttpMessageHandler.JsonResponse("""{"gate":{"phoneNumber":"5550100","siteName":"Main Gate","connType":"network_tcp"}}""")
+                : StubHttpMessageHandler.JsonResponse("""{}""");
+        });
+        using var authHandler = new DoorkingAuthHandler(store, stub);
+        using var httpClient = new HttpClient(authHandler);
+        var api = new DoorkingApiClient(httpClient, store);
+
+        var reply = await api.OpenGateAsync("5550100");
+        Assert.NotNull(reply.Gate);
+        Assert.Equal("5550100", reply.Gate!.PhoneNumber);
+        Assert.Equal("Main Gate", reply.Gate.SiteName);
+        Assert.Equal("""{"phoneNumber":"5550100"}""", stub.Requests[0].Body);
+
+        var emptyReply = await api.OpenGateAsync("5550100");
+        Assert.Null(emptyReply.Gate);
+    }
 }

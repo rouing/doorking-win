@@ -324,13 +324,13 @@ public sealed class DoorkingApiClient
     public Task<GateAddStatusReply> GetGateAddJobAsync(CancellationToken ct = default) =>
         SendJsonAsync(HttpMethod.Get, "api/gate-add", DoorkingJsonContext.Default.GateAddStatusReply, ct);
 
-    public Task<OkResponse> OpenGateAsync(string phoneNumber, CancellationToken ct = default) =>
+    public Task<OpenGateReply> OpenGateAsync(string phoneNumber, CancellationToken ct = default) =>
         SendJsonAsync(
             HttpMethod.Put,
             "api/session/gate",
             new OpenGateRequest(phoneNumber),
             DoorkingJsonContext.Default.OpenGateRequest,
-            DoorkingJsonContext.Default.OkResponse,
+            DoorkingJsonContext.Default.OpenGateReply,
             ct);
 
     public Task<OkResponse> CloseGateAsync(CancellationToken ct = default) =>

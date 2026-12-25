@@ -50,6 +50,7 @@ namespace Doorking.Core.Models;
 [JsonSerializable(typeof(GatesReply))]
 [JsonSerializable(typeof(VersionInfoDto))]
 [JsonSerializable(typeof(OpenGateRequest))]
+[JsonSerializable(typeof(OpenGateReply))]
 [JsonSerializable(typeof(ChangePasswordRequest))]
 [JsonSerializable(typeof(InviteCheckRequest))]
 [JsonSerializable(typeof(InviteCheckResponse))]

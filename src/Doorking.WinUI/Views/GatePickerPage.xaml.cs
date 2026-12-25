@@ -120,7 +120,6 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         await UiErrorGuard.RunAsync(async () =>
         {
             _vm.PropertyChanged += OnVmPropertyChanged;
-            _vm.GateOpened += OnGateOpened;
             _shellVm.PropertyChanged += OnShellVmPropertyChanged;
             ActualThemeChanged += OnActualThemeChanged;
             _vm.SetTheme(ActualTheme == ElementTheme.Dark);
@@ -133,7 +132,6 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         _vm.PropertyChanged -= OnVmPropertyChanged;
-        _vm.GateOpened -= OnGateOpened;
         _shellVm.PropertyChanged -= OnShellVmPropertyChanged;
         ActualThemeChanged -= OnActualThemeChanged;
         base.OnNavigatedFrom(e);
@@ -176,14 +174,6 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         _vmCoalescer.Request(DispatcherQueue, SyncFromVm, "GatePickerPage.SyncFromVm");
-
-    private void OnGateOpened(object? sender, GateInfoDto gate)
-    {
-        UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
-        {
-            _ = UiErrorGuard.RunAsync(() => _shellVm.OpenGateAsync(gate), msg => ErrorText = msg, "GatePickerPage.OnGateOpened");
-        }, "GatePickerPage.OnGateOpened");
-    }
 
     private void SyncFromVm()
     {
@@ -301,7 +291,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
         List<string> boardModelValues = [];
         List<string> boardRevisionValues = [];
-        IReadOnlyList<int> serialBaudOptions = ConnTypeHelper.SerialBaudRates;
+        IReadOnlyList<int> serialBaudOptions = [];
         var currentSupportsMemPlus = false;
         var isSyncingAddGate = false;
 
@@ -390,15 +380,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             Header = "Baud Rate",
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        var initialBaud = ConnTypeHelper.ResolveSerialBaud(serialBaudOptions, ConnTypeHelper.DefaultSerialBaud);
-        for (var i = 0; i < serialBaudOptions.Count; i++)
-        {
-            serialBaudBox.Items.Add(serialBaudOptions[i].ToString(CultureInfo.InvariantCulture));
-            if (serialBaudOptions[i] == initialBaud)
-            {
-                serialBaudBox.SelectedIndex = i;
-            }
-        }
+        serialBaudBox.IsEnabled = false;
         AutomationProperties.SetAutomationId(serialBaudBox, "AddGateSerialBaudBox");
 
         var serialPanel = new StackPanel { Spacing = 12, Visibility = Visibility.Collapsed };
@@ -556,18 +538,19 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             serialBaudOptions = ConnTypeHelper.NormalizeSerialBauds(nextRates);
             var targetBaud = ConnTypeHelper.ResolveSerialBaud(serialBaudOptions, prevBaud);
             serialBaudBox.Items.Clear();
-            var targetIdx = serialBaudOptions.Count > 0 ? 0 : -1;
+            var targetIdx = -1;
             for (var i = 0; i < serialBaudOptions.Count; i++)
             {
                 var baud = serialBaudOptions[i];
                 serialBaudBox.Items.Add(baud.ToString(CultureInfo.InvariantCulture));
-                if (baud == targetBaud)
+                if (targetBaud is int target && baud == target)
                 {
                     targetIdx = i;
                 }
             }
 
             serialBaudBox.SelectedIndex = targetIdx;
+            serialBaudBox.IsEnabled = serialBaudOptions.Count > 0;
         }
 
         void ApplyConnTypeSelection()
@@ -588,6 +571,13 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             var description = option.Value == ConnTypes.NetworkTcp && SystemFamilies.IsSeries1812(family)
                 ? $"Direct link from the server to the gate's network port. No DKS Cloud login. {ConnTypeHelper.GetFullImageSyncNote(family)}"
                 : option.Description;
+            if (option.Value == ConnTypes.Rs232 && _vm.HasAddGateCapabilities && serialBaudOptions.Count == 0)
+            {
+                description = string.IsNullOrEmpty(description)
+                    ? ConnTypeHelper.NoSerialBaudAvailableError
+                    : $"{description} {ConnTypeHelper.NoSerialBaudAvailableError}";
+            }
+
             connTypeHelpText.Text = description;
             connTypeHelpText.Visibility = string.IsNullOrEmpty(description) ? Visibility.Collapsed : Visibility.Visible;
             soapPanel.Visibility = option.IsDirect ? Visibility.Collapsed : Visibility.Visible;
@@ -782,7 +772,9 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
                     isSyncingAddGate = false;
                 }
 
-                dialog.IsPrimaryButtonEnabled = phoneBox.IsEnabled && _vm.HasAddGateCapabilities;
+                dialog.IsPrimaryButtonEnabled = phoneBox.IsEnabled
+                    && _vm.HasAddGateCapabilities
+                    && (SelectedConnType() != ConnTypes.Rs232 || serialBaudOptions.Count > 0);
             }
             catch (OperationCanceledException) when (pollCts.IsCancellationRequested)
             {
@@ -900,7 +892,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             netHostBox.IsEnabled = enabled;
             netPortBox.IsEnabled = enabled;
             serialDeviceBox.IsEnabled = enabled;
-            serialBaudBox.IsEnabled = enabled;
+            serialBaudBox.IsEnabled = enabled && serialBaudOptions.Count > 0;
             bridgeDeviceBox.IsEnabled = enabled;
             bridgeClaimBox.IsEnabled = enabled;
             bridgeNameBox.IsEnabled = enabled;
@@ -910,7 +902,9 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             boardRevisionBox.IsEnabled = enabled;
             memPlusBox.IsEnabled = enabled;
             connTypeBox.IsEnabled = enabled;
-            dialog.IsPrimaryButtonEnabled = enabled && _vm.HasAddGateCapabilities;
+            dialog.IsPrimaryButtonEnabled = enabled
+                && _vm.HasAddGateCapabilities
+                && (SelectedConnType() != ConnTypes.Rs232 || serialBaudOptions.Count > 0);
         }
 
         void RefreshLogOnUi()

@@ -273,7 +273,7 @@
                                     AutomationProperties.AutomationId="SysGateSerialBaudComboBox"
                                     AutomationProperties.Name="Baud rate"
                                     MinWidth="240"
-                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+                                    IsEnabled="{x:Bind IsGateSerialBaudEnabled, Mode=OneWay}" />
                             </controls:SettingsCard>
                             <controls:SettingsCard
                                 Header="Master Code (optional)"

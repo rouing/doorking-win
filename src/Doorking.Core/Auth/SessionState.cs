@@ -166,7 +166,8 @@ public static partial class ServerUrlHelper
         var normalized = NormalizeServerUrl(raw);
         if (normalized.Length == 0
             || !Uri.TryCreate(normalized, UriKind.Absolute, out var parsed)
-            || (parsed.Scheme != Uri.UriSchemeHttps && parsed.Scheme != Uri.UriSchemeHttp)
+            || (parsed.Scheme != Uri.UriSchemeHttps
+                && (parsed.Scheme != Uri.UriSchemeHttp || !parsed.IsLoopback))
             || string.IsNullOrWhiteSpace(parsed.Host))
         {
             uri = null;

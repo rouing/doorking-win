@@ -282,28 +282,51 @@ public sealed class SettingsViewModels1812Tests
     }
 
     [Fact]
-    public void BoardSettingsViewModel_ApplyGateCapabilities_NullClearsStateAndDisablesWrites()
+    public void BoardSettingsViewModel_ApplyGateCapabilities_EmptyRestrictedClearsStateAndDisablesWrites()
     {
         var api = CreateApi(_ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
         var vm = new BoardSettingsViewModel(api);
 
-        vm.ApplyGateCapabilities(new GateCapabilities(systemFamily: SystemFamilies.Series1812, writesEnabled: false));
-        vm.BoardInfo = new BoardInfoDto(boardId: 1812, fwRev: 5);
+        vm.ApplyGateCapabilities(
+            new GateCapabilities(systemFamily: SystemFamilies.Series1812, writesEnabled: true),
+            new BoardInfoDto(boardId: 1812, fwRev: 5),
+            openableRelays: [0, 1],
+            gatePhone: "5550100");
         Assert.True(vm.IsSeries1812);
-        Assert.False(vm.WritesEnabled);
+        Assert.True(vm.WritesEnabled);
+        Assert.NotNull(vm.BoardInfo);
+        Assert.Equal([0, 1], vm.OpenableRelays);
 
-        vm.ApplyGateCapabilities(null);
+        // Mirrors StaffShellPage clearing active gate: EmptyRestricted with no gatePhone/boardInfo resets stale state.
+        vm.ApplyGateCapabilities(GateCapabilities.EmptyRestricted, boardInfo: null, openableRelays: null, gatePhone: null);
         Assert.False(vm.IsSeries1812);
         Assert.Empty(vm.SystemFamily);
         Assert.False(vm.WritesEnabled);
         Assert.Null(vm.BoardInfo);
+        Assert.Empty(vm.OpenableRelays);
+
+        // Distinct empty-family restricted instance also resets stale state when no gate is active.
+        vm.ApplyGateCapabilities(
+            new GateCapabilities(systemFamily: SystemFamilies.Series1812, writesEnabled: false),
+            new BoardInfoDto(boardId: 1812, fwRev: 5));
+        Assert.True(vm.IsSeries1812);
+        vm.ApplyGateCapabilities(new GateCapabilities());
+        Assert.False(vm.IsSeries1812);
+        Assert.Empty(vm.SystemFamily);
+        Assert.Null(vm.BoardInfo);
 
         // Switching to a different gate with non-null capabilities and no BoardInfo clears stale BoardInfo.
         var gate1812Caps = new GateCapabilities(systemFamily: SystemFamilies.Series1812, writesEnabled: true);
-        vm.ApplyGateCapabilities(gate1812Caps, new BoardInfoDto(boardId: 1812, fwRev: 5));
+        vm.ApplyGateCapabilities(gate1812Caps, new BoardInfoDto(boardId: 1812, fwRev: 5), gatePhone: "5550100");
         Assert.NotNull(vm.BoardInfo);
 
         vm.ApplyGateCapabilities(new GateCapabilities(systemFamily: SystemFamilies.Series30, writesEnabled: true), boardInfo: null);
+        Assert.Null(vm.BoardInfo);
+
+        // Switching to another gate phone with empty SystemFamily clears stale SystemFamily and BoardInfo.
+        vm.ApplyGateCapabilities(gate1812Caps, new BoardInfoDto(boardId: 1812, fwRev: 5), gatePhone: "5550100");
+        vm.ApplyGateCapabilities(GateCapabilities.EmptyRestricted, boardInfo: null, gatePhone: "5550200");
+        Assert.Empty(vm.SystemFamily);
         Assert.Null(vm.BoardInfo);
     }
 

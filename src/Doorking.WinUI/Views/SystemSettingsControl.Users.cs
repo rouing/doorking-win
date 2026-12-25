@@ -161,13 +161,24 @@ public sealed partial class SystemSettingsControl
                 _selectedGateBoardRevision,
                 _selectedGateMemPlus,
                 _vm.SupportsMemPlus);
+            int? serialBaud = null;
+            if (selectedConnType is ConnTypes.LocalSerial or ConnTypes.Rs232)
+            {
+                serialBaud = SelectedGateSerialBaud();
+                if (serialBaud is null)
+                {
+                    ErrorText = ConnTypeHelper.NoSerialBaudAvailableError;
+                    return;
+                }
+            }
+
             var request = selectedConnType switch
             {
                 ConnTypes.LocalSerial => new GateLoginUpdateRequest(
                     dksUser: null,
                     masterCode: masterCodeOrNull,
                     connType: connTypeChange,
-                    serialBaud: SelectedGateSerialBaud(),
+                    serialBaud: serialBaud,
                     boardModel: modelDiff,
                     boardRevision: revisionDiff,
                     memPlus: memPlusDiff),
@@ -185,7 +196,7 @@ public sealed partial class SystemSettingsControl
                     masterCode: masterCodeOrNull,
                     connType: connTypeChange,
                     serialDevice: GateSerialDevice.Trim(),
-                    serialBaud: SelectedGateSerialBaud(),
+                    serialBaud: serialBaud,
                     boardModel: modelDiff,
                     boardRevision: revisionDiff,
                     memPlus: memPlusDiff),
@@ -452,29 +463,33 @@ public sealed partial class SystemSettingsControl
         }
 
         SelectGateSerialBaud(ConnTypeHelper.ResolveSerialBaud(rates, selectedBaud));
+        OnPropertyChanged(nameof(IsGateSerialBaudEnabled));
     }
 
-    private void SelectGateSerialBaud(int baud)
+    private void SelectGateSerialBaud(int? baud)
     {
-        var index = _gateSerialBaudOptions.Count > 0 ? 0 : -1;
-        for (var i = 0; i < _gateSerialBaudOptions.Count; i++)
+        var index = -1;
+        if (baud is int value)
         {
-            if (_gateSerialBaudOptions[i] == baud)
+            for (var i = 0; i < _gateSerialBaudOptions.Count; i++)
             {
-                index = i;
-                break;
+                if (_gateSerialBaudOptions[i] == value)
+                {
+                    index = i;
+                    break;
+                }
             }
         }
 
         GateSerialBaudComboBox.SelectedIndex = index;
     }
 
-    private int SelectedGateSerialBaud()
+    private int? SelectedGateSerialBaud()
     {
         var index = GateSerialBaudComboBox.SelectedIndex;
         return index >= 0 && index < _gateSerialBaudOptions.Count
             ? _gateSerialBaudOptions[index]
-            : ConnTypeHelper.DefaultSerialBaud;
+            : null;
     }
 
     private void RebuildRelayHolds()

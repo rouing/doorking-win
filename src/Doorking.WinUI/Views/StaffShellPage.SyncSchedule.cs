@@ -155,8 +155,8 @@ public sealed partial class StaffShellPage
             {
                 var gate = _shellVm.ActiveGate;
                 _vm.ApplyGateConnection(gate);
-                BoardSettingsPaneControl?.ApplyGateCapabilities(gate?.Capabilities, gate?.BoardInfo, gate?.OpenableRelays, gate?.PhoneNumber);
-                LiveRelaysSettingsControl?.ApplyGateCapabilities(gate?.Capabilities, gate?.BoardInfo, gate?.OpenableRelays, gate?.PhoneNumber);
+                BoardSettingsPaneControl?.ApplyGateCapabilities(gate?.Capabilities ?? GateCapabilities.EmptyRestricted, gate?.BoardInfo, gate?.OpenableRelays, gate?.PhoneNumber);
+                LiveRelaysSettingsControl?.ApplyGateCapabilities(gate?.Capabilities ?? GateCapabilities.EmptyRestricted, gate?.BoardInfo, gate?.OpenableRelays, gate?.PhoneNumber);
                 SystemSettingsPaneControl?.ApplyGateOpenableRelays(gate?.OpenableRelays);
                 SchedulesPaneControl?.ApplyGateConnection(gate);
             }

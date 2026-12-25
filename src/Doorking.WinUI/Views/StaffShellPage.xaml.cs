@@ -80,9 +80,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private string _bridgeUnsafeWarning = string.Empty;
     private bool _canConfirmSend;
     private string _linkOfflineText = string.Empty;
-    private bool _supportsServerInitiated = true;
+    private bool _supportsServerInitiated;
     private string _serverInitiatedUnavailableNote = string.Empty;
-    private bool _supportsLiveRelays = true;
+    private bool _supportsLiveRelays;
     private string _liveRelaysUnavailableNote = ConnTypeHelper.LiveRelaysUnavailableNote;
     private string _fullImageSyncNote = string.Empty;
     private bool _hasConfiguredCameras;
@@ -417,7 +417,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             if (LiveRelaysSettingsControl is { } liveRelaysControl)
             {
                 var activeGate = _shellVm.ActiveGate;
-                liveRelaysControl.ApplyGateCapabilities(activeGate?.Capabilities, activeGate?.BoardInfo, activeGate?.OpenableRelays, activeGate?.PhoneNumber);
+                liveRelaysControl.ApplyGateCapabilities(activeGate?.Capabilities ?? GateCapabilities.EmptyRestricted, activeGate?.BoardInfo, activeGate?.OpenableRelays, activeGate?.PhoneNumber);
                 liveRelaysControl.SetExternalSection("relays", hideSelectorBar: true, disableInnerScroll: true, schemaGroup: "Relays");
                 await liveRelaysControl.EnsureLoadedAsync(phone);
             }
@@ -484,7 +484,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             if (BoardSettingsPaneControl is { } boardSettingsControl)
             {
                 var activeGate = _shellVm.ActiveGate;
-                boardSettingsControl.ApplyGateCapabilities(activeGate?.Capabilities, activeGate?.BoardInfo, activeGate?.OpenableRelays, activeGate?.PhoneNumber);
+                boardSettingsControl.ApplyGateCapabilities(activeGate?.Capabilities ?? GateCapabilities.EmptyRestricted, activeGate?.BoardInfo, activeGate?.OpenableRelays, activeGate?.PhoneNumber);
                 var schemaGroup = _vm.IsSeries1812
                     ? section switch
                     {

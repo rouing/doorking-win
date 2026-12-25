@@ -306,7 +306,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
     }
 
     public void ApplyGateCapabilities(
-        GateCapabilities? capabilities,
+        GateCapabilities capabilities,
         BoardInfoDto? boardInfo = null,
         IReadOnlyList<int>? openableRelays = null,
         string? gatePhone = null)
