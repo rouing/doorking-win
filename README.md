@@ -35,7 +35,7 @@
 - **Single-Instance Protocol Handling:** Registers `doorking://` (`doorking://signin?server=...`, `doorking://invite?server=...&token=<invite-token>`, `doorking://configure?server=...`, `doorking://sso/callback`, `doorking://social/callback`, and `doorking://approve?code=<code>`) and routes deep links directly to the running window, auto-filling the server URL with no hardcoded default server required.
 - **Custom Per-Gate Domains, Branding & Email-First OIDC SSO:** Supports per-gate custom domains (`community.example.org`), custom community display names, logos, and accent colors across sign-in, app headers, and the Resident Portal; dynamically reveals per-gate branding and staff/admin OIDC Single Sign-On buttons as you type your email or username on the login page (`POST /api/auth/lookup`).
 - **Resident Social Login:** Residents can sign in or accept community invitations with **Google**, **Microsoft**, **Apple**, **Facebook**, and **LinkedIn** via the system browser and `doorking://social/callback` deep-link relay (`POST /api/social/start` + `POST /api/social/native-exchange`). Social sessions scope access to Resident Portal units, show a `hasHiddenStaffGates` notice on the Gate Picker and Resident Portal when the user also holds staff roles, and lock sensitive security controls (`accountSecurityLocked`) until signed in with a password, passkey, or enterprise SSO.
-- **Security & Native Passkeys:** DPAPI (`CurrentUser`) encrypted session storage, native Windows WebAuthn (`webauthn.dll`) passkey sign-in, passkey registration, and step-up verification, optional Windows Hello app unlock, and password step-up confirmation.
+- **Security & Native Passkeys:** Server URLs require `https://`, with plain `http://` restricted to local loopback addresses (`localhost`, `127.0.0.1`, `::1`). Sessions are encrypted with DPAPI (`CurrentUser`), with native Windows WebAuthn (`webauthn.dll`) passkey sign-in, registration, and step-up verification, optional Windows Hello app unlock, and password step-up confirmation.
 
 ### Resident Self-Service Portal
 - **One-Tap Gate Buzz:** Trigger authorized gate relays with live status and cooldown tracking from the main window or the system tray menu.
@@ -113,7 +113,7 @@ Download the latest installer or portable archive for your architecture (**ARM64
 - Windows 11 (or Windows 10 2004 / build 19041+) with **Developer Mode** enabled
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 - [WinApp CLI](https://github.com/microsoft/WinAppCli) 0.8+ (`winget install Microsoft.WinAppCli`)
-- Running [`doorking-api`](https://github.com/rouing/doorking-api) backend over HTTPS
+- Running [`doorking-api`](https://github.com/rouing/doorking-api) backend over `https://` (plain `http://` is allowed only on local loopback addresses: `localhost`, `127.0.0.1`, or `::1`)
 
 ### Run Unit Tests (`Doorking.Core.Tests`)
 
@@ -270,4 +270,4 @@ DoorKing Gate Manager is an independent open-source project and is not affiliate
 
 Licensed under the [MIT License](LICENSE).
 
-*Last reviewed: 2026-12-23*
+*Last reviewed: 2026-12-25*
