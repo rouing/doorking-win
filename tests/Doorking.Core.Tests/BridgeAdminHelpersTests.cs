@@ -364,8 +364,53 @@ public sealed class BridgeAdminHelpersTests
         Assert.True(over.TooMany);
     }
 
+    [Theory]
+    [InlineData("AT+NETID=255", true, null)]
+    [InlineData("AT+NETID=256", false, "NETID must be from 0 to 255.")]
+    [InlineData("AT+TXCH=81", true, null)]
+    [InlineData("AT+TXCH=82", false, "TXCH must be from 0 to 81.")]
+    [InlineData("AT+RXCH=81", true, null)]
+    [InlineData("AT+RXCH=82", false, "RXCH must be from 0 to 81.")]
+    [InlineData("AT+KEY=0", true, null)]
+    [InlineData("AT+KEY=1", false, "KEY must be 0.")]
+    [InlineData("AT+KEY=00", false, "KEY must be 0.")]
+    [InlineData("AT+NETID=01", false, "NETID must be from 0 to 255.")]
+    [InlineData("AT+COMM=\"8N1\"", true, null)]
+    [InlineData("AT+COMM=8N1", false, "AT+COMM only allows \"8N1\".")]
+    [InlineData("REBOOT", false, "AT+REBOOT resets the stick and is not allowed.")]
+    [InlineData("AT+REBOOT", false, "AT+REBOOT resets the stick and is not allowed.")]
+    [InlineData("AT+REBOOT=1", false, "AT+REBOOT resets the stick and is not allowed.")]
+    [InlineData("PORT", false, "AT+PORT switches the stick interface and is not allowed.")]
+    [InlineData("AT+PORT=1", false, "AT+PORT switches the stick interface and is not allowed.")]
+    public void ValidateRc9AtCommand_EnforcesRc9BoundsStrictDecimalsAndRefusals(
+        string command,
+        bool expectedValid,
+        string? expectedReason)
+    {
+        var result = BridgeAdminHelpers.ValidateRc9AtCommand(command);
+        if (expectedValid)
+        {
+            Assert.IsType<Rc9CommandValidation.Valid>(result);
+        }
+        else
+        {
+            var invalid = Assert.IsType<Rc9CommandValidation.Invalid>(result);
+            Assert.Equal(expectedReason, invalid.Reason);
+        }
+    }
+
     [Fact]
-    public void ValidateRc9AtCommands_EnforcesBatchSizeSlowLimitAndPerLineErrors()
+    public void RadioFieldSpecs_MatchRc9Bounds()
+    {
+        var specs = BridgeAdminHelpers.RadioFieldSpecs.ToDictionary(s => s.AtName);
+        Assert.Equal((0, 255), (specs["NETID"].Min, specs["NETID"].Max));
+        Assert.Equal((0, 81), (specs["TXCH"].Min, specs["TXCH"].Max));
+        Assert.Equal((0, 81), (specs["RXCH"].Min, specs["RXCH"].Max));
+        Assert.Equal((0, 0), (specs["KEY"].Min, specs["KEY"].Max));
+    }
+
+    [Fact]
+    public void ValidateRc9AtCommands_EnforcesBatchSizeTimeBudgetAndPerLineErrors()
     {
         var empty = BridgeAdminHelpers.ValidateRc9AtCommands(["  ", ""]);
         Assert.False(empty.Valid);
@@ -376,11 +421,32 @@ public sealed class BridgeAdminHelpersTests
         Assert.False(tooMany.Valid);
         Assert.NotNull(tooMany.ListError);
 
-        var sevenSlow = Enumerable.Repeat("AT+VER", 7).ToArray();
-        var slowLimited = BridgeAdminHelpers.ValidateRc9AtCommands(sevenSlow);
-        Assert.False(slowLimited.Valid);
-        Assert.Null(slowLimited.ListError);
-        Assert.Equal("Send at most 6 AT+VER or AT+HELP commands at a time.", slowLimited.Errors[6]);
+        var eightStd = Enumerable.Repeat("AT+SF?", 8).ToArray();
+        Assert.True(BridgeAdminHelpers.ValidateRc9AtCommands(eightStd).Valid);
+
+        var fiveSlow = Enumerable.Repeat("AT+VER", 5).ToArray();
+        Assert.True(BridgeAdminHelpers.ValidateRc9AtCommands(fiveSlow).Valid);
+
+        var sixSlow = Enumerable.Repeat("AT+VER", 6).ToArray();
+        var sixSlowResult = BridgeAdminHelpers.ValidateRc9AtCommands(sixSlow);
+        Assert.False(sixSlowResult.Valid);
+        Assert.Null(sixSlowResult.ListError);
+        Assert.Contains(5, sixSlowResult.Errors.Keys);
+
+        var fiveSlowOneStd = Enumerable.Repeat("AT+HELP", 5).Append("AT+SF?").ToArray();
+        var fiveSlowOneStdResult = BridgeAdminHelpers.ValidateRc9AtCommands(fiveSlowOneStd);
+        Assert.False(fiveSlowOneStdResult.Valid);
+        Assert.Null(fiveSlowOneStdResult.ListError);
+        Assert.Contains(5, fiveSlowOneStdResult.Errors.Keys);
+
+        var fourSlowTwoStd = Enumerable.Repeat("AT+VER", 4).Concat(["AT+SF?", "AT+BW?"]).ToArray();
+        Assert.True(BridgeAdminHelpers.ValidateRc9AtCommands(fourSlowTwoStd).Valid);
+
+        var fourSlowThreeStd = Enumerable.Repeat("AT+VER", 4).Concat(["AT+SF?", "AT+BW?", "AT+CR?"]).ToArray();
+        var fourSlowThreeStdResult = BridgeAdminHelpers.ValidateRc9AtCommands(fourSlowThreeStd);
+        Assert.False(fourSlowThreeStdResult.Valid);
+        Assert.Null(fourSlowThreeStdResult.ListError);
+        Assert.Contains(6, fourSlowThreeStdResult.Errors.Keys);
 
         var ok = BridgeAdminHelpers.ValidateRc9AtCommands(["at+sf?", "AT+VER"]);
         Assert.True(ok.Valid);

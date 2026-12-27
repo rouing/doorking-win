@@ -425,13 +425,20 @@ public sealed partial class BridgeAdminDialog : UserControl
     {
         foreach (var spec in BridgeAdminHelpers.RadioFieldSpecs)
         {
+            var isFixed = spec.Min == spec.Max;
             var box = new NumberBox
             {
-                Header = $"{spec.Label} ({spec.Min}-{spec.Max})",
+                Header = isFixed ? $"{spec.Label} ({spec.Min})" : $"{spec.Label} ({spec.Min}-{spec.Max})",
                 Minimum = spec.Min,
                 Maximum = spec.Max,
-                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+                SpinButtonPlacementMode = isFixed
+                    ? NumberBoxSpinButtonPlacementMode.Hidden
+                    : NumberBoxSpinButtonPlacementMode.Compact,
             };
+            if (spec.Key == "key")
+            {
+                box.Description = "Keep 0 — non-zero enables AES-128-CBC padding";
+            }
             AutomationProperties.SetAutomationId(box, $"BridgeAdminRadio{spec.AtName}Box");
             _radioBoxes[spec.Key] = box;
             RadioFieldsPanel.Children.Add(box);
@@ -442,7 +449,10 @@ public sealed partial class BridgeAdminDialog : UserControl
     {
         foreach (var (key, box) in _radioBoxes)
         {
-            box.Value = GetRadioValue(s, key) ?? double.NaN;
+            // NumberBox clamps out-of-range values, which would turn a stale setting into an unintended write.
+            box.Value = GetRadioValue(s, key) is { } value && value >= box.Minimum && value <= box.Maximum
+                ? value
+                : double.NaN;
         }
     }
 

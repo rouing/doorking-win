@@ -59,6 +59,10 @@ public static partial class BridgeAdminHelpers
     public const long RtcEpochMax = 4_102_444_800L;
     public const int LogTagMaxLength = 31;
     public const int MaxRadioCommands = 8;
+    public const int Rc9BudgetBaseMs = 9100; // 7300 ms base + 1800 ms echo confirm
+    public const int Rc9BudgetLongMs = 2000; // AT+VER, AT+HELP
+    public const int Rc9BudgetStdMs = 1000;
+    public const int Rc9BudgetMaxMs = 20000;
 
     public const string E220NoReplyGuidance =
         "The SH-L1A radio module did not reply. Flip the hardware M0=1 / M1=1 slide switch into Config mode, confirm USB/UART seating, and try again.";
@@ -102,12 +106,12 @@ public static partial class BridgeAdminHelpers
         new("bw", "BW", "Bandwidth (BW)", 0, 2),
         new("cr", "CR", "Coding rate (CR)", 1, 4),
         new("pwr", "PWR", "Power (PWR)", 10, 22),
-        new("netId", "NETID", "Network ID (NETID)", 0, 65535),
-        new("txCh", "TXCH", "TX channel (TXCH)", 0, 80),
-        new("rxCh", "RXCH", "RX channel (RXCH)", 0, 80),
+        new("netId", "NETID", "Network ID (NETID)", 0, 255),
+        new("txCh", "TXCH", "TX channel (TXCH)", 0, 81),
+        new("rxCh", "RXCH", "RX channel (RXCH)", 0, 81),
         new("addr", "ADDR", "Address (ADDR)", 0, 65535),
         new("lbt", "LBT", "Listen before talk (LBT)", 0, 1),
-        new("key", "KEY", "Key (KEY)", 0, 65535),
+        new("key", "KEY", "Key (KEY)", 0, 0),
     ];
 
     private static readonly Dictionary<string, (int Min, int Max)> Rc9SetRanges = new(StringComparer.Ordinal)
@@ -116,14 +120,14 @@ public static partial class BridgeAdminHelpers
         ["BW"] = (0, 2),
         ["CR"] = (1, 4),
         ["PWR"] = (10, 22),
-        ["NETID"] = (0, 65535),
+        ["NETID"] = (0, 255),
         ["LBT"] = (0, 1),
         ["MODE"] = (1, 1),
-        ["TXCH"] = (0, 80),
-        ["RXCH"] = (0, 80),
+        ["TXCH"] = (0, 81),
+        ["RXCH"] = (0, 81),
         ["RSSI"] = (0, 0),
         ["ADDR"] = (0, 65535),
-        ["KEY"] = (0, 65535),
+        ["KEY"] = (0, 0),
     };
 
     private static readonly HashSet<string> Rc9QueryNames = new(StringComparer.Ordinal)
@@ -135,6 +139,9 @@ public static partial class BridgeAdminHelpers
 
     [GeneratedRegex(@"^\d+$", RegexOptions.CultureInvariant)]
     private static partial Regex PlainDecRegex();
+
+    [GeneratedRegex(@"^(0|[1-9]\d*)$", RegexOptions.CultureInvariant)]
+    private static partial Regex StrictDecRegex();
 
     [GeneratedRegex(@"^[a-z0-9-]{1,32}$", RegexOptions.CultureInvariant)]
     private static partial Regex BridgeHostnameRegex();
@@ -835,6 +842,16 @@ public static partial class BridgeAdminHelpers
             return new Rc9CommandValidation.Invalid(normalized, "AT+BAUD cannot be changed; the bridge requires 19200 baud.");
         }
 
+        if (normalized == "REBOOT" || normalized.StartsWith("AT+REBOOT", StringComparison.Ordinal))
+        {
+            return new Rc9CommandValidation.Invalid(normalized, "AT+REBOOT resets the stick and is not allowed.");
+        }
+
+        if (normalized == "PORT" || normalized.StartsWith("AT+PORT", StringComparison.Ordinal))
+        {
+            return new Rc9CommandValidation.Invalid(normalized, "AT+PORT switches the stick interface and is not allowed.");
+        }
+
         if (!normalized.StartsWith("AT+", StringComparison.Ordinal))
         {
             return new Rc9CommandValidation.Invalid(normalized, "Command must use the AT+<NAME> form.");
@@ -861,7 +878,7 @@ public static partial class BridgeAdminHelpers
         var value = rest[(eqIdx + 1)..];
         if (name == "COMM")
         {
-            return value is "\"8N1\"" or "8N1"
+            return value == "\"8N1\""
                 ? new Rc9CommandValidation.Valid(normalized)
                 : new Rc9CommandValidation.Invalid(normalized, "AT+COMM only allows \"8N1\".");
         }
@@ -871,12 +888,15 @@ public static partial class BridgeAdminHelpers
             return new Rc9CommandValidation.Invalid(normalized, $"AT+{name}= is not in the RC-9 allow-list.");
         }
 
-        if (!PlainDecRegex().IsMatch(value)
+        if (!StrictDecRegex().IsMatch(value)
             || !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var num)
             || num < range.Min
             || num > range.Max)
         {
-            return new Rc9CommandValidation.Invalid(normalized, $"{name} must be from {range.Min} to {range.Max}.");
+            var reason = range.Min == range.Max
+                ? $"{name} must be {range.Min}."
+                : $"{name} must be from {range.Min} to {range.Max}.";
+            return new Rc9CommandValidation.Invalid(normalized, reason);
         }
 
         return new Rc9CommandValidation.Valid(normalized);
@@ -920,7 +940,7 @@ public static partial class BridgeAdminHelpers
         ArgumentNullException.ThrowIfNull(rawLines);
         var commands = new List<string>(rawLines.Count);
         var errors = new Dictionary<int, string>();
-        var slowCount = 0;
+        var totalMs = Rc9BudgetBaseMs;
         foreach (var line in rawLines)
         {
             if (string.IsNullOrWhiteSpace(line))
@@ -936,10 +956,13 @@ public static partial class BridgeAdminHelpers
                 case Rc9CommandValidation.Invalid invalid:
                     errors[index] = invalid.Reason;
                     break;
-                case Rc9CommandValidation.Valid valid when valid.Normalized is "AT+VER" or "AT+HELP":
-                    if (++slowCount > 6)
+                case Rc9CommandValidation.Valid valid:
+                    totalMs += valid.Normalized is "AT+VER" or "AT+HELP"
+                        ? Rc9BudgetLongMs
+                        : Rc9BudgetStdMs;
+                    if (totalMs > Rc9BudgetMaxMs)
                     {
-                        errors[index] = "Send at most 6 AT+VER or AT+HELP commands at a time.";
+                        errors[index] = $"Batch exceeds the {Rc9BudgetMaxMs} ms bridge timeout budget ({totalMs} ms).";
                     }
                     break;
             }
