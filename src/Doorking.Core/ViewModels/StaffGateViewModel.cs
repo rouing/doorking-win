@@ -1312,10 +1312,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         {
             csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.Date));
             csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.Time));
+            var portalLabel = TransactionHelper.GetPortalEventLabel(row.Source, row.EventType);
             csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(
-                string.Equals(row.Source, "portal", StringComparison.OrdinalIgnoreCase)
-                    ? (string.IsNullOrWhiteSpace(row.EventType) ? "Portal Open" : row.EventType)
-                    : row.EventType));
+                portalLabel.Length > 0 ? portalLabel : row.EventType));
             csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.Number));
             csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.Name));
             csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.Access));

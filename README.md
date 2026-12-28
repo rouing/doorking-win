@@ -91,7 +91,7 @@ Gates on the `series1812` family show a `Series 1812` badge and a board summary 
 
 ### Account & Security Settings
 - **Personal Preferences:** Theme switcher (System / Light / Dark), per-category Email & Push alert toggles, and Windows Hello lock toggle.
-- **Credentials & Sessions:** Native WebAuthn passkey registration and revocation, biometric key inventory, linked enterprise SSO identities, **Linked Social Accounts** (`GET /api/me/social`, `POST /api/me/social/start`, `DELETE /api/me/social/:provider/:subject`) with `accountSecurityLocked` protection during resident social sessions, device approval code entry, **Connected AI Clients** OAuth grant revocation, and password updates.
+- **Credentials & Sessions:** Native WebAuthn passkey registration and revocation, biometric key inventory, linked enterprise SSO identities, **Linked Social Accounts** (`GET /api/me/social`, `POST /api/me/social/start`, `DELETE /api/me/social/:provider/:subject`) with `accountSecurityLocked` protection during resident social sessions, device approval code entry, **Connected AI & Voice Clients** instant per-client OAuth grant revocation (MCP AI assistants and optional [Amazon Alexa](https://github.com/rouing/doorking-alexa) voice links), and password updates.
 
 ---
 
@@ -270,4 +270,4 @@ DoorKing Gate Manager is an independent open-source project and is not affiliate
 
 Licensed under the [MIT License](LICENSE).
 
-*Last reviewed: 2026-12-25*
+*Last reviewed: 2026-12-28*

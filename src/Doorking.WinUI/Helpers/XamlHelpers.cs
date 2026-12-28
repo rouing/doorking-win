@@ -470,6 +470,12 @@ public static class XamlHelpers
             ? Visibility.Visible
             : Visibility.Collapsed;
 
+    public static string FormatPortalEventBadge(string? source, string? eventType) =>
+        TransactionHelper.GetPortalEventLabel(source, eventType);
+
+    public static Visibility HasPortalEventBadgeToVisibility(string? source, string? eventType) =>
+        NonEmptyToVisibility(TransactionHelper.GetPortalEventLabel(source, eventType));
+
     public static string FormatAiClientRelays(IReadOnlyList<AiClientGateRelaysDto>? summary) =>
         AiClientFormatting.FormatRelaySummary(summary);
 

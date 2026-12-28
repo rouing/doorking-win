@@ -16,6 +16,15 @@ public static class TransactionHelper
         row?.EmailSent == true ? EmailSentBadgeText : null;
 
     /// <summary>
+    /// Returns the display badge label for portal-initiated transactions (<c>"Alexa Open"</c>, <c>"Portal Open"</c>),
+    /// or an empty string for non-portal rows.
+    /// </summary>
+    public static string GetPortalEventLabel(string? source, string? eventType) =>
+        string.Equals(source, "portal", StringComparison.OrdinalIgnoreCase)
+            ? (string.IsNullOrWhiteSpace(eventType) ? "Portal Open" : eventType.Trim())
+            : string.Empty;
+
+    /// <summary>
     /// Formats the primary headline for a transaction row.
     /// Shows <c>Entry Code · #&lt;num&gt;</c> (or <c>&lt;EventType&gt; · #&lt;num&gt;</c>) when no resident name/unit matched.
     /// </summary>

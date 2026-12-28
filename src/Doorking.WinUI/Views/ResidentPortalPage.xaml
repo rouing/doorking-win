@@ -488,12 +488,32 @@
                                     Style="{StaticResource CaptionTextBlockStyle}"
                                     VerticalAlignment="Center" />
 
-                                <TextBlock
+                                <Grid
                                     Grid.Column="1"
-                                    Text="{x:Bind helpers:XamlHelpers.FormatTransactionHeadline(Name, EventType, DirectoryCode, Number)}"
-                                    Style="{StaticResource BodyTextBlockStyle}"
-                                    TextTrimming="CharacterEllipsis"
-                                    VerticalAlignment="Center" />
+                                    ColumnSpacing="6"
+                                    VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        Grid.Column="0"
+                                        Text="{x:Bind helpers:XamlHelpers.FormatTransactionHeadline(Name, EventType, DirectoryCode, Number)}"
+                                        Style="{StaticResource BodyTextBlockStyle}"
+                                        TextTrimming="CharacterEllipsis"
+                                        VerticalAlignment="Center" />
+                                    <Border
+                                        Grid.Column="1"
+                                        Style="{StaticResource StatusBadgeBorderStyle}"
+                                        VerticalAlignment="Center"
+                                        Visibility="{x:Bind helpers:XamlHelpers.HasPortalEventBadgeToVisibility(Source, EventType)}"
+                                        AutomationProperties.Name="{x:Bind helpers:XamlHelpers.FormatPortalEventBadge(Source, EventType)}">
+                                        <TextBlock
+                                            Text="{x:Bind helpers:XamlHelpers.FormatPortalEventBadge(Source, EventType)}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    </Border>
+                                </Grid>
 
                                 <TextBlock
                                     Grid.Column="2"

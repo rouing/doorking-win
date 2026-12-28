@@ -52,6 +52,17 @@ public sealed class DomainHelpersTests
     }
 
     [Fact]
+    public void TransactionHelper_GetPortalEventLabel_FormatsPortalAndIgnoresNonPortal()
+    {
+        Assert.Equal("Alexa Open", TransactionHelper.GetPortalEventLabel("portal", "Alexa Open"));
+        Assert.Equal("Alexa Open", TransactionHelper.GetPortalEventLabel("PORTAL", "  Alexa Open  "));
+        Assert.Equal("Portal Open", TransactionHelper.GetPortalEventLabel("portal", null));
+        Assert.Equal("Portal Open", TransactionHelper.GetPortalEventLabel("portal", "   "));
+        Assert.Equal(string.Empty, TransactionHelper.GetPortalEventLabel("gate", "Entry Code"));
+        Assert.Equal(string.Empty, TransactionHelper.GetPortalEventLabel(null, "Portal Open"));
+    }
+
+    [Fact]
     public void CsvResidentExporter_WritesEscapedRfc4180Csv()
     {
         var residents = new[]
