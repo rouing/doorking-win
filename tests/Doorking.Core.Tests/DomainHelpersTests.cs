@@ -3,6 +3,7 @@ using Doorking.Core.Auth;
 using Doorking.Core.Domain;
 using Doorking.Core.Helpers;
 using Doorking.Core.Models;
+using Doorking.Core.ViewModels;
 using Xunit;
 
 namespace Doorking.Core.Tests;
@@ -1412,5 +1413,74 @@ public sealed class DomainHelpersTests
             ["relay2EntryCodeRangeTo"] = "1000",
         };
         Assert.Empty(BoardFieldCodec.ValidateRelayEntryCodeRanges(untouchedInvalid, new HashSet<int> { 1 }));
+    }
+
+    [Fact]
+    public void StaffGateViewModel_ExportTransactionsCsv_PreservesPortalEventTypeAndFallsBack()
+    {
+        var rows = new List<TransactionRowDto>
+        {
+            new() { Date = "2026-12-28", Time = "09:00:00", Source = "portal", EventType = "Alexa Open", Name = "Alice", Relay = "0" },
+            new() { Date = "2026-12-28", Time = "09:01:00", Source = "portal", EventType = "   ", Name = "Bob", Relay = "0" },
+            new() { Date = "2026-12-28", Time = "09:02:00", Source = "portal", EventType = "", Name = "Carol", Relay = "0" },
+            new() { Date = "2026-12-28", Time = "09:03:00", Source = "PORTAL", EventType = null!, Name = "Dan", Relay = "0" },
+        };
+
+        var csv = StaffGateViewModel.ExportTransactionsCsv(rows);
+        var lines = csv.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(5, lines.Length);
+        Assert.Contains(",Alexa Open,", lines[1]);
+        Assert.Contains(",Portal Open,", lines[2]);
+        Assert.Contains(",Portal Open,", lines[3]);
+        Assert.Contains(",Portal Open,", lines[4]);
+    }
+
+    [Fact]
+    public void AiClientFormatting_FormatRelaySummary_HandlesEmptySingleAndMultipleGates()
+    {
+        Assert.Equal(string.Empty, AiClientFormatting.FormatRelaySummary(null));
+        Assert.Equal(string.Empty, AiClientFormatting.FormatRelaySummary([]));
+        Assert.Equal(
+            string.Empty,
+            AiClientFormatting.FormatRelaySummary([new AiClientGateRelaysDto { Phone = "5550100", SiteName = "Main", Relays = [] }]));
+
+        Assert.Equal(
+            "Main Gate, Relay 1",
+            AiClientFormatting.FormatRelaySummary(
+            [
+                new AiClientGateRelaysDto
+                {
+                    Phone = "5550100",
+                    SiteName = "Main",
+                    Relays =
+                    [
+                        new AiClientRelayItemDto { Relay = 0, Name = " Main Gate " },
+                        new AiClientRelayItemDto { Relay = 1, Name = " " },
+                    ],
+                },
+                new AiClientGateRelaysDto { Phone = "5550101", SiteName = "Empty", Relays = [] },
+            ]));
+
+        Assert.Equal(
+            "North Entry: Front Gate · 5550102: Relay 0, Side Door",
+            AiClientFormatting.FormatRelaySummary(
+            [
+                new AiClientGateRelaysDto
+                {
+                    Phone = "5550100",
+                    SiteName = "North Entry",
+                    Relays = [new AiClientRelayItemDto { Relay = 0, Name = "Front Gate" }],
+                },
+                new AiClientGateRelaysDto
+                {
+                    Phone = "5550102",
+                    SiteName = " ",
+                    Relays =
+                    [
+                        new AiClientRelayItemDto { Relay = 0, Name = string.Empty },
+                        new AiClientRelayItemDto { Relay = 1, Name = "Side Door" },
+                    ],
+                },
+            ]));
     }
 }

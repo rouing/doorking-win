@@ -157,4 +157,18 @@ public sealed class DoorkingJsonContextTests
             DoorkingJsonContext.Default.BridgeConsoleAuthApproveReply)!;
         Assert.Equal(2, approveReply.GatesSent);
     }
+
+    [Fact]
+    public void AiClientSessionDto_ClientType_DeserializesAndDefaultsToMcp()
+    {
+        var alexa = JsonSerializer.Deserialize(
+            """{"id":"c1","clientName":"Alexa","clientType":"alexa","scopes":["relay:0"]}""",
+            DoorkingJsonContext.Default.AiClientSessionDto)!;
+        Assert.Equal("alexa", alexa.ClientType);
+
+        var omitted = JsonSerializer.Deserialize(
+            """{"id":"c2","clientName":"MCP","scopes":["relay:0"]}""",
+            DoorkingJsonContext.Default.AiClientSessionDto)!;
+        Assert.Equal("mcp", omitted.ClientType);
+    }
 }

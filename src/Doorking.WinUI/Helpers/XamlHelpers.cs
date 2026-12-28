@@ -464,4 +464,15 @@ public static class XamlHelpers
         categories is { Count: > 0 }
             ? string.Join(", ", categories.Select(AlertCategories.LabelFor))
             : "None";
+
+    public static Visibility IsAlexaClientToVisibility(string? clientType) =>
+        string.Equals(clientType, "alexa", StringComparison.OrdinalIgnoreCase)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+    public static string FormatAiClientRelays(IReadOnlyList<AiClientGateRelaysDto>? summary) =>
+        AiClientFormatting.FormatRelaySummary(summary);
+
+    public static Visibility HasAiClientRelaysToVisibility(IReadOnlyList<AiClientGateRelaysDto>? summary) =>
+        NonEmptyToVisibility(AiClientFormatting.FormatRelaySummary(summary));
 }

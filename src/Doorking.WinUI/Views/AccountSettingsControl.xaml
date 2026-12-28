@@ -39,7 +39,7 @@
                 IsOpen="{x:Bind AccountSecurityLocked, Mode=OneWay}"
                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(AccountSecurityLocked), Mode=OneWay}"
                 Title="Account security settings are locked"
-                Message="Email, password, passkeys, SSO, push devices, and AI clients cannot be modified during a resident social sign-in session. Sign out and sign in with your password, passkey, or enterprise SSO to change security settings.">
+                Message="Email, password, passkeys, SSO, push devices, and connected AI and voice clients cannot be modified during a resident social sign-in session. Sign out and sign in with your password, passkey, or enterprise SSO to change security settings.">
                 <InfoBar.ActionButton>
                     <Button
                         AutomationProperties.AutomationId="AccountSecurityLockedSignOutButton"
@@ -763,15 +763,15 @@
                     </StackPanel>
                 </Border>
 
-                <!--  Connected AI Clients  -->
+                <!--  Connected AI & Voice Clients  -->
                 <TextBlock
-                    Text="Connected AI Clients"
+                    Text="Connected AI &amp; Voice Clients"
                     Style="{StaticResource SubtitleTextBlockStyle}"
                     Margin="0,8,0,0" />
                 <Border Style="{StaticResource DoorkingCardBorderStyle}">
                     <StackPanel Spacing="12">
                         <TextBlock
-                            Text="No AI assistant clients are currently connected."
+                            Text="No AI or voice assistant clients are currently connected."
                             Style="{StaticResource BodyTextBlockStyle}"
                             Foreground="{ThemeResource SubtleTextBrush}"
                             Visibility="{x:Bind helpers:XamlHelpers.ZeroToVisibility(AiClientItems.Count), Mode=OneWay}" />
@@ -788,7 +788,28 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Spacing="2">
-                                            <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatFallback(ClientName, Id), Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock
+                                                    Text="{x:Bind helpers:XamlHelpers.FormatFallback(ClientName, Id), Mode=OneWay}"
+                                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                    VerticalAlignment="Center" />
+                                                <Border
+                                                    Style="{StaticResource StatusBadgeBorderStyle}"
+                                                    VerticalAlignment="Center"
+                                                    Visibility="{x:Bind helpers:XamlHelpers.IsAlexaClientToVisibility(ClientType), Mode=OneWay}"
+                                                    AutomationProperties.Name="Alexa voice assistant">
+                                                    <TextBlock
+                                                        Text="Voice · Alexa"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock
+                                                Visibility="{x:Bind helpers:XamlHelpers.HasAiClientRelaysToVisibility(RelaySummary), Mode=OneWay}"
+                                                Text="{x:Bind helpers:XamlHelpers.FormatAiClientRelays(RelaySummary), Mode=OneWay}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}"
+                                                TextWrapping="Wrap" />
                                             <TextBlock
                                                 Text="{x:Bind helpers:XamlHelpers.FormatAiScopes(Scopes), Mode=OneWay}"
                                                 Style="{StaticResource CaptionTextBlockStyle}"

@@ -2262,6 +2262,7 @@ public sealed record AiClientSessionDto
 {
     public string Id { get; set; } = string.Empty;
     public string ClientName { get; set; } = string.Empty;
+    public string ClientType { get; set; } = "mcp";
     public IReadOnlyList<string> Scopes { get; set; } = [];
     public bool AllowActivity { get; set; }
     public string CreatedAt { get; set; } = string.Empty;

@@ -816,7 +816,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
             ViewModelSyncHelper.SafeReplace(_syncLock, AiClients, reply.Clients);
             _loaded = false;
 
-            BannerMessage = "AI client revoked.";
+            BannerMessage = "Connected client revoked.";
         }
         catch (Exception ex)
         {

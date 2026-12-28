@@ -1288,7 +1288,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         await UiErrorGuard.RunAsync(async () =>
         {
             var label = XamlHelpers.FormatFallback(client.ClientName, client.Id);
-            if (!await ConfirmActionAsync("Revoke AI Client", $"Revoke access for \"{label}\"?", "Revoke"))
+            if (!await ConfirmActionAsync("Revoke Connected Client", $"Revoke access for \"{label}\"?", "Revoke"))
             {
                 return;
             }

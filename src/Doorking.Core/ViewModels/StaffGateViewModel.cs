@@ -1314,7 +1314,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.Time));
             csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(
                 string.Equals(row.Source, "portal", StringComparison.OrdinalIgnoreCase)
-                    ? "Portal Open"
+                    ? (string.IsNullOrWhiteSpace(row.EventType) ? "Portal Open" : row.EventType)
                     : row.EventType));
             csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.Number));
             csv.WriteField(CsvResidentExporter.SanitizeFormulaCell(row.Name));
