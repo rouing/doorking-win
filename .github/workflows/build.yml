@@ -31,15 +31,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup .NET 10
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
 
       - name: Cache NuGet packages
-        uses: actions/cache@v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.nuget/packages
           key: Linux-nuget-${{ hashFiles('**/*.csproj') }}
@@ -79,15 +79,15 @@ jobs:
             platform: x64
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup .NET 10
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
 
       - name: Cache NuGet packages (${{ matrix.arch }})
-        uses: actions/cache@v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.nuget/packages
           key: Windows-${{ matrix.arch }}-nuget-${{ hashFiles('**/*.csproj') }}
@@ -96,7 +96,7 @@ jobs:
             Windows-nuget-
 
       - name: Cache WinApp CLI (v0.8.0)
-        uses: actions/cache@v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/winappcli
           key: winappcli-v0.8.0-x64
@@ -337,7 +337,7 @@ jobs:
 
       - name: Upload Store build artifacts (${{ matrix.arch }})
         if: ${{ matrix.flavor == 'store' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_direct == true)) }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: doorking-gate-store-${{ matrix.arch }}
           path: |
@@ -348,7 +348,7 @@ jobs:
 
       - name: Upload unsigned Direct MSIX (${{ matrix.arch }})
         if: ${{ matrix.flavor == 'direct' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_direct == true)) }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: doorking-gate-direct-unsigned-${{ matrix.arch }}
           path: artifacts/DoorkingGate-win-${{ matrix.arch }}.msix
@@ -357,7 +357,7 @@ jobs:
 
       - name: Upload unsigned portable zip (${{ matrix.arch }})
         if: ${{ matrix.flavor == 'portable' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_direct == true)) }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # Name keeps the doorking-gate-direct-unsigned-* prefix so sign-direct's pattern download picks it up.
           name: doorking-gate-direct-unsigned-portable-${{ matrix.arch }}
@@ -372,10 +372,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download Store build artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: doorking-gate-store-*
           path: downloaded-store
@@ -410,7 +410,7 @@ jobs:
           Move-Item -Path "bundle-out/DoorkingGate-store.msixupload.zip" -Destination "bundle-out/DoorkingGate-store.msixupload" -Force
 
       - name: Upload Store bundled artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: doorking-gate-store-bundles
           path: |
@@ -427,14 +427,14 @@ jobs:
     environment: signing
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Self-test Certum TOTP generator
         shell: pwsh
         run: pwsh -NoProfile -File .github/scripts/certum-sign.ps1 -SelfTest
 
       - name: Download unsigned Direct build artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: doorking-gate-direct-unsigned-*
           path: unsigned-direct
@@ -498,7 +498,7 @@ jobs:
           Compress-Archive -Path "portable-arm64\*" -DestinationPath "signed-out/DoorkingGate-win-arm64-portable.zip" -Force
 
       - name: Upload signed Direct artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: doorking-gate-direct-signed
           path: |
@@ -517,7 +517,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Download Store bundle artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: doorking-gate-store-bundles
           path: bundle-out
@@ -541,7 +541,7 @@ jobs:
 
       - name: Setup Microsoft Store CLI
         if: steps.store_creds.outputs.enabled == 'true'
-        uses: microsoft/microsoft-store-apppublisher@v1.4
+        uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
 
       - name: Publish MSIXUpload to Microsoft Store
         if: steps.store_creds.outputs.enabled == 'true'
@@ -569,20 +569,20 @@ jobs:
       contents: write
     steps:
       - name: Download Store release artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: doorking-gate-store-*
           path: release-artifacts
           merge-multiple: true
 
       - name: Download signed Direct release artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: doorking-gate-direct-signed
           path: release-artifacts
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           generate_release_notes: true
           files: |
