@@ -329,7 +329,19 @@
                             Visibility="Collapsed">
                             <ComboBox.ItemTemplate>
                                 <DataTemplate x:DataType="models:BridgeOtaRelease">
-                                    <TextBlock Text="{x:Bind local:BridgeAdminDialog.FormatRelease(Version, CreatedAt, SizeBytes), Mode=OneTime}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock
+                                            Text="{x:Bind local:BridgeAdminDialog.FormatRelease(Version, CreatedAt, SizeBytes), Mode=OneTime}"
+                                            VerticalAlignment="Center" />
+                                        <Border
+                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                            Padding="6,2"
+                                            VerticalAlignment="Center">
+                                            <TextBlock
+                                                Text="{x:Bind local:BridgeAdminDialog.FormatReleaseScope(GatePhone), Mode=OneTime}"
+                                                Style="{StaticResource CaptionTextBlockStyle}" />
+                                        </Border>
+                                    </StackPanel>
                                 </DataTemplate>
                             </ComboBox.ItemTemplate>
                         </ComboBox>

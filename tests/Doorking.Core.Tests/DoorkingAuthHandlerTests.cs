@@ -7,7 +7,7 @@ namespace Doorking.Core.Tests;
 
 public sealed class DoorkingAuthHandlerTests
 {
-    private sealed class FakeStepUpCoordinator : IStepUpCoordinator
+    internal sealed class FakeStepUpCoordinator : IStepUpCoordinator
     {
         private readonly Func<StepUpChallenge, CancellationToken, Task<bool>> _handler;
         public List<StepUpChallenge> Challenges { get; } = [];
@@ -406,6 +406,307 @@ public sealed class DoorkingAuthHandlerTests
         Assert.Equal(0, expiredCount);
         Assert.Null(store.Current.Token);
         Assert.Contains("Confirm identity", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task On403StepUp_ReplaysBodyExceeding256KiBWhenRequestOptsInto6MiBCap()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "dks_valid_token"));
+        var coordinator = new FakeStepUpCoordinator(result: true);
+        var payload = new byte[DoorkingAuthHandler.MaxBufferedBodyBytes + 32_768];
+        for (var i = 0; i < payload.Length; i++)
+        {
+            payload[i] = (byte)((i * 13) % 251);
+        }
+
+        var receivedBodies = new List<byte[]>();
+        var attempt = 0;
+        var stub = new StubHttpMessageHandler(req =>
+        {
+            attempt++;
+            receivedBodies.Add(req.Content!.ReadAsByteArrayAsync().GetAwaiter().GetResult());
+            return attempt == 1
+                ? StubHttpMessageHandler.JsonResponse(
+                    """{"error":"Step-up needed","stepUp":true,"canUsePassword":true}""",
+                    HttpStatusCode.Forbidden)
+                : StubHttpMessageHandler.JsonResponse("""{"ok":true}""", HttpStatusCode.OK);
+        });
+
+        using var handler = new DoorkingAuthHandler(store, stub, coordinator);
+        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            "https://gate.example.com/api/gates/5550100/bridges/ota/releases")
+        {
+            Content = new ByteArrayContent(payload),
+        };
+        request.Options.Set(DoorkingAuthHandler.MaxBufferedBodyBytesOption, 6 * 1024 * 1024);
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Single(coordinator.Challenges);
+        Assert.Equal(2, stub.Requests.Count);
+        Assert.Equal(payload, receivedBodies[0]);
+        Assert.Equal(payload, receivedBodies[1]);
+    }
+
+    [Fact]
+    public async Task RequestDeadline_PausesDuringStepUpAndReportsTimeout()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "dks_valid_token"));
+        var coordinator = new FakeStepUpCoordinator(async (_, ct) =>
+        {
+            await Task.Delay(180, ct);
+            return true;
+        });
+
+        var attempt = 0;
+        var stub = new StubHttpMessageHandler(_ => ++attempt == 1
+            ? StubHttpMessageHandler.JsonResponse(
+                """{"error":"Step-up needed","stepUp":true,"canUsePassword":true}""",
+                HttpStatusCode.Forbidden)
+            : StubHttpMessageHandler.JsonResponse("""{"ok":true}"""));
+
+        using var handler = new DoorkingAuthHandler(store, stub, coordinator)
+        {
+            DefaultRequestTimeout = TimeSpan.FromMilliseconds(100),
+        };
+        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+
+        var ok = await client.PostAsync(
+            "https://gate.example.com/api/me/share-invites/inv-1/accept",
+            new StringContent("{}", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        Assert.Equal(2, stub.Requests.Count);
+
+        var slowStub = new StubHttpMessageHandler(async (_, ct) =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+            return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
+        });
+        using var slowHandler = new DoorkingAuthHandler(store, slowStub)
+        {
+            DefaultRequestTimeout = TimeSpan.FromMilliseconds(80),
+        };
+        using var slowClient = new HttpClient(slowHandler) { Timeout = Timeout.InfiniteTimeSpan };
+
+        var ex = await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            slowClient.GetAsync("https://gate.example.com/api/session"));
+        Assert.IsType<TimeoutException>(ex.InnerException);
+    }
+
+    [Fact]
+    public async Task RequestDeadline_TimesOutWhenOkResponseBodyStalls()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "dks_valid_token"));
+        var stub = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StallingHttpContent(),
+        });
+
+        using var handler = new DoorkingAuthHandler(store, stub)
+        {
+            DefaultRequestTimeout = TimeSpan.FromMilliseconds(80),
+        };
+        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://gate.example.com/api/session");
+
+        var ex = await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead));
+        Assert.IsType<TimeoutException>(ex.InnerException);
+    }
+
+    [Fact]
+    public async Task RequestDeadline_TimesOutWhenForbiddenBodyStallsEvenWithStreamResponse()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "dks_valid_token"));
+        var stub = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden)
+        {
+            Content = new StallingHttpContent(),
+        });
+
+        using var handler = new DoorkingAuthHandler(store, stub)
+        {
+            DefaultRequestTimeout = TimeSpan.FromMilliseconds(80),
+        };
+        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://gate.example.com/api/session");
+        request.Options.Set(DoorkingAuthHandler.StreamResponseOption, true);
+
+        var ex = await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead));
+        Assert.IsType<TimeoutException>(ex.InnerException);
+    }
+
+    [Fact]
+    public async Task StreamResponse_ReturnsAtHeadersDirectlyAndAfterStepUpRetry()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "dks_valid_token"));
+        var directStub = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StallingHttpContent(),
+        });
+
+        using var directHandler = new DoorkingAuthHandler(store, directStub)
+        {
+            DefaultRequestTimeout = TimeSpan.FromMilliseconds(80),
+        };
+        using var directClient = new HttpClient(directHandler) { Timeout = Timeout.InfiniteTimeSpan };
+        using var directRequest = new HttpRequestMessage(HttpMethod.Get, "https://gate.example.com/api/gates/5550100/cameras/live/0");
+        directRequest.Options.Set(DoorkingAuthHandler.StreamResponseOption, true);
+
+        using var directResponse = await directClient.SendAsync(directRequest, HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, directResponse.StatusCode);
+
+        var coordinator = new FakeStepUpCoordinator(true);
+        var attempt = 0;
+        var retryStub = new StubHttpMessageHandler(_ => ++attempt == 1
+            ? StubHttpMessageHandler.JsonResponse(
+                """{"error":"Step-up needed","stepUp":true,"canUsePassword":true}""",
+                HttpStatusCode.Forbidden)
+            : new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StallingHttpContent(),
+            });
+
+        using var retryHandler = new DoorkingAuthHandler(store, retryStub, coordinator)
+        {
+            DefaultRequestTimeout = TimeSpan.FromMilliseconds(80),
+        };
+        using var retryClient = new HttpClient(retryHandler) { Timeout = Timeout.InfiniteTimeSpan };
+        using var retryRequest = new HttpRequestMessage(HttpMethod.Get, "https://gate.example.com/api/gates/5550100/cameras/live/0");
+        retryRequest.Options.Set(DoorkingAuthHandler.StreamResponseOption, true);
+
+        using var retryResponse = await retryClient.SendAsync(retryRequest, HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, retryResponse.StatusCode);
+        Assert.Single(coordinator.Challenges);
+        Assert.Equal(2, retryStub.Requests.Count);
+    }
+
+    [Fact]
+    public async Task On401WithStalledBody_ClearsAuthAndTimesOut()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "dks_expired_token",
+            LastGatePhone: "5550100"));
+        var stub = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized)
+        {
+            Content = new StallingHttpContent(),
+        });
+
+        using var handler = new DoorkingAuthHandler(store, stub)
+        {
+            DefaultRequestTimeout = TimeSpan.FromMilliseconds(80),
+        };
+        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://gate.example.com/api/gates");
+
+        var expiredCount = 0;
+        handler.SessionExpired += (_, _) => expiredCount++;
+
+        var ex = await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead));
+
+        Assert.IsType<TimeoutException>(ex.InnerException);
+        Assert.Equal(1, expiredCount);
+        Assert.Null(store.Current.Token);
+        Assert.Null(store.Current.LastGatePhone);
+    }
+
+    [Fact]
+    public async Task On403StepUpRetry401WithStalledBody_ClearsAuthAndTimesOut()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "dks_expired_token",
+            LastGatePhone: "5550100"));
+        var coordinator = new FakeStepUpCoordinator(result: true);
+        var attempt = 0;
+        var stub = new StubHttpMessageHandler(_ => ++attempt == 1
+            ? StubHttpMessageHandler.JsonResponse(
+                """{"error":"Step-up needed","stepUp":true,"canUsePassword":true}""",
+                HttpStatusCode.Forbidden)
+            : new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            {
+                Content = new StallingHttpContent(),
+            });
+
+        using var handler = new DoorkingAuthHandler(store, stub, coordinator)
+        {
+            DefaultRequestTimeout = TimeSpan.FromMilliseconds(80),
+        };
+        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://gate.example.com/api/gates/5550100/send")
+        {
+            Content = new StringContent("""{"confirm":true}""", Encoding.UTF8, "application/json"),
+        };
+
+        var expiredCount = 0;
+        handler.SessionExpired += (_, _) => expiredCount++;
+
+        var ex = await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead));
+
+        Assert.IsType<TimeoutException>(ex.InnerException);
+        Assert.Equal(1, expiredCount);
+        Assert.Null(store.Current.Token);
+        Assert.Null(store.Current.LastGatePhone);
+        Assert.Equal(2, stub.Requests.Count);
+    }
+
+    [Fact]
+    public async Task On401WithInfiniteTimeout_ClearsAuthAndReturns401()
+    {
+        var store = new InMemorySessionStore(new SessionState(
+            ServerUrl: "https://gate.example.com",
+            Token: "dks_expired_token",
+            LastGatePhone: "5550100"));
+        var stub = new StubHttpMessageHandler(_ =>
+            StubHttpMessageHandler.JsonResponse("""{"error":"Unauthorized"}""", HttpStatusCode.Unauthorized));
+
+        using var handler = new DoorkingAuthHandler(store, stub)
+        {
+            DefaultRequestTimeout = Timeout.InfiniteTimeSpan,
+        };
+        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+
+        var expiredCount = 0;
+        handler.SessionExpired += (_, _) => expiredCount++;
+
+        using var response = await client.GetAsync("https://gate.example.com/api/events");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(1, expiredCount);
+        Assert.Null(store.Current.Token);
+        Assert.Null(store.Current.LastGatePhone);
+    }
+
+    private sealed class StallingHttpContent : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            Task.Delay(TimeSpan.FromSeconds(5));
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken) =>
+            Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
     }
 
     private sealed class NonSeekableMemoryStream(byte[] data) : Stream

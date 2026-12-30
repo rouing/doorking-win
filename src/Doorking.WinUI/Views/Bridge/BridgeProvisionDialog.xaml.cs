@@ -721,7 +721,7 @@ public sealed partial class BridgeProvisionDialog : UserControl, IDisposable
 
             Run(async ct =>
             {
-                var releases = await _api.ListBridgeOtaReleasesAsync(variant, ct);
+                var releases = await _api.ListBridgeOtaReleasesAsync(variant, _settings.GatePhone, ct);
                 OtaReleaseCombo.ItemsSource = releases;
                 OtaReleaseCombo.SelectedIndex = releases.Count > 0 ? 0 : -1;
                 OtaSourceText.Text = releases.Count == 0 ? $"No server firmware releases found for {ConnTypeHelper.FormatBoardVariant(variant)}." : string.Empty;

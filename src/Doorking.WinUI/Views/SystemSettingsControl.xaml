@@ -1521,7 +1521,9 @@
                         Text="Gate Users &amp; Sharing"
                         Style="{StaticResource SubtitleTextBlockStyle}"
                         Margin="0,8,0,0" />
-                    <controls:SettingsCard Header="Create or Share Gate Access" Description="Create a new user account for this gate or grant access to an existing user.">
+                    <controls:SettingsCard
+                        Header="Create or Share Gate Access"
+                        Description="Create a new user account for this gate or grant access to an existing user.">
                         <controls:SettingsCard.HeaderIcon>
                             <FontIcon Glyph="&#xE716;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
                         </controls:SettingsCard.HeaderIcon>
@@ -1637,6 +1639,75 @@
                                                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanEdit)}"
                                                     Tag="{x:Bind User}"
                                                     Click="OnEditGateUserClick" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
+                    </Border>
+
+                    <!--  Pending Outgoing Share Invitations  -->
+                    <Border
+                        x:Name="PendingShareInvitesCard"
+                        AutomationProperties.AutomationId="SysPendingShareInvitesCard"
+                        Style="{StaticResource DoorkingCardBorderStyle}"
+                        Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(PendingShareInviteItems.Count), Mode=OneWay}">
+                        <StackPanel Spacing="10">
+                            <TextBlock
+                                Text="Pending Share Invitations"
+                                Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <ItemsRepeater ItemsSource="{x:Bind PendingShareInviteItems, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="models:GateShareInvite">
+                                        <Border
+                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                            Padding="12,10">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <StackPanel Grid.Column="0" Spacing="4">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <TextBlock
+                                                            Text="{x:Bind TargetUsername, Mode=OneTime}"
+                                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                            VerticalAlignment="Center" />
+                                                        <Border Style="{StaticResource StatusBadgeBorderStyle}" VerticalAlignment="Center">
+                                                            <TextBlock Text="{x:Bind Role, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                        </Border>
+                                                        <Border
+                                                            Background="{ThemeResource WarningSurfaceBrush}"
+                                                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                            Padding="6,2"
+                                                            VerticalAlignment="Center">
+                                                            <TextBlock
+                                                                Text="Pending"
+                                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                                Foreground="{ThemeResource WarningAccentBrush}" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <TextBlock
+                                                        Text="{x:Bind helpers:XamlHelpers.FormatShareInviteSummary(InvitedBy, ExpiresAt, PortalCode), Mode=OneTime}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                                        TextWrapping="Wrap" />
+                                                </StackPanel>
+
+                                                <Button
+                                                    Grid.Column="1"
+                                                    AutomationProperties.AutomationId="SysRevokeShareInviteButton"
+                                                    AutomationProperties.Name="{x:Bind helpers:XamlHelpers.FormatShareInviteActionName('Revoke share invitation for', TargetUsername, PortalCode), Mode=OneTime}"
+                                                    Content="Revoke"
+                                                    VerticalAlignment="Center"
+                                                    Tag="{x:Bind}"
+                                                    Click="OnRevokeShareInviteClick" />
                                             </Grid>
                                         </Border>
                                     </DataTemplate>

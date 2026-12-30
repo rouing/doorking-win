@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Net;
+using System.Security.Cryptography;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Doorking.Core.Bridge;
 using Doorking.Core.Domain;
@@ -52,6 +53,8 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
     private Task? _otaPollTask;
     private CancellationTokenSource? _credentialCts;
     private int _credentialGeneration;
+    private int _otaReleasesRevision;
+    private string? _preferredOtaReleaseId;
     private bool _disposed;
 
     internal Task TrialPollingTask => _trialPollTask ?? Task.CompletedTask;
@@ -1082,47 +1085,62 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
 
     // --- Tab 6: Firmware OTA (server-only loads & polling; WS-locked start/abort) ---
 
-    public async Task LoadOtaTabAsync(string? preferredReleaseId = null, CancellationToken ct = default)
-    {
-        if (Bridge is not { } bridge || string.IsNullOrWhiteSpace(GatePhone))
+    public Task LoadOtaTabAsync(string? preferredReleaseId = null, CancellationToken ct = default) =>
+        ViewModelSyncHelper.InvokeOnContextAsync(_uiContext, async () =>
         {
-            return;
-        }
-
-        await RunOpAsync(() => OtaReleasesLoading, busy => OtaReleasesLoading = busy, "Could not load OTA releases: ", async () =>
-        {
-            var variant = Status?.BoardVariant ?? bridge.BoardVariant;
-            var releasesTask = _api.ListBridgeOtaReleasesAsync(variant, ct);
-            var latestTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetGithubBridgeOtaLatestAsync(false, ct), ct);
-            var otaStatusTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetBridgeOtaStatusAsync(GatePhone, bridge.Id, ct), ct);
-
-            var releases = await releasesTask;
-            GithubLatest = await latestTask ?? GithubLatest;
-            var otaStatus = await otaStatusTask;
-            if (otaStatus is not null)
+            if (Bridge is not { } bridge || string.IsNullOrWhiteSpace(GatePhone))
             {
-                OtaStatus = otaStatus;
+                return;
             }
 
-            ViewModelSyncHelper.SafeReplace(_syncLock, OtaReleases, releases);
-            if (releases.Count > 0)
+            if (preferredReleaseId is not null)
             {
-                if (!string.IsNullOrEmpty(preferredReleaseId) && releases.Any(r => r.Id == preferredReleaseId))
+                _preferredOtaReleaseId = preferredReleaseId;
+            }
+
+            if (OtaReleasesLoading)
+            {
+                _otaReleasesRevision++;
+                return;
+            }
+
+            await RunOpAsync(() => OtaReleasesLoading, busy => OtaReleasesLoading = busy, "Could not load OTA releases: ", async () =>
+            {
+                try
                 {
-                    SelectedReleaseId = preferredReleaseId;
-                }
-                else if (string.IsNullOrEmpty(SelectedReleaseId) || releases.All(r => r.Id != SelectedReleaseId))
-                {
-                    SelectedReleaseId = releases[0].Id;
-                }
-            }
+                    var revision = _otaReleasesRevision;
+                    var variant = Status?.BoardVariant ?? bridge.BoardVariant;
+                    var releasesTask = _api.ListBridgeOtaReleasesAsync(variant, GatePhone, ct);
+                    var latestTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetGithubBridgeOtaLatestAsync(false, ct), ct);
+                    var otaStatusTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetBridgeOtaStatusAsync(GatePhone, bridge.Id, ct), ct);
 
-            if (otaStatus is not null && !TerminalOtaStates.Contains(otaStatus.State))
-            {
-                StartOtaPolling();
-            }
-        }, ct);
-    }
+                    var releases = await releasesTask;
+                    GithubLatest = await latestTask ?? GithubLatest;
+                    var otaStatus = await otaStatusTask;
+                    if (otaStatus is not null)
+                    {
+                        OtaStatus = otaStatus;
+                    }
+
+                    while (revision != _otaReleasesRevision)
+                    {
+                        revision = _otaReleasesRevision;
+                        releases = await _api.ListBridgeOtaReleasesAsync(variant, GatePhone, ct);
+                    }
+
+                    ReplaceOtaReleasesAndSelect(releases, _preferredOtaReleaseId);
+
+                    if (otaStatus is not null && !TerminalOtaStates.Contains(otaStatus.State))
+                    {
+                        StartOtaPolling();
+                    }
+                }
+                finally
+                {
+                    _preferredOtaReleaseId = null;
+                }
+            }, ct);
+        });
 
     public Task LoadOtaTabAsync(CancellationToken ct) => LoadOtaTabAsync(null, ct);
 
@@ -1142,16 +1160,99 @@ public sealed partial class BridgeAdminViewModel : ObservableObject, IDisposable
 
             var variant = Status?.BoardVariant ?? bridge.BoardVariant;
             var result = await _api.ImportGithubBridgeOtaAsync(GithubLatest?.Tag, variant, ct);
-            var importedId = (result.Imported.Count > 0 ? result.Imported[0].Id : null)
-                ?? (result.Skipped.Count > 0 ? result.Skipped[0].Id : null);
-            if (!string.IsNullOrEmpty(importedId))
-            {
-                SelectedReleaseId = importedId;
-            }
-
             SetFeedback(BridgeFeedbackSeverity.Success, $"Imported {result.Tag} ({result.Imported.Count} new, {result.Skipped.Count} already present).");
             return result;
         }, ct);
+    }
+
+    public async Task<BridgeOtaRelease?> UploadCustomOtaReleaseAsync(
+        string version,
+        string boardVariant,
+        byte[] firmwareBytes,
+        string? notes = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return null;
+        }
+
+        var trimmedVersion = (version ?? string.Empty).Trim();
+        if (trimmedVersion.Length is 0 or > 32)
+        {
+            SetFeedback(BridgeFeedbackSeverity.Error, "Firmware version must be between 1 and 32 characters.");
+            return null;
+        }
+
+        var trimmedVariant = (boardVariant ?? string.Empty).Trim();
+        if (trimmedVariant is not ("p4-eth" or "p4-wifi6" or "p4-nano"))
+        {
+            SetFeedback(BridgeFeedbackSeverity.Error, "Choose a supported board variant (p4-eth, p4-wifi6, or p4-nano).");
+            return null;
+        }
+
+        if (firmwareBytes is null || firmwareBytes.Length == 0)
+        {
+            SetFeedback(BridgeFeedbackSeverity.Error, "Choose a firmware .bin file first.");
+            return null;
+        }
+
+        try
+        {
+            BridgeFirmwareImage.ValidateSize(firmwareBytes.Length);
+        }
+        catch (BridgeLanException ex)
+        {
+            SetFeedback(BridgeFeedbackSeverity.Error, ex.Message);
+            return null;
+        }
+
+        return await RunOpAsync<BridgeOtaRelease?>(() => OtaBusy, busy => OtaBusy = busy, "Could not upload custom firmware: ", async () =>
+        {
+            var sha256 = Convert.ToHexString(SHA256.HashData(firmwareBytes)).ToLowerInvariant();
+            var request = new UploadBridgeOtaRequest
+            {
+                Version = trimmedVersion,
+                BoardVariant = trimmedVariant,
+                BinaryBase64 = Convert.ToBase64String(firmwareBytes),
+                Sha256 = sha256,
+                Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim(),
+            };
+
+            var reply = await _api.UploadGateBridgeOtaReleaseAsync(GatePhone, request, ct);
+            _otaReleasesRevision++;
+            var release = reply.Release;
+            var updated = ViewModelSyncHelper.Snapshot(_syncLock, OtaReleases)
+                .Where(r => !string.Equals(r.Id, release.Id, StringComparison.Ordinal))
+                .Prepend(release)
+                .ToList();
+            ReplaceOtaReleasesAndSelect(updated, release.Id);
+
+            SetFeedback(BridgeFeedbackSeverity.Success, $"Uploaded custom firmware {release.Version} for this gate.");
+            return release;
+        }, ct);
+    }
+
+    private void ReplaceOtaReleasesAndSelect(
+        IReadOnlyList<BridgeOtaRelease> releases,
+        string? preferredReleaseId = null)
+    {
+        ViewModelSyncHelper.SafeReplace(_syncLock, OtaReleases, releases);
+        if (releases.Count == 0)
+        {
+            SelectedReleaseId = null;
+        }
+        else if (!string.IsNullOrEmpty(preferredReleaseId) && releases.Any(r => r.Id == preferredReleaseId))
+        {
+            SelectedReleaseId = preferredReleaseId;
+        }
+        else if (string.IsNullOrEmpty(SelectedReleaseId) || releases.All(r => r.Id != SelectedReleaseId))
+        {
+            SelectedReleaseId = releases[0].Id;
+        }
+
+        // Always re-notify after SafeReplace so ComboBox.SelectedItem re-syncs even when SelectedReleaseId is unchanged.
+        OnPropertyChanged(nameof(SelectedReleaseId));
     }
 
     public async Task<BridgeOtaStartReply?> StartOtaAsync(string releaseId, CancellationToken ct = default)

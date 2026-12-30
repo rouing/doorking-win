@@ -342,6 +342,36 @@ public sealed class DoorkingApiClient
     public Task<MeProfileDto> GetMeAsync(CancellationToken ct = default) =>
         SendJsonAsync(HttpMethod.Get, "api/me", DoorkingJsonContext.Default.MeProfileDto, ct);
 
+    public Task<DeleteAccountResponse> DeleteMeAsync(CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Delete,
+            "api/me",
+            new DeleteAccountRequest(),
+            DoorkingJsonContext.Default.DeleteAccountRequest,
+            DoorkingJsonContext.Default.DeleteAccountResponse,
+            ct);
+
+    public Task<ShareInvitesResponse> ListMyShareInvitesAsync(CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            "api/me/share-invites",
+            DoorkingJsonContext.Default.ShareInvitesResponse,
+            ct);
+
+    public Task<ShareInviteReply> AcceptShareInviteAsync(string inviteId, CancellationToken ct = default) =>
+        SendEmptyJsonObjectAsync(
+            HttpMethod.Post,
+            $"api/me/share-invites/{EscapeSegment(inviteId)}/accept",
+            DoorkingJsonContext.Default.ShareInviteReply,
+            ct);
+
+    public Task<ShareInviteReply> DeclineShareInviteAsync(string inviteId, CancellationToken ct = default) =>
+        SendEmptyJsonObjectAsync(
+            HttpMethod.Post,
+            $"api/me/share-invites/{EscapeSegment(inviteId)}/decline",
+            DoorkingJsonContext.Default.ShareInviteReply,
+            ct);
+
     public Task<MeProfileDto> UpdateMeAsync(UpdateMeRequest request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -949,6 +979,7 @@ public sealed class DoorkingApiClient
             HttpMethod.Get,
             ResolveUrl($"api/gates/{EscapeSegment(gatePhone)}/cameras/live/{channel}?quality={Uri.EscapeDataString(normalizedQuality)}"));
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("multipart/x-mixed-replace"));
+        request.Options.Set(DoorkingAuthHandler.StreamResponseOption, true);
 
         var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
             .ConfigureAwait(false);
@@ -1203,7 +1234,7 @@ public sealed class DoorkingApiClient
             ct);
     }
 
-    public Task<GateUsersReply> ShareGateAsync(
+    public Task<ShareGateResult> ShareGateAsync(
         string phone,
         ShareGateRequest request,
         CancellationToken ct = default)
@@ -1214,9 +1245,28 @@ public sealed class DoorkingApiClient
             $"api/gates/{EscapeSegment(phone)}/share",
             request,
             DoorkingJsonContext.Default.ShareGateRequest,
-            DoorkingJsonContext.Default.GateUsersReply,
+            DoorkingJsonContext.Default.ShareGateResult,
             ct);
     }
+
+    public Task<ShareInvitesResponse> ListGateShareInvitesAsync(
+        string phone,
+        CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Get,
+            $"api/gates/{EscapeSegment(phone)}/share-invites",
+            DoorkingJsonContext.Default.ShareInvitesResponse,
+            ct);
+
+    public Task<ShareInvitesResponse> RevokeGateShareInviteAsync(
+        string phone,
+        string inviteId,
+        CancellationToken ct = default) =>
+        SendJsonAsync(
+            HttpMethod.Delete,
+            $"api/gates/{EscapeSegment(phone)}/share-invites/{EscapeSegment(inviteId)}",
+            DoorkingJsonContext.Default.ShareInvitesResponse,
+            ct);
 
     public Task<UpdateGateUserReply> UpdateGateUserAsync(
         string gatePhone,
@@ -1866,16 +1916,49 @@ public sealed class DoorkingApiClient
             DoorkingJsonContext.Default.GithubBridgeOtaImportResult,
             ct);
 
-    public async Task<IReadOnlyList<BridgeOtaRelease>> ListBridgeOtaReleasesAsync(string? boardVariant = null, CancellationToken ct = default)
+    public async Task<IReadOnlyList<BridgeOtaRelease>> ListBridgeOtaReleasesAsync(
+        string? boardVariant = null,
+        string? gatePhone = null,
+        CancellationToken ct = default)
     {
-        var path = string.IsNullOrWhiteSpace(boardVariant)
-            ? "api/admin/bridge-ota/releases"
-            : $"api/admin/bridge-ota/releases?boardVariant={Uri.EscapeDataString(boardVariant.Trim())}";
+        var query = new List<string>(2);
+        if (!string.IsNullOrWhiteSpace(boardVariant))
+        {
+            query.Add($"boardVariant={Uri.EscapeDataString(boardVariant.Trim())}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(gatePhone))
+        {
+            query.Add($"gatePhone={Uri.EscapeDataString(gatePhone.Trim())}");
+        }
+
+        var path = query.Count > 0
+            ? $"api/admin/bridge-ota/releases?{string.Join("&", query)}"
+            : "api/admin/bridge-ota/releases";
         return (await SendJsonAsync(
             HttpMethod.Get,
             path,
             DoorkingJsonContext.Default.BridgeOtaListReply,
             ct).ConfigureAwait(false)).Releases;
+    }
+
+    public async Task<BridgeOtaReleaseReply> UploadGateBridgeOtaReleaseAsync(
+        string phone,
+        UploadBridgeOtaRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        using var httpRequest = CreateJsonRequest(
+            HttpMethod.Post,
+            ResolveUrl($"api/gates/{EscapeSegment(phone)}/bridges/ota/releases"),
+            request,
+            DoorkingJsonContext.Default.UploadBridgeOtaRequest);
+        httpRequest.Options.Set(DoorkingAuthHandler.MaxBufferedBodyBytesOption, 6 * 1024 * 1024);
+        httpRequest.Options.Set(DoorkingAuthHandler.RequestTimeoutOption, TimeSpan.FromSeconds(120));
+        return await SendAndDeserializeAsync(
+            httpRequest,
+            DoorkingJsonContext.Default.BridgeOtaReleaseReply,
+            ct).ConfigureAwait(false);
     }
 
     public Task<PendingBridgeStatus> GetPendingBridgeStatusAsync(string phone, string bridgeId, CancellationToken ct = default) =>
@@ -2224,6 +2307,7 @@ public sealed class DoorkingApiClient
         CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, ResolveUrl(relativePath));
+        request.Options.Set(DoorkingAuthHandler.StreamResponseOption, true);
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         await EnsureSuccessAsync(response, ct).ConfigureAwait(false);
 

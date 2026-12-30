@@ -551,6 +551,7 @@ public sealed class BridgeViewModelTests
     public async Task LoadOtaTabAsync_SkipsPollingForTerminalOtaState_AndImportUpdatesSelectionOnce()
     {
         var otaStatusCalls = 0;
+        var hasImported = false;
         var (api, _) = CreateApi(req =>
         {
             var path = req.RequestUri!.AbsolutePath;
@@ -562,7 +563,9 @@ public sealed class BridgeViewModelTests
 
             if (path == "/api/admin/bridge-ota/releases")
             {
-                return StubHttpMessageHandler.JsonResponse("""{"releases":[]}""");
+                return StubHttpMessageHandler.JsonResponse(hasImported
+                    ? """{"releases":[{"id":"rel-new","version":"1.20.1","boardVariant":"p4-eth","sizeBytes":100,"createdAt":"t"}]}"""
+                    : """{"releases":[]}""");
             }
 
             if (path == "/api/bridge/ota-releases/github-latest")
@@ -572,6 +575,7 @@ public sealed class BridgeViewModelTests
 
             if (path == "/api/bridge/ota-releases/github-import")
             {
+                hasImported = true;
                 return StubHttpMessageHandler.JsonResponse("""{"tag":"v1.20.1","imported":[{"id":"rel-new","version":"1.20.1","boardVariant":"p4-eth","sizeBytes":100,"createdAt":"t"}],"skipped":[]}""");
             }
 
@@ -589,8 +593,11 @@ public sealed class BridgeViewModelTests
 
         var imported = await vm.ImportGithubReleaseAsync();
         Assert.NotNull(imported);
+        Assert.Null(vm.SelectedReleaseId);
+
+        await vm.LoadOtaTabAsync(imported.Imported[0].Id);
         Assert.Equal("rel-new", vm.SelectedReleaseId);
-        Assert.Equal(1, otaStatusCalls);
+        Assert.Equal(2, otaStatusCalls);
     }
 
     [Fact]

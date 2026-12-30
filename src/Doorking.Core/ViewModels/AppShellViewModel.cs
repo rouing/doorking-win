@@ -478,6 +478,32 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// Refreshes <see cref="Session"/> (and <see cref="ActiveGate"/> when its phone matches) from
+    /// <c>/api/session</c> without navigating away.
+    /// </summary>
+    public async Task RefreshSessionAsync(CancellationToken ct = default)
+    {
+        var version = Volatile.Read(ref _navigationVersion);
+        var refreshed = await _api.GetSessionAsync(ct);
+        if (!IsCurrentVersion(version) || _disposed || !refreshed.LoggedIn)
+        {
+            return;
+        }
+
+        Session = refreshed;
+        if (refreshed.Gate is not null
+            && ActiveGate is not null
+            && string.Equals(ActiveGate.PhoneNumber, refreshed.Gate.PhoneNumber, StringComparison.Ordinal))
+        {
+            ActiveGate = refreshed.Gate;
+            await SaveCachedSummaryIfChangedAsync(refreshed, refreshed.Gate, ct);
+            return;
+        }
+
+        await SaveCachedSummaryIfChangedAsync(refreshed, null, ct);
+    }
+
     public Task ApplySessionAsync(SessionResponse session, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(session);

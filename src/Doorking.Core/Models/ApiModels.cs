@@ -117,9 +117,17 @@ public sealed class SetRelayRequestConverter : JsonConverter<SetRelayRequest>
 public sealed record ApiErrorResponse
 {
     public string Error { get; set; } = "Request failed";
+
+    [JsonPropertyName("code")]
+    public string? Code { get; set; }
+
     public bool StepUp { get; set; }
     public bool HasPasskey { get; set; }
     public bool CanUsePassword { get; set; }
+
+    [JsonPropertyName("reauthProvider")]
+    public bool ReauthProvider { get; set; }
+
     public bool MustChangePassword { get; set; }
     public bool UnknownCredential { get; set; }
 }
@@ -1131,6 +1139,12 @@ public sealed record SessionResponse
         get;
         set => field = value ?? [];
     } = [];
+
+    [JsonPropertyName("isServerAdmin")]
+    public bool IsServerAdmin { get; set; }
+
+    [JsonPropertyName("pendingShareInviteCount")]
+    public int PendingShareInviteCount { get; set; }
 }
 
 public sealed record GatesReply
@@ -2164,6 +2178,12 @@ public sealed record MeProfileDto
     public string? Warning { get; set; }
     public IReadOnlyList<LinkedUnitPhoneDto> LinkedUnits { get; set; } = [];
     public GatePhoneSyncDto? GatePhoneSync { get; set; }
+
+    [JsonPropertyName("isServerAdmin")]
+    public bool IsServerAdmin { get; set; }
+
+    [JsonPropertyName("pendingShareInviteCount")]
+    public int PendingShareInviteCount { get; set; }
 }
 
 public sealed record SsoIdentityInfoDto
@@ -2853,6 +2873,12 @@ public sealed record UpdateGateUserReply
 
     [JsonPropertyName("warning")]
     public string? Warning { get; set; }
+
+    [JsonPropertyName("invited")]
+    public bool Invited { get; set; }
+
+    [JsonPropertyName("shareInvite")]
+    public GateShareInvite? ShareInvite { get; set; }
 }
 
 public sealed record ForcePasswordResetRequest
@@ -4613,6 +4639,12 @@ public sealed record BridgeOtaRelease
 
     [JsonPropertyName("createdAt")]
     public string CreatedAt { get; set; } = string.Empty;
+
+    [JsonPropertyName("gatePhone")]
+    public string? GatePhone { get; set; }
+
+    [JsonPropertyName("source")]
+    public string Source { get; set; } = "github";
 }
 
 public sealed record GithubBridgeOtaVariant
@@ -5590,4 +5622,103 @@ public sealed record BleOtaAck
 
     [JsonPropertyName("expectedOffset")]
     public long? ExpectedOffset { get; set; }
+}
+
+public sealed record GateShareInvite
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("phone")]
+    public string Phone { get; set; } = string.Empty;
+
+    [JsonPropertyName("targetUsername")]
+    public string TargetUsername { get; set; } = string.Empty;
+
+    [JsonPropertyName("role")]
+    public string Role { get; set; } = string.Empty;
+
+    [JsonPropertyName("portalCode")]
+    public string? PortalCode { get; set; }
+
+    [JsonPropertyName("invitedBy")]
+    public string InvitedBy { get; set; } = string.Empty;
+
+    [JsonPropertyName("invitedByKind")]
+    public string InvitedByKind { get; set; } = "user";
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = "pending";
+
+    [JsonPropertyName("createdAt")]
+    public string CreatedAt { get; set; } = string.Empty;
+
+    [JsonPropertyName("expiresAt")]
+    public string ExpiresAt { get; set; } = string.Empty;
+
+    [JsonPropertyName("respondedAt")]
+    public string? RespondedAt { get; set; }
+}
+
+public sealed record ShareGateResult
+{
+    [JsonPropertyName("users")]
+    public IReadOnlyList<GateUserDto> Users { get; set; } = [];
+
+    [JsonPropertyName("invited")]
+    public bool Invited { get; set; }
+
+    [JsonPropertyName("shareInvite")]
+    public GateShareInvite? ShareInvite { get; set; }
+}
+
+public sealed record ShareInvitesResponse
+{
+    [JsonPropertyName("invites")]
+    public IReadOnlyList<GateShareInvite> Invites { get; set; } = [];
+}
+
+public sealed record ShareInviteReply
+{
+    [JsonPropertyName("shareInvite")]
+    public GateShareInvite ShareInvite { get; set; } = new();
+}
+
+public sealed record UploadBridgeOtaRequest
+{
+    [JsonPropertyName("version")]
+    public string Version { get; set; } = string.Empty;
+
+    [JsonPropertyName("boardVariant")]
+    public string BoardVariant { get; set; } = string.Empty;
+
+    [JsonPropertyName("binaryBase64")]
+    public string BinaryBase64 { get; set; } = string.Empty;
+
+    [JsonPropertyName("sha256")]
+    public string? Sha256 { get; set; }
+
+    [JsonPropertyName("notes")]
+    public string? Notes { get; set; }
+
+    [JsonPropertyName("pqSig")]
+    public BridgePqSig? PqSig { get; set; }
+}
+
+public sealed record BridgeOtaReleaseReply
+{
+    [JsonPropertyName("release")]
+    public BridgeOtaRelease Release { get; set; } = new();
+}
+
+public sealed record DeleteAccountRequest
+{
+    [JsonPropertyName("confirm")]
+    public bool Confirm { get; init; } = true;
+}
+
+public sealed record DeleteAccountResponse
+{
+    [JsonPropertyName("deleted")]
+    public bool Deleted { get; set; }
 }

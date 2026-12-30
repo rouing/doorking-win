@@ -87,6 +87,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     public event EventHandler<GateBrandingChangedEventArgs>? BrandingChanged;
 
     public ObservableCollection<GateUserDto> GateUsers { get; } = [];
+    public ObservableCollection<GateShareInvite> PendingShareInvites { get; } = [];
     public ObservableCollection<ApiKeyInfoDto> ApiKeys { get; } = [];
     public ObservableCollection<WebhookInfoDto> Webhooks { get; } = [];
     public ObservableCollection<string> AvailableWebhookEvents { get; } = [];
@@ -957,6 +958,9 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         {
             var loginTask = TryApiCallAsync(() => _api.GetGateLoginAsync(targetPhone, loadToken), loadToken);
             var usersTask = TryApiCallAsync(() => _api.GetGateUsersAsync(targetPhone, loadToken), loadToken);
+            var shareInvitesTask = IsAdmin
+                ? TryApiCallAsync(() => _api.ListGateShareInvitesAsync(targetPhone, loadToken), loadToken)
+                : Task.FromResult<ShareInvitesResponse?>(null);
             var prefsTask = TryApiCallAsync(() => _api.GetPrefsAsync(targetPhone, loadToken), loadToken);
             var camerasTask = TryApiCallAsync(() => _api.GetCamerasAsync(targetPhone, loadToken), loadToken);
             var apiKeysTask = TryApiCallAsync(() => _api.GetApiKeysAsync(targetPhone, loadToken), loadToken);
@@ -979,6 +983,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             await Task.WhenAll(
                 loginTask,
                 usersTask,
+                shareInvitesTask,
                 prefsTask,
                 camerasTask,
                 apiKeysTask,
@@ -1016,6 +1021,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             }
 
             ViewModelSyncHelper.SafeReplace(_syncLock, GateUsers, usersTask.Result?.Users);
+            ViewModelSyncHelper.SafeReplace(_syncLock, PendingShareInvites, shareInvitesTask.Result?.Invites);
             ViewModelSyncHelper.SafeReplace(_syncLock, ApiKeys, apiKeysTask.Result?.ApiKeys);
             ApiKeyScopes = versionTask.Result?.ApiKeyScopes ?? [];
             ReplaceWebhooks(webhooksTask.Result);
@@ -1282,7 +1288,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            ErrorMessage = FormatUserMutationError(ex);
             return null;
         }
         finally
@@ -1315,11 +1321,45 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 new ShareGateRequest(username.Trim(), role.Trim()),
                 ct);
             ReplaceUsers(reply.Users);
-            BannerMessage = $"Updated gate access for {username.Trim()}.";
+            if (reply.Invited)
+            {
+                await HandlePendingShareInviteAsync(reply.ShareInvite, ct);
+            }
+            else
+            {
+                BannerMessage = $"Updated gate access for {username.Trim()}.";
+            }
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            ErrorMessage = FormatUserMutationError(ex);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task RevokeShareInviteAsync(string inviteId, CancellationToken ct = default)
+    {
+        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone) || string.IsNullOrWhiteSpace(inviteId))
+        {
+            return;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var reply = await _api.RevokeGateShareInviteAsync(GatePhone, inviteId.Trim(), ct);
+            ReplacePendingShareInvites(reply.Invites);
+            BannerMessage = "Share invitation revoked.";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = FormatUserMutationError(ex);
         }
         finally
         {
@@ -1381,7 +1421,15 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         {
             var reply = await _api.UpdateGateUserAsync(GatePhone, trimmed, payload, ct);
             ReplaceUsers(reply.Users);
-            BannerMessage = $"Updated user {trimmed}.";
+            if (reply.Invited)
+            {
+                await HandlePendingShareInviteAsync(reply.ShareInvite, ct);
+            }
+            else
+            {
+                BannerMessage = $"Updated user {trimmed}.";
+            }
+
             if (!string.IsNullOrWhiteSpace(reply.Warning))
             {
                 WarningMessage = reply.Warning;
@@ -1391,7 +1439,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            ErrorMessage = FormatUserMutationError(ex);
             return null;
         }
         finally
@@ -1452,7 +1500,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            ErrorMessage = FormatUserMutationError(ex);
             return null;
         }
         finally
@@ -1489,7 +1537,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            ErrorMessage = FormatUserMutationError(ex);
             return null;
         }
         finally
@@ -1519,7 +1567,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            ErrorMessage = FormatUserMutationError(ex);
             return false;
         }
         finally
@@ -1573,7 +1621,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            ErrorMessage = FormatUserMutationError(ex);
             return null;
         }
         finally
@@ -3454,6 +3502,38 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     private void ReplaceUsers(IReadOnlyList<GateUserDto> users) =>
         ViewModelSyncHelper.SafeReplace(_syncLock, GateUsers, users);
+
+    private async Task HandlePendingShareInviteAsync(GateShareInvite? createdInvite, CancellationToken ct)
+    {
+        var invitesReply = await TryApiCallAsync(() => _api.ListGateShareInvitesAsync(GatePhone, ct), ct);
+        if (invitesReply is not null)
+        {
+            ReplacePendingShareInvites(invitesReply.Invites);
+        }
+        else if (createdInvite is not null)
+        {
+            var updated = Snapshot(PendingShareInvites)
+                .Where(i => !string.Equals(i.Id, createdInvite.Id, StringComparison.Ordinal))
+                .Prepend(createdInvite)
+                .ToList();
+            ReplacePendingShareInvites(updated);
+        }
+
+        BannerMessage = "Invitation sent — waiting for recipient to accept.";
+    }
+
+    private void ReplacePendingShareInvites(IReadOnlyList<GateShareInvite> invites) =>
+        ViewModelSyncHelper.SafeReplace(_syncLock, PendingShareInvites, invites);
+
+    private static string FormatUserMutationError(Exception ex) =>
+        ex is DoorkingApiException apiEx
+            ? apiEx.ErrorResponse?.Code switch
+            {
+                "USER_SHARED_ACROSS_GATES" => "This user has access to other gates. Only a server administrator can change their account details.",
+                "SERVER_ADMIN_REQUIRED" => "Only a server administrator can perform this action.",
+                _ => apiEx.Message,
+            }
+            : ex.Message;
 
     private void ReplaceApiKeys(IReadOnlyList<ApiKeyInfoDto> keys) =>
         ViewModelSyncHelper.SafeReplace(_syncLock, ApiKeys, keys);

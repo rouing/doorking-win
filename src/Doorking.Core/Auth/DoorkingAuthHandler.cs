@@ -16,6 +16,15 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
     public const string NoInteractiveStepUpHeader = "X-Doorking-No-Interactive-StepUp";
     public const int MaxBufferedBodyBytes = 256 * 1024;
 
+    /// <summary>Per-request override for the step-up replay buffer cap in bytes (default <see cref="MaxBufferedBodyBytes"/>).</summary>
+    public static readonly HttpRequestOptionsKey<int> MaxBufferedBodyBytesOption = new("Doorking.Auth.MaxBufferedBodyBytes");
+
+    /// <summary>Per-request deadline override (default <see cref="DefaultRequestTimeout"/>), covering response body buffering unless <see cref="StreamResponseOption"/> is <see langword="true"/>.</summary>
+    public static readonly HttpRequestOptionsKey<TimeSpan> RequestTimeoutOption = new("Doorking.Auth.RequestTimeout");
+
+    /// <summary>When <see langword="true"/>, returns successful responses once headers arrive so callers can stream the body without buffering it under the request deadline.</summary>
+    public static readonly HttpRequestOptionsKey<bool> StreamResponseOption = new("Doorking.Auth.StreamResponse");
+
     private static readonly HashSet<string> UnauthenticatedPaths = new(StringComparer.OrdinalIgnoreCase)
     {
         "/api/auth/lookup",
@@ -76,6 +85,9 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
 
     public IStepUpCoordinator? StepUpCoordinator { get; set; }
 
+    /// <summary>Default per-attempt send deadline when <see cref="RequestTimeoutOption"/> is not set on the request. Covers response body buffering unless <see cref="StreamResponseOption"/> is <see langword="true"/>.</summary>
+    public TimeSpan DefaultRequestTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
     public event EventHandler? SessionExpired;
     public event EventHandler? MustChangePasswordRequired;
 
@@ -109,6 +121,16 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
             request.Headers.TryAddWithoutValidation("X-Client-Auth", "bearer");
         }
 
+        var maxBufferedBodyBytes = request.Options.TryGetValue(MaxBufferedBodyBytesOption, out var customMaxBytes)
+            && customMaxBytes > 0
+            ? customMaxBytes
+            : MaxBufferedBodyBytes;
+        var requestTimeout = request.Options.TryGetValue(RequestTimeoutOption, out var customTimeout)
+            ? customTimeout
+            : DefaultRequestTimeout;
+        var streamResponse = request.Options.TryGetValue(StreamResponseOption, out var customStreamResponse)
+            && customStreamResponse;
+
         // Buffer request body before sending only when content exists on a body-bearing request
         // that is eligible for interactive 403 step-up retry.
         byte[]? bufferedContent = null;
@@ -129,6 +151,7 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
                 var originalContent = request.Content;
                 var (bytes, headers, replacementContent) = await TryBufferRequestContentAsync(
                     originalContent,
+                    maxBufferedBodyBytes,
                     cancellationToken).ConfigureAwait(false);
                 if (bytes is not null && headers is not null)
                 {
@@ -139,7 +162,7 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
                 }
                 else
                 {
-                    // Skip replay retry when request body exceeds the 256 KiB cap.
+                    // Skip replay retry when request body exceeds the configured cap.
                     if (replacementContent is not null)
                     {
                         request.Content = replacementContent;
@@ -150,16 +173,11 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
             }
         }
 
-        var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
-
-        if (response.StatusCode == HttpStatusCode.Unauthorized
-            && !isUnauthenticated
+        var clearAuthOnUnauthorized = !isUnauthenticated
             && originMatches
-            && !string.IsNullOrWhiteSpace(state.Token))
-        {
-            await HandleUnauthorizedAsync(cancellationToken).ConfigureAwait(false);
-            return response;
-        }
+            && !string.IsNullOrWhiteSpace(state.Token);
+        var response = await SendWithDeadlineAsync(
+            request, requestTimeout, streamResponse, clearAuthOnUnauthorized, cancellationToken).ConfigureAwait(false);
 
         if (response.StatusCode == HttpStatusCode.Forbidden && !isUnauthenticated && originMatches)
         {
@@ -192,15 +210,8 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
                     retryRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", retryState.Token);
 
                     response.Dispose();
-                    var retryResponse = await base.SendAsync(retryRequest, cancellationToken).ConfigureAwait(false);
-                    if (retryResponse.StatusCode == HttpStatusCode.Unauthorized
-                        && retryOriginMatches
-                        && !string.IsNullOrWhiteSpace(retryState.Token))
-                    {
-                        await HandleUnauthorizedAsync(cancellationToken).ConfigureAwait(false);
-                    }
-
-                    return retryResponse;
+                    return await SendWithDeadlineAsync(
+                        retryRequest, requestTimeout, streamResponse, clearAuthOnUnauthorized: true, cancellationToken).ConfigureAwait(false);
                 }
             }
         }
@@ -229,14 +240,67 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
         }
     }
 
+    private async Task<HttpResponseMessage> SendWithDeadlineAsync(
+        HttpRequestMessage request,
+        TimeSpan timeout,
+        bool streamResponse,
+        bool clearAuthOnUnauthorized,
+        CancellationToken cancellationToken)
+    {
+        if (timeout == Timeout.InfiniteTimeSpan || timeout <= TimeSpan.Zero)
+        {
+            var unboundedResponse = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (clearAuthOnUnauthorized && unboundedResponse.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                await HandleUnauthorizedAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return unboundedResponse;
+        }
+
+        using var timeoutCts = new CancellationTokenSource(timeout);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+        HttpResponseMessage? response = null;
+        try
+        {
+            response = await base.SendAsync(request, linkedCts.Token).ConfigureAwait(false);
+            if (clearAuthOnUnauthorized && response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                // Clear auth before buffering so a stalled or broken 401 body cannot keep an expired session alive.
+                await HandleUnauthorizedAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            if (!streamResponse || !response.IsSuccessStatusCode)
+            {
+                await response.Content.LoadIntoBufferAsync(linkedCts.Token).ConfigureAwait(false);
+            }
+
+            return response;
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+        {
+            response?.Dispose();
+            throw new TaskCanceledException(
+                $"The request timed out after {timeout.TotalSeconds:0.#} seconds.",
+                new TimeoutException($"The request timed out after {timeout.TotalSeconds:0.#} seconds.", ex),
+                cancellationToken);
+        }
+        catch
+        {
+            response?.Dispose();
+            throw;
+        }
+    }
+
     private static async Task<(
         byte[]? Bytes,
         List<KeyValuePair<string, IEnumerable<string>>>? Headers,
         HttpContent? ReplacementContent)> TryBufferRequestContentAsync(
         HttpContent content,
+        int maxBytes,
         CancellationToken cancellationToken)
     {
-        if (content.Headers.ContentLength is > MaxBufferedBodyBytes)
+        if (content.Headers.ContentLength is long contentLength && contentLength > maxBytes)
         {
             return (null, null, null);
         }
@@ -247,12 +311,13 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
         try
         {
             using var buffer = new MemoryStream();
-            var chunk = new byte[Math.Min(16_384, MaxBufferedBodyBytes + 1)];
+            var limitPlusOne = maxBytes < int.MaxValue ? maxBytes + 1L : maxBytes;
+            var chunk = new byte[(int)Math.Min(16_384L, limitPlusOne)];
 
             while (true)
             {
-                var remainingAllowed = (MaxBufferedBodyBytes + 1) - (int)buffer.Length;
-                var toRead = Math.Min(chunk.Length, remainingAllowed);
+                var remainingAllowed = limitPlusOne - buffer.Length;
+                var toRead = (int)Math.Min(chunk.Length, remainingAllowed);
                 var read = await stream.ReadAsync(chunk.AsMemory(0, toRead), cancellationToken).ConfigureAwait(false);
                 if (read == 0)
                 {
@@ -260,7 +325,7 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
                 }
 
                 buffer.Write(chunk, 0, read);
-                if (buffer.Length > MaxBufferedBodyBytes)
+                if (buffer.Length > maxBytes)
                 {
                     var replacement = new StreamContent(new PrefixedStream(buffer.ToArray(), stream));
                     foreach (var header in headers)

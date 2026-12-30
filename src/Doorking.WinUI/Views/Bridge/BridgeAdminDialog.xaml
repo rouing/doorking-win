@@ -673,34 +673,56 @@
                                     TextWrapping="Wrap" />
                                 <Button
                                     AutomationProperties.AutomationId="BridgeAdminOtaImportButton"
+                                    AutomationProperties.Name="Import latest GitHub release"
                                     Content="Import latest GitHub release"
                                     IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.GithubImporting), Mode=OneWay}"
                                     Click="OnOtaImportClick" />
                                 <ComboBox
                                     x:Name="OtaReleaseCombo"
                                     AutomationProperties.AutomationId="BridgeAdminOtaReleaseCombo"
+                                    AutomationProperties.Name="Firmware release"
                                     Header="Release"
                                     MinWidth="320"
                                     ItemsSource="{x:Bind Vm.OtaReleases, Mode=OneWay}"
                                     SelectionChanged="OnOtaReleaseChanged">
                                     <ComboBox.ItemTemplate>
                                         <DataTemplate x:DataType="models:BridgeOtaRelease">
-                                            <TextBlock Text="{x:Bind local:BridgeAdminDialog.FormatRelease(Version, CreatedAt, SizeBytes), Mode=OneTime}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock
+                                                    Text="{x:Bind local:BridgeAdminDialog.FormatRelease(Version, CreatedAt, SizeBytes), Mode=OneTime}"
+                                                    VerticalAlignment="Center" />
+                                                <Border
+                                                    Style="{StaticResource StatusBadgeBorderStyle}"
+                                                    Padding="6,2"
+                                                    VerticalAlignment="Center">
+                                                    <TextBlock
+                                                        Text="{x:Bind local:BridgeAdminDialog.FormatReleaseScope(GatePhone), Mode=OneTime}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}" />
+                                                </Border>
+                                            </StackPanel>
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <Button
                                         AutomationProperties.AutomationId="BridgeAdminOtaStartButton"
+                                        AutomationProperties.Name="Start firmware update"
                                         Content="Start update"
                                         Style="{StaticResource AccentButtonStyle}"
                                         IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.OtaBusy), Mode=OneWay}"
                                         Click="OnOtaStartClick" />
                                     <Button
                                         AutomationProperties.AutomationId="BridgeAdminOtaAbortButton"
+                                        AutomationProperties.Name="Abort firmware update"
                                         Content="Abort update"
                                         IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.OtaBusy), Mode=OneWay}"
                                         Click="OnOtaAbortClick" />
+                                    <Button
+                                        AutomationProperties.AutomationId="BridgeAdminOtaUploadCustomButton"
+                                        AutomationProperties.Name="Upload custom firmware"
+                                        Content="Upload custom firmware (.bin)"
+                                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(Vm.OtaBusy), Mode=OneWay}"
+                                        Click="OnOtaUploadCustomClick" />
                                 </StackPanel>
                                 <ProgressBar
                                     AutomationProperties.AutomationId="BridgeAdminOtaProgressBar"

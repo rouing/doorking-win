@@ -75,6 +75,76 @@
                     Click="OnRefreshClick" />
             </controls:SettingsCard>
 
+            <!--  Pending Gate Invitations  -->
+            <StackPanel
+                x:Name="PendingGateInvitesSection"
+                Spacing="10"
+                Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(MyShareInviteItems.Count), Mode=OneWay}">
+                <TextBlock
+                    Text="Pending Gate Invitations"
+                    Style="{StaticResource SubtitleTextBlockStyle}"
+                    Margin="0,8,0,0" />
+                <Border Style="{StaticResource DoorkingCardBorderStyle}">
+                    <ItemsRepeater ItemsSource="{x:Bind MyShareInviteItems, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="10" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="models:GateShareInvite">
+                                <Border
+                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    Padding="12,10">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0" Spacing="4">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <TextBlock
+                                                    Text="{x:Bind Phone, Mode=OneTime}"
+                                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                    VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource StatusBadgeBorderStyle}" VerticalAlignment="Center">
+                                                    <TextBlock Text="{x:Bind Role, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock
+                                                Text="{x:Bind helpers:XamlHelpers.FormatShareInviteSummary(InvitedBy, ExpiresAt, PortalCode), Mode=OneTime}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}"
+                                                TextWrapping="Wrap" />
+                                        </StackPanel>
+
+                                        <StackPanel
+                                            Grid.Column="1"
+                                            Orientation="Horizontal"
+                                            Spacing="8"
+                                            VerticalAlignment="Center">
+                                            <Button
+                                                AutomationProperties.AutomationId="AccountAcceptShareInviteButton"
+                                                AutomationProperties.Name="{x:Bind helpers:XamlHelpers.FormatShareInviteActionName('Accept gate invitation for', Phone, PortalCode), Mode=OneTime}"
+                                                Content="Accept"
+                                                Style="{StaticResource AccentButtonStyle}"
+                                                Tag="{x:Bind}"
+                                                Click="OnAcceptShareInviteClick" />
+                                            <Button
+                                                AutomationProperties.AutomationId="AccountDeclineShareInviteButton"
+                                                AutomationProperties.Name="{x:Bind helpers:XamlHelpers.FormatShareInviteActionName('Decline gate invitation for', Phone, PortalCode), Mode=OneTime}"
+                                                Content="Decline"
+                                                Tag="{x:Bind}"
+                                                Click="OnDeclineShareInviteClick" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </Border>
+            </StackPanel>
+
             <!--  Email & Phone  -->
             <TextBlock
                 Text="Email &amp; Phone"
@@ -889,6 +959,45 @@
                     Content="Privacy Policy"
                     Click="OnPrivacyPolicyClick" />
             </controls:SettingsCard>
+
+            <!--  Delete Account  -->
+            <TextBlock
+                Text="Delete Account"
+                Style="{StaticResource SubtitleTextBlockStyle}"
+                Foreground="{ThemeResource DangerAccentBrush}"
+                Margin="0,8,0,0" />
+            <Border
+                Background="{ThemeResource DangerSurfaceBrush}"
+                BorderBrush="{ThemeResource DangerAccentBrush}"
+                BorderThickness="1"
+                CornerRadius="{ThemeResource ControlCornerRadius}"
+                Padding="16">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Spacing="4">
+                        <TextBlock
+                            Text="Permanently delete your account"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Foreground="{ThemeResource DangerAccentBrush}" />
+                        <TextBlock
+                            Text="This permanently removes your account, signs you out on all devices, and disables linked resident portal access. This action cannot be undone."
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button
+                        Grid.Column="1"
+                        x:Name="DeleteAccountButton"
+                        AutomationProperties.AutomationId="AccountDeleteAccountButton"
+                        AutomationProperties.Name="Delete account"
+                        Content="Delete Account"
+                        VerticalAlignment="Center"
+                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                        Click="OnDeleteAccountClick" />
+                </Grid>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

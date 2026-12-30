@@ -476,6 +476,19 @@ public static class XamlHelpers
     public static Visibility HasPortalEventBadgeToVisibility(string? source, string? eventType) =>
         NonEmptyToVisibility(TransactionHelper.GetPortalEventLabel(source, eventType));
 
+    public static string FormatShareInviteSummary(string invitedBy, string expiresAt, string? portalCode)
+    {
+        var summary = $"Invited by {invitedBy} · Expires {FormatLocalDateTime(expiresAt)}";
+        return string.IsNullOrWhiteSpace(portalCode)
+            ? summary
+            : $"Unit {portalCode.Trim()} · {summary}";
+    }
+
+    public static string FormatShareInviteActionName(string action, string target, string? portalCode) =>
+        string.IsNullOrWhiteSpace(portalCode)
+            ? $"{action} {target}"
+            : $"{action} {target} (unit {portalCode.Trim()})";
+
     public static string FormatAiClientRelays(IReadOnlyList<AiClientGateRelaysDto>? summary) =>
         AiClientFormatting.FormatRelaySummary(summary);
 

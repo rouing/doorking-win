@@ -37,7 +37,7 @@ public static class ServiceCollectionExtensions
             var authHandler = sp.GetRequiredService<DoorkingAuthHandler>();
             var httpClient = new HttpClient(authHandler, disposeHandler: false)
             {
-                Timeout = TimeSpan.FromSeconds(30),
+                Timeout = Timeout.InfiniteTimeSpan,
             };
             return new DoorkingApiClient(httpClient, sp.GetRequiredService<ISessionStore>());
         });
@@ -52,7 +52,10 @@ public static class ServiceCollectionExtensions
                 KeepAlivePingTimeout = TimeSpan.FromSeconds(15),
                 KeepAlivePingPolicy = HttpKeepAlivePingPolicy.Always,
             };
-            var sseAuthHandler = new DoorkingAuthHandler(store, sockets, stepUpCoordinator: null);
+            var sseAuthHandler = new DoorkingAuthHandler(store, sockets, stepUpCoordinator: null)
+            {
+                DefaultRequestTimeout = Timeout.InfiniteTimeSpan,
+            };
             var sseHttpClient = new HttpClient(sseAuthHandler, disposeHandler: true)
             {
                 Timeout = Timeout.InfiniteTimeSpan,

@@ -88,9 +88,11 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         BiometricKeys = 1 << 11,
         AiClients = 1 << 12,
         SocialAccounts = 1 << 13,
+        ShareInvites = 1 << 14,
         All = Status | Profile | NotifyAccess | Preferences | PasskeyApproval
             | AlertPrefs | PortalRelays | PushSubscriptions | FcmTokens
-            | SsoIdentities | Passkeys | BiometricKeys | AiClients | SocialAccounts,
+            | SsoIdentities | Passkeys | BiometricKeys | AiClients | SocialAccounts
+            | ShareInvites,
     }
 
     public static readonly DependencyProperty IsResidentModeProperty = DependencyProperty.Register(
@@ -209,6 +211,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
     public ObservableCollection<PushSubscriptionInfoDto> PushSubscriptionItems { get; } = [];
     public ObservableCollection<FcmTokenInfoDto> FcmTokenItems { get; } = [];
     public ObservableCollection<AlertPrefRow> AlertPrefItems { get; } = [];
+    public ObservableCollection<GateShareInvite> MyShareInviteItems { get; } = [];
 
     public string EmailInput
     {
@@ -321,6 +324,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             _vm.Passkeys.CollectionChanged += OnPasskeysCollectionChanged;
             _vm.BiometricKeys.CollectionChanged += OnBiometricKeysCollectionChanged;
             _vm.AiClients.CollectionChanged += OnAiClientsCollectionChanged;
+            _vm.MyShareInvites.CollectionChanged += OnMyShareInvitesCollectionChanged;
 
             await CheckWindowsHelloCapabilitiesAsync();
             await _vm.LoadAsync();
@@ -344,6 +348,7 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
         _vm.Passkeys.CollectionChanged -= OnPasskeysCollectionChanged;
         _vm.BiometricKeys.CollectionChanged -= OnBiometricKeysCollectionChanged;
         _vm.AiClients.CollectionChanged -= OnAiClientsCollectionChanged;
+        _vm.MyShareInvites.CollectionChanged -= OnMyShareInvitesCollectionChanged;
         Interlocked.Exchange(ref _syncQueued, 0);
         Interlocked.Exchange(ref _pendingSyncFlags, 0);
     }
@@ -377,6 +382,9 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
 
     private void OnAiClientsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
         ScheduleSync(SyncFlags.AiClients);
+
+    private void OnMyShareInvitesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        ScheduleSync(SyncFlags.ShareInvites);
 
     private void OnShellVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -626,6 +634,11 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             if ((flags & SyncFlags.FcmTokens) != 0)
             {
                 UiDispatcherHelper.SyncCollection(FcmTokenItems, _vm.Snapshot(_vm.FcmTokens));
+            }
+
+            if ((flags & SyncFlags.ShareInvites) != 0)
+            {
+                UiDispatcherHelper.SyncCollection(MyShareInviteItems, _vm.Snapshot(_vm.MyShareInvites));
             }
 
             if ((flags & SyncFlags.PasskeyApproval) != 0)
@@ -1308,6 +1321,69 @@ public sealed partial class AccountSettingsControl : UserControl, INotifyPropert
             await _vm.ChangePasswordAsync();
             ApplySync(SyncFlags.Status);
         }, msg => ErrorText = msg, "AccountSettingsControl.OnChangePasswordClick");
+    }
+
+    private async void OnAcceptShareInviteClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: GateShareInvite invite })
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (string.Equals(invite.Role, "admin", StringComparison.OrdinalIgnoreCase)
+                && !await ConfirmActionAsync(
+                    "Accept administrator invitation",
+                    $"{XamlHelpers.FormatShareInviteActionName("Accept administrator access for gate", invite.Phone, invite.PortalCode)}? You may be asked to verify your identity.",
+                    "Accept"))
+            {
+                return;
+            }
+
+            await _vm.AcceptShareInviteAsync(invite.Id);
+            ApplySync(SyncFlags.Status | SyncFlags.ShareInvites);
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnAcceptShareInviteClick");
+    }
+
+    private async void OnDeclineShareInviteClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: GateShareInvite invite })
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!await ConfirmActionAsync(
+                "Decline gate invitation",
+                $"{XamlHelpers.FormatShareInviteActionName("Decline the invitation for gate", invite.Phone, invite.PortalCode)}?",
+                "Decline"))
+            {
+                return;
+            }
+
+            await _vm.DeclineShareInviteAsync(invite.Id);
+            ApplySync(SyncFlags.Status | SyncFlags.ShareInvites);
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnDeclineShareInviteClick");
+    }
+
+    private async void OnDeleteAccountClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            var confirmed = await ConfirmActionAsync(
+                "Delete account permanently",
+                "Are you sure you want to permanently delete your DoorKing account? You will be signed out on all devices and linked resident portal access will be disabled. This cannot be undone.",
+                "Delete Account");
+            if (!confirmed)
+            {
+                return;
+            }
+
+            await _vm.DeleteAccountAsync();
+            ApplySync(SyncFlags.Status);
+        }, msg => ErrorText = msg, "AccountSettingsControl.OnDeleteAccountClick");
     }
 
     private async Task<bool> ConfirmActionAsync(string title, string message, string primaryButtonText)

@@ -50,7 +50,7 @@
 - **History & Rollback:** Audit trail organized by **Gate users**, **Past pulls** archive, collapsible **Email Delivery Log**, and revertible **Events**.
 - **Board Settings:** Dedicated tabs for Facility Codes, Holidays, Security Levels, Hold Open schedules, Display messages, Anti-Pass Back, Elevators, Relays, and Gate Settings on Series-30 and Series 4E gates, with inline Relay 0–2 entry-code range validation and capability-driven hiding of unsupported fields. DoorKing 1812 gates instead get a settings view generated from the server's field metadata (see [DoorKing 1812 Board Family Support](#doorking-1812-board-family-support)).
 - **System Settings:**
-  - **Gate Users:** Create User and Admin Edit User dialogs covering role, email, phone, per-user SSO mode (`off` / `optional` / `required`), force password reset, delete MFA, resend invite, and resident portal removal.
+  - **Gate Users:** **Create or Share Gate Access** and Admin Edit User dialogs covering role, email, phone, per-user SSO mode (`off` / `optional` / `required`), force password reset, delete MFA, resend invite, resident portal removal, and viewing or revoking pending gate share invitations.
   - **Community Branding & Custom Domain:** Per-gate display name, URL slug, accent color, logo upload/removal, FQDN custom domain binding (`community.example.org`), CNAME/A/AAAA and `_doorking-verify` TXT DNS verification, one-click copy buttons, and safe removal warnings.
   - **Single Sign-On (OIDC):** Google Workspace, Microsoft Entra ID, Okta, and Custom OIDC presets, multi-URI `redirectUris` copy buttons, inline **Test Discovery**, and **Apply to all staff/admins** bulk enforcement.
   - **Per-Gate Outbound Email:** Choose between **Platform** default delivery and **Custom SMTP** (BYO SMTP host, port, TLS mode, and AES-256-GCM encrypted credentials), configure a custom sender display name (`From Name`) and `Reply-To` address, reset to platform defaults, and verify delivery with **Send test email**.
@@ -62,7 +62,7 @@
       - **Network & Server:** Hostname, server host (`serverHost`), IPv4 DHCP/static settings (empty gateway/DNS clears saved static values), Wi-Fi credentials on wireless-capable bridges, and automatic-rollback trial polling.
       - **Device Settings:** Bridge configuration and local Security 2 credentials—issue a one-time local sign-in grant or reveal the offline break-glass user, with a **Hide** button that clears them from view.
       - **Radio & AT:** Configure **SH-L1A (E220)** radio settings (with DoorKing preset), **Waveshare** LoRa radio settings (sends only changed fields, up to 8 per save), or run the **AT console** (1 to 8 commands per batch, within the 20,000 ms bridge timeout budget).
-      - **Firmware OTA & Audit:** Check GitHub Releases (`Update vX.Y.Z` badge), import releases in one click, run or abort board-variant-matched server OTA updates with live progress polling, push local OTA images over LAN or BLE (4 MiB max), and view bridge audit events.
+      - **Firmware OTA & Audit:** Check GitHub Releases (`Update vX.Y.Z` badge), import releases in one click, upload custom `.bin` firmware images (gate-scoped for gate admins, or global releases for server admins; 4 MiB max), run or abort board-variant-matched server OTA updates with live progress polling, push local OTA images over LAN or BLE (4 MiB max), and view bridge audit events.
     - **Provision Overlay (LAN & Bluetooth LE):** Discovers bridges on the LAN via DNS-SD (`_dks-bridge._tcp`) or manual private-LAN IPv4/`.local` host, or over Bluetooth LE (WinRT GATT). Supports Protocomm Security 2 (RFC 5054 3072-bit SRP6a + AES-256-GCM) sign-in with a one-time grant or break-glass user, **Save & Claim** in one step, and local `.bin` firmware flashing over LAN or BLE (4 MiB max).
     - **Console Sign-In Approval:** Approves a code-based (`XXXX-XXXX`) USB-C console sign-in from the **Approve console sign-in** button in System Settings or a `doorking://approve` deep link. Deep-linked approvals require confirming **"The code on the bridge console matches"** before submitting.
   - **Cameras, API Keys, Webhooks & Resident Portal:** Dahua/Amcrest P2P camera configuration with live MJPEG camera streaming, **Gate Configuration** (including `serial_bridge` bridge selection, read-only guard `UnknownConnTypeNote` if a future connection type is encountered, and preservation of saved `local_serial` gates and serial baud rate without resetting to `dks_cellular`, while requiring on-site desktop Web Serial verification for `local_serial` master code changes), **Working Copy Files**, Scoped API Keys, signed outbound Webhooks, and per-gate **Allow resident social sign-in** (`allowSocialLogin`) toggle.
@@ -91,7 +91,8 @@ Gates on the `series1812` family show a `Series 1812` badge and a board summary 
 
 ### Account & Security Settings
 - **Personal Preferences:** Theme switcher (System / Light / Dark), per-category Email & Push alert toggles, and Windows Hello lock toggle.
-- **Credentials & Sessions:** Native WebAuthn passkey registration and revocation, biometric key inventory, linked enterprise SSO identities, **Linked Social Accounts** (`GET /api/me/social`, `POST /api/me/social/start`, `DELETE /api/me/social/:provider/:subject`) with `accountSecurityLocked` protection during resident social sessions, device approval code entry, **Connected AI & Voice Clients** instant per-client OAuth grant revocation (MCP AI assistants and optional [Amazon Alexa](https://github.com/rouing/doorking-alexa) voice links), and password updates.
+- **Gate Share Invitations:** Accept or decline pending gate share invitations sent by gate admins directly from Account Settings.
+- **Credentials & Sessions:** Native WebAuthn passkey registration and revocation, biometric key inventory, linked enterprise SSO identities, **Linked Social Accounts** (`GET /api/me/social`, `POST /api/me/social/start`, `DELETE /api/me/social/:provider/:subject`) with `accountSecurityLocked` protection during resident social sessions, device approval code entry, **Connected AI & Voice Clients** instant per-client OAuth grant revocation (MCP AI assistants and optional [Amazon Alexa](https://github.com/rouing/doorking-alexa) voice links), password updates, and self-service **Delete Account** (`DELETE /api/me`) with step-up confirmation and multi-gate/last-admin guards.
 
 ---
 
@@ -270,4 +271,4 @@ DoorKing Gate Manager is an independent open-source project and is not affiliate
 
 Licensed under the [MIT License](LICENSE).
 
-*Last reviewed: 2026-12-28*
+*Last reviewed: 2026-12-29*

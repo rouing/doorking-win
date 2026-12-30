@@ -568,6 +568,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         _vm.BrandingChanged += OnVmBrandingChanged;
         _shellVm.PropertyChanged += OnShellVmPropertyChanged;
         _vm.GateUsers.CollectionChanged += OnGateUsersCollectionChanged;
+        _vm.PendingShareInvites.CollectionChanged += OnGateUsersCollectionChanged;
         _vm.ApiKeys.CollectionChanged += OnApiKeysCollectionChanged;
         _vm.Webhooks.CollectionChanged += OnWebhooksCollectionChanged;
         _vm.SuspiciousReports.CollectionChanged += OnReportsCollectionChanged;
@@ -586,6 +587,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         _vm.BrandingChanged -= OnVmBrandingChanged;
         _shellVm.PropertyChanged -= OnShellVmPropertyChanged;
         _vm.GateUsers.CollectionChanged -= OnGateUsersCollectionChanged;
+        _vm.PendingShareInvites.CollectionChanged -= OnGateUsersCollectionChanged;
         _vm.ApiKeys.CollectionChanged -= OnApiKeysCollectionChanged;
         _vm.Webhooks.CollectionChanged -= OnWebhooksCollectionChanged;
         _vm.SuspiciousReports.CollectionChanged -= OnReportsCollectionChanged;

@@ -41,7 +41,8 @@ internal sealed class StubHttpMessageHandler : HttpMessageHandler
                 request.Method,
                 request.RequestUri,
                 headers,
-                body));
+                body,
+                request.Content?.Headers.ContentType?.MediaType));
         }
 
         return await _handler(request, cancellationToken).ConfigureAwait(false);
@@ -58,4 +59,5 @@ internal sealed record CapturedRequest(
     HttpMethod Method,
     Uri? RequestUri,
     Dictionary<string, string> Headers,
-    string? Body);
+    string? Body,
+    string? ContentType = null);

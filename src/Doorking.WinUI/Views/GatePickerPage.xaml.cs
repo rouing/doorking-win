@@ -1021,9 +1021,14 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         IsShowingUserSettings = true;
     }
 
-    private void OnBackToGatesClick(object sender, RoutedEventArgs e)
+    private async void OnBackToGatesClick(object sender, RoutedEventArgs e)
     {
         IsShowingUserSettings = false;
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.LoadGatesAsync();
+            SyncFromVm();
+        }, msg => ErrorText = msg, "GatePickerPage.OnBackToGatesClick");
     }
 
     private async void OnLeaveGateClick(object sender, RoutedEventArgs e)

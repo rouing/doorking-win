@@ -1271,4 +1271,31 @@ public sealed partial class SystemSettingsControl
             block.Foreground = subtleBrush;
         }
     }
+
+    public ObservableCollection<GateShareInvite> PendingShareInviteItems { get; } = [];
+
+    private async void OnRevokeShareInviteClick(object sender, RoutedEventArgs e)
+    {
+        if (!IsAdmin || sender is not Button { Tag: GateShareInvite invite })
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!await _dialogService.ShowConfirmAsync(
+                () => XamlRoot,
+                "Revoke invitation",
+                $"{XamlHelpers.FormatShareInviteActionName("Revoke the pending share invitation for", invite.TargetUsername, invite.PortalCode)}?",
+                "Revoke",
+                "Cancel",
+                "SysRevokeShareInviteConfirmDialog"))
+            {
+                return;
+            }
+
+            await _vm.RevokeShareInviteAsync(invite.Id);
+            SyncFromVm(syncFormFields: false);
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnRevokeShareInviteClick");
+    }
 }

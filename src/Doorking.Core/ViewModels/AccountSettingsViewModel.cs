@@ -53,6 +53,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
     public ObservableCollection<PushSubscriptionInfoDto> PushSubscriptions { get; } = [];
     public ObservableCollection<FcmTokenInfoDto> FcmTokens { get; } = [];
     public ObservableCollection<AlertPrefRow> AlertPrefRows { get; } = [];
+    public ObservableCollection<GateShareInvite> MyShareInvites { get; } = [];
 
     [ObservableProperty]
     public partial MeProfileDto? Profile { get; set; }
@@ -263,8 +264,9 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
             var socialTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetSocialAccountsAsync(loadToken), loadToken);
             var pushTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetPushSubscriptionsAsync(loadToken), loadToken);
             var fcmTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetFcmTokensAsync(loadToken), loadToken);
+            var shareInvitesTask = ViewModelApiHelper.TryApiCallAsync(() => _api.ListMyShareInvitesAsync(loadToken), loadToken);
 
-            await Task.WhenAll(meTask, passkeysTask, bioTask, aiTask, ssoTask, socialTask, pushTask, fcmTask);
+            await Task.WhenAll(meTask, passkeysTask, bioTask, aiTask, ssoTask, socialTask, pushTask, fcmTask, shareInvitesTask);
 
             if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
             {
@@ -281,6 +283,7 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
             ViewModelSyncHelper.SafeReplace(_syncLock, PushSubscriptions, pushTask.Result?.Subscriptions);
             FcmEnabled = fcmTask.Result?.Enabled == true;
             ViewModelSyncHelper.SafeReplace(_syncLock, FcmTokens, fcmTask.Result?.Tokens);
+            ViewModelSyncHelper.SafeReplace(_syncLock, MyShareInvites, shareInvitesTask.Result?.Invites);
 
             _loaded = true;
             _loadedSession = session;
@@ -1110,6 +1113,145 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
         ViewModelSyncHelper.SafeReplace(_syncLock, SocialProviders, response.Providers);
         ViewModelSyncHelper.SafeReplace(_syncLock, SocialIdentities, response.Identities);
         NotifySocialCollectionState();
+    }
+
+    public async Task<bool> AcceptShareInviteAsync(string inviteId, CancellationToken ct = default)
+    {
+        if (IsBusy || string.IsNullOrWhiteSpace(inviteId))
+        {
+            return false;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var trimmedId = inviteId.Trim();
+            var reply = await _api.AcceptShareInviteAsync(trimmedId, ct);
+            ViewModelSyncHelper.SafeRemoveFirst(_syncLock, MyShareInvites, i => string.Equals(i.Id, trimmedId, StringComparison.Ordinal));
+            _loaded = false;
+            BannerMessage = $"Invitation accepted for gate {reply.ShareInvite.Phone}.";
+            if (_shell is not null)
+            {
+                try
+                {
+                    await _shell.RefreshSessionAsync(ct);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"AccountSettingsViewModel.AcceptShareInviteAsync refresh failed: {ex.Message}");
+                }
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task<bool> DeclineShareInviteAsync(string inviteId, CancellationToken ct = default)
+    {
+        if (IsBusy || string.IsNullOrWhiteSpace(inviteId))
+        {
+            return false;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var trimmedId = inviteId.Trim();
+            await _api.DeclineShareInviteAsync(trimmedId, ct);
+            ViewModelSyncHelper.SafeRemoveFirst(_syncLock, MyShareInvites, i => string.Equals(i.Id, trimmedId, StringComparison.Ordinal));
+            _loaded = false;
+            BannerMessage = "Invitation declined.";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task<bool> DeleteAccountAsync(CancellationToken ct = default)
+    {
+        if (IsBusy)
+        {
+            return false;
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+
+        try
+        {
+            var reply = await _api.DeleteMeAsync(ct);
+            if (!reply.Deleted)
+            {
+                ErrorMessage = "Account deletion did not complete. Please try again.";
+                return false;
+            }
+
+            _loaded = false;
+            if (_shell is not null)
+            {
+                await _shell.SignOutAsync(ct);
+            }
+            else
+            {
+                await _sessionStore.ClearAuthAsync(ct);
+            }
+
+            return true;
+        }
+        catch (DoorkingApiException ex)
+        {
+            ErrorMessage = FormatDeleteAccountError(ex);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private static string FormatDeleteAccountError(DoorkingApiException ex)
+    {
+        if (string.Equals(ex.ErrorResponse?.Code, "REAUTH_REQUIRED", StringComparison.Ordinal)
+            || ex.ErrorResponse?.ReauthProvider == true)
+        {
+            return "For your security, sign out and sign back in fresh with your SSO or social provider before deleting your account.";
+        }
+
+        return ex.ErrorResponse?.Code switch
+        {
+            "LAST_GATE_ADMIN" => "You are the last administrator on one or more gates. Assign another administrator or remove those gates before deleting your account.",
+            "LAST_SERVER_ADMIN" => "You are the last server administrator. Promote another server administrator before deleting your account.",
+            "ACCOUNT_ACCESS_CHANGED" => "Your gate access changed while deleting your account. Review your updated gate access and try again.",
+            _ => ex.Message,
+        };
     }
 
     private void NotifySocialCollectionState()

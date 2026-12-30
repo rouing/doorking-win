@@ -544,9 +544,11 @@ public sealed partial class BridgeAdminDialog : UserControl
     private void OnOtaImportClick(object sender, RoutedEventArgs e) =>
         RunGuarded(async () =>
         {
-            if (await Vm.ImportGithubReleaseAsync() is not null)
+            if (await Vm.ImportGithubReleaseAsync() is { } result)
             {
-                await Vm.LoadOtaTabAsync(Vm.SelectedReleaseId);
+                var importedId = (result.Imported.Count > 0 ? result.Imported[0].Id : null)
+                    ?? (result.Skipped.Count > 0 ? result.Skipped[0].Id : null);
+                await Vm.LoadOtaTabAsync(importedId);
             }
         }, "BridgeAdminDialog.OnOtaImportClick");
 
@@ -582,6 +584,119 @@ public sealed partial class BridgeAdminDialog : UserControl
                 await Vm.AbortOtaAsync();
             }
         }, "BridgeAdminDialog.OnOtaAbortClick");
+
+    private void OnOtaUploadCustomClick(object sender, RoutedEventArgs e) =>
+        RunGuarded(async () =>
+        {
+            if (App.CurrentApp.MainWindow is not { } window)
+            {
+                return;
+            }
+
+            var picker = new FileOpenPicker(window.AppWindow.Id);
+            picker.FileTypeFilter.Add(".bin");
+            var file = await picker.PickSingleFileAsync();
+            if (file is null || string.IsNullOrEmpty(file.Path))
+            {
+                return;
+            }
+
+            var bytes = await BridgeFirmwareImage.ReadFileAsync(file.Path);
+
+            var versionBox = new TextBox
+            {
+                Header = "Firmware version",
+                PlaceholderText = "e.g. 1.20.2-custom",
+                MaxLength = 32,
+            };
+            AutomationProperties.SetAutomationId(versionBox, "BridgeAdminCustomOtaVersionBox");
+            AutomationProperties.SetName(versionBox, "Firmware version");
+
+            var defaultVariant = Vm.Status?.BoardVariant ?? Vm.Bridge?.BoardVariant ?? "p4-eth";
+            var variantCombo = new ComboBox
+            {
+                Header = "Board variant",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            variantCombo.Items.Add("p4-eth");
+            variantCombo.Items.Add("p4-wifi6");
+            variantCombo.Items.Add("p4-nano");
+            variantCombo.SelectedItem = defaultVariant is "p4-eth" or "p4-wifi6" or "p4-nano" ? defaultVariant : "p4-eth";
+            AutomationProperties.SetAutomationId(variantCombo, "BridgeAdminCustomOtaVariantCombo");
+            AutomationProperties.SetName(variantCombo, "Board variant");
+
+            var notesBox = new TextBox
+            {
+                Header = "Notes (optional)",
+                PlaceholderText = "Describe this gate-scoped build",
+                MaxLength = 2000,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+            };
+            AutomationProperties.SetAutomationId(notesBox, "BridgeAdminCustomOtaNotesBox");
+            AutomationProperties.SetName(notesBox, "Firmware notes");
+
+            var fileInfo = new TextBlock
+            {
+                Text = $"File: {Path.GetFileName(file.Path)} ({bytes.Length / 1024.0:N0} KB)",
+                TextWrapping = TextWrapping.Wrap,
+            };
+            var validationText = new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap,
+                Visibility = Visibility.Collapsed,
+            };
+            if (Application.Current.Resources.TryGetValue("DangerAccentBrush", out var dangerObj)
+                && dangerObj is Microsoft.UI.Xaml.Media.Brush dangerBrush)
+            {
+                validationText.Foreground = dangerBrush;
+            }
+
+            var form = new StackPanel { Spacing = 10, MinWidth = 380 };
+            form.Children.Add(fileInfo);
+            form.Children.Add(versionBox);
+            form.Children.Add(variantCombo);
+            form.Children.Add(notesBox);
+            form.Children.Add(validationText);
+
+            var result = await _dialogs.ShowAsync(
+                () => XamlRoot,
+                root =>
+                {
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = "Upload custom gate firmware",
+                        Content = form,
+                        PrimaryButtonText = "Upload",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Primary,
+                    };
+                    AutomationProperties.SetAutomationId(dialog, "BridgeAdminCustomOtaDialog");
+                    dialog.PrimaryButtonClick += (_, args) =>
+                    {
+                        if (string.IsNullOrWhiteSpace(versionBox.Text))
+                        {
+                            validationText.Text = "Firmware version is required.";
+                            validationText.Visibility = Visibility.Visible;
+                            args.Cancel = true;
+                        }
+                    };
+                    return dialog;
+                });
+
+            if (result != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            var selectedVariant = variantCombo.SelectedItem as string ?? "p4-eth";
+            var uploaded = await Vm.UploadCustomOtaReleaseAsync(versionBox.Text.Trim(), selectedVariant, bytes, notesBox.Text);
+            if (uploaded is not null)
+            {
+                await Vm.LoadOtaTabAsync(uploaded.Id);
+            }
+        }, "BridgeAdminDialog.OnOtaUploadCustomClick");
 
     // --- Audit ---------------------------------------------------------------------------------------------------
 
@@ -829,6 +944,9 @@ public sealed partial class BridgeAdminDialog : UserControl
 
     public static string FormatRelease(string version, string createdAt, long sizeBytes) =>
         $"{version} · {XamlHelpers.FormatLocalDateTime(createdAt)} · {sizeBytes / 1024.0:N0} KB";
+
+    public static string FormatReleaseScope(string? gatePhone) =>
+        string.IsNullOrEmpty(gatePhone) ? "Global" : "This gate";
 
     public static double OtaPercent(BridgeOtaStatus? status) => status?.Percent ?? 0;
 

@@ -226,6 +226,7 @@ public sealed partial class SystemSettingsControl
                     providerNames))
                 .ToList();
             UiDispatcherHelper.SyncCollection(GateUserItems, userItems);
+            UiDispatcherHelper.SyncCollection(PendingShareInviteItems, _vm.Snapshot(_vm.PendingShareInvites));
         }
 
         if ((flags & SyncFlags.GateSso) != 0)
