@@ -1521,9 +1521,7 @@
                         Text="Gate Users &amp; Sharing"
                         Style="{StaticResource SubtitleTextBlockStyle}"
                         Margin="0,8,0,0" />
-                    <controls:SettingsCard
-                        Header="Create or Share Gate Access"
-                        Description="Create a new user account for this gate or grant access to an existing user.">
+                    <controls:SettingsCard Header="Create or Share Gate Access" Description="Create a new user account for this gate or grant access to an existing user.">
                         <controls:SettingsCard.HeaderIcon>
                             <FontIcon Glyph="&#xE716;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
                         </controls:SettingsCard.HeaderIcon>
@@ -1654,9 +1652,7 @@
                         Style="{StaticResource DoorkingCardBorderStyle}"
                         Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(PendingShareInviteItems.Count), Mode=OneWay}">
                         <StackPanel Spacing="10">
-                            <TextBlock
-                                Text="Pending Share Invitations"
-                                Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock Text="Pending Share Invitations" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <ItemsRepeater ItemsSource="{x:Bind PendingShareInviteItems, Mode=OneWay}">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Spacing="8" />
