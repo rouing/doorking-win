@@ -1276,7 +1276,7 @@
                             AutomationProperties.AutomationId="LoadOlderTransactionsButton"
                             Content="Load Older"
                             Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasOlderTransactions), Mode=OneWay}"
-                            IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsLoadingOlderTransactions), Mode=OneWay}"
+                            IsEnabled="{x:Bind CanLoadOlderTransactions, Mode=OneWay}"
                             Click="OnLoadOlderTransactionsClick" />
 
                         <Button

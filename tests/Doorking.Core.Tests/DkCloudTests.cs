@@ -5685,4 +5685,210 @@ public sealed class DkCloudTests
         Assert.False(vm.IsLoading);
         Assert.False(settingsStarted);
     }
+
+    [Fact]
+    public async Task StaffGateViewModel_LoadOlderDuringRefresh_RefusedAndThenLoadsPage2()
+    {
+        var page3Tcs = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshTcs = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshStarted = false;
+        var beforeArgs = new List<string>();
+        var store = CreateStore();
+        using var http = new HttpClient(new FuncHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var query = req.RequestUri.Query;
+            if (path.EndsWith("/data", StringComparison.Ordinal))
+            {
+                beforeArgs.Add(query);
+                if (query.Contains("before=200", StringComparison.Ordinal))
+                {
+                    return Task.FromResult(JsonReply("""{"transactions":{"rows":[{"ts":2,"user":"p2"}],"next":100}}"""));
+                }
+
+                if (query.Contains("before=100", StringComparison.Ordinal))
+                {
+                    return page3Tcs.Task;
+                }
+
+                if (refreshStarted)
+                {
+                    return refreshTcs.Task;
+                }
+
+                return Task.FromResult(JsonReply("""{"transactions":{"rows":[{"ts":3,"user":"p1"}],"next":200}}"""));
+            }
+
+            if (path.EndsWith("/residents", StringComparison.Ordinal))
+            {
+                return Task.FromResult(JsonReply("""{"rows":[]}"""));
+            }
+
+            if (path.EndsWith("/prefs", StringComparison.Ordinal))
+            {
+                return Task.FromResult(JsonReply("""{"revision":"p-1"}"""));
+            }
+
+            return Task.FromResult(JsonReply("{}"));
+        }))
+        {
+            BaseAddress = new Uri("https://example.test/"),
+        };
+
+        var api = new DoorkingApiClient(http, store);
+        var sse = new GateSseClient(http, store);
+        using var vm = new StaffGateViewModel(api, sse) { GatePhone = "5550100" };
+
+        await vm.LoadAsync("5550100");
+        await vm.LoadOlderTransactionsAsync();
+        Assert.Equal([3L, 2L], vm.Transactions.Select(r => r.Ts).ToArray());
+
+        // Start page 3, then Refresh.
+        var page3Task = vm.LoadOlderTransactionsAsync();
+        refreshStarted = true;
+        var refreshTask = vm.RefreshAsync();
+
+        // While Refresh is running, LoadOlder is refused and does not request before=100 again.
+        Assert.False(vm.CanLoadOlderTransactions);
+        var countBeforeRefused = beforeArgs.Count;
+        await vm.LoadOlderTransactionsAsync();
+        Assert.Equal(countBeforeRefused, beforeArgs.Count);
+
+        // Refresh completes with page 1; retrying LoadOlder loads page 2 (before=200), not page 3.
+        refreshTcs.SetResult(JsonReply("""{"transactions":{"rows":[{"ts":4}],"next":200}}"""));
+        page3Tcs.SetResult(JsonReply("""{"transactions":{"rows":[{"ts":1}],"next":null}}"""));
+        await Task.WhenAll(page3Task, refreshTask);
+
+        Assert.Equal([4L], vm.Transactions.Select(r => r.Ts).ToArray());
+        Assert.Equal(200, vm.TxNextBefore);
+        Assert.True(vm.CanLoadOlderTransactions);
+
+        await vm.LoadOlderTransactionsAsync();
+        Assert.Equal([4L, 2L], vm.Transactions.Select(r => r.Ts).ToArray());
+        Assert.Equal(100, vm.TxNextBefore);
+    }
+
+    [Fact]
+    public async Task StaffGateViewModel_StaleOlderPageAfterRefresh_IsNotAppendedAndKeepsNewCursor()
+    {
+        var olderTcs = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshStarted = false;
+        var store = CreateStore();
+        using var http = new HttpClient(new FuncHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var query = req.RequestUri.Query;
+            if (path.EndsWith("/data", StringComparison.Ordinal))
+            {
+                if (query.Contains("before=200", StringComparison.Ordinal))
+                {
+                    return olderTcs.Task;
+                }
+
+                return Task.FromResult(refreshStarted
+                    ? JsonReply("""{"transactions":{"rows":[{"ts":9,"user":"fresh-p1"}],"next":500}}""")
+                    : JsonReply("""{"transactions":{"rows":[{"ts":3,"user":"old-p1"}],"next":200}}"""));
+            }
+
+            if (path.EndsWith("/residents", StringComparison.Ordinal))
+            {
+                return Task.FromResult(JsonReply("""{"rows":[]}"""));
+            }
+
+            if (path.EndsWith("/prefs", StringComparison.Ordinal))
+            {
+                return Task.FromResult(JsonReply("""{"revision":"p-1"}"""));
+            }
+
+            return Task.FromResult(JsonReply("{}"));
+        }))
+        {
+            BaseAddress = new Uri("https://example.test/"),
+        };
+
+        using var vm = new StaffGateViewModel(new DoorkingApiClient(http, store), new GateSseClient(http, store))
+        {
+            GatePhone = "5550100",
+        };
+
+        await vm.LoadAsync("5550100");
+        var olderTask = vm.LoadOlderTransactionsAsync();
+
+        // Refresh replaces list before the older request resolves.
+        refreshStarted = true;
+        await vm.RefreshAsync();
+        Assert.Equal([9L], vm.Transactions.Select(r => r.Ts).ToArray());
+        Assert.Equal(500, vm.TxNextBefore);
+
+        olderTcs.SetResult(JsonReply("""{"transactions":{"rows":[{"ts":1}],"next":null}}"""));
+        await olderTask;
+
+        Assert.Equal([9L], vm.Transactions.Select(r => r.Ts).ToArray());
+        Assert.Equal(500, vm.TxNextBefore);
+    }
+
+    [Fact]
+    public async Task StaffGateViewModel_CanLoadOlderTransactions_FollowsLoadRefreshErrorAndCancel()
+    {
+        var gate = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failOlder = false;
+        var holdNext = false;
+        var store = CreateStore();
+        using var http = new HttpClient(new FuncHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var query = req.RequestUri.Query;
+            if (path.EndsWith("/data", StringComparison.Ordinal))
+            {
+                if (query.Contains("before=200", StringComparison.Ordinal) && failOlder)
+                {
+                    return Task.FromResult(JsonReply("""{"error":"boom"}""", System.Net.HttpStatusCode.InternalServerError));
+                }
+
+                return holdNext
+                    ? gate.Task
+                    : Task.FromResult(JsonReply("""{"transactions":{"rows":[{"ts":3,"user":"p1"}],"next":200}}"""));
+            }
+
+            if (path.EndsWith("/residents", StringComparison.Ordinal))
+            {
+                return Task.FromResult(JsonReply("""{"rows":[]}"""));
+            }
+
+            if (path.EndsWith("/prefs", StringComparison.Ordinal))
+            {
+                return Task.FromResult(JsonReply("""{"revision":"p-1"}"""));
+            }
+
+            return Task.FromResult(JsonReply("{}"));
+        }))
+        {
+            BaseAddress = new Uri("https://example.test/"),
+        };
+
+        using var vm = new StaffGateViewModel(new DoorkingApiClient(http, store), new GateSseClient(http, store))
+        {
+            GatePhone = "5550100",
+        };
+
+        Assert.False(vm.CanLoadOlderTransactions);
+        await vm.LoadAsync("5550100");
+        Assert.True(vm.CanLoadOlderTransactions);
+
+        // Error on LoadOlder recovers CanLoadOlderTransactions.
+        failOlder = true;
+        await vm.LoadOlderTransactionsAsync();
+        Assert.True(vm.CanLoadOlderTransactions);
+
+        // Refresh disables CanLoadOlderTransactions while running and re-enables on cancel.
+        failOlder = false;
+        holdNext = true;
+        var refreshTask = vm.RefreshAsync();
+        Assert.False(vm.CanLoadOlderTransactions);
+        vm.InvalidateCache();
+        Assert.True(vm.CanLoadOlderTransactions);
+        gate.SetResult(JsonReply("""{"transactions":{"rows":[{"ts":3,"user":"p1"}],"next":200}}"""));
+        await refreshTask;
+        Assert.True(vm.CanLoadOlderTransactions);
+    }
 }

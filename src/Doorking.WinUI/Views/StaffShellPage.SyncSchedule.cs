@@ -68,6 +68,7 @@ public sealed partial class StaffShellPage
 
             nameof(StaffGateViewModel.IsEditBusy)
             or nameof(StaffGateViewModel.IsSendPreviewBusy)
+            or nameof(StaffGateViewModel.CanLoadOlderTransactions)
             or nameof(StaffGateViewModel.ErrorMessage)
             or nameof(StaffGateViewModel.BannerMessage)
             or nameof(StaffGateViewModel.GatePhone)
@@ -270,6 +271,7 @@ public sealed partial class StaffShellPage
             CanOfferSend = _vm.CanOfferSend;
             CanResetWorkingCopy = _vm.CanResetWorkingCopy;
             HasOlderTransactions = _vm.TxNextBefore.HasValue;
+            CanLoadOlderTransactions = _vm.CanLoadOlderTransactions;
             ErrorText = !string.IsNullOrWhiteSpace(_vm.ErrorMessage)
                 ? _vm.ErrorMessage
                 : (_sendDialogNotice ?? string.Empty);

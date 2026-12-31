@@ -182,6 +182,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(OutOfBandConflict))]
+    [NotifyPropertyChangedFor(nameof(CanLoadOlderTransactions))]
     public partial string GatePhone { get; set; }
 
     [ObservableProperty]
@@ -512,11 +513,20 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     public partial string SavedAt { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanLoadOlderTransactions))]
     public partial long? TxNextBefore { get; set; }
+
+    public bool CanLoadOlderTransactions =>
+        !IsLoading
+        && !IsRefreshing
+        && !IsLoadingOlderTransactions
+        && TxNextBefore is not null
+        && !string.IsNullOrWhiteSpace(GatePhone);
 
     private int _sendPreviewRequestVersion;
     private int _workingCopyPublishVersion;
     private int _jobPublishVersion;
+    private int _txListGeneration;
     private long _gateEventVersion;
     private long _sendPreviewGateEventVersion;
     private string? _lastTerminalJobKey;
@@ -748,12 +758,15 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     public partial string RelaysCheckedAt { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanLoadOlderTransactions))]
     public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanLoadOlderTransactions))]
     public partial bool IsRefreshing { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanLoadOlderTransactions))]
     public partial bool IsLoadingOlderTransactions { get; set; }
 
     [ObservableProperty]
@@ -844,13 +857,14 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task LoadOlderTransactionsAsync(CancellationToken ct = default)
     {
-        if (IsLoadingOlderTransactions || TxNextBefore is null || string.IsNullOrWhiteSpace(GatePhone))
+        if (!CanLoadOlderTransactions)
         {
             return;
         }
 
         var targetPhone = GatePhone;
         var nextBefore = TxNextBefore;
+        var txListGeneration = Volatile.Read(ref _txListGeneration);
         var (loadCts, version) = _olderTxScope.Begin(ct);
         var loadToken = loadCts.Token;
 
@@ -860,14 +874,16 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         try
         {
             var page = await _api.GetTransactionsAsync(targetPhone, nextBefore, loadToken);
-            if (loadToken.IsCancellationRequested || !_olderTxScope.IsCurrent(version))
+            if (loadToken.IsCancellationRequested
+                || !_olderTxScope.IsCurrent(version)
+                || txListGeneration != Volatile.Read(ref _txListGeneration)
+                || IsLoading
+                || IsRefreshing)
             {
                 return;
             }
 
             var txPage = page.Transactions;
-            TxNextBefore = txPage?.Next;
-
             if (txPage is not null)
             {
                 var combined = new List<TransactionRowDto>(Transactions.Count + txPage.Rows.Count);
@@ -878,13 +894,18 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                     ? await Task.Run(() => TransactionHelper.HidePortalHoldNoise(combined), loadToken)
                     : [];
 
-                if (loadToken.IsCancellationRequested || !_olderTxScope.IsCurrent(version))
+                if (loadToken.IsCancellationRequested
+                    || !_olderTxScope.IsCurrent(version)
+                    || txListGeneration != Volatile.Read(ref _txListGeneration)
+                    || IsLoading
+                    || IsRefreshing)
                 {
                     return;
                 }
 
                 ViewModelSyncHelper.SafeAddRange(_syncLock, Transactions, txPage.Rows);
                 ViewModelSyncHelper.SafeReplace(_syncLock, VisibleTransactions, visible);
+                TxNextBefore = txPage.Next;
             }
         }
         catch (OperationCanceledException) when (loadToken.IsCancellationRequested)
@@ -1995,12 +2016,13 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
             if (txPage is not null)
             {
-                TxNextBefore = txPage.Next;
+                Interlocked.Increment(ref _txListGeneration);
                 ViewModelSyncHelper.SafeReplace(_syncLock, Transactions, txPage.Rows);
                 ViewModelSyncHelper.SafeReplace(
                     _syncLock,
                     VisibleTransactions,
                     precomputedVisibleTx ?? Array.Empty<TransactionRowDto>());
+                TxNextBefore = txPage.Next;
             }
 
             ViewModelSyncHelper.SafeReplace(_syncLock, ConfiguredCameras, camerasTask.Result?.Settings?.Channels);

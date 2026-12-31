@@ -78,6 +78,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private bool _canOfferSend;
     private bool _canResetWorkingCopy;
     private bool _hasOlderTransactions;
+    private bool _canLoadOlderTransactions;
     private bool _hasSendPreview;
     private string _bridgeUnsafeWarning = string.Empty;
     private string _clockWarningNote = string.Empty;

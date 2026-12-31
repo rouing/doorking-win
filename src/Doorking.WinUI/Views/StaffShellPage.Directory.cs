@@ -276,6 +276,12 @@ public sealed partial class StaffShellPage
         private set => SetField(ref _hasOlderTransactions, value);
     }
 
+    public bool CanLoadOlderTransactions
+    {
+        get => _canLoadOlderTransactions;
+        private set => SetField(ref _canLoadOlderTransactions, value);
+    }
+
     public string BridgeUnsafeWarning
     {
         get => _bridgeUnsafeWarning;
