@@ -114,21 +114,21 @@ public sealed class StaffViewModels1812Tests
         using var _ = cleanup;
 
         vm.GatePhone = "5550130";
-        vm.Prefs = new GatePrefsDto { Tracker = new GateTrackerDto { Enabled = false, Tracker1 = false, Tracker2 = false } };
+        vm.Resources.Prefs.AdoptRead(new GatePrefsDto { Revision = "rev-1", Tracker = new GateTrackerDto { Enabled = false, Tracker1 = false, Tracker2 = false } });
         vm.ApplyGateConnection(new GateInfoDto("5550130", "Series 30 Gate", connType: ConnTypes.DksCellular,
             systemFamily: SystemFamilies.Series30, capabilities: new GateCapabilities { SupportsTracker = true },
             openableRelays: [0, 1, 2]));
 
         await vm.ToggleTrackerExpansionAsync(1, enabled: true);
 
-        Assert.Equal(["PUT /api/gates/5550130/prefs", "GET /api/gates"], calledPaths);
-        Assert.Equal("""{"tracker":{"enabled":true,"tracker1":true}}""", prefsBody);
+        Assert.Equal(["PUT /api/gates/5550130/prefs", "GET /api/gates/5550130/residents", "GET /api/gates"], calledPaths);
+        Assert.Equal("""{"expectedRevision":"rev-1","tracker":{"tracker1":true}}""", prefsBody);
         Assert.Equal([0, 2, 11], vm.OpenableRelays);
 
         HttpResponseMessage SavePrefs(HttpRequestMessage request)
         {
             prefsBody = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
-            return StubHttpMessageHandler.JsonResponse("""{"tracker":{"enabled":true,"tracker1":true}}""");
+            return StubHttpMessageHandler.JsonResponse("""{"revision":"rev-2","tracker":{"enabled":true,"tracker1":true}}""");
         }
     }
 
@@ -146,6 +146,7 @@ public sealed class StaffViewModels1812Tests
         using var _ = cleanup;
 
         vm.GatePhone = "5550130";
+        vm.Resources.Prefs.AdoptRead(new GatePrefsDto { Revision = "rev-1" });
         vm.ApplyGateConnection(new GateInfoDto("5550130", "Series 30 Gate", connType: ConnTypes.DksCellular,
             systemFamily: SystemFamilies.Series30, capabilities: new GateCapabilities { SupportsTracker = true },
             openableRelays: [0, 1, 2]));

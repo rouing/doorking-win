@@ -212,43 +212,6 @@ public static class ConnTypeHelper
         };
     }
 
-    // Three-state profile diff: null omits/keeps, empty string clears, non-empty sets.
-    public static (string? BoardModel, string? BoardRevision, string? MemPlus) BuildBoardProfileDiff(
-        string? storedModel,
-        string? storedRevision,
-        string? storedMemPlus,
-        string? nextModel,
-        string? nextRevision,
-        string? nextMemPlus,
-        bool supportsMemPlus)
-    {
-        static string Norm(string? value) => (value ?? string.Empty).Trim();
-
-        var oldModel = Norm(storedModel);
-        var oldRevision = Norm(storedRevision);
-        var oldMemPlus = Norm(storedMemPlus);
-        var newModel = Norm(nextModel);
-        var newRevision = Norm(nextRevision);
-        var newMemPlus = Norm(nextMemPlus);
-
-        string? modelDiff = string.Equals(newModel, oldModel, StringComparison.Ordinal) ? null : newModel;
-        string? revisionDiff;
-        if (newModel.Length == 0)
-        {
-            revisionDiff = oldRevision.Length > 0 ? string.Empty : null;
-        }
-        else
-        {
-            revisionDiff = string.Equals(newRevision, oldRevision, StringComparison.Ordinal) ? null : newRevision;
-        }
-
-        string? memPlusDiff = !supportsMemPlus
-            ? null
-            : (string.Equals(newMemPlus, oldMemPlus, StringComparison.Ordinal) ? null : newMemPlus);
-
-        return (modelDiff, revisionDiff, memPlusDiff);
-    }
-
     /// <summary>Returns only positive baud rates, or an empty list when none are provided or valid.</summary>
     public static IReadOnlyList<int> NormalizeSerialBauds(IReadOnlyList<int>? serialBauds) =>
         serialBauds?.Where(static rate => rate > 0).ToArray() ?? [];

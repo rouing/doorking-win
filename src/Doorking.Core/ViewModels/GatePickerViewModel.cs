@@ -39,6 +39,7 @@ public sealed class GatePickerItem : INotifyPropertyChanged, IEquatable<GatePick
     public string? CustomDomain => Gate.CustomDomain;
     public string ConnTypeLabel => ConnTypeHelper.GetLabel(Gate.ConnType);
     public bool SupportsLiveRelays => Gate.Capabilities.LiveRelays;
+    public bool DkCloudEnabled => Gate.DkCloudEnabled;
     public bool IsSeries1812 => SystemFamilies.IsSeries1812(Gate.SystemFamily);
     public bool IsSeries4e => SystemFamilies.IsSeries4e(Gate.SystemFamily);
     public bool ShowFamilyBadge => IsSeries1812 || IsSeries4e;
@@ -197,6 +198,7 @@ public sealed partial class GatePickerViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
     [NotifyPropertyChangedFor(nameof(AllowedPortsHint))]
+    [NotifyPropertyChangedFor(nameof(CanUseAddGateDkCloud))]
     public partial TransportsInfo? Transports { get; set; }
 
     [ObservableProperty]
@@ -213,12 +215,107 @@ public sealed partial class GatePickerViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
     [NotifyPropertyChangedFor(nameof(AvailableSerialBauds))]
     [NotifyPropertyChangedFor(nameof(SupportsMemPlus))]
+    [NotifyPropertyChangedFor(nameof(CanUseAddGateDkCloud))]
     public partial GateCapabilities AddGateCapabilities { get; set; } = GateCapabilities.EmptyRestricted;
 
     public IReadOnlyList<int> AvailableSerialBauds =>
         ConnTypeHelper.NormalizeSerialBauds(AddGateCapabilities.SerialBauds);
 
     public bool SupportsMemPlus => AddGateCapabilities.SupportsMemPlus;
+
+    public bool CanUseAddGateDkCloud => DkCloudHelper.CanEnableOrDiscoverDkCloud(Transports, AddGateCapabilities);
+
+    private int _dkCloudDiscoverVersion;
+
+    [ObservableProperty]
+    public partial IReadOnlyList<DkCloudDiscoverSystemDto> AddGateDkCloudSystems { get; set; } = [];
+
+    [ObservableProperty]
+    public partial string? SelectedAddGateDkCloudSystemId { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsDiscoveringDkCloud { get; set; }
+
+    [ObservableProperty]
+    public partial string? DkCloudDiscoverError { get; set; }
+
+    public void ClearAddGateDkCloudDiscovery()
+    {
+        Interlocked.Increment(ref _dkCloudDiscoverVersion);
+        AddGateDkCloudSystems = [];
+        SelectedAddGateDkCloudSystemId = null;
+        DkCloudDiscoverError = null;
+        IsDiscoveringDkCloud = false;
+    }
+
+    public async Task<IReadOnlyList<DkCloudDiscoverSystemDto>?> DiscoverAddGateDkCloudAsync(
+        string dksUser,
+        string dksPassword,
+        string? phoneNumber = null,
+        string? masterCode = null,
+        CancellationToken ct = default)
+    {
+        if (!CanUseAddGateDkCloud)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(dksUser) || string.IsNullOrEmpty(dksPassword))
+        {
+            ClearAddGateDkCloudDiscovery();
+            DkCloudDiscoverError = "Enter your DKS username and password first.";
+            return null;
+        }
+
+        var version = Interlocked.Increment(ref _dkCloudDiscoverVersion);
+        IsDiscoveringDkCloud = true;
+        DkCloudDiscoverError = null;
+        AddGateDkCloudSystems = [];
+        SelectedAddGateDkCloudSystemId = null;
+
+        try
+        {
+            var request = new AddGateDkCloudDiscoverRequest(
+                dksUser.Trim(),
+                dksPassword,
+                string.IsNullOrWhiteSpace(phoneNumber) ? null : phoneNumber.Trim(),
+                string.IsNullOrWhiteSpace(masterCode) ? null : masterCode.Trim());
+            var reply = await _api.DiscoverDkCloudForNewGateAsync(request, ct);
+            if (version != Volatile.Read(ref _dkCloudDiscoverVersion))
+            {
+                return null;
+            }
+
+            AddGateDkCloudSystems = reply.Systems;
+            SelectedAddGateDkCloudSystemId = DkCloudHelper.GetPreselectedSystemId(reply.Systems);
+            return reply.Systems;
+        }
+        catch (OperationCanceledException)
+        {
+            if (version == Volatile.Read(ref _dkCloudDiscoverVersion))
+            {
+                IsDiscoveringDkCloud = false;
+            }
+
+            return null;
+        }
+        catch (Exception ex)
+        {
+            if (version == Volatile.Read(ref _dkCloudDiscoverVersion))
+            {
+                DkCloudDiscoverError = ex.Message;
+            }
+
+            return null;
+        }
+        finally
+        {
+            if (version == Volatile.Read(ref _dkCloudDiscoverVersion))
+            {
+                IsDiscoveringDkCloud = false;
+            }
+        }
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
@@ -242,6 +339,8 @@ public sealed partial class GatePickerViewModel : ObservableObject
         OnPropertyChanged(nameof(ConnTypeOptions));
         OnPropertyChanged(nameof(AvailableSerialBauds));
         OnPropertyChanged(nameof(SupportsMemPlus));
+        OnPropertyChanged(nameof(CanUseAddGateDkCloud));
+        ClearAddGateDkCloudDiscovery();
 
         GateCapabilitiesReply reply;
         try
@@ -406,6 +505,8 @@ public sealed partial class GatePickerViewModel : ObservableObject
                 NetPort = null,
                 SerialDevice = null,
                 SerialBaud = null,
+                DkCloudEnabled = request.DkCloudEnabled == true ? true : null,
+                DkCloudEntrySystemId = request.DkCloudEnabled == true ? Blank(request.DkCloudEntrySystemId) : null,
             },
         };
     }
@@ -434,6 +535,19 @@ public sealed partial class GatePickerViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(normalized.MasterCode))
         {
             return "Master code is required.";
+        }
+
+        if (normalized.DkCloudEnabled == true)
+        {
+            if (!CanUseAddGateDkCloud)
+            {
+                return "DK Cloud is not available for this gate configuration.";
+            }
+
+            if (string.IsNullOrWhiteSpace(normalized.DkCloudEntrySystemId))
+            {
+                return "Select a DK Cloud entry system before adding this gate.";
+            }
         }
 
         switch (connType)

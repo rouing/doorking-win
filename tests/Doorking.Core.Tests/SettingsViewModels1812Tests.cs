@@ -162,6 +162,8 @@ public sealed class SettingsViewModels1812Tests
             },
         };
 
+        vm.SettingsResource.AdoptRead(new SettingsReply { Revision = "srev-1", SystemFamily = SystemFamilies.Series1812 });
+
         // Unchanged labels produce zero API calls.
         await vm.SaveRelayLabelsAsync(new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -179,7 +181,7 @@ public sealed class SettingsViewModels1812Tests
             ["2"] = "Unchanged",
         });
 
-        Assert.Equal(2, calls.Count);
+        Assert.Equal(3, calls.Count);
         Assert.Equal(HttpMethod.Put, calls[0].Method);
         Assert.Equal("/api/gates/5550100/settings", calls[0].Path);
 
@@ -189,9 +191,11 @@ public sealed class SettingsViewModels1812Tests
         Assert.Equal(string.Empty, values.GetProperty("relay1Name").GetString());
         Assert.False(values.TryGetProperty("relay2Name", out _));
 
-        // Follow-up call is GET /prefs, never PUT /prefs.
+        // Follow-up calls reload GET /settings (so Settings.Revision advances) then GET /prefs, never PUT /prefs.
         Assert.Equal(HttpMethod.Get, calls[1].Method);
-        Assert.Equal("/api/gates/5550100/prefs", calls[1].Path);
+        Assert.Equal("/api/gates/5550100/settings", calls[1].Path);
+        Assert.Equal(HttpMethod.Get, calls[2].Method);
+        Assert.Equal("/api/gates/5550100/prefs", calls[2].Path);
         Assert.DoesNotContain(calls, c => c.Method == HttpMethod.Put && c.Path.EndsWith("/prefs", StringComparison.Ordinal));
     }
 
@@ -202,19 +206,20 @@ public sealed class SettingsViewModels1812Tests
         var api = CreateApi(req =>
         {
             calls.Add((req.Method, req.RequestUri!.AbsolutePath, req.Content!.ReadAsStringAsync().GetAwaiter().GetResult()));
-            return StubHttpMessageHandler.JsonResponse("""{"relayLabels":{"0":"Main"}}""");
+            return StubHttpMessageHandler.JsonResponse("""{"revision":"rev-2","relayLabels":{"0":"Main"}}""");
         });
 
         var vm = new BoardSettingsViewModel(api)
         {
             GatePhone = "5550101",
             SystemFamily = SystemFamilies.Series30,
-            Prefs = new GatePrefsDto
-            {
-                AdminPhone = "5550199",
-                RelayLabels = new() { ["1"] = "Clear me", ["2"] = "Keep me" },
-            },
         };
+        vm.PrefsResource.AdoptRead(new GatePrefsDto
+        {
+            Revision = "rev-1",
+            AdminPhone = "5550199",
+            RelayLabels = new() { ["1"] = "Clear me", ["2"] = "Keep me" },
+        });
 
         await vm.SaveRelayLabelsAsync(new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -226,7 +231,7 @@ public sealed class SettingsViewModels1812Tests
         Assert.Equal(HttpMethod.Put, call.Method);
         Assert.Equal("/api/gates/5550101/prefs", call.Path);
         using var body = JsonDocument.Parse(call.Body);
-        Assert.Equal("relayLabels", Assert.Single(body.RootElement.EnumerateObject()).Name);
+        Assert.Equal("rev-1", body.RootElement.GetProperty("expectedRevision").GetString());
         var labels = body.RootElement.GetProperty("relayLabels");
         Assert.Equal("Main", labels.GetProperty("0").GetString());
         Assert.Equal(string.Empty, labels.GetProperty("1").GetString());
@@ -267,7 +272,8 @@ public sealed class SettingsViewModels1812Tests
         Assert.NotEmpty(vm.BoardSummaryText);
         Assert.Equal("A server-supplied notice.", vm.BoardFirmwareNoticeText);
 
-        await vm.SaveGateConfigAsync(new GateConfigDto { SiteName = "Ignored" });
+        vm.SetGateConfigField("siteName", "Ignored");
+        await vm.SaveGateConfigEditsAsync();
         await vm.SaveTrackerEnabledAsync(true);
         Assert.False(called);
 
@@ -348,7 +354,7 @@ public sealed class SettingsViewModels1812Tests
 
             if (path.EndsWith("/settings", StringComparison.Ordinal))
             {
-                return StubHttpMessageHandler.JsonResponse("""{"systemFamily":"series1812","fields":[{"key":"relay0Name","group":"Relays","name":"Relay 1 Name","kind":"text","value":"East Gate","editable":true}]}""");
+                return StubHttpMessageHandler.JsonResponse("""{"revision":"srev-1","systemFamily":"series1812","fields":[{"key":"relay0Name","group":"Relays","name":"Relay 1 Name","kind":"text","value":"Main Gate","editable":true}]}""");
             }
 
             return StubHttpMessageHandler.JsonResponse("""{"ok":true}""");
@@ -359,18 +365,10 @@ public sealed class SettingsViewModels1812Tests
             GatePhone = "5550100",
             SystemFamily = SystemFamilies.Series1812,
         };
-        vm.AllFields.Add(new GateSettingRowDto
-        {
-            Key = "relay0Name",
-            Group = "Relays",
-            Name = "Relay 1 Name",
-            Kind = "text",
-            Value = "Main Gate",
-            Editable = true,
-        });
+        await vm.LoadAsync("5550100");
 
         GatePrefsDto? updatedPrefs = null;
-        vm.PrefsUpdated += (_, prefs) => updatedPrefs = prefs;
+        vm.PrefsResource.BaselineChanged += change => updatedPrefs = change.Data;
 
         vm.SetDraftValue("relay0Name", "East Gate");
         var reply = await vm.SaveDraftsAsync();
@@ -400,13 +398,16 @@ public sealed class SettingsViewModels1812Tests
             Prefs = new GatePrefsDto(),
         };
 
+        vm.SettingsResource.AdoptRead(new SettingsReply { Revision = "srev-1", SystemFamily = SystemFamilies.Series1812 });
         await vm.SaveRelayLabelsAsync(new Dictionary<string, string>(StringComparer.Ordinal) { ["0"] = "North" });
 
-        Assert.Equal(2, calls.Count);
+        Assert.Equal(3, calls.Count);
         Assert.Equal(HttpMethod.Put, calls[0].Method);
         Assert.Equal("/api/gates/5550100/settings", calls[0].Path);
         Assert.Equal(HttpMethod.Get, calls[1].Method);
-        Assert.Equal("/api/gates/5550100/prefs", calls[1].Path);
+        Assert.Equal("/api/gates/5550100/settings", calls[1].Path);
+        Assert.Equal(HttpMethod.Get, calls[2].Method);
+        Assert.Equal("/api/gates/5550100/prefs", calls[2].Path);
     }
 
     [Fact]
@@ -646,6 +647,7 @@ public sealed class SettingsViewModels1812Tests
             {
                 return StubHttpMessageHandler.JsonResponse("""
                 {
+                  "revision": "srev-1",
                   "systemFamily": "1812",
                   "pulled": "2026-01-01T00:00:00Z",
                   "saved": "2026-01-01T00:00:00Z",
@@ -661,7 +663,7 @@ public sealed class SettingsViewModels1812Tests
 
             if (path == "/api/gates/5550100/prefs" && req.Method == HttpMethod.Get)
             {
-                return StubHttpMessageHandler.JsonResponse("""{}""");
+                return StubHttpMessageHandler.JsonResponse("""{"revision":"prev-1"}""");
             }
 
             if (path == "/api/gates/5550100/settings" && req.Method == HttpMethod.Put)
@@ -735,7 +737,12 @@ public sealed class SettingsViewModels1812Tests
             if (req.RequestUri.AbsolutePath == "/api/gates/5550130/prefs" && req.Method == HttpMethod.Put)
             {
                 savedBodies.Add(req.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
-                return StubHttpMessageHandler.JsonResponse("""{"tracker":{"enabled":true}}""");
+                return StubHttpMessageHandler.JsonResponse("""{"revision":"rev-2","tracker":{"enabled":true}}""");
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/gates/5550130/prefs" && req.Method == HttpMethod.Get)
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"revision":"rev-1"}""");
             }
 
             return StubHttpMessageHandler.JsonResponse("""{}""");
@@ -779,7 +786,12 @@ public sealed class SettingsViewModels1812Tests
             if (req.RequestUri.AbsolutePath == "/api/gates/5550130/prefs" && req.Method == HttpMethod.Put)
             {
                 savedBodies.Add(req.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
-                return StubHttpMessageHandler.JsonResponse("""{"residentPortal":{"allowRequests":false,"buzzRelays":[0,1]}}""");
+                return StubHttpMessageHandler.JsonResponse("""{"revision":"rev-2","residentPortal":{"enabled":true,"buzzEnabled":true,"allowRequests":false,"buzzRelays":[0,1]}}""");
+            }
+
+            if (req.RequestUri.AbsolutePath == "/api/gates/5550130/prefs" && req.Method == HttpMethod.Get)
+            {
+                return StubHttpMessageHandler.JsonResponse("""{"revision":"rev-1","residentPortal":{"enabled":true,"buzzEnabled":true,"buzzRelays":[0,1]}}""");
             }
 
             return StubHttpMessageHandler.JsonResponse("""{}""");
@@ -794,7 +806,8 @@ public sealed class SettingsViewModels1812Tests
         Assert.Equal([0, 1, 2], vm.OpenableRelays);
         Assert.True(vm.SupportsTracker);
 
-        await vm.SavePortalPrefsAsync(new ResidentPortalPrefsUpdate { AllowRequests = false });
+        vm.SetPortalField("allowRequests", "false");
+        await vm.SavePortalEditsAsync();
 
         var body = Assert.Single(savedBodies);
         using var doc = JsonDocument.Parse(body);

@@ -1340,11 +1340,6 @@ public sealed class DomainHelpersTests
         Assert.Null(ConnTypeHelper.FormatProfileMismatchNotice(SystemFamilies.Series30, new ProfileCheckDto("unknown")));
         Assert.Null(ConnTypeHelper.FormatProfileMismatchNotice(SystemFamilies.Series30, null));
 
-        Assert.Equal((null, null, null), ConnTypeHelper.BuildBoardProfileDiff("1835", "G", "Y", "1835", "G", "Y", supportsMemPlus: true));
-        Assert.Equal(("", "", null), ConnTypeHelper.BuildBoardProfileDiff("1835", "G", null, "", "G", null, supportsMemPlus: false));
-        Assert.Equal((null, null, null), ConnTypeHelper.BuildBoardProfileDiff("1815", null, "N", "1815", null, "Y", supportsMemPlus: false));
-        Assert.Equal((null, null, "Y"), ConnTypeHelper.BuildBoardProfileDiff("1815", null, "N", "1815", null, "Y", supportsMemPlus: true));
-        Assert.Equal((null, null, ""), ConnTypeHelper.BuildBoardProfileDiff("1815", null, "Y", "1815", null, "", supportsMemPlus: true));
 
         Assert.Equal([4800, 9600], ConnTypeHelper.NormalizeSerialBauds([4800, 9600]));
         Assert.Empty(ConnTypeHelper.NormalizeSerialBauds([]));

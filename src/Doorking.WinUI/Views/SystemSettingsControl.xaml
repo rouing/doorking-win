@@ -84,6 +84,22 @@
         <!--  Feedback Banners  -->
         <StackPanel Grid.Row="1" Spacing="8">
             <InfoBar
+                AutomationProperties.AutomationId="SysPrefsLoadErrorInfoBar"
+                Severity="Error"
+                IsClosable="False"
+                IsOpen="{x:Bind HasPrefsLoadError, Mode=OneWay}"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasPrefsLoadError), Mode=OneWay}"
+                Title="Could not load gate preferences"
+                Message="{x:Bind PrefsLoadError, Mode=OneWay}">
+                <InfoBar.ActionButton>
+                    <Button
+                        AutomationProperties.AutomationId="SysRetryPrefsLoadButton"
+                        Content="Retry"
+                        Click="OnRetryPrefsLoadClick" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <InfoBar
                 Severity="Error"
                 IsClosable="True"
                 IsOpen="{x:Bind HasError, Mode=OneWay}"
@@ -207,7 +223,8 @@
                                     AutomationProperties.AutomationId="SysDksPasswordBox"
                                     MinWidth="240"
                                     PlaceholderText="{x:Bind DksPasswordPlaceholder, Mode=OneWay}"
-                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    PasswordChanged="OnDkCloudInputPasswordChanged" />
                             </controls:SettingsCard>
                             <controls:SettingsCard
                                 Header="DKS System Phone (optional)"
@@ -273,7 +290,8 @@
                                     AutomationProperties.AutomationId="SysGateSerialBaudComboBox"
                                     AutomationProperties.Name="Baud rate"
                                     MinWidth="240"
-                                    IsEnabled="{x:Bind IsGateSerialBaudEnabled, Mode=OneWay}" />
+                                    IsEnabled="{x:Bind IsGateSerialBaudEnabled, Mode=OneWay}"
+                                    SelectionChanged="OnGateSerialBaudSelectionChanged" />
                             </controls:SettingsCard>
                             <controls:SettingsCard
                                 Header="Master Code (optional)"
@@ -284,7 +302,8 @@
                                     AutomationProperties.AutomationId="SysMasterCodeBox"
                                     MinWidth="240"
                                     PlaceholderText="Leave blank to keep current"
-                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}" />
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    PasswordChanged="OnDkCloudInputPasswordChanged" />
                             </controls:SettingsCard>
                             <controls:SettingsCard
                                 Header="Master Code"
@@ -334,16 +353,104 @@
                                 </ComboBox>
                             </controls:SettingsCard>
                             <controls:SettingsCard
+                                x:Name="DkCloudSettingsCard"
+                                Header="DK Cloud"
+                                Description="{x:Bind DkCloudStatusText, Mode=OneWay}"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowDkCloudSection), Mode=OneWay}">
+                                <StackPanel Spacing="8">
+                                    <ToggleSwitch
+                                        x:Name="DkCloudEnabledToggle"
+                                        AutomationProperties.AutomationId="SysDkCloudEnabledToggle"
+                                        OnContent="Enabled"
+                                        OffContent="Off"
+                                        IsOn="{x:Bind DkCloudDraftEnabled, Mode=TwoWay}"
+                                        IsEnabled="{x:Bind CanToggleDkCloud, Mode=OneWay}" />
+                                    <StackPanel
+                                        Orientation="Horizontal"
+                                        Spacing="8"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowDkCloudPicker), Mode=OneWay}">
+                                        <Button
+                                            x:Name="DkCloudFindButton"
+                                            AutomationProperties.AutomationId="SysDkCloudFindButton"
+                                            Content="Find Systems"
+                                            IsEnabled="{x:Bind CanFindDkCloudSystems, Mode=OneWay}"
+                                            Click="OnFindDkCloudSystemsClick" />
+                                        <ComboBox
+                                            x:Name="DkCloudSystemComboBox"
+                                            AutomationProperties.AutomationId="SysDkCloudSystemComboBox"
+                                            AutomationProperties.Name="DK Cloud Entry System"
+                                            MinWidth="240"
+                                            PlaceholderText="Select an entry system"
+                                            IsEnabled="{x:Bind CanSelectDkCloudSystem, Mode=OneWay}"
+                                            SelectionChanged="OnDkCloudSystemSelectionChanged" />
+                                    </StackPanel>
+                                    <TextBlock
+                                        AutomationProperties.AutomationId="SysDkCloudErrorText"
+                                        Text="{x:Bind DkCloudDiscoverError, Mode=OneWay}"
+                                        Foreground="{ThemeResource DangerAccentBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasDkCloudDiscoverError), Mode=OneWay}" />
+                                </StackPanel>
+                            </controls:SettingsCard>
+                            <controls:SettingsCard
                                 Header="Save Connection"
                                 Description="Update the gate's connection settings on the server."
                                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsGateLoginEditable), Mode=OneWay}">
-                                <Button
-                                    x:Name="SaveGateLoginButton"
-                                    AutomationProperties.AutomationId="SysSaveGateLoginButton"
-                                    Content="Save Connection"
-                                    Style="{StaticResource AccentButtonStyle}"
-                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
-                                    Click="OnSaveGateLoginClick" />
+                                <StackPanel Spacing="8">
+                                    <InfoBar
+                                        AutomationProperties.AutomationId="SysLoginBaselineErrorInfoBar"
+                                        Severity="Error"
+                                        IsClosable="False"
+                                        IsOpen="{x:Bind HasLoginBaselineError, Mode=OneWay}"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasLoginBaselineError), Mode=OneWay}"
+                                        Title="Could not refresh connection settings"
+                                        Message="{x:Bind LoginBaselineError, Mode=OneWay}">
+                                        <InfoBar.ActionButton>
+                                            <Button
+                                                AutomationProperties.AutomationId="SysRetryLoginBaselineButton"
+                                                Content="Retry"
+                                                Click="OnRetryGateLoginBaselineClick" />
+                                        </InfoBar.ActionButton>
+                                    </InfoBar>
+                                    <InfoBar
+                                        AutomationProperties.AutomationId="SysTargetCapsErrorInfoBar"
+                                        Severity="Error"
+                                        IsClosable="False"
+                                        IsOpen="{x:Bind HasSelectedConnTypeCapsError, Mode=OneWay}"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasSelectedConnTypeCapsError), Mode=OneWay}"
+                                        Title="Could not check connection type capabilities"
+                                        Message="{x:Bind SelectedConnTypeCapsError, Mode=OneWay}">
+                                        <InfoBar.ActionButton>
+                                            <Button
+                                                AutomationProperties.AutomationId="SysRetryTargetCapsButton"
+                                                Content="Retry"
+                                                Click="OnRetryTargetCapsClick" />
+                                        </InfoBar.ActionButton>
+                                    </InfoBar>
+                                    <InfoBar
+                                        AutomationProperties.AutomationId="SysLoginDroppedEditsInfoBar"
+                                        Severity="Warning"
+                                        IsClosable="True"
+                                        IsOpen="{x:Bind HasLoginDroppedEditsNotice, Mode=OneWay}"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasLoginDroppedEditsNotice), Mode=OneWay}"
+                                        Message="{x:Bind LoginDroppedEditsNotice, Mode=OneWay}"
+                                        Closed="OnLoginDroppedEditsClosed" />
+                                    <InfoBar
+                                        AutomationProperties.AutomationId="SysLeavingDkCloudWarning"
+                                        Severity="Warning"
+                                        IsClosable="False"
+                                        IsOpen="{x:Bind ShowLeavingDkCloudWarning, Mode=OneWay}"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowLeavingDkCloudWarning), Mode=OneWay}"
+                                        Message="{x:Bind views:SystemSettingsControl.LeaveSupportedConnTypeWarning}" />
+                                    <Button
+                                        x:Name="SaveGateLoginButton"
+                                        AutomationProperties.AutomationId="SysSaveGateLoginButton"
+                                        Content="Save Connection"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        IsEnabled="{x:Bind CanSaveGateLogin, Mode=OneWay}"
+                                        Click="OnSaveGateLoginClick" />
+                                </StackPanel>
                             </controls:SettingsCard>
                         </controls:SettingsExpander.Items>
                     </controls:SettingsExpander>
@@ -546,10 +653,21 @@
                                     PlaceholderText="XXXX-XXXX"
                                     MaxLength="9"
                                     TextChanging="OnBridgeClaimCodeTextChanging" />
+                                <InfoBar
+                                    AutomationProperties.AutomationId="SysBridgeClaimAssignNoticeInfoBar"
+                                    Severity="Warning"
+                                    IsClosable="True"
+                                    IsOpen="{x:Bind HasBridgeClaimAssignNotice, Mode=OneWay}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasBridgeClaimAssignNotice), Mode=OneWay}"
+                                    Message="{x:Bind BridgeClaimAssignNotice, Mode=OneWay}"
+                                    Closed="OnBridgeClaimAssignNoticeClosed" />
                                 <CheckBox
                                     x:Name="BridgeClaimAssignBox"
                                     AutomationProperties.AutomationId="SysBridgeClaimAssignBox"
-                                    Content="Assign to this gate" />
+                                    Content="Assign to this gate"
+                                    IsEnabled="{x:Bind CanAssignClaimedBridge, Mode=OneWay}"
+                                    Checked="OnBridgeClaimAssignChanged"
+                                    Unchecked="OnBridgeClaimAssignChanged" />
                                 <Button
                                     AutomationProperties.AutomationId="SysBridgeClaimButton"
                                     Content="Claim bridge"
@@ -1923,6 +2041,14 @@
                                 Foreground="{ThemeResource SubtleTextBrush}"
                                 TextWrapping="Wrap" />
 
+                            <InfoBar
+                                AutomationProperties.AutomationId="SysDeviceAssocDroppedEditsInfoBar"
+                                Severity="Warning"
+                                IsClosable="True"
+                                IsOpen="{x:Bind HasDeviceAssociationDroppedEditsNotice, Mode=OneWay}"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasDeviceAssociationDroppedEditsNotice), Mode=OneWay}"
+                                Message="{x:Bind DeviceAssociationDroppedEditsNotice, Mode=OneWay}"
+                                Closed="OnDeviceAssociationDroppedEditsClosed" />
                             <StackPanel x:Name="DeviceAssociationRowsPanel" Spacing="8" />
 
                             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -1938,7 +2064,7 @@
                                     AutomationProperties.AutomationId="SysSaveDeviceAssociationButton"
                                     Content="Save Device Associations"
                                     Style="{StaticResource AccentButtonStyle}"
-                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    IsEnabled="{x:Bind CanSavePrefs, Mode=OneWay}"
                                     Click="OnSaveDeviceAssociationClick" />
                             </StackPanel>
                         </StackPanel>
@@ -1951,6 +2077,14 @@
                         Margin="0,8,0,0" />
                     <Border Style="{StaticResource DoorkingCardBorderStyle}">
                         <StackPanel Spacing="14">
+                            <InfoBar
+                                AutomationProperties.AutomationId="SysAlertsDroppedEditsInfoBar"
+                                Severity="Warning"
+                                IsClosable="True"
+                                IsOpen="{x:Bind HasAlertsDroppedEditsNotice, Mode=OneWay}"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasAlertsDroppedEditsNotice), Mode=OneWay}"
+                                Message="{x:Bind AlertsDroppedEditsNotice, Mode=OneWay}"
+                                Closed="OnAlertsDroppedEditsClosed" />
                             <!--  Repeated Denied Entry Codes  -->
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
@@ -2432,7 +2566,7 @@
                                     Content="Save Alert Settings"
                                     Style="{StaticResource AccentButtonStyle}"
                                     VerticalAlignment="Center"
-                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    IsEnabled="{x:Bind CanSavePrefs, Mode=OneWay}"
                                     Click="OnSaveAlertSettingsClick" />
 
                                 <StackPanel
@@ -2685,6 +2819,15 @@
                         Style="{StaticResource SubtitleTextBlockStyle}"
                         Margin="0,8,0,0" />
 
+                    <InfoBar
+                        AutomationProperties.AutomationId="SysPortalDroppedEditsInfoBar"
+                        Severity="Warning"
+                        IsClosable="True"
+                        IsOpen="{x:Bind HasPortalDroppedEditsNotice, Mode=OneWay}"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasPortalDroppedEditsNotice), Mode=OneWay}"
+                        Message="{x:Bind PortalDroppedEditsNotice, Mode=OneWay}"
+                        Closed="OnPortalDroppedEditsClosed" />
+
                     <controls:SettingsCard Header="Enable Resident Portal" Description="Allow residents with linked units to sign in to the self-service portal.">
                         <ToggleSwitch
                             x:Name="PortalEnabledToggle"
@@ -2707,6 +2850,7 @@
                                 AutomationProperties.AutomationId="SysPortalBuzzEnabledToggle"
                                 OnContent="Enabled"
                                 OffContent="Disabled"
+                                IsEnabled="{x:Bind HasLoadedOpenableRelays, Mode=OneWay}"
                                 IsOn="{x:Bind PortalBuzzEnabled, Mode=TwoWay}" />
                         </controls:SettingsCard>
 
@@ -2769,6 +2913,7 @@
                                 AutomationProperties.AutomationId="SysPortalAutoSendRerollToggle"
                                 OnContent="Auto-send"
                                 OffContent="Working copy only"
+                                IsEnabled="{x:Bind CanEditAutoSendReroll, Mode=OneWay}"
                                 IsOn="{x:Bind PortalAutoSendReroll, Mode=TwoWay}" />
                         </controls:SettingsCard>
 
@@ -2782,6 +2927,7 @@
                                 AutomationProperties.AutomationId="SysPortalAutoSendVisibilityToggle"
                                 OnContent="Auto-send"
                                 OffContent="Working copy only"
+                                IsEnabled="{x:Bind CanEditAutoSendVisibility, Mode=OneWay}"
                                 IsOn="{x:Bind PortalAutoSendVisibility, Mode=TwoWay}" />
                         </controls:SettingsCard>
 
@@ -2790,7 +2936,7 @@
                                 x:Name="PortalMaxRerollsBox"
                                 AutomationProperties.AutomationId="SysPortalMaxRerollsBox"
                                 Minimum="0"
-                                Maximum="20"
+                                Maximum="10"
                                 SpinButtonPlacementMode="Inline"
                                 Value="{x:Bind PortalMaxRerollsPerDay, Mode=TwoWay}"
                                 MinWidth="140" />
@@ -2803,7 +2949,7 @@
                         Content="Save Portal Settings"
                         Style="{StaticResource AccentButtonStyle}"
                         HorizontalAlignment="Left"
-                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                        IsEnabled="{x:Bind CanSavePrefs, Mode=OneWay}"
                         Click="OnSavePortalPrefsClick" />
                 </StackPanel>
             </ScrollViewer>
@@ -2845,7 +2991,8 @@
                                     AutomationProperties.AutomationId="SysGateConfigSiteNameBox"
                                     Header="Site Name"
                                     MaxLength="40"
-                                    PlaceholderText="Site display name" />
+                                    PlaceholderText="{x:Bind GateConfigSiteNamePlaceholder, Mode=OneWay}"
+                                    Text="{x:Bind GateConfigSiteName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
 
                                 <ComboBox
                                     x:Name="GateConfigMemoryCombo"
@@ -2853,7 +3000,8 @@
                                     Grid.Column="1"
                                     AutomationProperties.AutomationId="SysGateConfigMemoryCombo"
                                     Header="System Memory"
-                                    HorizontalAlignment="Stretch">
+                                    HorizontalAlignment="Stretch"
+                                    SelectionChanged="OnGateConfigComboChanged">
                                     <ComboBoxItem Content="1000" Tag="1000" />
                                     <ComboBoxItem Content="2000" Tag="2000" />
                                     <ComboBoxItem Content="3000" Tag="3000" />
@@ -2865,7 +3013,8 @@
                                     Grid.Column="2"
                                     AutomationProperties.AutomationId="SysGateConfigAreaCodesCombo"
                                     Header="Area Codes"
-                                    HorizontalAlignment="Stretch" />
+                                    HorizontalAlignment="Stretch"
+                                    SelectionChanged="OnGateConfigComboChanged" />
 
                                 <ComboBox
                                     x:Name="GateConfigApbCombo"
@@ -2874,7 +3023,8 @@
                                     AutomationProperties.AutomationId="SysGateConfigApbCombo"
                                     Header="Anti-Passback"
                                     HorizontalAlignment="Stretch"
-                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsApb), Mode=OneWay}">
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsApb), Mode=OneWay}"
+                                    SelectionChanged="OnGateConfigComboChanged">
                                     <ComboBoxItem Content="N" Tag="N" />
                                     <ComboBoxItem Content="Y" Tag="Y" />
                                 </ComboBox>
@@ -2885,7 +3035,8 @@
                                     Grid.Column="1"
                                     AutomationProperties.AutomationId="SysGateConfigInterfaceCombo"
                                     Header="Interface 1816/1820"
-                                    HorizontalAlignment="Stretch">
+                                    HorizontalAlignment="Stretch"
+                                    SelectionChanged="OnGateConfigComboChanged">
                                     <ComboBoxItem Content="N" Tag="N" />
                                     <ComboBoxItem Content="Y" Tag="Y" />
                                 </ComboBox>
@@ -2897,7 +3048,7 @@
                                 Content="Save Gate Configuration"
                                 Style="{StaticResource AccentButtonStyle}"
                                 HorizontalAlignment="Left"
-                                IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                IsEnabled="{x:Bind CanSavePrefs, Mode=OneWay}"
                                 Click="OnSaveGateConfigClick" />
                         </StackPanel>
                     </Border>
@@ -2944,7 +3095,10 @@
                     </controls:SettingsCard>
 
                     <!--  Directory Code Digits  -->
-                    <controls:SettingsCard Header="Directory Code Digits" Description="Change the number of digits in directory codes (1–4). Decreasing clears all working-copy resident data.">
+                    <controls:SettingsCard
+                        Header="Directory Code Digits"
+                        Description="Change the number of digits in directory codes (1–4). Decreasing clears all working-copy resident data."
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(SupportsDirDigits), Mode=OneWay}">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <ComboBox
                                 x:Name="DirDigitsComboBox"

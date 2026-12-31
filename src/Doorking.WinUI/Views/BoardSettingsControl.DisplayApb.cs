@@ -65,7 +65,7 @@ public sealed partial class BoardSettingsControl
             var capturedIdx = i;
             textBox.TextChanged += (_, _) =>
             {
-                if (_isSyncingUi)
+                if (_isSyncingUi || _vm.GetField(key) is { Editable: false })
                 {
                     return;
                 }
@@ -119,13 +119,25 @@ public sealed partial class BoardSettingsControl
         DisplayTwoLinePanel.Visibility = _isEightLineDisplay ? Visibility.Collapsed : Visibility.Visible;
         DisplayEightLinePanel.Visibility = _isEightLineDisplay ? Visibility.Visible : Visibility.Collapsed;
 
+        var sysMsgField = _vm.GetField("systemMessage");
+        var sysMsgEditable = sysMsgField?.Editable ?? true;
         var sysMsg = _vm.GetEffectiveValue("systemMessage");
         SystemMessageTextBox.Text = sysMsg;
+        SystemMessageTextBox.IsEnabled = sysMsgEditable;
+        ToolTipService.SetToolTip(
+            SystemMessageTextBox,
+            sysMsgEditable ? null : string.IsNullOrWhiteSpace(sysMsgField?.Note) ? DkCloudHelper.LockedDisplayLineFallbackTooltip : sysMsgField.Note);
         SystemMessageCountText.Text = $"{sysMsg.Length} / 27";
         SystemMessageModifiedBadge.Visibility = IsFieldModified("systemMessage") ? Visibility.Visible : Visibility.Collapsed;
 
+        var sysInstField = _vm.GetField("systemInstruction");
+        var sysInstEditable = sysInstField?.Editable ?? true;
         var sysInst = _vm.GetEffectiveValue("systemInstruction");
         SystemInstructionTextBox.Text = sysInst;
+        SystemInstructionTextBox.IsEnabled = sysInstEditable;
+        ToolTipService.SetToolTip(
+            SystemInstructionTextBox,
+            sysInstEditable ? null : string.IsNullOrWhiteSpace(sysInstField?.Note) ? DkCloudHelper.LockedDisplayLineFallbackTooltip : sysInstField.Note);
         SystemInstructionCountText.Text = $"{sysInst.Length} / 52";
         SystemInstructionModifiedBadge.Visibility = IsFieldModified("systemInstruction") ? Visibility.Visible : Visibility.Collapsed;
 
@@ -139,8 +151,14 @@ public sealed partial class BoardSettingsControl
             }
 
             var key = $"displayLine{i + 1}";
+            var field = _vm.GetField(key);
+            var editable = field?.Editable ?? true;
             var val = _vm.GetEffectiveValue(key);
             _eightLineTextBoxes[i].Text = val;
+            _eightLineTextBoxes[i].IsEnabled = editable;
+            ToolTipService.SetToolTip(
+                _eightLineTextBoxes[i],
+                editable ? null : string.IsNullOrWhiteSpace(field?.Note) ? DkCloudHelper.LockedDisplayLineFallbackTooltip : field.Note);
             _eightLineCountTexts[i].Text = $"{val.Length} / 20";
             _eightLineModifiedBadges[i].Visibility = IsFieldModified(key) ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -173,6 +191,11 @@ public sealed partial class BoardSettingsControl
             && SystemMessageCountText is not null
             && SystemMessageModifiedBadge is not null)
         {
+            if (_vm.GetField("systemMessage") is { Editable: false })
+            {
+                return;
+            }
+
             var text = SystemMessageTextBox.Text ?? string.Empty;
             UpdateDraft("systemMessage", text);
             SystemMessageCountText.Text = $"{text.Length} / 27";
@@ -183,6 +206,11 @@ public sealed partial class BoardSettingsControl
             && SystemInstructionCountText is not null
             && SystemInstructionModifiedBadge is not null)
         {
+            if (_vm.GetField("systemInstruction") is { Editable: false })
+            {
+                return;
+            }
+
             var text = SystemInstructionTextBox.Text ?? string.Empty;
             UpdateDraft("systemInstruction", text);
             SystemInstructionCountText.Text = $"{text.Length} / 52";
@@ -292,8 +320,7 @@ public sealed partial class BoardSettingsControl
         XamlHelpers.SelectComboByTag(ApbModeComboBox, mode, fallbackIndex: 0);
         ApbModeModifiedBadge.Visibility = IsFieldModified("apbMode") ? Visibility.Visible : Visibility.Collapsed;
 
-        var isApbEnabled = !string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase);
-        ApbDetailsPanel.Visibility = isApbEnabled ? Visibility.Visible : Visibility.Collapsed;
+        ApbDetailsPanel.Visibility = _vm.ShowDependent("apbMode", BoardSettingsViewModel.ApbDependentKeys) ? Visibility.Visible : Visibility.Collapsed;
 
         var openable = _vm.OpenableRelays;
         var labels = _vm.Prefs?.RelayLabels;
@@ -340,7 +367,7 @@ public sealed partial class BoardSettingsControl
         // Re-Sync
         var resyncAll = IsYes(_vm.GetEffectiveValue("apbResyncAll"));
         ApbResyncAllToggle.IsOn = resyncAll;
-        ApbResyncSlotsContainer.Visibility = resyncAll ? Visibility.Visible : Visibility.Collapsed;
+        ApbResyncSlotsContainer.Visibility = _vm.ShowDependent("apbResyncAll", BoardSettingsViewModel.ApbResyncDependentKeys) ? Visibility.Visible : Visibility.Collapsed;
 
         var slots = BoardFieldCodec.ParseResyncSlots(_vm.GetEffectiveValue("apbResyncList"));
         for (var i = 0; i < BoardFieldCodec.ResyncSlotCount; i++)
@@ -360,7 +387,7 @@ public sealed partial class BoardSettingsControl
         // Scheduled Re-Sync
         var schedEnabled = IsYes(_vm.GetEffectiveValue("apbScheduleEnabled"));
         ApbScheduleEnabledToggle.IsOn = schedEnabled;
-        ApbScheduleDetailsPanel.Visibility = schedEnabled ? Visibility.Visible : Visibility.Collapsed;
+        ApbScheduleDetailsPanel.Visibility = _vm.ShowDependent("apbScheduleEnabled", BoardSettingsViewModel.ApbScheduleDependentKeys) ? Visibility.Visible : Visibility.Collapsed;
 
         ApbScheduleTimePicker.SelectedTime = BoardFieldCodec.ParseHoldTime(_vm.GetEffectiveValue("apbScheduleTime"));
 
@@ -469,9 +496,9 @@ public sealed partial class BoardSettingsControl
             var mode = (ApbModeComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "Off";
             UpdateDraft("apbMode", mode);
             ApbModeModifiedBadge.Visibility = IsFieldModified("apbMode") ? Visibility.Visible : Visibility.Collapsed;
-            ApbDetailsPanel.Visibility = string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase)
-                ? Visibility.Collapsed
-                : Visibility.Visible;
+            ApbDetailsPanel.Visibility = _vm.ShowDependent("apbMode", BoardSettingsViewModel.ApbDependentKeys)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         }
         catch (Exception ex)
         {
@@ -532,7 +559,6 @@ public sealed partial class BoardSettingsControl
 
         var isOn = ApbResyncAllToggle.IsOn;
         UpdateDraft("apbResyncAll", isOn ? "Yes" : "No");
-        ApbResyncSlotsContainer.Visibility = isOn ? Visibility.Visible : Visibility.Collapsed;
 
         if (!isOn)
         {
@@ -555,6 +581,7 @@ public sealed partial class BoardSettingsControl
             UpdateDraft("apbResyncList", string.Empty);
         }
 
+        ApbResyncSlotsContainer.Visibility = _vm.ShowDependent("apbResyncAll", BoardSettingsViewModel.ApbResyncDependentKeys) ? Visibility.Visible : Visibility.Collapsed;
         UpdateApbResyncBadge();
     }
 
@@ -593,7 +620,7 @@ public sealed partial class BoardSettingsControl
 
         var isOn = ApbScheduleEnabledToggle.IsOn;
         UpdateDraft("apbScheduleEnabled", isOn ? "Yes" : "No");
-        ApbScheduleDetailsPanel.Visibility = isOn ? Visibility.Visible : Visibility.Collapsed;
+        ApbScheduleDetailsPanel.Visibility = _vm.ShowDependent("apbScheduleEnabled", BoardSettingsViewModel.ApbScheduleDependentKeys) ? Visibility.Visible : Visibility.Collapsed;
         UpdateApbScheduleBadge();
     }
 

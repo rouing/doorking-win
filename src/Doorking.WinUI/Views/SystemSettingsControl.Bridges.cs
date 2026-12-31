@@ -90,6 +90,24 @@ public sealed partial class SystemSettingsControl
 
     public bool HasBridgeStatus => _bridgeStatusText.Length > 0;
 
+    private string _bridgeClaimAssignNotice = string.Empty;
+
+    public string BridgeClaimAssignNotice
+    {
+        get => _bridgeClaimAssignNotice;
+        private set
+        {
+            if (SetField(ref _bridgeClaimAssignNotice, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasBridgeClaimAssignNotice));
+            }
+        }
+    }
+
+    public bool HasBridgeClaimAssignNotice => _bridgeClaimAssignNotice.Length > 0;
+
+    public bool CanAssignClaimedBridge => _vm.LoginResource.HasBaseline;
+
     private void OnBridgeItemsCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) =>
         ScheduleSync(SyncFlags.Bridges);
 
@@ -102,6 +120,19 @@ public sealed partial class SystemSettingsControl
         IsBridgeIdle = !_vm.BridgeBusy;
         BridgeErrorText = _vm.BridgeErrorMessage ?? string.Empty;
         BridgeStatusText = _vm.BridgeStatusMessage ?? string.Empty;
+        BridgeClaimAssignNotice = _vm.BridgeClaimAssignNotice ?? string.Empty;
+        OnPropertyChanged(nameof(HasBridgeClaimAssignNotice));
+        OnPropertyChanged(nameof(CanAssignClaimedBridge));
+        _isSyncingClaimAssign = true;
+        try
+        {
+            BridgeClaimAssignBox.IsChecked = _vm.IsBridgeClaimAssignChecked;
+        }
+        finally
+        {
+            _isSyncingClaimAssign = false;
+        }
+
         UiDispatcherHelper.SyncCollection(BridgeItems, _vm.Snapshot(_vm.Bridges));
 
 
@@ -316,16 +347,35 @@ public sealed partial class SystemSettingsControl
         }
     }
 
+    private bool _isSyncingClaimAssign;
+
+    private void OnBridgeClaimAssignChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingClaimAssign)
+        {
+            return;
+        }
+
+        _vm.SetBridgeClaimAssign(BridgeClaimAssignBox.IsChecked == true);
+    }
+
+    private void OnBridgeClaimAssignNoticeClosed(InfoBar sender, InfoBarClosedEventArgs args) =>
+        _vm.DismissBridgeClaimAssignNotice();
+
     private async void OnBridgeClaimClick(object sender, RoutedEventArgs e) =>
         await UiErrorGuard.RunAsync(async () =>
         {
-            if (await _vm.ClaimBridgeAsync(BridgeClaimDeviceIdBox.Text, BridgeClaimNameBox.Text, BridgeClaimCodeBox.Text, BridgeClaimAssignBox.IsChecked == true))
+            var assign = _vm.IsBridgeClaimAssignChecked;
+            var basedOn = assign ? _vm.BridgeClaimAssignBasedOn : null;
+            var result = await _vm.ClaimBridgeAsync(BridgeClaimDeviceIdBox.Text, BridgeClaimNameBox.Text, BridgeClaimCodeBox.Text, assign, basedOn);
+            if (result == ClaimBridgeResult.Claimed)
             {
                 BridgeClaimDeviceIdBox.Text = string.Empty;
                 BridgeClaimNameBox.Text = string.Empty;
                 BridgeClaimCodeBox.Text = string.Empty;
-                BridgeClaimAssignBox.IsChecked = false;
             }
+
+            ApplyBridgeSync();
         }, msg => BridgeErrorText = msg, "SystemSettingsControl.OnBridgeClaimClick");
 
     /// <summary>Makes the chosen bridge the gate's active connection (<c>serial_bridge</c> Gate Login).</summary>
@@ -338,10 +388,13 @@ public sealed partial class SystemSettingsControl
 
         await UiErrorGuard.RunAsync(async () =>
         {
-            await _vm.SaveGateLoginAsync(new GateLoginUpdateRequest(
-                dksUser: null,
-                connType: ConnTypes.SerialBridge,
-                bridgeDevice: bridge.Id));
+            var basedOn = _vm.DisplayedLoginRevision;
+            var result = await _vm.ActivateBridgeAsync(bridge.Id, basedOn);
+            if (result == SaveGateLoginResult.Committed)
+            {
+                await _vm.LoadBridgesAsync();
+            }
+
             ApplySync(SyncFlags.Status | SyncFlags.Bridges, forceRebuild: false);
         }, msg => BridgeErrorText = msg, "SystemSettingsControl.OnBridgeActivateClick");
     }

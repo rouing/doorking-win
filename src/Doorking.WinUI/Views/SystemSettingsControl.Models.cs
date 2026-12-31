@@ -275,9 +275,9 @@ public sealed class GateSsoProviderDisplayItem : IEquatable<GateSsoProviderDispl
 
 public sealed class AlertExtraRecipientDisplayItem : IEquatable<AlertExtraRecipientDisplayItem>
 {
-    public AlertExtraRecipientDisplayItem(int index, AlertExtraRecipient recipient)
+    public AlertExtraRecipientDisplayItem(Guid rowId, AlertExtraRecipient recipient)
     {
-        Index = index;
+        RowId = rowId;
         Recipient = recipient ?? throw new ArgumentNullException(nameof(recipient));
         Email = recipient.Email;
         Label = recipient.Label ?? string.Empty;
@@ -287,7 +287,7 @@ public sealed class AlertExtraRecipientDisplayItem : IEquatable<AlertExtraRecipi
         CategoriesSummary = XamlHelpers.FormatAlertCategories(recipient.Categories);
     }
 
-    public int Index { get; }
+    public Guid RowId { get; }
     public AlertExtraRecipient Recipient { get; }
     public string Email { get; }
     public string Label { get; }
@@ -296,12 +296,12 @@ public sealed class AlertExtraRecipientDisplayItem : IEquatable<AlertExtraRecipi
 
     public bool Equals(AlertExtraRecipientDisplayItem? other) =>
         other is not null
-        && Index == other.Index
+        && RowId == other.RowId
         && string.Equals(Email, other.Email, StringComparison.Ordinal)
         && string.Equals(Label, other.Label, StringComparison.Ordinal)
         && string.Equals(CategoriesSummary, other.CategoriesSummary, StringComparison.Ordinal);
 
     public override bool Equals(object? obj) => Equals(obj as AlertExtraRecipientDisplayItem);
 
-    public override int GetHashCode() => HashCode.Combine(Index, Email, Label, CategoriesSummary);
+    public override int GetHashCode() => HashCode.Combine(RowId, Email, Label, CategoriesSummary);
 }

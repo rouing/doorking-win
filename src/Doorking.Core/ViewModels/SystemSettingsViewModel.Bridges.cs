@@ -3,10 +3,20 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Doorking.Core.Domain;
 using Doorking.Core.Helpers;
 using Doorking.Core.Models;
+using Doorking.Core.Network;
 
 namespace Doorking.Core.ViewModels;
 
 public sealed record BridgeActionOutcome(bool Succeeded, string Message);
+
+/// <summary>Outcome of <see cref="SystemSettingsViewModel.ClaimBridgeAsync"/>.</summary>
+public enum ClaimBridgeResult
+{
+    Claimed,
+    SettingsChanged,
+    Conflict,
+    Failed,
+}
 
 /// <summary>One Gate-Owned Bridge row in System Settings, with display text and the actions its capabilities allow.</summary>
 public sealed class BridgeRowItem
@@ -179,10 +189,10 @@ public sealed partial class SystemSettingsViewModel
     }
 
     /// <summary>Claims a pending bridge (<c>AC-3</c>); refused unless <c>deviceId</c>, <c>name</c> and a full code are given.</summary>
-    public Task<bool> ClaimBridgeAsync(string? deviceId, string? name, string? claimCode, bool assign = false, CancellationToken ct = default) =>
-        ViewModelSyncHelper.InvokeOnContextAsync(_bridgeUiContext, () => ClaimBridgeOnUiAsync(deviceId, name, claimCode, assign, ct));
+    public Task<ClaimBridgeResult> ClaimBridgeAsync(string? deviceId, string? name, string? claimCode, bool assign = false, string? basedOn = null, CancellationToken ct = default) =>
+        ViewModelSyncHelper.InvokeOnContextAsync(_bridgeUiContext, () => ClaimBridgeOnUiAsync(deviceId, name, claimCode, assign, basedOn, ct));
 
-    private async Task<bool> ClaimBridgeOnUiAsync(string? deviceId, string? name, string? claimCode, bool assign, CancellationToken ct)
+    private async Task<ClaimBridgeResult> ClaimBridgeOnUiAsync(string? deviceId, string? name, string? claimCode, bool assign, string? basedOn, CancellationToken ct)
     {
         var id = (deviceId ?? string.Empty).Trim();
         var label = (name ?? string.Empty).Trim();
@@ -190,35 +200,97 @@ public sealed partial class SystemSettingsViewModel
         if (id.Length == 0 || label.Length == 0 || code.Length != 9)
         {
             BridgeErrorMessage = "Enter the bridge device ID, a name, and the 8-character claim code (XXXX-XXXX).";
-            return false;
+            return ClaimBridgeResult.Failed;
         }
 
         var phone = GatePhone;
-        var reply = await RunBridgeAsync(
-            () => _api.ClaimBridgeAsync(phone, new ClaimBridgeRequest { DeviceId = id, Name = label, ClaimCode = code, Assign = assign }, ct),
-            $"Claimed bridge {label}.");
-        if (reply is null)
+        var owner = _activeResources;
+        if (assign && string.IsNullOrWhiteSpace(basedOn))
         {
-            return false;
+            BridgeErrorMessage = "Cannot assign a bridge until connection settings are loaded. Retry loading first.";
+            return ClaimBridgeResult.Failed;
+        }
+
+        var request = new ClaimBridgeRequest
+        {
+            DeviceId = id,
+            Name = label,
+            ClaimCode = code,
+            Assign = assign,
+            ExpectedRevision = assign ? basedOn : null,
+        };
+
+        GateLoginDto? inlineLogin = null;
+        var submissionId = assign ? Guid.NewGuid() : (Guid?)null;
+        if (submissionId is { } claimSubmissionId)
+        {
+            _pendingClaimAssignSubmissionId = claimSubmissionId;
+        }
+
+        BridgeBusy = true;
+        BridgeErrorMessage = null;
+        BridgeStatusMessage = null;
+        try
+        {
+            if (assign)
+            {
+                var save = await owner.ClaimAndAssignBridgeAsync(request, basedOn, submissionId!.Value, ct);
+                if (!save.Succeeded)
+                {
+                    BridgeErrorMessage = save.ErrorMessage;
+                    return save.IsSettingsChanged
+                        ? ClaimBridgeResult.SettingsChanged
+                        : (save.WasConflict ? ClaimBridgeResult.Conflict : ClaimBridgeResult.Failed);
+                }
+
+                inlineLogin = save.Reply?.Login;
+            }
+            else
+            {
+                await _api.ClaimBridgeAsync(phone, request, ct);
+            }
+
+            BridgeStatusMessage = $"Claimed bridge {label}.";
+        }
+        catch (Exception ex)
+        {
+            BridgeErrorMessage = ex.Message;
+            return ClaimBridgeResult.Failed;
+        }
+        finally
+        {
+            if (submissionId is { } doneId && _pendingClaimAssignSubmissionId == doneId)
+            {
+                _pendingClaimAssignSubmissionId = null;
+            }
+
+            BridgeBusy = false;
         }
 
         await ReloadBridgesQuietlyAsync(phone, ct);
         if (assign)
         {
-            // The server switched the gate to serial_bridge; refresh the saved connection shown in Gate Login.
-            var saved = await ViewModelApiHelper.TryApiCallAsync(() => _api.GetGateLoginAsync(phone, ct), ct);
-            if (saved is not null)
+            ClearBridgeClaimAssignSilently();
+            if (inlineLogin is { } savedNow)
             {
-                if (string.Equals(phone, GatePhone, StringComparison.Ordinal))
+                await ApplySavedGateConnectionToShellAsync(phone, savedNow, ct);
+            }
+            else
+            {
+                var status = await owner.Login.LoadWithStatusAsync(ct);
+                if (status == ResourceLoadStatus.Loaded && owner.Login.Data is { } saved)
                 {
-                    GateLogin = saved;
-                }
+                    if (!_resourcesAttached && owner.Login.Snapshot is { } s)
+                    {
+                        ApplyLoginSnapshot(s);
+                    }
 
-                await ApplySavedGateConnectionToShellAsync(phone, saved, ct);
+                    await ApplySavedGateConnectionToShellAsync(phone, saved, ct);
+                }
             }
         }
 
-        return true;
+        return ClaimBridgeResult.Claimed;
     }
 
     public Task RenameBridgeAsync(BridgeDeviceInfo bridge, string name, CancellationToken ct = default) =>

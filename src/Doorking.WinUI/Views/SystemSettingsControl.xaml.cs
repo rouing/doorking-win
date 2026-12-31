@@ -50,6 +50,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         Bridges = 1 << 18,
         RelayHolds = 1 << 19,
         BoardProfileOptions = 1 << 20,
+        DkCloud = 1 << 21,
+        GateConfigCaps = 1 << 22,
         PortalSection = PrefsPortal | Reports | Requests,
         GateConfigSection = PrefsGateConfig,
         CamerasSection = Cameras | CameraTest,
@@ -70,8 +72,6 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private readonly AppShellViewModel _shellVm;
     private readonly SystemSettingsViewModel _vm;
     private readonly DialogService _dialogService;
-    private readonly HashSet<int> _selectedPortalBuzzRelays = [];
-    private readonly List<DeviceRangeDto> _deviceAssociationDrafts = [];
     private readonly List<CameraChannelDto> _cameraChannelDrafts = [];
 
     private int _syncQueued;
@@ -84,45 +84,21 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private bool _isGateConfigSectionLoaded;
     private bool _isCamerasSectionLoaded;
     private bool _isIntegrationsSectionLoaded;
-    private string _lastDeviceAssociationSignature = string.Empty;
-    private string _lastPortalBuzzRelaysSignature = string.Empty;
-    private bool _portalBuzzRelaysDirty;
     private string _lastCameraChannelsSignature = string.Empty;
     private bool _isSyncingForms;
     private bool _isBusy;
-    private string _dksUser = string.Empty;
     private string _dksLoginDescription = "Configure DoorKing DKS Cloud login credentials.";
     private string _dksPasswordPlaceholder = "Enter new DKS password";
     private string _connTypeHelpText = string.Empty;
-    private string _selectedGateConnType = ConnTypes.DksCellular;
     private IReadOnlyList<ConnTypeOption> _gateConnTypeOptions = [];
     private List<string> _gateBoardModelValues = [];
     private List<string> _gateBoardRevisionValues = [];
     private IReadOnlyList<int> _gateSerialBaudOptions = [];
     private readonly List<Button> _relayHoldRemoveButtons = [];
-    private string? _selectedGateBoardModel;
-    private string? _selectedGateBoardRevision;
-    private string? _selectedGateMemPlus;
     private bool _isSyncingGateConnType;
     private bool _isSyncingGateProfile;
-    private string _gateDksPhone = string.Empty;
-    private string _gateNetHost = string.Empty;
-    private double _gateNetPort = ConnTypeHelper.DefaultNetPort;
-    private string _gateSerialDevice = string.Empty;
     private string _netPortHintText = ConnTypeHelper.FormatAllowedPortsHint(null);
     private bool _liveRelaysSupported = true;
-    private bool _portalEnabled;
-    private bool _portalBuzzEnabled;
-    private bool _portalRequirePasskeyForBuzz;
-    private bool _portalShowSnapshots = true;
-    private bool _portalAllowRequests = true;
-    private bool _portalAllowSocialLogin = true;
-    private bool _portalAutoSendReroll;
-    private bool _portalAutoSendVisibility;
-    private double _portalMaxRerollsPerDay = 1;
-    private bool _repeatedDeniedEnabled = true;
-    private double _repeatedDeniedThreshold = 3;
-    private double _repeatedDeniedWindowMinutes = 10;
     private string _extraRecipientsCountText = "0 / 10";
     private string _pendingReportsCountText = "0";
     private string _pendingRequestsCountText = "0";
@@ -217,6 +193,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public event PropertyChangedEventHandler? PropertyChanged;
     public event EventHandler? GateDataDeleted;
     public event EventHandler? GateDataRefreshRequested;
+
+    public event EventHandler? CameraDataChanged;
     public event EventHandler<GateBrandingChangedEventArgs>? BrandingChanged;
 
     public ObservableCollection<GateUserDisplayItem> GateUserItems { get; } = [];
@@ -238,7 +216,160 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public bool SupportsHiddenDirectory => _vm.SupportsHiddenDirectory;
     public bool SupportsTracker => _vm.SupportsTracker;
     public bool SupportsElevators => _vm.SupportsElevators;
+    public bool SupportsDirDigits => _vm.SupportsDirDigits;
     public bool SupportsMemPlus => _vm.SupportsMemPlus;
+
+    private bool _isSyncingGateLogin;
+    private bool _isSyncingDkCloud;
+    private bool _isSyncingGateSerialBaud;
+    private readonly List<string> _dkCloudSystemIds = [];
+
+    private bool HasUnsavedDkCloudBindingInputs => _vm.LoginDraft.HasUnsavedBindingInputs;
+
+    public bool CanSaveGateLogin => !IsBusy && _vm.LoginResource.HasBaseline;
+
+    public bool CanSavePrefs => !IsBusy && _vm.HasPrefsBaseline;
+
+    public bool CanSelectDkCloudSystem => !IsBusy && HasDkCloudSystems;
+
+    public bool ShowDkCloudSection =>
+        IsGateLoginEditable
+        && (_vm.DkCloudEnabled || _vm.CanEnableOrDiscoverSelectedDkCloud);
+
+    public bool CanToggleDkCloud =>
+        !IsBusy && (_vm.CanEnableOrDiscoverSelectedDkCloud || _vm.DkCloudEnabled);
+
+    public bool DkCloudDraftEnabled
+    {
+        get => _vm.LoginDraft.DkCloudEnabled;
+        set
+        {
+            if (_isSyncingDkCloud || _isSyncingGateLogin || _vm.LoginDraft.DkCloudEnabled == value)
+            {
+                return;
+            }
+
+            _vm.LoginDraft.SetDkCloudEnabled(value);
+            if (!value)
+            {
+                _vm.ClearDkCloudDiscovery();
+                RebuildDkCloudSystemItems();
+            }
+
+            OnPropertyChanged();
+            NotifyDkCloudPropertiesChanged();
+        }
+    }
+
+    public bool ShowDkCloudPicker =>
+        ShowDkCloudSection
+        && _vm.LoginDraft.DkCloudEnabled
+        && _vm.CanEnableOrDiscoverSelectedDkCloud;
+
+    public bool CanFindDkCloudSystems =>
+        !IsBusy
+        && !_vm.IsDiscoveringDkCloud
+        && !_vm.IsCheckingSelectedConnTypeCaps
+        && !HasUnsavedDkCloudBindingInputs
+        && _vm.CanEnableOrDiscoverSelectedDkCloud;
+
+    public bool HasDkCloudSystems => _dkCloudSystemIds.Count > 0;
+
+    public string DkCloudDiscoverError =>
+        !string.IsNullOrWhiteSpace(_vm.SelectedConnTypeCapsError)
+            ? _vm.SelectedConnTypeCapsError!
+            : (_vm.DkCloudDiscoverError ?? string.Empty);
+
+    public bool HasDkCloudDiscoverError => !string.IsNullOrWhiteSpace(DkCloudDiscoverError);
+
+    public string SelectedConnTypeCapsError => _vm.SelectedConnTypeCapsError ?? string.Empty;
+
+    public bool HasSelectedConnTypeCapsError => !string.IsNullOrWhiteSpace(SelectedConnTypeCapsError);
+
+    public bool HasLoadedOpenableRelays => _vm.HasLoadedOpenableRelays;
+
+    public string LoginBaselineError => _vm.LoginBaselineError ?? string.Empty;
+
+    public bool HasLoginBaselineError => !string.IsNullOrWhiteSpace(LoginBaselineError);
+
+    public string PrefsLoadError => _vm.PrefsLoadError ?? string.Empty;
+
+    public bool HasPrefsLoadError => !string.IsNullOrWhiteSpace(PrefsLoadError);
+
+    public bool ShowLeavingDkCloudWarning =>
+        _vm.DkCloudEnabled && _vm.SelectedConnTypeSupportsDkCloud == false;
+
+    public static string LeaveSupportedConnTypeWarning => DkCloudHelper.LeaveSupportedConnTypeWarning;
+
+    public string DkCloudStatusText =>
+        HasUnsavedDkCloudBindingInputs
+            ? "Save your DKS System Phone or Master Code first before finding systems."
+            : _vm.DkCloudEnabled && !string.IsNullOrWhiteSpace(_vm.DkCloudEntrySystemId)
+                ? $"Connected to DK Cloud entry system {_vm.DkCloudEntrySystemId}."
+                : "Send Series 30 edits through DK Cloud. Pulls and live relays stay on SOAP.";
+
+    private void NotifyDkCloudPropertiesChanged()
+    {
+        OnPropertyChanged(nameof(ShowDkCloudSection));
+        OnPropertyChanged(nameof(CanToggleDkCloud));
+        OnPropertyChanged(nameof(ShowDkCloudPicker));
+        OnPropertyChanged(nameof(CanFindDkCloudSystems));
+        OnPropertyChanged(nameof(HasDkCloudSystems));
+        OnPropertyChanged(nameof(DkCloudDiscoverError));
+        OnPropertyChanged(nameof(HasDkCloudDiscoverError));
+        OnPropertyChanged(nameof(SelectedConnTypeCapsError));
+        OnPropertyChanged(nameof(HasSelectedConnTypeCapsError));
+        OnPropertyChanged(nameof(LoginBaselineError));
+        OnPropertyChanged(nameof(HasLoginBaselineError));
+        OnPropertyChanged(nameof(CanSelectDkCloudSystem));
+        OnPropertyChanged(nameof(CanSaveGateLogin));
+        OnPropertyChanged(nameof(ShowLeavingDkCloudWarning));
+        OnPropertyChanged(nameof(DkCloudStatusText));
+    }
+
+    private void InvalidateDkCloudDiscovery()
+    {
+        if (_isSyncingDkCloud || _isSyncingForms || _isSyncingGateLogin || _isSyncingGateConnType)
+        {
+            return;
+        }
+
+        _vm.ClearDkCloudDiscovery();
+        RebuildDkCloudSystemItems();
+        NotifyDkCloudPropertiesChanged();
+    }
+
+    private void RebuildDkCloudSystemItems()
+    {
+        if (DkCloudSystemComboBox is null)
+        {
+            return;
+        }
+
+        _isSyncingDkCloud = true;
+        try
+        {
+            _dkCloudSystemIds.Clear();
+            DkCloudSystemComboBox.Items.Clear();
+            foreach (var sys in _vm.DkCloudSystems)
+            {
+                _dkCloudSystemIds.Add(sys.Id);
+                DkCloudSystemComboBox.Items.Add(DkCloudHelper.FormatDiscoverSystemLabel(sys));
+            }
+
+            var targetId = _vm.SelectedDkCloudSystemId;
+            DkCloudSystemComboBox.SelectedIndex = !string.IsNullOrWhiteSpace(targetId)
+                ? _dkCloudSystemIds.IndexOf(targetId)
+                : -1;
+        }
+        finally
+        {
+            _isSyncingDkCloud = false;
+        }
+
+        OnPropertyChanged(nameof(HasDkCloudSystems));
+        OnPropertyChanged(nameof(CanSelectDkCloudSystem));
+    }
     public bool SupportsApb => _vm.SupportsApb;
     public bool ShowTrackerCard => _vm.SupportsTracker || (_vm.Prefs?.Tracker?.Enabled == true);
     public string TrackerCardDescription => !_vm.SupportsTracker && (_vm.Prefs?.Tracker?.Enabled == true)
@@ -247,7 +378,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public string ProfileMismatchNotice => _vm.ProfileMismatchNotice ?? string.Empty;
     public bool HasProfileMismatchNotice => !string.IsNullOrWhiteSpace(_vm.ProfileMismatchNotice);
     public bool ShowBoardModelSelector => _gateBoardModelValues.Count > 1;
-    public bool ShowBoardRevisionSelector => !string.IsNullOrWhiteSpace(_selectedGateBoardModel) && _vm.BoardRevisions.Count > 0;
+    public bool ShowBoardRevisionSelector => !string.IsNullOrWhiteSpace(_vm.LoginDraft.BoardModel) && _vm.BoardRevisions.Count > 0;
     public string SystemFamilyDisplayLabel => _vm.SystemFamily switch
     {
         SystemFamilies.Series1812 => "DoorKing 1812",
@@ -290,7 +421,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         private set => SetField(ref _isIntegrationsSectionLoaded, value);
     }
 
-    public bool CanAddDeviceAssociation => !IsBusy && _deviceAssociationDrafts.Count < SystemSettingsViewModel.MaxDeviceAssociations;
+    public bool CanAddDeviceAssociation => !IsBusy && _vm.GetEffectiveDeviceAssociations().Count < SystemSettingsViewModel.MaxDeviceAssociations;
     public bool CanAddCameraChannel => !IsBusy && _cameraChannelDrafts.Count < 8;
     public bool CanTestOrDeleteCameras => !IsBusy && _vm.Cameras is not null;
     public bool IsRepeatedDeniedRuleEditable => !IsBusy && RepeatedDeniedEnabled;
@@ -299,27 +430,104 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     public bool RepeatedDeniedEnabled
     {
-        get => _repeatedDeniedEnabled;
+        get => _vm.GetEffectiveAlertRuleEnabled();
         set
         {
-            if (SetField(ref _repeatedDeniedEnabled, value))
+            if (_isSyncingForms || _vm.GetEffectiveAlertRuleEnabled() == value)
             {
-                OnPropertyChanged(nameof(IsRepeatedDeniedRuleEditable));
+                return;
             }
+
+            _vm.SetAlertRuleField("repeatedDenied.enabled", value.ToString());
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsRepeatedDeniedRuleEditable));
         }
     }
 
     public double RepeatedDeniedThreshold
     {
-        get => _repeatedDeniedThreshold;
-        set => SetField(ref _repeatedDeniedThreshold, double.IsNaN(value) ? 3 : value);
+        get => _vm.GetEffectiveAlertRuleThreshold();
+        set
+        {
+            if (_isSyncingForms)
+            {
+                return;
+            }
+
+            var next = double.IsNaN(value) ? 3 : value;
+            var clamped = Math.Clamp(
+                (int)Math.Round(next),
+                SystemSettingsViewModel.MinRepeatedDeniedThreshold,
+                SystemSettingsViewModel.MaxRepeatedDeniedThreshold);
+            if (_vm.GetEffectiveAlertRuleThreshold() == clamped)
+            {
+                if (double.IsNaN(value) || value != clamped)
+                {
+                    OnPropertyChanged();
+                }
+
+                return;
+            }
+
+            _vm.SetAlertRuleField("repeatedDenied.threshold", clamped.ToString(CultureInfo.InvariantCulture));
+            OnPropertyChanged();
+        }
     }
 
     public double RepeatedDeniedWindowMinutes
     {
-        get => _repeatedDeniedWindowMinutes;
-        set => SetField(ref _repeatedDeniedWindowMinutes, double.IsNaN(value) ? 10 : value);
+        get => _vm.GetEffectiveAlertRuleWindowMinutes();
+        set
+        {
+            if (_isSyncingForms)
+            {
+                return;
+            }
+
+            var next = double.IsNaN(value) ? 10 : value;
+            var clamped = Math.Clamp(
+                (int)Math.Round(next),
+                SystemSettingsViewModel.MinRepeatedDeniedWindowMinutes,
+                SystemSettingsViewModel.MaxRepeatedDeniedWindowMinutes);
+            if (_vm.GetEffectiveAlertRuleWindowMinutes() == clamped)
+            {
+                if (double.IsNaN(value) || value != clamped)
+                {
+                    OnPropertyChanged();
+                }
+
+                return;
+            }
+
+            _vm.SetAlertRuleField("repeatedDenied.windowMinutes", clamped.ToString(CultureInfo.InvariantCulture));
+            OnPropertyChanged();
+        }
     }
+
+    public string GateConfigSiteName
+    {
+        get => _vm.GetEffectiveGateConfigField("siteName", string.Empty);
+        set
+        {
+            if (_isSyncingForms)
+            {
+                return;
+            }
+
+            var next = value ?? string.Empty;
+            if (string.Equals(_vm.GetEffectiveGateConfigField("siteName", string.Empty), next, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _vm.SetGateConfigField("siteName", next);
+        }
+    }
+
+    public string GateConfigSiteNamePlaceholder =>
+        string.IsNullOrWhiteSpace(_shellVm.Session?.Defaults?.SiteName)
+            ? "Site display name"
+            : _shellVm.Session.Defaults.SiteName;
 
     public string ExtraRecipientsCountText
     {
@@ -352,14 +560,34 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 OnPropertyChanged(nameof(IsRepeatedDeniedRuleEditable));
                 OnPropertyChanged(nameof(CanAddExtraRecipient));
                 OnPropertyChanged(nameof(IsGateSerialBaudEnabled));
+                OnPropertyChanged(nameof(CanToggleDkCloud));
+                OnPropertyChanged(nameof(CanFindDkCloudSystems));
+                OnPropertyChanged(nameof(CanSaveGateLogin));
+                OnPropertyChanged(nameof(CanEditAutoSendReroll));
+                OnPropertyChanged(nameof(CanEditAutoSendVisibility));
             }
         }
     }
 
     public string DksUser
     {
-        get => _dksUser;
-        set => SetField(ref _dksUser, value ?? string.Empty);
+        get => _vm.LoginDraft.DksUser;
+        set
+        {
+            if (_isSyncingGateLogin)
+            {
+                return;
+            }
+
+            var next = value ?? string.Empty;
+            if (string.Equals(_vm.LoginDraft.DksUser, next, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _vm.LoginDraft.SetDksUser(next);
+            InvalidateDkCloudDiscovery();
+        }
     }
 
     public string DksLoginDescription
@@ -374,10 +602,23 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         private set => SetField(ref _dksPasswordPlaceholder, value ?? string.Empty);
     }
 
+    public bool CanEditAutoSendReroll => !IsBusy && _vm.CanEditAutoSendReroll;
+
+    public bool CanEditAutoSendVisibility => !IsBusy && _vm.CanEditAutoSendVisibility;
+
     public bool PortalEnabled
     {
-        get => _portalEnabled;
-        set => SetField(ref _portalEnabled, value);
+        get => _vm.GetEffectivePortalBool("enabled");
+        set
+        {
+            if (_isSyncingForms || _vm.GetEffectivePortalBool("enabled") == value)
+            {
+                return;
+            }
+
+            _vm.SetPortalField("enabled", value.ToString());
+            OnPropertyChanged();
+        }
     }
 
     public string ConnTypeHelpText
@@ -387,42 +628,107 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     }
 
     public bool IsSoapLinkSelected =>
-        IsGateLoginEditable && !ConnTypeHelper.IsDirect(_selectedGateConnType) && !ConnTypeHelper.IsClient(_selectedGateConnType);
+        IsGateLoginEditable && !ConnTypeHelper.IsDirect(_vm.LoginDraft.ConnType) && !ConnTypeHelper.IsClient(_vm.LoginDraft.ConnType);
 
-    public bool IsTcpLinkSelected => IsGateLoginEditable && _selectedGateConnType == ConnTypes.NetworkTcp;
+    public bool IsTcpLinkSelected => IsGateLoginEditable && _vm.LoginDraft.ConnType == ConnTypes.NetworkTcp;
 
-    public bool IsSerialLinkSelected => IsGateLoginEditable && _selectedGateConnType == ConnTypes.Rs232;
+    public bool IsSerialLinkSelected => IsGateLoginEditable && _vm.LoginDraft.ConnType == ConnTypes.Rs232;
 
-    public bool IsClientLinkSelected => IsGateLoginEditable && ConnTypeHelper.IsClient(_selectedGateConnType);
+    public bool IsClientLinkSelected => IsGateLoginEditable && ConnTypeHelper.IsClient(_vm.LoginDraft.ConnType);
 
     public bool IsBaudRateVisible => IsSerialLinkSelected || IsClientLinkSelected;
 
-    public bool IsMasterCodeEditable => IsGateLoginEditable && !ConnTypeHelper.IsClient(_selectedGateConnType);
+    public bool IsMasterCodeEditable => IsGateLoginEditable && !ConnTypeHelper.IsClient(_vm.LoginDraft.ConnType);
 
     public string LocalSerialMasterCodeNote { get; } = ConnTypeHelper.LocalSerialMasterCodeError;
 
     public string GateDksPhone
     {
-        get => _gateDksPhone;
-        set => SetField(ref _gateDksPhone, value ?? string.Empty);
+        get => _vm.LoginDraft.DksPhone;
+        set
+        {
+            if (_isSyncingGateLogin)
+            {
+                return;
+            }
+
+            var next = value ?? string.Empty;
+            if (string.Equals(_vm.LoginDraft.DksPhone, next, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _vm.LoginDraft.SetDksPhone(next);
+            InvalidateDkCloudDiscovery();
+        }
     }
 
     public string GateNetHost
     {
-        get => _gateNetHost;
-        set => SetField(ref _gateNetHost, value ?? string.Empty);
+        get => _vm.LoginDraft.NetHost;
+        set
+        {
+            if (_isSyncingGateLogin)
+            {
+                return;
+            }
+
+            var next = value ?? string.Empty;
+            if (string.Equals(_vm.LoginDraft.NetHost, next, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _vm.LoginDraft.SetNetHost(next);
+        }
     }
 
     public double GateNetPort
     {
-        get => _gateNetPort;
-        set => SetField(ref _gateNetPort, value);
+        get => _vm.LoginDraft.NetPort ?? Series1812Helper.DefaultNetPort(_vm.SystemFamily);
+        set
+        {
+            if (_isSyncingGateLogin)
+            {
+                return;
+            }
+
+            var next = double.IsNaN(value)
+                ? Series1812Helper.DefaultNetPort(_vm.SystemFamily)
+                : Math.Clamp((int)Math.Round(value), 1, 65535);
+            if (_vm.LoginDraft.NetPort == next)
+            {
+                if (double.IsNaN(value) || value != next)
+                {
+                    OnPropertyChanged();
+                }
+
+                return;
+            }
+
+            _vm.LoginDraft.SetNetPort(next);
+            OnPropertyChanged();
+        }
     }
 
     public string GateSerialDevice
     {
-        get => _gateSerialDevice;
-        set => SetField(ref _gateSerialDevice, value ?? string.Empty);
+        get => _vm.LoginDraft.SerialDevice;
+        set
+        {
+            if (_isSyncingGateLogin)
+            {
+                return;
+            }
+
+            var next = value ?? string.Empty;
+            if (string.Equals(_vm.LoginDraft.SerialDevice, next, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _vm.LoginDraft.SetSerialDevice(next);
+        }
     }
 
     public string NetPortHintText
@@ -445,56 +751,171 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     public bool PortalBuzzEnabled
     {
-        get => _portalBuzzEnabled;
-        set => SetField(ref _portalBuzzEnabled, value);
+        get => _vm.GetEffectivePortalBool("buzzEnabled");
+        set
+        {
+            if (_isSyncingForms || _vm.GetEffectivePortalBool("buzzEnabled") == value)
+            {
+                return;
+            }
+
+            _vm.SetPortalField("buzzEnabled", value.ToString());
+            OnPropertyChanged();
+        }
     }
 
     public bool PortalRequirePasskeyForBuzz
     {
-        get => _portalRequirePasskeyForBuzz;
-        set => SetField(ref _portalRequirePasskeyForBuzz, value);
+        get => _vm.GetEffectivePortalBool("requirePasskeyForBuzz");
+        set
+        {
+            if (_isSyncingForms || _vm.GetEffectivePortalBool("requirePasskeyForBuzz") == value)
+            {
+                return;
+            }
+
+            _vm.SetPortalField("requirePasskeyForBuzz", value.ToString());
+            OnPropertyChanged();
+        }
     }
 
     public bool PortalShowSnapshots
     {
-        get => _portalShowSnapshots;
-        set => SetField(ref _portalShowSnapshots, value);
+        get => _vm.GetEffectivePortalBool("showSnapshots");
+        set
+        {
+            if (_isSyncingForms || _vm.GetEffectivePortalBool("showSnapshots") == value)
+            {
+                return;
+            }
+
+            _vm.SetPortalField("showSnapshots", value.ToString());
+            OnPropertyChanged();
+        }
     }
 
     public bool PortalAllowRequests
     {
-        get => _portalAllowRequests;
-        set => SetField(ref _portalAllowRequests, value);
+        get => _vm.GetEffectivePortalBool("allowRequests");
+        set
+        {
+            if (_isSyncingForms || _vm.GetEffectivePortalBool("allowRequests") == value)
+            {
+                return;
+            }
+
+            _vm.SetPortalField("allowRequests", value.ToString());
+            OnPropertyChanged();
+        }
     }
 
     public bool PortalAllowSocialLogin
     {
-        get => _portalAllowSocialLogin;
+        get => _vm.GetEffectivePortalBool("allowSocialLogin");
         set
         {
-            if (SetField(ref _portalAllowSocialLogin, value))
+            if (_isSyncingForms || _vm.GetEffectivePortalBool("allowSocialLogin") == value)
             {
-                _vm.PortalAllowSocialLogin = value;
+                return;
             }
+
+            _vm.SetPortalField("allowSocialLogin", value.ToString());
+            OnPropertyChanged();
         }
     }
 
     public bool PortalAutoSendReroll
     {
-        get => _portalAutoSendReroll;
-        set => SetField(ref _portalAutoSendReroll, value);
+        get => _vm.GetEffectivePortalBool("autoSendReroll");
+        set
+        {
+            if (_isSyncingForms || _vm.GetEffectivePortalBool("autoSendReroll") == value)
+            {
+                return;
+            }
+
+            _vm.SetPortalField("autoSendReroll", value.ToString());
+            OnPropertyChanged();
+        }
     }
 
     public bool PortalAutoSendVisibility
     {
-        get => _portalAutoSendVisibility;
-        set => SetField(ref _portalAutoSendVisibility, value);
+        get => _vm.GetEffectivePortalBool("autoSendVisibility");
+        set
+        {
+            if (_isSyncingForms || _vm.GetEffectivePortalBool("autoSendVisibility") == value)
+            {
+                return;
+            }
+
+            _vm.SetPortalField("autoSendVisibility", value.ToString());
+            OnPropertyChanged();
+        }
     }
 
     public double PortalMaxRerollsPerDay
     {
-        get => _portalMaxRerollsPerDay;
-        set => SetField(ref _portalMaxRerollsPerDay, double.IsNaN(value) ? 0 : value);
+        get => _vm.GetEffectivePortalInt("maxRerollsPerDay", 2);
+        set
+        {
+            if (_isSyncingForms)
+            {
+                return;
+            }
+
+            var next = double.IsNaN(value) ? 0 : value;
+            var clamped = Math.Clamp((int)Math.Round(next), 0, 10);
+            if (_vm.GetEffectivePortalInt("maxRerollsPerDay", 2) == clamped)
+            {
+                if (double.IsNaN(value) || value != clamped)
+                {
+                    OnPropertyChanged();
+                }
+
+                return;
+            }
+
+            _vm.SetPortalField("maxRerollsPerDay", clamped.ToString(CultureInfo.InvariantCulture));
+            OnPropertyChanged();
+        }
+    }
+
+    public string LoginDroppedEditsNotice => _vm.LoginDroppedEditsNotice ?? string.Empty;
+    public bool HasLoginDroppedEditsNotice => !string.IsNullOrWhiteSpace(_vm.LoginDroppedEditsNotice);
+    public string AlertsDroppedEditsNotice => _vm.AlertsDroppedEditsNotice ?? string.Empty;
+    public bool HasAlertsDroppedEditsNotice => !string.IsNullOrWhiteSpace(_vm.AlertsDroppedEditsNotice);
+    public string DeviceAssociationDroppedEditsNotice => _vm.DeviceAssociationDroppedEditsNotice ?? string.Empty;
+    public bool HasDeviceAssociationDroppedEditsNotice => !string.IsNullOrWhiteSpace(_vm.DeviceAssociationDroppedEditsNotice);
+    public string PortalDroppedEditsNotice => _vm.PortalDroppedEditsNotice ?? string.Empty;
+    public bool HasPortalDroppedEditsNotice => !string.IsNullOrWhiteSpace(_vm.PortalDroppedEditsNotice);
+
+    private void OnLoginDroppedEditsClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _vm.DismissLoginDroppedEditsNotice();
+        OnPropertyChanged(nameof(LoginDroppedEditsNotice));
+        OnPropertyChanged(nameof(HasLoginDroppedEditsNotice));
+    }
+
+    private void OnAlertsDroppedEditsClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _vm.DismissAlertsDroppedEditsNotice();
+        OnPropertyChanged(nameof(AlertsDroppedEditsNotice));
+        OnPropertyChanged(nameof(HasAlertsDroppedEditsNotice));
+    }
+
+    private void OnDeviceAssociationDroppedEditsClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _vm.DismissDeviceAssociationDroppedEditsNotice();
+        OnPropertyChanged(nameof(DeviceAssociationDroppedEditsNotice));
+        OnPropertyChanged(nameof(HasDeviceAssociationDroppedEditsNotice));
+    }
+
+    private void OnPortalDroppedEditsClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _vm.DismissPortalDroppedEditsNotice();
+        OnPropertyChanged(nameof(PortalDroppedEditsNotice));
+        OnPropertyChanged(nameof(HasPortalDroppedEditsNotice));
     }
 
     public string ErrorText
@@ -561,11 +982,30 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         ApplySync(SyncFlags.All, forceRebuild: true);
     }
 
+    public async Task ReloadGateLoginBaselineAsync(string gatePhone)
+    {
+        if (string.IsNullOrWhiteSpace(gatePhone)
+            || !string.Equals(_loadedPhone, gatePhone, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        await Task.WhenAll(_vm.RefreshGateLoginOnlyAsync(), _vm.RefreshPrefsOnlyAsync());
+        ApplySync(
+            SyncFlags.Status | SyncFlags.GateLogin | SyncFlags.DkCloud | SyncFlags.PrefsGeneral | SyncFlags.ExtraRecipients | SyncFlags.PrefsPortal | SyncFlags.PrefsGateConfig,
+            forceRebuild: false);
+        NotifyDkCloudPropertiesChanged();
+        _vm.SyncTargetCapabilitiesForCurrentTarget();
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        _vm.AttachResourceEvents();
         _vm.PropertyChanged += OnVmPropertyChanged;
         _vm.GateDataRefreshRequested += OnVmGateDataRefreshRequested;
+        _vm.CameraDataChanged += OnVmCameraDataChanged;
         _vm.BrandingChanged += OnVmBrandingChanged;
+        _vm.LoginDraft.SecretsCleared += OnLoginDraftSecretsCleared;
         _shellVm.PropertyChanged += OnShellVmPropertyChanged;
         _vm.GateUsers.CollectionChanged += OnGateUsersCollectionChanged;
         _vm.PendingShareInvites.CollectionChanged += OnGateUsersCollectionChanged;
@@ -582,9 +1022,12 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _vm.DetachResourceEvents();
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _vm.GateDataRefreshRequested -= OnVmGateDataRefreshRequested;
+        _vm.CameraDataChanged -= OnVmCameraDataChanged;
         _vm.BrandingChanged -= OnVmBrandingChanged;
+        _vm.LoginDraft.SecretsCleared -= OnLoginDraftSecretsCleared;
         _shellVm.PropertyChanged -= OnShellVmPropertyChanged;
         _vm.GateUsers.CollectionChanged -= OnGateUsersCollectionChanged;
         _vm.PendingShareInvites.CollectionChanged -= OnGateUsersCollectionChanged;
@@ -626,6 +1069,12 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             () => GateDataRefreshRequested?.Invoke(this, EventArgs.Empty),
             "SystemSettingsControl.GateDataRefreshRequested");
 
+    private void OnVmCameraDataChanged(object? sender, EventArgs e) =>
+        UiDispatcherHelper.RunOnUi(
+            DispatcherQueue,
+            () => CameraDataChanged?.Invoke(this, EventArgs.Empty),
+            "SystemSettingsControl.CameraDataChanged");
+
     private void OnVmBrandingChanged(object? sender, GateBrandingChangedEventArgs e) =>
         UiDispatcherHelper.RunOnUi(
             DispatcherQueue,
@@ -646,8 +1095,18 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     {
         if (e.PropertyName is nameof(AppShellViewModel.ActiveGate) or nameof(AppShellViewModel.Session))
         {
+            var nextPhone = _shellVm.ActiveGate?.PhoneNumber;
+            var gateChanged = !string.IsNullOrWhiteSpace(nextPhone)
+                && !string.Equals(_loadedPhone, nextPhone, StringComparison.Ordinal);
             _vm.ApplySessionContext(_shellVm.Session);
-            ScheduleSync(SyncFlags.GateUsers | SyncFlags.PrefsGateConfig | SyncFlags.Branding | SyncFlags.GateSso | SyncFlags.CustomDomain | SyncFlags.GateEmail);
+            if (gateChanged)
+            {
+                ScheduleSync(SyncFlags.GateUsers | SyncFlags.PrefsGateConfig | SyncFlags.Branding | SyncFlags.GateSso | SyncFlags.CustomDomain | SyncFlags.GateEmail);
+            }
+            else
+            {
+                ScheduleSync(SyncFlags.GateUsers | SyncFlags.GateSso | SyncFlags.CustomDomain | SyncFlags.GateEmail | SyncFlags.DkCloud);
+            }
         }
     }
 
@@ -740,14 +1199,39 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 or nameof(SystemSettingsViewModel.SystemFamily)
                 or nameof(SystemSettingsViewModel.IsSeries1812)
                 or nameof(SystemSettingsViewModel.SupportsTracker)
-                or nameof(SystemSettingsViewModel.SupportsHiddenDirectory) => SyncFlags.GateLogin | SyncFlags.Bridges,
+                or nameof(SystemSettingsViewModel.HasLoadedCapabilities)
+                or nameof(SystemSettingsViewModel.SupportsServerInitiated)
+                or nameof(SystemSettingsViewModel.CanEditAutoSendReroll)
+                or nameof(SystemSettingsViewModel.CanEditAutoSendVisibility)
+                or nameof(SystemSettingsViewModel.SupportsHiddenDirectory) => SyncFlags.GateLogin | SyncFlags.Bridges | SyncFlags.PrefsPortal,
+            nameof(SystemSettingsViewModel.LoginDraftVersion) => SyncFlags.GateLogin | SyncFlags.DkCloud,
+            nameof(SystemSettingsViewModel.PortalDraftVersion)
+                or nameof(SystemSettingsViewModel.OpenableRelays)
+                or nameof(SystemSettingsViewModel.HasLoadedOpenableRelays) => SyncFlags.PrefsPortal,
+            nameof(SystemSettingsViewModel.AlertsDraftVersion) => SyncFlags.PrefsGeneral,
+            nameof(SystemSettingsViewModel.GateConfigDraftVersion) => SyncFlags.PrefsGateConfig,
+            nameof(SystemSettingsViewModel.IsDiscoveringDkCloud)
+                or nameof(SystemSettingsViewModel.IsCheckingSelectedConnTypeCaps)
+                or nameof(SystemSettingsViewModel.SelectedConnTypeSupportsDkCloud)
+                or nameof(SystemSettingsViewModel.SelectedConnTypeCapsError)
+                or nameof(SystemSettingsViewModel.CanEnableOrDiscoverSelectedDkCloud)
+                or nameof(SystemSettingsViewModel.DkCloudDiscoverError)
+                or nameof(SystemSettingsViewModel.LoginBaselineError) => SyncFlags.DkCloud,
             nameof(SystemSettingsViewModel.Transports)
-                or nameof(SystemSettingsViewModel.AvailableSerialBauds) => SyncFlags.ConnTypeOptions | SyncFlags.Bridges,
+                or nameof(SystemSettingsViewModel.AvailableSerialBauds)
+                or nameof(SystemSettingsViewModel.IsBridgeClaimAssignChecked)
+                or nameof(SystemSettingsViewModel.BridgeClaimAssignNotice) => SyncFlags.ConnTypeOptions | SyncFlags.Bridges,
             nameof(SystemSettingsViewModel.SupportsApb)
                 or nameof(SystemSettingsViewModel.SupportsElevators)
-                or nameof(SystemSettingsViewModel.AreaCodeModes) => SyncFlags.PrefsGateConfig,
+                or nameof(SystemSettingsViewModel.SupportsDirDigits)
+                or nameof(SystemSettingsViewModel.AreaCodeModes) => SyncFlags.GateConfigCaps,
             nameof(SystemSettingsViewModel.Prefs) =>
-                SyncFlags.PrefsGeneral | SyncFlags.PrefsPortal | SyncFlags.PrefsGateConfig | SyncFlags.Cameras | SyncFlags.RelayHolds,
+                SyncFlags.PrefsGeneral | SyncFlags.ExtraRecipients | SyncFlags.PrefsPortal | SyncFlags.PrefsGateConfig | SyncFlags.Cameras | SyncFlags.RelayHolds,
+            nameof(SystemSettingsViewModel.AlertRecipientRowsVersion) => SyncFlags.ExtraRecipients,
+            nameof(SystemSettingsViewModel.DeviceAssociationRowsVersion) => SyncFlags.PrefsGeneral,
+            nameof(SystemSettingsViewModel.HasPrefsBaseline)
+                or nameof(SystemSettingsViewModel.PrefsLoadError)
+                or nameof(SystemSettingsViewModel.HasPrefsLoadError) => SyncFlags.Status,
             nameof(SystemSettingsViewModel.RepeatedDeniedEnabled)
                 or nameof(SystemSettingsViewModel.RepeatedDeniedThreshold)
                 or nameof(SystemSettingsViewModel.RepeatedDeniedWindowMinutes) => SyncFlags.PrefsGeneral,
@@ -861,12 +1345,35 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         }
     }
 
+    private void OnLoginDraftSecretsCleared() =>
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _isSyncingGateLogin = true;
+            try
+            {
+                if (DksPasswordBox is not null && string.IsNullOrEmpty(_vm.LoginDraft.DksPassword))
+                {
+                    DksPasswordBox.Password = string.Empty;
+                }
+
+                if (MasterCodePasswordBox is not null && string.IsNullOrEmpty(_vm.LoginDraft.MasterCode))
+                {
+                    MasterCodePasswordBox.Password = string.Empty;
+                }
+            }
+            finally
+            {
+                _isSyncingGateLogin = false;
+            }
+        });
+
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
         await UiErrorGuard.RunAsync(async () =>
         {
-            await _vm.LoadAsync();
-            SyncFromVm(syncFormFields: true);
+            await _vm.RefreshAsync();
+            ApplySync(SyncFlags.All, forceRebuild: true);
+            NotifyDkCloudPropertiesChanged();
         }, msg => ErrorText = msg, "SystemSettingsControl.OnRefreshClick");
     }
 

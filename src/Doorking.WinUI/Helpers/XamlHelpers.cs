@@ -123,16 +123,11 @@ public static class XamlHelpers
     public static string FormatSendChangeSummary(string label, string change) =>
         string.IsNullOrWhiteSpace(change) ? label : $"{label} ({change})";
 
-    public static string FormatProfileBlockerSummary(string label, IReadOnlyList<SendFieldChangeDto>? fields)
-    {
-        if (fields is null || fields.Count == 0)
-        {
-            return label;
-        }
+    public static string FormatSendBlockerSummary(SendChangeDto? change, string message) =>
+        DkCloudHelper.FormatSendBlocker(change?.Label, message);
 
-        var names = string.Join(", ", fields.Select(f => f.Field).Where(s => !string.IsNullOrWhiteSpace(s)));
-        return string.IsNullOrWhiteSpace(names) ? label : $"{label}: {names}";
-    }
+    public static string FormatCloudConflictSummary(string kind, string? directoryCode, IReadOnlyList<string>? fields) =>
+        DkCloudHelper.FormatConflictItem(kind, directoryCode, fields);
 
     public static string FormatFallback(string? value, string? fallback) =>
         string.IsNullOrWhiteSpace(value) ? (fallback ?? string.Empty) : value;

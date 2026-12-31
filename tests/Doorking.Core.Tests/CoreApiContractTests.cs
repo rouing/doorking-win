@@ -84,29 +84,41 @@ public sealed class CoreApiContractTests
     [Fact]
     public async Task SystemSettings_SendsOnlyThePreferenceSectionBeingSaved()
     {
-        var stub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse("""{"adminPhone":"5550199"}"""));
+        var stub = new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse("""{"revision":"rev-2","adminPhone":"5550199"}"""));
         using var httpClient = new HttpClient(stub);
         using var locks = new BridgeAdminLockRegistry();
         var vm = new SystemSettingsViewModel(CreateApi(httpClient), locks)
         {
             GatePhone = "5550100",
-            Prefs = new GatePrefsDto { AdminPhone = "5550199", RequireStrongAdmin = true },
         };
+        vm.PrefsResource.AdoptRead(new GatePrefsDto
+        {
+            Revision = "rev-1",
+            AdminPhone = "5550199",
+            RequireStrongAdmin = true,
+            ResidentPortal = new ResidentPortalPrefsDto { Enabled = true, BuzzEnabled = true },
+        });
 
-        await vm.SavePortalPrefsAsync(new ResidentPortalPrefsUpdate { AllowRequests = false });
-        await vm.SaveDeviceAssociationAsync([]);
+        vm.SetPortalField("allowRequests", "false");
+        await vm.SavePortalEditsAsync();
+        vm.AddDeviceAssociationDraft(new DeviceRangeDto { Name = "Card", From = "100", To = "199" });
+        await vm.SaveDeviceAssociationEditsAsync();
 
         Assert.Collection(stub.Requests,
             request => AssertPrefsPatch(request, "residentPortal"),
             request => AssertPrefsPatch(request, "deviceAssociation"));
     }
-
     private static void AssertPrefsPatch(CapturedRequest request, string property)
     {
         Assert.Equal(HttpMethod.Put, request.Method);
         Assert.Equal("/api/gates/5550100/prefs", request.RequestUri!.AbsolutePath);
         using var json = JsonDocument.Parse(request.Body!);
-        Assert.Equal(property, Assert.Single(json.RootElement.EnumerateObject()).Name);
+        var names = json.RootElement.EnumerateObject()
+            .Select(p => p.Name)
+            .Where(name => name != "expectedRevision")
+            .ToArray();
+        Assert.Equal(new[] { property }, names);
+        Assert.True(json.RootElement.TryGetProperty("expectedRevision", out _));
     }
 
     private static DoorkingApiClient CreateApi(HttpClient httpClient) =>

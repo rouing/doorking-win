@@ -114,11 +114,7 @@ public sealed partial class BoardSettingsControl
         foreach (var card in _relayCards)
         {
             var r = card.Relay;
-            var labelKey = r.ToString(CultureInfo.InvariantCulture);
-            var existingName = relayLabels is not null && relayLabels.TryGetValue(labelKey, out var configured)
-                ? configured
-                : string.Empty;
-            card.NameBox.Text = existingName;
+            card.NameBox.Text = _vm.GetEffectiveRelayLabel(r);
 
             if (!card.IsEditableRelay)
             {
@@ -215,6 +211,16 @@ public sealed partial class BoardSettingsControl
                 MaxLength = _vm.RelayNameMaxLength,
             };
             AutomationProperties.SetAutomationId(nameBox, $"BoardRelayNameBox_{r}");
+            var capturedRelayForName = r;
+            nameBox.TextChanged += (_, _) =>
+            {
+                if (_isSyncingUi)
+                {
+                    return;
+                }
+
+                _vm.SetRelayNameDraft(capturedRelayForName, nameBox.Text);
+            };
             Grid.SetColumn(nameBox, 1);
             headerGrid.Children.Add(nameBox);
             _relayNameBoxes[r] = nameBox;
@@ -547,7 +553,15 @@ public sealed partial class BoardSettingsControl
     {
         await UiErrorGuard.RunAsync(async () =>
         {
-            var labels = new Dictionary<string, string>(_vm.Prefs?.RelayLabels ?? new Dictionary<string, string>(), StringComparer.Ordinal);
+            var labels = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (!_vm.IsSeries1812 && _vm.Prefs?.RelayLabels is { } savedLabels)
+            {
+                foreach (var (k, v) in savedLabels)
+                {
+                    labels[k] = v;
+                }
+            }
+
             foreach (var (relay, box) in _relayNameBoxes)
             {
                 var key = relay.ToString(CultureInfo.InvariantCulture);

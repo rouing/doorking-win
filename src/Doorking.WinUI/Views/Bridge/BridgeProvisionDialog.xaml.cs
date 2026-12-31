@@ -45,6 +45,7 @@ public sealed partial class BridgeProvisionDialog : UserControl, IDisposable
     ];
 
     private readonly SystemSettingsViewModel _settings;
+    private string? _claimAssignBasedOn;
     private readonly DoorkingApiClient _api;
     private readonly DialogService _dialogs;
     private readonly BridgeLanClient _lan = new();
@@ -68,9 +69,58 @@ public sealed partial class BridgeProvisionDialog : UserControl, IDisposable
     private bool _closed;
     private int _disposed;
 
+    private void OnLoginBaselineChanged(ResourceSnapshot<GateLoginDto> snapshot)
+    {
+        // Silently advance our captured revision on our own claim-and-assign answer so a second
+        // assigned claim in the same dialog uses the committed revision without warning.
+        if (snapshot.Origin == ResourceChangeOrigin.Save && snapshot.SubmittedTag is ClaimAssignSubmittedTag)
+        {
+            var ownRevision = snapshot.Revision;
+            if (DispatcherQueue is { } ownQueue)
+            {
+                ownQueue.TryEnqueue(() => _claimAssignBasedOn = ownRevision);
+            }
+            else
+            {
+                _claimAssignBasedOn = ownRevision;
+            }
+
+            return;
+        }
+
+        var nextRevision = snapshot.Revision;
+        if (DispatcherQueue is { } queue)
+        {
+            queue.TryEnqueue(() =>
+            {
+                if (string.IsNullOrWhiteSpace(_claimAssignBasedOn))
+                {
+                    // Initial baseline loaded after dialog opened; adopt silently.
+                    _claimAssignBasedOn = nextRevision;
+                    return;
+                }
+
+                if (string.Equals(_claimAssignBasedOn, nextRevision, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                _claimAssignBasedOn = nextRevision;
+                if (ClaimAssignToggle is { IsOn: true })
+                {
+                    ClaimAssignToggle.IsOn = false;
+                    ShowFeedback(InfoBarSeverity.Warning, "Connection settings changed elsewhere. Review and turn on Assign again if you still want to switch this gate.");
+                }
+            });
+        }
+    }
+
     public BridgeProvisionDialog(SystemSettingsViewModel settings, string? defaultServerHost)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _claimAssignBasedOn = _settings.DisplayedLoginRevision;
+        _settings.LoginResource.BaselineChanged += OnLoginBaselineChanged;
+        Unloaded += (_, _) => _settings.LoginResource.BaselineChanged -= OnLoginBaselineChanged;
         var services = App.CurrentApp.Services;
         _api = services.GetRequiredService<DoorkingApiClient>();
         _dialogs = services.GetRequiredService<DialogService>();
@@ -434,6 +484,7 @@ public sealed partial class BridgeProvisionDialog : UserControl, IDisposable
             return;
         }
 
+        _settings.LoginResource.BaselineChanged -= OnLoginBaselineChanged;
         _lan.Dispose();
         _lifetime.Dispose();
     }
@@ -641,6 +692,11 @@ public sealed partial class BridgeProvisionDialog : UserControl, IDisposable
                 return;
             }
 
+            // Capture assign choice and its revision before any async configure/polling wait so a
+            // foreign login snapshot arriving during the wait cannot downgrade or renew the choice.
+            var assign = ClaimAssignToggle.IsOn;
+            var basedOn = assign ? _claimAssignBasedOn : null;
+
             var configuredNow = false;
             if (IsUnlocked)
             {
@@ -680,10 +736,15 @@ public sealed partial class BridgeProvisionDialog : UserControl, IDisposable
                 return;
             }
 
-            var assign = ClaimAssignToggle.IsOn;
-            if (await _settings.ClaimBridgeAsync(info.DeviceId, name, code, assign, ct))
+            var claimResult = await _settings.ClaimBridgeAsync(info.DeviceId, name, code, assign, basedOn, ct);
+            if (claimResult == ClaimBridgeResult.Claimed)
             {
                 _lastSavedPayloadHash = null;
+                if (ClaimAssignToggle is not null)
+                {
+                    ClaimAssignToggle.IsOn = false;
+                }
+
                 ShowFeedback(
                     InfoBarSeverity.Success,
                     assign ? $"Registered bridge \"{name}\" and switched gate to Serial Bridge." : $"Registered bridge \"{name}\".");
@@ -692,6 +753,11 @@ public sealed partial class BridgeProvisionDialog : UserControl, IDisposable
             else
             {
                 ShowFeedback(InfoBarSeverity.Error, _settings.BridgeErrorMessage ?? "Could not claim the bridge.");
+                if (claimResult == ClaimBridgeResult.SettingsChanged && ClaimAssignToggle is not null)
+                {
+                    // Keep ClaimPanel open so the admin can retry against the refreshed revision.
+                    ClaimAssignToggle.IsOn = false;
+                }
             }
         });
 

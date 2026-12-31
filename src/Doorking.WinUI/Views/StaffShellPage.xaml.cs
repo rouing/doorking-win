@@ -74,10 +74,13 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private bool _isLoadingOlderTransactions;
     private bool _isRelaysBusy;
     private bool _isSendPreviewBusy;
-    private bool _hasWorkingCopyEdits;
+    private bool _hasUnsentOrPendingChanges;
+    private bool _canOfferSend;
+    private bool _canResetWorkingCopy;
     private bool _hasOlderTransactions;
     private bool _hasSendPreview;
     private string _bridgeUnsafeWarning = string.Empty;
+    private string _clockWarningNote = string.Empty;
     private bool _canConfirmSend;
     private string _linkOfflineText = string.Empty;
     private bool _supportsServerInitiated;
@@ -98,8 +101,36 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private string _jobErrorText = string.Empty;
     private bool _isOutOfBandConflict;
     private string _outOfBandErrorMessage = string.Empty;
+    private bool _hasCloudRecoveryBanner;
+    private string _cloudRecoveryErrorMessage = string.Empty;
+    private bool _canCloudRetry;
+    private bool _canCloudRepairInPortal;
+    private bool _canCloudCheckPull;
+    private bool _canCloudOverwrite;
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
+    private ContentDialog? _activeSendDialog;
+    private bool _activeSendDialogInvalidated;
+    private string? _activeSendDialogJobIdentity;
+    private string? _sendDialogNotice;
+
+    private static string JobIdentity(JobDto? job) =>
+        job is null
+            ? "none"
+            : $"{job.Id}|{job.State}|{job.StartedAt}|{job.FinishedAt}|{job.ErrorCode}|{job.Recovery}";
+
+    private void InvalidateActiveSendDialog(string notice)
+    {
+        if (_activeSendDialog is not { } openDialog)
+        {
+            return;
+        }
+
+        _activeSendDialogInvalidated = true;
+        _sendDialogNotice = notice;
+        openDialog.Hide();
+        ErrorText = notice;
+    }
 
     private ResidentRowDto? _selectedResident;
     private string _selectedResidentCode = string.Empty;
@@ -141,7 +172,8 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     public RangeObservableCollection<RelayDisplayItem> VisibleRelayItems { get; } = [];
     public RangeObservableCollection<RelayTimerDisplayItem> RelayTimerItems { get; } = [];
     public RangeObservableCollection<SendChangeDto> SendChangeItems { get; } = [];
-    public RangeObservableCollection<SendChangeDto> ProfileBlockerItems { get; } = [];
+    public RangeObservableCollection<SendBlockerDto> SendBlockerItems { get; } = [];
+    public RangeObservableCollection<CloudConflictItemDto> CloudConflictItems { get; } = [];
     public RangeObservableCollection<string> JobLogLines { get; } = [];
     public RangeObservableCollection<ResidentCardDisplayItem> SelectedResidentCards { get; } = [];
     public RangeObservableCollection<ResidentTransactionDisplayItem> SelectedResidentTransactions { get; } = [];
@@ -205,7 +237,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
     public bool IsAdmin => string.Equals(_shellVm.ActiveGate?.Role, "admin", StringComparison.OrdinalIgnoreCase);
     public bool CanAdminForceOverwrite => IsAdmin && IsOutOfBandConflict;
-    public bool HasProfileBlockers => ProfileBlockerItems.Count > 0;
+    public bool CanRetryCloudSendNow => SupportsServerInitiated && !IsBusy && !IsSendPreviewBusy;
+    public bool HasSendBlockers => SendBlockerItems.Count > 0;
+    public bool HasCloudConflicts => CloudConflictItems.Count > 0;
     public bool CanSwitchPortalMode => _shellVm.CanSwitchPortalMode;
     public bool ShowElevatorPages => _vm.ShowElevators;
     public bool IsTrackerEnabled => _vm.IsTrackerEnabled;
@@ -287,7 +321,10 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
         await UiErrorGuard.RunAsync(async () =>
         {
+            _vm.AttachResourceEvents();
             _vm.PropertyChanged += OnVmPropertyChanged;
+            _vm.GateInfoRefreshRequested += OnGateDataRefreshRequested;
+            _vm.GateEventApplied += OnGateEventApplied;
             _shellVm.PropertyChanged += OnShellVmPropertyChanged;
             ActualThemeChanged += OnActualThemeChanged;
 
@@ -315,6 +352,8 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         _transactionSearchDebounceTimer.Stop();
         _vm.StopLiveUpdates();
         _vm.PropertyChanged -= OnVmPropertyChanged;
+        _vm.GateInfoRefreshRequested -= OnGateDataRefreshRequested;
+        _vm.GateEventApplied -= OnGateEventApplied;
         _shellVm.PropertyChanged -= OnShellVmPropertyChanged;
         ActualThemeChanged -= OnActualThemeChanged;
         _vm.Dispose();
@@ -535,12 +574,14 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         }
     }
 
-    private void OnBoardSettingsPrefsUpdated(object? sender, GatePrefsDto prefs)
+
+    private async void OnBoardSettingsWorkingCopyChanged(object? sender, EventArgs e)
     {
-        _vm.Prefs = prefs;
-        BoardSettingsPaneControl?.UpdateExternalPrefs(prefs);
-        LiveRelaysSettingsControl?.UpdateExternalPrefs(prefs);
-        SyncFromVm(VmDirtyFlags.PrefsAndMeta | VmDirtyFlags.Relays | VmDirtyFlags.Details);
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.RefreshWorkingCopyStateAsync();
+            SyncFromVm();
+        }, msg => ErrorText = msg, "StaffShellPage.OnBoardSettingsWorkingCopyChanged");
     }
 
     private async void OnGateDataDeleted(object? sender, EventArgs e)
@@ -567,24 +608,94 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             SyncGateBranding();
         }, "StaffShellPage.OnGateBrandingChanged");
 
-    private async void OnGateDataRefreshRequested(object? sender, EventArgs e)
+    private void OnGateEventApplied(object? sender, GateEventPayload payload) =>
+        UiDispatcherHelper.RunOnUi(
+            DispatcherQueue,
+            () =>
+            {
+                _shellVm.ApplyGateEvent(_vm.GatePhone, payload);
+                InvalidateActiveSendDialog("Gate settings changed. Please review the changes again.");
+            },
+            "StaffShellPage.OnGateEventApplied");
+
+    private void OnCameraDataChanged(object? sender, EventArgs e) =>
+        UiDispatcherHelper.RunOnUi(
+            DispatcherQueue,
+            () => _ = RefreshCamerasOnlyAsync(),
+            "StaffShellPage.OnCameraDataChanged");
+
+    private async Task RefreshCamerasOnlyAsync()
     {
         await UiErrorGuard.RunAsync(async () =>
         {
-            await _vm.RefreshAsync();
-            if (_vm.Prefs is { } updatedPrefs)
+            await _vm.RefreshCamerasAsync();
+            SyncFromVm(VmDirtyFlags.Details);
+        }, msg => ErrorText = msg, "StaffShellPage.RefreshCamerasOnlyAsync");
+    }
+
+    private void OnGateDataRefreshRequested(object? sender, EventArgs e) =>
+        UiDispatcherHelper.RunOnUi(
+            DispatcherQueue,
+            () => _ = RefreshAllForGateChangeAsync(),
+            "StaffShellPage.OnGateDataRefreshRequested");
+
+    private async Task RefreshAllForGateChangeAsync()
+    {
+        var phone = _vm.GatePhone;
+        string? firstError = null;
+
+        if (!string.IsNullOrWhiteSpace(phone))
+        {
+            await UiErrorGuard.RunAsync(
+                () => _shellVm.RefreshActiveGateFromServerAsync(phone),
+                msg => firstError ??= msg,
+                "StaffShellPage.RefreshActiveGateFromServerAsync");
+        }
+
+        await UiErrorGuard.RunAsync(
+            () => _vm.RefreshAsync(),
+            msg => firstError ??= msg,
+            "StaffShellPage.RefreshWorkingCopy");
+
+        if (!string.IsNullOrWhiteSpace(phone))
+        {
+            if (BoardSettingsPaneControl is not null)
             {
-                BoardSettingsPaneControl?.UpdateExternalPrefs(updatedPrefs);
-                LiveRelaysSettingsControl?.UpdateExternalPrefs(updatedPrefs);
+                await UiErrorGuard.RunAsync(
+                    () => BoardSettingsPaneControl.EnsureLoadedAsync(phone, forceReload: true),
+                    msg => firstError ??= msg,
+                    "StaffShellPage.ReloadBoardSettings");
             }
 
-            SyncFromVm();
-        }, msg => ErrorText = msg, "StaffShellPage.OnGateDataRefreshRequested");
+            if (LiveRelaysSettingsControl is not null)
+            {
+                await UiErrorGuard.RunAsync(
+                    () => LiveRelaysSettingsControl.EnsureLoadedAsync(phone, forceReload: true),
+                    msg => firstError ??= msg,
+                    "StaffShellPage.ReloadLiveRelays");
+            }
+
+            if (SystemSettingsPaneControl is not null)
+            {
+                await UiErrorGuard.RunAsync(
+                    () => SystemSettingsPaneControl.ReloadGateLoginBaselineAsync(phone),
+                    msg => firstError ??= msg,
+                    "StaffShellPage.ReloadSystemSettingsBaseline");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(firstError))
+        {
+            ErrorText = firstError;
+        }
+
+        SyncFromVm();
     }
 
     private void OnErrorClosed(InfoBar sender, InfoBarClosedEventArgs args)
     {
         _vm.ErrorMessage = null;
+        _sendDialogNotice = null;
         ErrorText = string.Empty;
     }
 

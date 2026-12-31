@@ -13,6 +13,7 @@ public abstract record GateStreamEvent
 {
     public sealed record JobUpdate(JobDto Job) : GateStreamEvent;
     public sealed record StatusUpdate(PortalStatusReply Status) : GateStreamEvent;
+    public sealed record GateUpdate(GateEventPayload Gate, bool IsInitialOnConnect) : GateStreamEvent;
 }
 
 /// <summary>
@@ -53,6 +54,7 @@ public sealed class GateSseClient
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         var path = $"api/gates/{Uri.EscapeDataString(phone)}/events";
+        var seenAnyGateEvent = false;
         await foreach (var item in StreamRawAsync(path, ct).ConfigureAwait(false))
         {
             if (string.Equals(item.EventType, "job", StringComparison.Ordinal))
@@ -69,6 +71,16 @@ public sealed class GateSseClient
                 if (status is not null)
                 {
                     yield return new GateStreamEvent.StatusUpdate(status);
+                }
+            }
+            else if (string.Equals(item.EventType, "gate", StringComparison.Ordinal))
+            {
+                var payload = TryDeserializeGate(item.Data);
+                if (payload is not null)
+                {
+                    var isInitial = !seenAnyGateEvent;
+                    seenAnyGateEvent = true;
+                    yield return new GateStreamEvent.GateUpdate(payload, isInitial);
                 }
             }
         }
@@ -248,6 +260,18 @@ public sealed class GateSseClient
         try
         {
             return JsonSerializer.Deserialize(data, DoorkingJsonContext.Default.PortalStatusReply);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static GateEventPayload? TryDeserializeGate(string data)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize(data, DoorkingJsonContext.Default.GateEventPayload);
         }
         catch (JsonException)
         {

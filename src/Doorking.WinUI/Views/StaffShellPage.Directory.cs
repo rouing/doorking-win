@@ -214,6 +214,7 @@ public sealed partial class StaffShellPage
             if (SetField(ref _isBusy, value))
             {
                 OnPropertyChanged(nameof(CanAdminForceOverwrite));
+                OnPropertyChanged(nameof(CanRetryCloudSendNow));
             }
         }
     }
@@ -238,16 +239,35 @@ public sealed partial class StaffShellPage
             if (SetField(ref _isSendPreviewBusy, value))
             {
                 OnPropertyChanged(nameof(CanPreviewSend));
+                OnPropertyChanged(nameof(CanRetryCloudSendNow));
             }
         }
     }
 
-    public bool CanPreviewSend => SupportsServerInitiated && !IsSendPreviewBusy;
+    public bool CanPreviewSend => SupportsServerInitiated && !IsSendPreviewBusy && _canOfferSend;
 
-    public bool HasWorkingCopyEdits
+    public bool HasUnsentOrPendingChanges
     {
-        get => _hasWorkingCopyEdits;
-        private set => SetField(ref _hasWorkingCopyEdits, value);
+        get => _hasUnsentOrPendingChanges;
+        private set => SetField(ref _hasUnsentOrPendingChanges, value);
+    }
+
+    public bool CanOfferSend
+    {
+        get => _canOfferSend;
+        private set
+        {
+            if (SetField(ref _canOfferSend, value))
+            {
+                OnPropertyChanged(nameof(CanPreviewSend));
+            }
+        }
+    }
+
+    public bool CanResetWorkingCopy
+    {
+        get => _canResetWorkingCopy;
+        private set => SetField(ref _canResetWorkingCopy, value);
     }
 
     public bool HasOlderTransactions
@@ -270,6 +290,20 @@ public sealed partial class StaffShellPage
 
     public bool HasBridgeUnsafeWarning => _bridgeUnsafeWarning.Length > 0;
 
+    public string ClockWarningNote
+    {
+        get => _clockWarningNote;
+        private set
+        {
+            if (SetField(ref _clockWarningNote, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasClockWarning));
+            }
+        }
+    }
+
+    public bool HasClockWarning => _clockWarningNote.Length > 0;
+
     public bool CanConfirmSend
     {
         get => _canConfirmSend;
@@ -282,7 +316,7 @@ public sealed partial class StaffShellPage
         }
     }
 
-    public bool CanConfirmSendNow => SupportsServerInitiated && WritesEnabled && _canConfirmSend && !HasProfileBlockers;
+    public bool CanConfirmSendNow => SupportsServerInitiated && WritesEnabled && _canConfirmSend && !HasSendBlockers;
 
     public bool IsOutOfBandConflict
     {
@@ -300,6 +334,42 @@ public sealed partial class StaffShellPage
     {
         get => _outOfBandErrorMessage;
         private set => SetField(ref _outOfBandErrorMessage, value ?? string.Empty);
+    }
+
+    public bool HasCloudRecoveryBanner
+    {
+        get => _hasCloudRecoveryBanner;
+        private set => SetField(ref _hasCloudRecoveryBanner, value);
+    }
+
+    public string CloudRecoveryErrorMessage
+    {
+        get => _cloudRecoveryErrorMessage;
+        private set => SetField(ref _cloudRecoveryErrorMessage, value ?? string.Empty);
+    }
+
+    public bool CanCloudRetry
+    {
+        get => _canCloudRetry;
+        private set => SetField(ref _canCloudRetry, value);
+    }
+
+    public bool CanCloudRepairInPortal
+    {
+        get => _canCloudRepairInPortal;
+        private set => SetField(ref _canCloudRepairInPortal, value);
+    }
+
+    public bool CanCloudCheckPull
+    {
+        get => _canCloudCheckPull;
+        private set => SetField(ref _canCloudCheckPull, value);
+    }
+
+    public bool CanCloudOverwrite
+    {
+        get => _canCloudOverwrite;
+        private set => SetField(ref _canCloudOverwrite, value);
     }
 
     public string LinkOfflineText
@@ -332,6 +402,7 @@ public sealed partial class StaffShellPage
             {
                 OnPropertyChanged(nameof(CanPreviewSend));
                 OnPropertyChanged(nameof(CanConfirmSendNow));
+                OnPropertyChanged(nameof(CanRetryCloudSendNow));
             }
         }
     }

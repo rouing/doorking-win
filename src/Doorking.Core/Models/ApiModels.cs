@@ -239,6 +239,25 @@ public sealed record GateConfigDto
     public string Interface1816 { get; set; } = "N";
 }
 
+/// <summary>Partial patch for <c>gateConfig</c>; null properties are omitted from JSON.</summary>
+public sealed record GateConfigPatchDto
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SiteName { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MemorySize { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AreaCodes { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AntiPassBack { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Interface1816 { get; set; }
+}
+
 public sealed record GateBranding
 {
     public GateBranding()
@@ -468,6 +487,49 @@ public static class SystemFamilies
 public static class JobErrorCodes
 {
     public const string BoardChangedOutOfBand = "BOARD_CHANGED_OUT_OF_BAND";
+    public const string CloudStateConflict = "CLOUD_STATE_CONFLICT";
+    public const string CloudPartialApply = "CLOUD_PARTIAL_APPLY";
+    public const string CloudTransmitUnknown = "CLOUD_TRANSMIT_UNKNOWN";
+}
+
+public static class CloudRecoveryActions
+{
+    public const string Overwrite = "overwrite";
+    public const string Retry = "retry";
+    public const string RepairInPortal = "repair_in_portal";
+    public const string CheckPull = "check_pull";
+
+    public static string? Normalize(string? value) => value switch
+    {
+        Overwrite => Overwrite,
+        Retry => Retry,
+        RepairInPortal => RepairInPortal,
+        CheckPull => CheckPull,
+        _ => null,
+    };
+}
+
+public static class SendBlockerSources
+{
+    public const string BoardProfile = "board_profile";
+    public const string DkCloud = "dk_cloud";
+}
+
+public sealed record CloudConflictItemDto
+{
+    [JsonPropertyName("kind")]
+    public string Kind { get; set; } = string.Empty;
+
+    [JsonPropertyName("directoryCode")]
+    public string? DirectoryCode { get; set; }
+
+    [JsonPropertyName("fields")]
+    [AllowNull]
+    public IReadOnlyList<string> Fields
+    {
+        get;
+        set => field = value ?? [];
+    } = [];
 }
 
 public sealed record BoardModelInfoDto
@@ -635,6 +697,10 @@ public sealed record TransportsInfo
     [JsonPropertyName("radioUpdateEnabled")]
     public bool RadioUpdateEnabled { get; set; }
 
+    /// <summary>True when the DK Cloud web sidecar transport is configured and enabled on this server.</summary>
+    [JsonPropertyName("cloudWebEnabled")]
+    public bool CloudWebEnabled { get; set; }
+
     public bool Equals(TransportsInfo? other) =>
         other is not null
         && NetworkEnabled == other.NetworkEnabled
@@ -642,9 +708,17 @@ public sealed record TransportsInfo
         && BridgeEnabled == other.BridgeEnabled
         && BridgeHost == other.BridgeHost
         && RadioUpdateEnabled == other.RadioUpdateEnabled
+        && CloudWebEnabled == other.CloudWebEnabled
         && AllowedPorts.SequenceEqual(other.AllowedPorts);
 
-    public override int GetHashCode() => HashCode.Combine(NetworkEnabled, SerialEnabled, AllowedPorts.Count, BridgeEnabled, BridgeHost, RadioUpdateEnabled);
+    public override int GetHashCode() => HashCode.Combine(
+        NetworkEnabled,
+        SerialEnabled,
+        AllowedPorts.Count,
+        BridgeEnabled,
+        BridgeHost,
+        RadioUpdateEnabled,
+        CloudWebEnabled);
 }
 
 /// <summary>What the gate's connection type allows.</summary>
@@ -693,7 +767,9 @@ public sealed record GateCapabilities
         bool supportsMemPlus = false,
         bool supportsRelay0 = false,
         bool localRelays = false,
-        string? liveRelaysMessage = null)
+        string? liveRelaysMessage = null,
+        bool supportsDkCloud = false,
+        bool supportsLocalSerialSend = false)
     {
         LiveRelays = liveRelays;
         FullImageSync = fullImageSync;
@@ -731,6 +807,8 @@ public sealed record GateCapabilities
         SupportsRelay0 = supportsRelay0;
         LocalRelays = localRelays;
         LiveRelaysMessage = liveRelaysMessage;
+        SupportsDkCloud = supportsDkCloud;
+        SupportsLocalSerialSend = supportsLocalSerialSend;
     }
 
     public bool LiveRelays { get; init; }
@@ -834,6 +912,12 @@ public sealed record GateCapabilities
     [JsonPropertyName("liveRelaysMessage")]
     public string? LiveRelaysMessage { get; init; }
 
+    [JsonPropertyName("supportsDkCloud")]
+    public bool SupportsDkCloud { get; init; }
+
+    [JsonPropertyName("supportsLocalSerialSend")]
+    public bool SupportsLocalSerialSend { get; init; }
+
     // Unknown or blank capability names stay visible so newer server rows are not hidden.
     public bool SupportsCapability(string? capabilityName) => capabilityName?.Trim() switch
     {
@@ -858,6 +942,8 @@ public sealed record GateCapabilities
         "supportsDownloadStamps" => SupportsDownloadStamps,
         "liveRelays" => LiveRelays,
         "localRelays" => LocalRelays,
+        "supportsDkCloud" => SupportsDkCloud,
+        "supportsLocalSerialSend" => SupportsLocalSerialSend,
         _ => true,
     };
 
@@ -896,6 +982,8 @@ public sealed record GateCapabilities
         && SupportsRelay0 == other.SupportsRelay0
         && LocalRelays == other.LocalRelays
         && string.Equals(LiveRelaysMessage, other.LiveRelaysMessage, StringComparison.Ordinal)
+        && SupportsDkCloud == other.SupportsDkCloud
+        && SupportsLocalSerialSend == other.SupportsLocalSerialSend
         && AllowedConnTypes.SequenceEqual(other.AllowedConnTypes, StringComparer.Ordinal)
         && AreaCodeModes.SequenceEqual(other.AreaCodeModes)
         && SerialBauds.SequenceEqual(other.SerialBauds);
@@ -936,6 +1024,8 @@ public sealed record GateCapabilities
         hash.Add(SupportsRelay0);
         hash.Add(LocalRelays);
         hash.Add(LiveRelaysMessage, StringComparer.Ordinal);
+        hash.Add(SupportsDkCloud);
+        hash.Add(SupportsLocalSerialSend);
         foreach (var connType in AllowedConnTypes)
         {
             hash.Add(connType, StringComparer.Ordinal);
@@ -1064,6 +1154,9 @@ public sealed record GateInfoDto
 
     [JsonPropertyName("memPlus")]
     public string? MemPlus { get; set; }
+
+    [JsonPropertyName("dkCloudEnabled")]
+    public bool DkCloudEnabled { get; set; }
 
     [JsonIgnore]
     public bool CanLeave => !string.Equals(Role, "resident", StringComparison.OrdinalIgnoreCase);
@@ -1616,6 +1709,13 @@ public sealed record WorkingCopyCacheDto
 {
     public bool Exists { get; set; }
     public bool Edited { get; set; }
+
+    [JsonPropertyName("portalReconcilePending")]
+    public bool PortalReconcilePending { get; set; }
+
+    [JsonPropertyName("nonBinaryPending")]
+    public bool NonBinaryPending { get; set; }
+
     public IReadOnlyList<ConflictViewDto> Conflicts { get; set; } = [];
 }
 
@@ -1676,6 +1776,9 @@ public sealed record DataReply
 
 public sealed record JobDto
 {
+    [JsonPropertyName("id")]
+    public string? Id { get; set; }
+
     public string State { get; set; } = "idle";
     public string? What { get; set; }
     public string? PhoneNumber { get; set; }
@@ -1688,6 +1791,17 @@ public sealed record JobDto
     [JsonPropertyName("errorCode")]
     public string? ErrorCode { get; set; }
 
+    [JsonPropertyName("recovery")]
+    public string? Recovery { get; set; }
+
+    [JsonPropertyName("conflicts")]
+    [AllowNull]
+    public IReadOnlyList<CloudConflictItemDto> Conflicts
+    {
+        get;
+        set => field = value ?? [];
+    } = [];
+
     public bool Adding { get; set; }
     public bool BusyElsewhere { get; set; }
 
@@ -1699,6 +1813,18 @@ public sealed record JobDto
 public sealed record JobEventPayload
 {
     public JobDto? Job { get; set; }
+}
+
+public sealed record GateEventPayload
+{
+    [JsonPropertyName("connType")]
+    public string? ConnType { get; set; }
+
+    [JsonPropertyName("dkCloudEnabled")]
+    public bool DkCloudEnabled { get; set; }
+
+    [JsonPropertyName("capabilities")]
+    public GateCapabilities? Capabilities { get; set; }
 }
 
 // Relay status entry; on 1812 boards code "2" (state "Unknown") indicates an expansion relay comm error.
@@ -1762,6 +1888,21 @@ public sealed record SendChangeDto
     public IReadOnlyList<SendFieldChangeDto> Fields { get; set; } = [];
 }
 
+public sealed record SendBlockerDto
+{
+    [JsonPropertyName("source")]
+    public string Source { get; set; } = string.Empty;
+
+    [JsonPropertyName("code")]
+    public string Code { get; set; } = string.Empty;
+
+    [JsonPropertyName("change")]
+    public SendChangeDto? Change { get; set; }
+
+    [JsonPropertyName("message")]
+    public string Message { get; set; } = string.Empty;
+}
+
 public sealed record SendPreviewDto
 {
     public Dictionary<string, List<int>> ChangedBlocks { get; set; } = [];
@@ -1772,13 +1913,25 @@ public sealed record SendPreviewDto
     [JsonPropertyName("bridgeUnsafeSection")]
     public string? BridgeUnsafeSection { get; set; }
 
-    [JsonPropertyName("profileBlockers")]
+    [JsonPropertyName("sendBlockers")]
     [AllowNull]
-    public IReadOnlyList<SendChangeDto> ProfileBlockers
+    public IReadOnlyList<SendBlockerDto> SendBlockers
     {
         get;
         set => field = value ?? [];
     } = [];
+
+    [JsonPropertyName("portalReconcilePending")]
+    public bool PortalReconcilePending { get; set; }
+
+    [JsonPropertyName("nonBinaryPending")]
+    public bool NonBinaryPending { get; set; }
+
+    [JsonPropertyName("clockWarning")]
+    public bool ClockWarning { get; set; }
+
+    [JsonPropertyName("diffHash")]
+    public string? DiffHash { get; set; }
 }
 
 public sealed record SendGateRequest
@@ -1788,10 +1941,11 @@ public sealed record SendGateRequest
     }
 
     [JsonConstructor]
-    public SendGateRequest(bool confirm = true, bool? forceOverwrite = null)
+    public SendGateRequest(bool confirm = true, bool? forceOverwrite = null, string? expectedDiffHash = null)
     {
         Confirm = confirm;
         ForceOverwrite = forceOverwrite;
+        ExpectedDiffHash = expectedDiffHash;
     }
 
     [JsonPropertyName("confirm")]
@@ -1800,6 +1954,10 @@ public sealed record SendGateRequest
     [JsonPropertyName("forceOverwrite")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? ForceOverwrite { get; set; }
+
+    [JsonPropertyName("expectedDiffHash")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExpectedDiffHash { get; set; }
 }
 
 public sealed record ConfirmRequest
@@ -2337,7 +2495,9 @@ public sealed record AddGateRequest
         string? systemFamily = null,
         string? boardModel = null,
         string? boardRevision = null,
-        string? memPlus = null)
+        string? memPlus = null,
+        bool? dkCloudEnabled = null,
+        string? dkCloudEntrySystemId = null)
     {
         BridgeDevice = bridgeDevice;
         BridgeClaimCode = bridgeClaimCode;
@@ -2357,6 +2517,8 @@ public sealed record AddGateRequest
         BoardModel = boardModel;
         BoardRevision = boardRevision;
         MemPlus = memPlus;
+        DkCloudEnabled = dkCloudEnabled;
+        DkCloudEntrySystemId = dkCloudEntrySystemId;
     }
 
     /// <summary>Optional for direct links or when <see cref="DksPhone"/> is given (the server then allocates a key).</summary>
@@ -2426,6 +2588,14 @@ public sealed record AddGateRequest
     [JsonPropertyName("memPlus")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? MemPlus { get; set; }
+
+    [JsonPropertyName("dkCloudEnabled")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? DkCloudEnabled { get; set; }
+
+    [JsonPropertyName("dkCloudEntrySystemId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DkCloudEntrySystemId { get; set; }
 }
 
 public sealed record GateAddStatusReply
@@ -2543,15 +2713,15 @@ public sealed record ResidentPortalPrefsDto
 {
     public bool Enabled { get; set; }
     public bool BuzzEnabled { get; set; }
-    public List<int> BuzzRelays { get; set; } = [];
-    public int PulseSeconds { get; set; } = 2;
-    public int MaxRerollsPerDay { get; set; } = 1;
+    public List<int>? BuzzRelays { get; set; }
+    public int PulseSeconds { get; set; } = 4;
+    public int MaxRerollsPerDay { get; set; } = 2;
     public bool AutoSendReroll { get; set; }
 
     [JsonPropertyName("autoSendVisibility")]
     public bool AutoSendVisibility { get; set; }
 
-    public bool ShowSnapshots { get; set; } = true;
+    public bool ShowSnapshots { get; set; }
     public bool AllowRequests { get; set; } = true;
     public bool RequirePasskeyForBuzz { get; set; }
 
@@ -2574,8 +2744,13 @@ public sealed record GateTrackerDto
 
 public sealed record TrackerPrefsUpdate(bool? Enabled = null, bool? Tracker1 = null, bool? Tracker2 = null);
 
+public sealed record FeaturesPrefsUpdate(bool? Floors = null, bool? Elevators = null);
+
 public sealed record GatePrefsDto
 {
+    [JsonPropertyName("revision")]
+    public string? Revision { get; set; }
+
     public Dictionary<string, string> RelayLabels { get; set; } = [];
     public List<DeviceRangeDto> DeviceAssociation { get; set; } = [];
     public GateConfigDto? GateConfig { get; set; }
@@ -2609,10 +2784,14 @@ public sealed record ResidentPortalPrefsUpdate
 
 public sealed record GatePrefsUpdate
 {
+    [JsonPropertyName("expectedRevision")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExpectedRevision { get; set; }
+
     public Dictionary<string, string>? RelayLabels { get; set; }
     public List<DeviceRangeDto>? DeviceAssociation { get; set; }
-    public GateConfigDto? GateConfig { get; set; }
-    public GateFeaturesDto? Features { get; set; }
+    public GateConfigPatchDto? GateConfig { get; set; }
+    public FeaturesPrefsUpdate? Features { get; set; }
     public TrackerPrefsUpdate? Tracker { get; set; }
     public string? AdminPhone { get; set; }
     public bool? RequireStrongAdmin { get; set; }
@@ -3178,6 +3357,9 @@ public sealed record GateSettingRowDto
 
 public sealed record SettingsReply
 {
+    [JsonPropertyName("revision")]
+    public string? Revision { get; set; }
+
     public string Pulled { get; set; } = string.Empty;
     public string Saved { get; set; } = string.Empty;
     public IReadOnlyList<GateSettingRowDto> Fields { get; set; } = [];
@@ -3191,11 +3373,17 @@ public sealed record SettingsReply
 
 public sealed record SettingsSaveReply
 {
+    [JsonPropertyName("revision")]
+    public string? Revision { get; set; }
+
     public IReadOnlyList<int> ChangedBlocks { get; set; } = [];
 }
 
 public sealed record GateLoginDto
 {
+    [JsonPropertyName("revision")]
+    public string? Revision { get; set; }
+
     public string DksUser { get; set; } = string.Empty;
     public bool DksPasswordSet { get; set; }
 
@@ -3254,6 +3442,12 @@ public sealed record GateLoginDto
         get;
         set => field = value ?? [];
     } = [];
+
+    [JsonPropertyName("dkCloudEnabled")]
+    public bool DkCloudEnabled { get; set; }
+
+    [JsonPropertyName("dkCloudEntrySystemId")]
+    public string? DkCloudEntrySystemId { get; set; }
 }
 
 /// <summary>
@@ -3264,6 +3458,16 @@ public sealed record GateLoginUpdateReply
 {
     public bool Changed { get; set; }
     public bool Checking { get; set; }
+
+    [JsonPropertyName("jobId")]
+    public string? JobId { get; set; }
+
+    [JsonPropertyName("revision")]
+    public string? Revision { get; set; }
+
+    /// <summary>Full login snapshot decoded from the HTTP 200 or 202 response body when present.</summary>
+    [JsonIgnore]
+    public GateLoginDto? Login { get; set; }
 }
 
 public sealed record GateLoginUpdateRequest
@@ -3286,7 +3490,10 @@ public sealed record GateLoginUpdateRequest
         string? bridgeDevice = null,
         string? boardModel = null,
         string? boardRevision = null,
-        string? memPlus = null)
+        string? memPlus = null,
+        bool? dkCloudEnabled = null,
+        string? dkCloudEntrySystemId = null,
+        string? expectedRevision = null)
     {
         BridgeDevice = bridgeDevice;
         DksUser = dksUser;
@@ -3301,6 +3508,9 @@ public sealed record GateLoginUpdateRequest
         BoardModel = boardModel;
         BoardRevision = boardRevision;
         MemPlus = memPlus;
+        DkCloudEnabled = dkCloudEnabled;
+        DkCloudEntrySystemId = dkCloudEntrySystemId;
+        ExpectedRevision = expectedRevision;
     }
 
     /// <summary>Null keeps the saved DKS user (direct links store none).</summary>
@@ -3356,6 +3566,21 @@ public sealed record GateLoginUpdateRequest
     [JsonPropertyName("memPlus")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? MemPlus { get; set; }
+
+    /// <summary>Nullable patch field; omitted from JSON when null.</summary>
+    [JsonPropertyName("dkCloudEnabled")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? DkCloudEnabled { get; set; }
+
+    /// <summary>Nullable patch field; omitted from JSON when null.</summary>
+    [JsonPropertyName("dkCloudEntrySystemId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DkCloudEntrySystemId { get; set; }
+
+    /// <summary>Optimistic concurrency revision from the loaded login baseline; omitted when null.</summary>
+    [JsonPropertyName("expectedRevision")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExpectedRevision { get; set; }
 }
 
 public sealed record GateUsersReply
@@ -4289,6 +4514,9 @@ public sealed record BridgeReply
 {
     [JsonPropertyName("bridge")]
     public BridgeDeviceInfo? Bridge { get; set; }
+
+    [JsonPropertyName("login")]
+    public GateLoginDto? Login { get; set; }
 }
 
 /// <summary>Body of <c>POST .../bridges</c>: claims a pending bridge for the gate (<c>AC-3</c>).</summary>
@@ -4306,6 +4534,11 @@ public sealed record ClaimBridgeRequest
     /// <summary>Also switch the gate's connection to this bridge.</summary>
     [JsonPropertyName("assign")]
     public bool Assign { get; set; }
+
+    /// <summary>Login revision when <see cref="Assign"/> is true; omitted when registering without assignment.</summary>
+    [JsonPropertyName("expectedRevision")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExpectedRevision { get; set; }
 }
 
 public sealed record RenameBridgeRequest
@@ -5721,4 +5954,92 @@ public sealed record DeleteAccountResponse
 {
     [JsonPropertyName("deleted")]
     public bool Deleted { get; set; }
+}
+
+public sealed record DkCloudDiscoverSystemDto
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("systemPhone")]
+    public string SystemPhone { get; set; } = string.Empty;
+
+    [JsonPropertyName("permission")]
+    public string Permission { get; set; } = string.Empty;
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
+
+    [JsonPropertyName("matched")]
+    public bool Matched { get; set; }
+}
+
+public sealed record DkCloudDiscoverReply
+{
+    [JsonPropertyName("systems")]
+    [AllowNull]
+    public IReadOnlyList<DkCloudDiscoverSystemDto> Systems
+    {
+        get;
+        set => field = value ?? [];
+    } = [];
+}
+
+public sealed record AddGateDkCloudDiscoverRequest
+{
+    public AddGateDkCloudDiscoverRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public AddGateDkCloudDiscoverRequest(
+        string dksUser,
+        string dksPassword,
+        string? phoneNumber = null,
+        string? masterCode = null)
+    {
+        DksUser = dksUser;
+        DksPassword = dksPassword;
+        PhoneNumber = phoneNumber;
+        MasterCode = masterCode;
+    }
+
+    [JsonPropertyName("dksUser")]
+    public string DksUser { get; set; } = string.Empty;
+
+    [JsonPropertyName("dksPassword")]
+    public string DksPassword { get; set; } = string.Empty;
+
+    [JsonPropertyName("phoneNumber")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PhoneNumber { get; set; }
+
+    [JsonPropertyName("masterCode")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MasterCode { get; set; }
+}
+
+public sealed record EditGateDkCloudDiscoverRequest
+{
+    public EditGateDkCloudDiscoverRequest()
+    {
+    }
+
+    [JsonConstructor]
+    public EditGateDkCloudDiscoverRequest(string? dksUser = null, string? dksPassword = null)
+    {
+        DksUser = dksUser;
+        DksPassword = dksPassword;
+    }
+
+    [JsonPropertyName("dksUser")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DksUser { get; set; }
+
+    [JsonPropertyName("dksPassword")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DksPassword { get; set; }
 }

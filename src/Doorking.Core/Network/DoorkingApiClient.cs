@@ -626,6 +626,35 @@ public sealed class DoorkingApiClient
             DoorkingJsonContext.Default.OkResponse,
             ct);
 
+    public Task<DkCloudDiscoverReply> DiscoverDkCloudForNewGateAsync(
+        AddGateDkCloudDiscoverRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return SendJsonAsync(
+            HttpMethod.Post,
+            "api/gates/dk-cloud/discover",
+            request,
+            DoorkingJsonContext.Default.AddGateDkCloudDiscoverRequest,
+            DoorkingJsonContext.Default.DkCloudDiscoverReply,
+            ct);
+    }
+
+    public Task<DkCloudDiscoverReply> DiscoverDkCloudForGateAsync(
+        string phone,
+        EditGateDkCloudDiscoverRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return SendJsonAsync(
+            HttpMethod.Post,
+            $"api/gates/{EscapeSegment(phone)}/dk-cloud/discover",
+            request,
+            DoorkingJsonContext.Default.EditGateDkCloudDiscoverRequest,
+            DoorkingJsonContext.Default.DkCloudDiscoverReply,
+            ct);
+    }
+
     public Task<SendPreviewDto> PreviewSendAsync(string phone, CancellationToken ct = default) =>
         SendJsonAsync(
             HttpMethod.Get,
@@ -633,11 +662,18 @@ public sealed class DoorkingApiClient
             DoorkingJsonContext.Default.SendPreviewDto,
             ct);
 
-    public Task<OkResponse> StartSendAsync(string phone, bool forceOverwrite = false, CancellationToken ct = default) =>
+    public Task<OkResponse> StartSendAsync(
+        string phone,
+        bool forceOverwrite = false,
+        string? expectedDiffHash = null,
+        CancellationToken ct = default) =>
         SendJsonAsync(
             HttpMethod.Post,
             $"api/gates/{EscapeSegment(phone)}/send",
-            new SendGateRequest(true, forceOverwrite ? true : null),
+            new SendGateRequest(
+                true,
+                forceOverwrite ? true : null,
+                string.IsNullOrWhiteSpace(expectedDiffHash) ? null : expectedDiffHash),
             DoorkingJsonContext.Default.SendGateRequest,
             DoorkingJsonContext.Default.OkResponse,
             ct);
@@ -1155,13 +1191,20 @@ public sealed class DoorkingApiClient
     public Task<SettingsSaveReply> SaveSettingsAsync(
         string phone,
         Dictionary<string, string> changes,
+        string? expectedRevision = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(changes);
+        var payload = string.IsNullOrWhiteSpace(expectedRevision)
+            ? changes
+            : new Dictionary<string, string>(changes, StringComparer.Ordinal)
+            {
+                ["expectedRevision"] = expectedRevision,
+            };
         return SendJsonAsync(
             HttpMethod.Put,
             $"api/gates/{EscapeSegment(phone)}/settings",
-            changes,
+            payload,
             DoorkingJsonContext.Default.DictionaryStringString,
             DoorkingJsonContext.Default.SettingsSaveReply,
             ct);
@@ -1193,6 +1236,7 @@ public sealed class DoorkingApiClient
         await EnsureSuccessAsync(response, ct).ConfigureAwait(false);
 
         GateLoginUpdateReply? reply = null;
+        GateLoginDto? login = null;
         var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(body))
         {
@@ -1204,9 +1248,35 @@ public sealed class DoorkingApiClient
             {
                 reply = null;
             }
+
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object
+                    && (doc.RootElement.TryGetProperty("connType", out _)
+                        || doc.RootElement.TryGetProperty("dksUser", out _)
+                        || doc.RootElement.TryGetProperty("dksPhone", out _)))
+                {
+                    login = JsonSerializer.Deserialize(body, DoorkingJsonContext.Default.GateLoginDto);
+                }
+            }
+            catch (JsonException)
+            {
+                login = null;
+            }
         }
 
         reply ??= new GateLoginUpdateReply();
+        if (login is not null && !string.IsNullOrWhiteSpace(reply.Revision) && string.IsNullOrWhiteSpace(login.Revision))
+        {
+            login.Revision = reply.Revision;
+        }
+
+        if (login is not null)
+        {
+            reply = reply with { Login = login, Revision = reply.Revision ?? login.Revision };
+        }
+
         return response.StatusCode == System.Net.HttpStatusCode.Accepted && !reply.Checking
             ? reply with { Checking = true }
             : reply;

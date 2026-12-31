@@ -123,7 +123,8 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public event EventHandler<GatePrefsDto>? PrefsUpdated;
+
+    public event EventHandler? WorkingCopyChanged;
 
     public bool IsSelectorBarVisible
     {
@@ -210,6 +211,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
     public bool HasFields => _vm.AllFields.Count > 0;
     public bool IsEmptyState => !IsBusy && _vm.AllFields.Count == 0;
+    public bool ReloadRequired => _vm.ReloadRequired;
 
     public bool IsBusy
     {
@@ -298,7 +300,16 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
         _loadedPhone = gatePhone;
         _displayModeInitialized = false;
-        await _vm.LoadAsync(gatePhone);
+        if (forceReload)
+        {
+            _vm.GatePhone = gatePhone;
+            await _vm.RefreshAsync();
+        }
+        else
+        {
+            await _vm.LoadAsync(gatePhone);
+        }
+
         MarkAllSectionsDirty();
         SyncHeaderFromVm();
         NotifyModeChanged();
@@ -446,21 +457,6 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         _schemaGroupsSignature = string.Empty;
         ApplyActiveSection(sectionTag);
         if (IsLoaded && IsSeries1812SchemaMode)
-        {
-            SyncCurrentView();
-        }
-    }
-
-    public void UpdateExternalPrefs(GatePrefsDto? prefs)
-    {
-        if (prefs is null)
-        {
-            return;
-        }
-
-        _vm.Prefs = prefs;
-        MarkAllSectionsDirty();
-        if (IsLoaded && _vm.AllFields.Count > 0)
         {
             SyncCurrentView();
         }
@@ -627,8 +623,9 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        _vm.AttachResourceEvents();
         _vm.PropertyChanged += OnVmPropertyChanged;
-        _vm.PrefsUpdated += OnVmPrefsUpdated;
+        _vm.WorkingCopyChanged += OnVmWorkingCopyChanged;
         EnsureSectionLoaded(_activeSection);
         SyncHeaderFromVm();
         if (_vm.AllFields.Count > 0)
@@ -641,25 +638,29 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _vm.DetachResourceEvents();
         _vm.PropertyChanged -= OnVmPropertyChanged;
-        _vm.PrefsUpdated -= OnVmPrefsUpdated;
+        _vm.WorkingCopyChanged -= OnVmWorkingCopyChanged;
         Interlocked.Exchange(ref _syncQueued, 0);
         Interlocked.Exchange(ref _pendingDataDirty, 0);
     }
 
-    private void OnVmPrefsUpdated(object? sender, GatePrefsDto prefs) =>
+
+    private void OnVmWorkingCopyChanged(object? sender, EventArgs e) =>
         UiDispatcherHelper.RunOnUi(
             DispatcherQueue,
-            () => PrefsUpdated?.Invoke(this, prefs),
-            "BoardSettingsControl.OnVmPrefsUpdated");
+            () => WorkingCopyChanged?.Invoke(this, EventArgs.Empty),
+            "BoardSettingsControl.OnVmWorkingCopyChanged");
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(BoardSettingsViewModel.Prefs)
             or nameof(BoardSettingsViewModel.PulledAt)
             or nameof(BoardSettingsViewModel.SavedAt)
+            or nameof(BoardSettingsViewModel.SettingsRevision)
             or nameof(BoardSettingsViewModel.IsEightLineDisplayPreferred)
-            or nameof(BoardSettingsViewModel.Capabilities))
+            or nameof(BoardSettingsViewModel.Capabilities)
+            or nameof(BoardSettingsViewModel.DraftProjectionVersion))
         {
             Interlocked.Exchange(ref _pendingDataDirty, 1);
         }
@@ -713,6 +714,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
         IsBusy = _vm.IsLoading || _vm.IsSaving;
         PendingDraftCount = _vm.PendingDraftCount;
+        OnPropertyChanged(nameof(ReloadRequired));
         ErrorText = _vm.ErrorMessage ?? string.Empty;
         BannerText = _vm.BannerMessage ?? string.Empty;
 
@@ -905,7 +907,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         await UiErrorGuard.RunAsync(async () =>
         {
             _displayModeInitialized = false;
-            await _vm.LoadAsync();
+            await _vm.RefreshAsync();
             MarkAllSectionsDirty();
             SyncHeaderFromVm();
             NotifyModeChanged();

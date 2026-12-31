@@ -143,91 +143,62 @@ public sealed partial class SystemSettingsControl
                 return;
             }
 
-            var selectedConnType = _selectedGateConnType;
-            var connTypeChange = !string.Equals(
-                selectedConnType,
-                ConnTypeHelper.Normalize(_vm.GateLogin?.ConnType),
-                StringComparison.Ordinal)
-                    ? selectedConnType
-                    : null;
-            var masterCode = MasterCodePasswordBox.Password.Trim();
-            var masterCodeOrNull = string.IsNullOrEmpty(masterCode) ? null : masterCode;
-            var stored = _vm.GateLogin;
-            var (modelDiff, revisionDiff, memPlusDiff) = ConnTypeHelper.BuildBoardProfileDiff(
-                stored?.BoardModel,
-                stored?.BoardRevision,
-                stored?.MemPlus,
-                _selectedGateBoardModel,
-                _selectedGateBoardRevision,
-                _selectedGateMemPlus,
-                _vm.SupportsMemPlus);
-            int? serialBaud = null;
-            if (selectedConnType is ConnTypes.LocalSerial or ConnTypes.Rs232)
+            var draft = _vm.LoginDraft;
+            var selectedConnType = draft.ConnType;
+            if (selectedConnType is ConnTypes.LocalSerial or ConnTypes.Rs232
+                && (draft.SerialBaud ?? SelectedGateSerialBaud()) is null)
             {
-                serialBaud = SelectedGateSerialBaud();
-                if (serialBaud is null)
+                ErrorText = ConnTypeHelper.NoSerialBaudAvailableError;
+                return;
+            }
+
+            if ((draft.DkCloudEnabled && !_vm.DkCloudEnabled)
+                || (_vm.DkCloudEnabled && _vm.LoginDraft.HasUnsavedConnTypeEdit))
+            {
+                if (_vm.IsCheckingSelectedConnTypeCaps)
                 {
-                    ErrorText = ConnTypeHelper.NoSerialBaudAvailableError;
+                    ErrorText = "Still checking connection type capabilities. Please wait and try again.";
+                    return;
+                }
+
+                if (!string.IsNullOrWhiteSpace(_vm.SelectedConnTypeCapsError))
+                {
+                    ErrorText = $"Could not check DK Cloud support for this connection type: {_vm.SelectedConnTypeCapsError}";
                     return;
                 }
             }
 
-            var request = selectedConnType switch
+            var targetConnType = ConnTypeHelper.Normalize(draft.ConnType);
+            if ((targetConnType == ConnTypes.Rs232 || ConnTypeHelper.IsClient(targetConnType))
+                && _vm.CurrentTargetKey != _vm.SavedTargetKey
+                && !_vm.HasReadyTargetCapabilitiesForCurrentTarget)
             {
-                ConnTypes.LocalSerial => new GateLoginUpdateRequest(
-                    dksUser: null,
-                    masterCode: masterCodeOrNull,
-                    connType: connTypeChange,
-                    serialBaud: serialBaud,
-                    boardModel: modelDiff,
-                    boardRevision: revisionDiff,
-                    memPlus: memPlusDiff),
-                ConnTypes.NetworkTcp => new GateLoginUpdateRequest(
-                    dksUser: null,
-                    masterCode: masterCodeOrNull,
-                    connType: connTypeChange,
-                    netHost: GateNetHost.Trim(),
-                    netPort: double.IsNaN(GateNetPort) ? Series1812Helper.DefaultNetPort(_vm.SystemFamily) : (int)Math.Round(GateNetPort),
-                    boardModel: modelDiff,
-                    boardRevision: revisionDiff,
-                    memPlus: memPlusDiff),
-                ConnTypes.Rs232 => new GateLoginUpdateRequest(
-                    dksUser: null,
-                    masterCode: masterCodeOrNull,
-                    connType: connTypeChange,
-                    serialDevice: GateSerialDevice.Trim(),
-                    serialBaud: serialBaud,
-                    boardModel: modelDiff,
-                    boardRevision: revisionDiff,
-                    memPlus: memPlusDiff),
-                ConnTypes.SerialBridge => new GateLoginUpdateRequest(
-                    dksUser: null,
-                    masterCode: masterCodeOrNull,
-                    connType: connTypeChange,
-                    boardModel: modelDiff,
-                    boardRevision: revisionDiff,
-                    memPlus: memPlusDiff),
-                _ => new GateLoginUpdateRequest(
-                    dksUser: DksUser.Trim(),
-                    dksPassword: string.IsNullOrEmpty(DksPasswordBox.Password) ? null : DksPasswordBox.Password,
-                    masterCode: masterCodeOrNull,
-                    connType: connTypeChange,
-                    dksPhone: GateDksPhone.Trim(),
-                    boardModel: modelDiff,
-                    boardRevision: revisionDiff,
-                    memPlus: memPlusDiff),
-            };
+                if (!_vm.IsCheckingSelectedConnTypeCaps)
+                {
+                    _vm.SyncTargetCapabilitiesForCurrentTarget(force: true);
+                }
 
-            await _vm.SaveGateLoginAsync(request);
-            if (string.IsNullOrWhiteSpace(_vm.ErrorMessage))
-            {
-                DksPasswordBox.Password = string.Empty;
-                MasterCodePasswordBox.Password = string.Empty;
+                ErrorText = _vm.IsCheckingSelectedConnTypeCaps
+                    ? "Still checking connection type capabilities. Please wait and try again."
+                    : !string.IsNullOrWhiteSpace(_vm.SelectedConnTypeCapsError)
+                        ? $"Could not check capabilities for this connection type and board profile: {_vm.SelectedConnTypeCapsError}"
+                        : "Capabilities for this connection type and board profile have not loaded yet. Please retry.";
+                return;
             }
 
-            ApplySync(
-                string.IsNullOrWhiteSpace(_vm.ErrorMessage) ? SyncFlags.Status | SyncFlags.GateLogin : SyncFlags.Status,
-                forceRebuild: false);
+            if (draft.DkCloudEnabled && !_vm.DkCloudEnabled
+                && _vm.EffectiveSupportsDkCloud && string.IsNullOrWhiteSpace(draft.DkCloudEntrySystemId))
+            {
+                ErrorText = "Select a DK Cloud entry system before enabling DK Cloud.";
+                return;
+            }
+
+            // Single source of truth: submit snapshot solely from LoginDraft edits.
+            var request = draft.Submit(_vm.EffectiveSupportsDkCloud, _vm.AvailableSerialBauds);
+
+            _ = await _vm.SaveGateLoginAsync(request);
+
+            ApplySync(SyncFlags.Status | SyncFlags.GateLogin | SyncFlags.DkCloud, forceRebuild: false);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnSaveGateLoginClick");
     }
 
@@ -259,26 +230,144 @@ public sealed partial class SystemSettingsControl
             }
 
             GateConnTypeComboBox.SelectedIndex = options.Count > 0 ? ConnTypeHelper.IndexOf(options, selectedConnType) : -1;
+            var index = GateConnTypeComboBox.SelectedIndex;
+            SetSelectedGateConnType(index >= 0 && index < options.Count ? options[index].Value : ConnTypes.DksCellular);
         }
         finally
         {
             _isSyncingGateConnType = false;
         }
-
-        var index = GateConnTypeComboBox.SelectedIndex;
-        SetSelectedGateConnType(index >= 0 && index < options.Count ? options[index].Value : ConnTypes.DksCellular);
     }
 
     private void SetSelectedGateConnType(string connType)
     {
-        _selectedGateConnType = ConnTypeHelper.Normalize(connType);
-        ConnTypeHelpText = ConnTypeHelper.GetDescription(_selectedGateConnType);
+        var normalized = ConnTypeHelper.Normalize(connType);
+        var changed = !string.Equals(_vm.LoginDraft.ConnType, normalized, StringComparison.Ordinal);
+        if (!_isSyncingGateConnType && !_isSyncingGateLogin)
+        {
+            _vm.LoginDraft.SetConnType(normalized);
+        }
+
+        ConnTypeHelpText = ConnTypeHelper.GetDescription(normalized);
         OnPropertyChanged(nameof(IsSoapLinkSelected));
         OnPropertyChanged(nameof(IsTcpLinkSelected));
         OnPropertyChanged(nameof(IsSerialLinkSelected));
         OnPropertyChanged(nameof(IsClientLinkSelected));
         OnPropertyChanged(nameof(IsBaudRateVisible));
         OnPropertyChanged(nameof(IsMasterCodeEditable));
+        if (changed && !_isSyncingGateConnType && !_isSyncingGateLogin)
+        {
+            InvalidateDkCloudDiscovery();
+            if (_vm.CurrentTargetKey == _vm.SavedTargetKey)
+            {
+                _vm.ResetSelectedConnTypeCapabilities();
+                NotifyDkCloudPropertiesChanged();
+            }
+            else
+            {
+                _ = RefreshSelectedConnTypeCapabilitiesAsync(normalized);
+            }
+        }
+        else
+        {
+            NotifyDkCloudPropertiesChanged();
+        }
+    }
+
+    private async Task RefreshSelectedConnTypeCapabilitiesAsync(string connType)
+    {
+        if (string.IsNullOrWhiteSpace(_vm.GatePhone))
+        {
+            return;
+        }
+
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            await _vm.FetchSelectedConnTypeCapabilitiesAsync(
+                connType,
+                _vm.LoginDraft.BoardModel,
+                _vm.LoginDraft.BoardRevision,
+                _vm.LoginDraft.MemPlus);
+            NotifyDkCloudPropertiesChanged();
+        }, msg => ErrorText = msg, "SystemSettingsControl.RefreshSelectedConnTypeCapabilitiesAsync");
+    }
+
+    private async void OnRetryGateLoginBaselineClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!string.IsNullOrWhiteSpace(_vm.GatePhone))
+            {
+                await ReloadGateLoginBaselineAsync(_vm.GatePhone);
+            }
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnRetryGateLoginBaselineClick");
+    }
+
+    private async void OnRetryTargetCapsClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!string.IsNullOrWhiteSpace(_vm.GatePhone))
+            {
+                await RefreshSelectedConnTypeCapabilitiesAsync(_vm.LoginDraft.ConnType);
+            }
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnRetryTargetCapsClick");
+    }
+
+    private async void OnRetryPrefsLoadClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (!string.IsNullOrWhiteSpace(_vm.GatePhone))
+            {
+                await _vm.RefreshPrefsOnlyAsync();
+                NotifyDkCloudPropertiesChanged();
+            }
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnRetryPrefsLoadClick");
+    }
+
+    private void OnDkCloudInputPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingGateLogin)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(sender, DksPasswordBox))
+        {
+            _vm.LoginDraft.SetDksPassword(DksPasswordBox.Password);
+        }
+        else if (ReferenceEquals(sender, MasterCodePasswordBox))
+        {
+            _vm.LoginDraft.SetMasterCode(MasterCodePasswordBox.Password);
+        }
+
+        InvalidateDkCloudDiscovery();
+    }
+
+    private void OnDkCloudSystemSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingDkCloud || DkCloudSystemComboBox is null)
+        {
+            return;
+        }
+
+        var idx = DkCloudSystemComboBox.SelectedIndex;
+        var selected = idx >= 0 && idx < _dkCloudSystemIds.Count ? _dkCloudSystemIds[idx] : null;
+        _vm.SelectedDkCloudSystemId = selected;
+    }
+
+    private async void OnFindDkCloudSystemsClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            NotifyDkCloudPropertiesChanged();
+            await _vm.DiscoverDkCloudForGateAsync(
+                string.IsNullOrWhiteSpace(DksUser) ? null : DksUser.Trim(),
+                string.IsNullOrEmpty(DksPasswordBox.Password) ? null : DksPasswordBox.Password);
+            RebuildDkCloudSystemItems();
+            NotifyDkCloudPropertiesChanged();
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnFindDkCloudSystemsClick");
     }
 
     private void NotifyGateLoginEditabilityChanged()
@@ -299,16 +388,13 @@ public sealed partial class SystemSettingsControl
         }
 
         var index = GateBoardModelComboBox.SelectedIndex;
-        _selectedGateBoardModel = index >= 0 && index < _gateBoardModelValues.Count && !string.IsNullOrEmpty(_gateBoardModelValues[index])
+        var model = index >= 0 && index < _gateBoardModelValues.Count && !string.IsNullOrEmpty(_gateBoardModelValues[index])
             ? _gateBoardModelValues[index]
             : null;
-        if (_selectedGateBoardModel is null)
-        {
-            _selectedGateBoardRevision = null;
-        }
-
-        RebuildGateBoardRevisionItems(_selectedGateBoardRevision);
+        _vm.LoginDraft.SetBoardModel(model);
+        RebuildGateBoardRevisionItems(_vm.LoginDraft.BoardRevision);
         OnPropertyChanged(nameof(ShowBoardRevisionSelector));
+        _ = RefreshSelectedConnTypeCapabilitiesAsync(_vm.LoginDraft.ConnType);
     }
 
     private void OnGateBoardRevisionSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -319,9 +405,11 @@ public sealed partial class SystemSettingsControl
         }
 
         var index = GateBoardRevisionComboBox.SelectedIndex;
-        _selectedGateBoardRevision = index >= 0 && index < _gateBoardRevisionValues.Count && !string.IsNullOrEmpty(_gateBoardRevisionValues[index])
+        var rev = index >= 0 && index < _gateBoardRevisionValues.Count && !string.IsNullOrEmpty(_gateBoardRevisionValues[index])
             ? _gateBoardRevisionValues[index]
             : null;
+        _vm.LoginDraft.SetBoardRevision(rev);
+        _ = RefreshSelectedConnTypeCapabilitiesAsync(_vm.LoginDraft.ConnType);
     }
 
     private void OnGateMemPlusSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -332,7 +420,8 @@ public sealed partial class SystemSettingsControl
         }
 
         var tag = (GateMemPlusComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
-        _selectedGateMemPlus = string.IsNullOrEmpty(tag) ? null : tag;
+        _vm.LoginDraft.SetMemPlus(string.IsNullOrEmpty(tag) ? null : tag);
+        _ = RefreshSelectedConnTypeCapabilitiesAsync(_vm.LoginDraft.ConnType);
     }
 
     private void RebuildGateBoardModelItems(string? storedModel)
@@ -371,9 +460,6 @@ public sealed partial class SystemSettingsControl
                 ? values.FindIndex(v => string.Equals(v, normalized, StringComparison.OrdinalIgnoreCase))
                 : 0;
             GateBoardModelComboBox.SelectedIndex = idx >= 0 ? idx : 0;
-            _selectedGateBoardModel = GateBoardModelComboBox.SelectedIndex > 0
-                ? values[GateBoardModelComboBox.SelectedIndex]
-                : null;
         }
         finally
         {
@@ -391,7 +477,7 @@ public sealed partial class SystemSettingsControl
         var revs = _vm.BoardRevisions;
         var values = new List<string>(revs.Count + 1) { string.Empty };
         values.AddRange(revs);
-        var normalized = _selectedGateBoardModel is null || string.IsNullOrWhiteSpace(storedRevision)
+        var normalized = string.IsNullOrWhiteSpace(_vm.LoginDraft.BoardModel) || string.IsNullOrWhiteSpace(storedRevision)
             ? string.Empty
             : storedRevision.Trim();
         if (normalized.Length > 0 && !values.Contains(normalized, StringComparer.OrdinalIgnoreCase))
@@ -416,9 +502,6 @@ public sealed partial class SystemSettingsControl
                 ? values.FindIndex(v => string.Equals(v, normalized, StringComparison.OrdinalIgnoreCase))
                 : 0;
             GateBoardRevisionComboBox.SelectedIndex = idx >= 0 ? idx : 0;
-            _selectedGateBoardRevision = GateBoardRevisionComboBox.SelectedIndex > 0
-                ? values[GateBoardRevisionComboBox.SelectedIndex]
-                : null;
         }
         finally
         {
@@ -438,13 +521,21 @@ public sealed partial class SystemSettingsControl
         try
         {
             XamlHelpers.SelectComboByTag(GateMemPlusComboBox, normalized, 0);
-            var tag = (GateMemPlusComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
-            _selectedGateMemPlus = string.IsNullOrEmpty(tag) ? null : tag;
         }
         finally
         {
             _isSyncingGateProfile = false;
         }
+    }
+
+    private void OnGateSerialBaudSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingGateSerialBaud)
+        {
+            return;
+        }
+
+        _vm.LoginDraft.SetSerialBaud(SelectedGateSerialBaud());
     }
 
     private void RebuildGateSerialBaudItems(IReadOnlyList<int> allowedRates, int? selectedBaud)
@@ -454,15 +545,24 @@ public sealed partial class SystemSettingsControl
             return;
         }
 
-        var rates = ConnTypeHelper.NormalizeSerialBauds(allowedRates);
-        _gateSerialBaudOptions = rates;
-        GateSerialBaudComboBox.Items.Clear();
-        foreach (var baud in rates)
+        _isSyncingGateSerialBaud = true;
+        try
         {
-            GateSerialBaudComboBox.Items.Add(baud.ToString(CultureInfo.InvariantCulture));
+            var rates = ConnTypeHelper.NormalizeSerialBauds(allowedRates);
+            _gateSerialBaudOptions = rates;
+            GateSerialBaudComboBox.Items.Clear();
+            foreach (var baud in rates)
+            {
+                GateSerialBaudComboBox.Items.Add(baud.ToString(CultureInfo.InvariantCulture));
+            }
+
+            SelectGateSerialBaud(ConnTypeHelper.ResolveSerialBaud(rates, selectedBaud));
+        }
+        finally
+        {
+            _isSyncingGateSerialBaud = false;
         }
 
-        SelectGateSerialBaud(ConnTypeHelper.ResolveSerialBaud(rates, selectedBaud));
         OnPropertyChanged(nameof(IsGateSerialBaudEnabled));
     }
 
@@ -481,7 +581,15 @@ public sealed partial class SystemSettingsControl
             }
         }
 
-        GateSerialBaudComboBox.SelectedIndex = index;
+        _isSyncingGateSerialBaud = true;
+        try
+        {
+            GateSerialBaudComboBox.SelectedIndex = index;
+        }
+        finally
+        {
+            _isSyncingGateSerialBaud = false;
+        }
     }
 
     private int? SelectedGateSerialBaud()

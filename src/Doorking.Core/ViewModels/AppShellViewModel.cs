@@ -28,7 +28,11 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     private readonly DoorkingApiClient _api;
     private readonly ISessionStore _sessionStore;
     private readonly DoorkingAuthHandler _authHandler;
+    private readonly GateResourceRegistry? _resources;
     private readonly SynchronizationContext? _syncContext;
+    private string? _lastResourceServerUrl;
+    private string? _lastResourceToken;
+    private string? _lastResourceUser;
     private int _navigationVersion;
     private long _gateRefreshSequence;
     private bool _disposed;
@@ -36,12 +40,16 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     public AppShellViewModel(
         DoorkingApiClient api,
         ISessionStore sessionStore,
-        DoorkingAuthHandler authHandler)
+        DoorkingAuthHandler authHandler,
+        GateResourceRegistry? resources = null)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
         _authHandler = authHandler ?? throw new ArgumentNullException(nameof(authHandler));
+        _resources = resources;
         _syncContext = SynchronizationContext.Current;
+        _lastResourceServerUrl = NormalizeServerKey(_sessionStore.Current.ServerUrl);
+        _lastResourceToken = _sessionStore.Current.Token;
 
         CurrentScreen = AppScreen.Loading;
         Theme = _sessionStore.Current.Theme;
@@ -49,6 +57,42 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         _authHandler.SessionExpired += OnSessionExpired;
         _authHandler.MustChangePasswordRequired += OnMustChangePasswordRequired;
         _sessionStore.StateChanged += OnSessionStateChanged;
+    }
+
+    private static string? NormalizeServerKey(string? serverUrl) =>
+        string.IsNullOrWhiteSpace(serverUrl)
+            ? null
+            : ServerUrlHelper.NormalizeServerUrl(serverUrl);
+
+    private void ClearGateResources()
+    {
+        _lastResourceUser = null;
+        _resources?.Clear();
+    }
+
+    partial void OnSessionChanged(SessionResponse? value)
+    {
+        var server = NormalizeServerKey(_sessionStore.Current.ServerUrl);
+        var user = value?.User;
+        if (value is null)
+        {
+            if (_lastResourceUser is not null)
+            {
+                ClearGateResources();
+            }
+
+            return;
+        }
+
+        if ((_lastResourceUser is not null && !string.Equals(_lastResourceUser, user, StringComparison.Ordinal))
+            || (_lastResourceServerUrl is not null && !string.Equals(_lastResourceServerUrl, server, StringComparison.OrdinalIgnoreCase)))
+        {
+            _resources?.Clear();
+        }
+
+        _lastResourceServerUrl = server;
+        _lastResourceToken = _sessionStore.Current.Token;
+        _lastResourceUser = user;
     }
 
     [ObservableProperty]
@@ -196,15 +240,6 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         var nextRevision = string.IsNullOrWhiteSpace(login.BoardRevision) ? null : login.BoardRevision.Trim();
         var nextMemPlus = string.IsNullOrWhiteSpace(login.MemPlus) ? null : login.MemPlus.Trim();
 
-        if (string.Equals(ActiveGate.ConnType, normalized, StringComparison.Ordinal)
-            && Equals(ActiveGate.Capabilities, nextCapabilities)
-            && string.Equals(ActiveGate.BoardModel, nextModel, StringComparison.Ordinal)
-            && string.Equals(ActiveGate.BoardRevision, nextRevision, StringComparison.Ordinal)
-            && string.Equals(ActiveGate.MemPlus, nextMemPlus, StringComparison.Ordinal))
-        {
-            return;
-        }
-
         var updatedGate = ActiveGate with
         {
             ConnType = normalized,
@@ -212,6 +247,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             BoardModel = nextModel,
             BoardRevision = nextRevision,
             MemPlus = nextMemPlus,
+            DkCloudEnabled = login.DkCloudEnabled,
         };
         ActiveGate = updatedGate;
 
@@ -219,6 +255,19 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             && string.Equals(Session.Gate.PhoneNumber, gatePhone, StringComparison.Ordinal))
         {
             Session = Session with { Gate = updatedGate };
+        }
+
+        await RefreshActiveGateFromServerAsync(gatePhone, ct);
+    }
+
+    /// <summary>Authoritative ordered session/gate reload shared by own saves and SSE <c>gate</c> events.</summary>
+    public async Task RefreshActiveGateFromServerAsync(string gatePhone, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(gatePhone)
+            || ActiveGate is null
+            || !string.Equals(ActiveGate.PhoneNumber, gatePhone, StringComparison.Ordinal))
+        {
+            return;
         }
 
         var seq = Interlocked.Increment(ref _gateRefreshSequence);
@@ -246,6 +295,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             BoardRevision = refreshed.BoardRevision,
             MemPlus = refreshed.MemPlus,
             BoardInfo = refreshed.BoardInfo,
+            DkCloudEnabled = refreshed.DkCloudEnabled,
         };
         ActiveGate = mergedGate;
 
@@ -253,6 +303,41 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             && string.Equals(Session.Gate.PhoneNumber, gatePhone, StringComparison.Ordinal))
         {
             Session = Session with { Gate = mergedGate };
+        }
+    }
+
+    public void ApplyGateEvent(string phone, GateEventPayload payload)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        if (ActiveGate is null
+            || string.IsNullOrWhiteSpace(phone)
+            || !string.Equals(ActiveGate.PhoneNumber, phone, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref _gateRefreshSequence);
+        var nextConnType = ConnTypeHelper.Normalize(payload.ConnType);
+        var nextCaps = payload.Capabilities ?? GateCapabilities.EmptyRestricted;
+        if (string.Equals(ActiveGate.ConnType, nextConnType, StringComparison.Ordinal)
+            && ActiveGate.DkCloudEnabled == payload.DkCloudEnabled
+            && Equals(ActiveGate.Capabilities, nextCaps))
+        {
+            return;
+        }
+
+        var updatedGate = ActiveGate with
+        {
+            ConnType = nextConnType,
+            DkCloudEnabled = payload.DkCloudEnabled,
+            Capabilities = nextCaps,
+        };
+        ActiveGate = updatedGate;
+
+        if (Session?.Gate is not null
+            && string.Equals(Session.Gate.PhoneNumber, phone, StringComparison.Ordinal))
+        {
+            Session = Session with { Gate = updatedGate };
         }
     }
 
@@ -722,6 +807,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             }
 
             await _sessionStore.ClearAuthAsync(ct);
+            ClearGateResources();
             await ClearCachedSummaryAsync(ct);
             PendingServerUrl = null;
             PendingGateSlug = null;
@@ -1356,6 +1442,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
         ViewModelSyncHelper.PostToContext(_syncContext, () =>
         {
+            ClearGateResources();
             PendingConsoleApproveCode = null;
             Session = null;
             ActiveGate = null;
@@ -1371,6 +1458,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
         ViewModelSyncHelper.PostToContext(_syncContext, () =>
         {
+            ClearGateResources();
             ActiveGate = null;
             CurrentScreen = AppScreen.ForcedPasswordChange;
         });
@@ -1378,8 +1466,23 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
     private void OnSessionStateChanged(object? sender, SessionState state)
     {
+        var server = NormalizeServerKey(state.ServerUrl);
+        var token = state.Token;
+        var sessionChanged = !string.Equals(_lastResourceServerUrl, server, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(_lastResourceToken, token, StringComparison.Ordinal);
+        if (sessionChanged)
+        {
+            _lastResourceServerUrl = server;
+            _lastResourceToken = token;
+        }
+
         ViewModelSyncHelper.PostToContext(_syncContext, () =>
         {
+            if (sessionChanged)
+            {
+                ClearGateResources();
+            }
+
             Theme = state.Theme;
         });
     }

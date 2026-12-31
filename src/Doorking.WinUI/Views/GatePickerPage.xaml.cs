@@ -329,10 +329,210 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         };
         AutomationProperties.SetAutomationId(dksPhoneBox, "AddGateDksPhoneBox");
 
+        var dkCloudToggle = new ToggleSwitch
+        {
+            Header = "DK Cloud",
+            OnContent = "Enabled",
+            OffContent = "Off",
+            IsOn = false,
+        };
+        AutomationProperties.SetAutomationId(dkCloudToggle, "AddGateDkCloudToggle");
+
+        var dkCloudFindButton = new Button
+        {
+            Content = "Find Systems",
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetAutomationId(dkCloudFindButton, "AddGateDkCloudFindButton");
+
+        var dkCloudSystemCombo = new ComboBox
+        {
+            Header = "DK Cloud Entry System",
+            PlaceholderText = "Select an entry system",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetAutomationId(dkCloudSystemCombo, "AddGateDkCloudSystemCombo");
+
+        var dkCloudErrorText = new TextBlock
+        {
+            Text = string.Empty,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetAutomationId(dkCloudErrorText, "AddGateDkCloudErrorText");
+        if (Resources.TryGetValue("DangerAccentBrush", out var dkDangerBrushObj)
+            && dkDangerBrushObj is Microsoft.UI.Xaml.Media.Brush dkDangerBrush)
+        {
+            dkCloudErrorText.Foreground = dkDangerBrush;
+        }
+        else if (Application.Current.Resources.ThemeDictionaries.TryGetValue(
+            ActualTheme == ElementTheme.Dark ? "Dark" : "Light", out var themeDictObj)
+            && themeDictObj is ResourceDictionary themeDict
+            && themeDict.TryGetValue("DangerAccentBrush", out var themedBrushObj)
+            && themedBrushObj is Microsoft.UI.Xaml.Media.Brush themedBrush)
+        {
+            dkCloudErrorText.Foreground = themedBrush;
+        }
+
+        var dkCloudPanel = new StackPanel
+        {
+            Spacing = 8,
+            Visibility = Visibility.Collapsed,
+        };
+        dkCloudPanel.Children.Add(dkCloudToggle);
+        dkCloudPanel.Children.Add(dkCloudFindButton);
+        dkCloudPanel.Children.Add(dkCloudSystemCombo);
+        dkCloudPanel.Children.Add(dkCloudErrorText);
+
+        using var pollCts = new CancellationTokenSource();
+        var dialogClosed = false;
+        var dkCloudSystemIds = new List<string>();
+        var isSyncingDkCloud = false;
+
+        void SyncDkCloudUi(bool clearIfUnsupported = false)
+        {
+            if (dialogClosed)
+            {
+                return;
+            }
+
+            var option = ConnTypeHelper.GetOption(SelectedConnType());
+            var available = _vm.CanUseAddGateDkCloud && option is not null;
+
+            dkCloudPanel.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+            if (!available && clearIfUnsupported)
+            {
+                isSyncingDkCloud = true;
+                try
+                {
+                    dkCloudToggle.IsOn = false;
+                }
+                finally
+                {
+                    isSyncingDkCloud = false;
+                }
+
+                _vm.ClearAddGateDkCloudDiscovery();
+            }
+
+            var showPicker = available && dkCloudToggle.IsOn;
+            dkCloudFindButton.Visibility = showPicker ? Visibility.Visible : Visibility.Collapsed;
+            dkCloudSystemCombo.Visibility = showPicker ? Visibility.Visible : Visibility.Collapsed;
+
+            isSyncingDkCloud = true;
+            try
+            {
+                dkCloudSystemIds.Clear();
+                dkCloudSystemCombo.Items.Clear();
+                foreach (var sys in _vm.AddGateDkCloudSystems)
+                {
+                    dkCloudSystemIds.Add(sys.Id);
+                    dkCloudSystemCombo.Items.Add(DkCloudHelper.FormatDiscoverSystemLabel(sys));
+                }
+
+                var selectedIdx = !string.IsNullOrWhiteSpace(_vm.SelectedAddGateDkCloudSystemId)
+                    ? dkCloudSystemIds.IndexOf(_vm.SelectedAddGateDkCloudSystemId)
+                    : -1;
+                dkCloudSystemCombo.SelectedIndex = selectedIdx;
+            }
+            finally
+            {
+                isSyncingDkCloud = false;
+            }
+
+            dkCloudErrorText.Text = _vm.DkCloudDiscoverError ?? string.Empty;
+            dkCloudErrorText.Visibility = showPicker && !string.IsNullOrWhiteSpace(dkCloudErrorText.Text)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            dkCloudFindButton.IsEnabled = phoneBox.IsEnabled && showPicker && !_vm.IsDiscoveringDkCloud;
+            dkCloudSystemCombo.IsEnabled = phoneBox.IsEnabled && showPicker && dkCloudSystemIds.Count > 0;
+        }
+
+        void InvalidateDkCloudDiscovery()
+        {
+            if (isSyncingDkCloud)
+            {
+                return;
+            }
+
+            _vm.ClearAddGateDkCloudDiscovery();
+            SyncDkCloudUi();
+        }
+
+        dkCloudToggle.Toggled += (_, _) =>
+        {
+            if (isSyncingDkCloud)
+            {
+                return;
+            }
+
+            if (!dkCloudToggle.IsOn)
+            {
+                _vm.ClearAddGateDkCloudDiscovery();
+            }
+
+            SyncDkCloudUi();
+        };
+
+        dkCloudSystemCombo.SelectionChanged += (_, _) =>
+        {
+            if (isSyncingDkCloud)
+            {
+                return;
+            }
+
+            var idx = dkCloudSystemCombo.SelectedIndex;
+            _vm.SelectedAddGateDkCloudSystemId = idx >= 0 && idx < dkCloudSystemIds.Count
+                ? dkCloudSystemIds[idx]
+                : null;
+        };
+
+        dkCloudFindButton.Click += async (_, _) =>
+        {
+            if (dialogClosed)
+            {
+                return;
+            }
+
+            dkCloudFindButton.IsEnabled = false;
+            dkCloudErrorText.Visibility = Visibility.Collapsed;
+            var effectivePhone = !string.IsNullOrWhiteSpace(dksPhoneBox.Text)
+                ? dksPhoneBox.Text
+                : phoneBox.Text;
+            try
+            {
+                await _vm.DiscoverAddGateDkCloudAsync(
+                    dksUserBox.Text,
+                    dksPasswordBox.Password,
+                    effectivePhone,
+                    masterCodeBox.Password,
+                    pollCts.Token);
+            }
+            catch (Exception ex)
+            {
+                UiErrorGuard.Report(ex, "GatePickerPage.AddGateDkCloudFind");
+            }
+            finally
+            {
+                if (!dialogClosed)
+                {
+                    SyncDkCloudUi();
+                }
+            }
+        };
+
+        dksUserBox.TextChanged += (_, _) => InvalidateDkCloudDiscovery();
+        dksPasswordBox.PasswordChanged += (_, _) => InvalidateDkCloudDiscovery();
+        phoneBox.TextChanged += (_, _) => InvalidateDkCloudDiscovery();
+        dksPhoneBox.TextChanged += (_, _) => InvalidateDkCloudDiscovery();
+        masterCodeBox.PasswordChanged += (_, _) => InvalidateDkCloudDiscovery();
+
         var soapPanel = new StackPanel { Spacing = 12 };
         soapPanel.Children.Add(dksUserBox);
         soapPanel.Children.Add(dksPasswordBox);
         soapPanel.Children.Add(dksPhoneBox);
+        soapPanel.Children.Add(dkCloudPanel);
 
         var netHostBox = new TextBox
         {
@@ -588,6 +788,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             phoneBox.PlaceholderText = option.IsDirect
                 ? "Leave blank to let the server assign a gate key"
                 : "e.g. 5551234567 (optional when DKS System Phone is set)";
+            SyncDkCloudUi(clearIfUnsupported: true);
         }
 
         void RebuildConnTypeOptions(string? preferredConnType, IReadOnlyList<string>? allowedConnTypes)
@@ -712,9 +913,10 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         };
         AutomationProperties.SetAutomationId(dialog, "AddGateDialog");
 
-        using var pollCts = new CancellationTokenSource();
         dialog.Closed += (_, _) =>
         {
+            dialogClosed = true;
+            _vm.ClearAddGateDkCloudDiscovery();
             try
             {
                 pollCts.Cancel();
@@ -902,6 +1104,9 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             boardRevisionBox.IsEnabled = enabled;
             memPlusBox.IsEnabled = enabled;
             connTypeBox.IsEnabled = enabled;
+            dkCloudToggle.IsEnabled = enabled;
+            dkCloudFindButton.IsEnabled = enabled && dkCloudToggle.IsOn && !_vm.IsDiscoveringDkCloud;
+            dkCloudSystemCombo.IsEnabled = enabled && dkCloudToggle.IsOn && dkCloudSystemIds.Count > 0;
             dialog.IsPrimaryButtonEnabled = enabled
                 && _vm.HasAddGateCapabilities
                 && (SelectedConnType() != ConnTypes.Rs232 || serialBaudOptions.Count > 0);
@@ -943,7 +1148,13 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
                     systemFamily: SelectedFamily(),
                     boardModel: SelectedBoardModel(),
                     boardRevision: SelectedBoardRevision(),
-                    memPlus: currentSupportsMemPlus ? SelectedMemPlus() : null),
+                    memPlus: currentSupportsMemPlus ? SelectedMemPlus() : null,
+                    dkCloudEnabled: dkCloudPanel.Visibility == Visibility.Visible && dkCloudToggle.IsOn ? true : null,
+                    dkCloudEntrySystemId: dkCloudPanel.Visibility == Visibility.Visible && dkCloudToggle.IsOn
+                        && dkCloudSystemCombo.SelectedIndex >= 0
+                        && dkCloudSystemCombo.SelectedIndex < dkCloudSystemIds.Count
+                        ? dkCloudSystemIds[dkCloudSystemCombo.SelectedIndex]
+                        : null),
                     currentSupportsMemPlus);
 
                 var validationError = _vm.GetAddGateValidationError(request);
@@ -1012,7 +1223,9 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             }
         };
 
+        _vm.ClearAddGateDkCloudDiscovery();
         await _dialogService.ShowAsync(() => XamlRoot, _ => dialog);
+        _vm.ClearAddGateDkCloudDiscovery();
         SyncFromVm();
     }
 

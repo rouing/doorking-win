@@ -11,18 +11,307 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 {
     private readonly DoorkingApiClient _api;
     private readonly object _syncLock = new();
-    private readonly Dictionary<string, string> _draftValues = new(StringComparer.Ordinal);
+    private readonly SynchronizationContext? _syncContext = SynchronizationContext.Current;
+    private readonly GateResourceRegistry _resources;
+    private GateResources _activeResources;
+    private readonly KeyedDraftMap<string, string> _draftValues = new(StringComparer.Ordinal, StringComparer.Ordinal);
+    private readonly KeyedDraftMap<int, string> _relayNameDrafts = new(null, StringComparer.Ordinal);
+    private sealed record OwnSettingsReloadTag(Guid SubmissionId, string? ExpectedRevision);
+
+    private string? _displayedSettingsRevision;
+    private string? _displayedPrefsRevision;
+    private Guid? _pendingSettingsReloadId;
+
+    public GateResources Resources => _activeResources;
+    public VersionedResource<GatePrefsDto> PrefsResource => _activeResources.Prefs;
+    public VersionedResource<SettingsReply> SettingsResource => _activeResources.Settings;
+    public string? SettingsRevision => _displayedSettingsRevision;
+    public string? PrefsLoadError => _activeResources.Prefs.LoadError;
+    public bool HasPrefsLoadError => !string.IsNullOrWhiteSpace(_activeResources.Prefs.LoadError);
+
+    [ObservableProperty]
+    public partial bool ReloadRequired { get; private set; }
+
+    private string GetSavedRelayLabel(int relay)
+    {
+        if (IsSeries1812)
+        {
+            var settingKey = Series1812Helper.RelayNameSettingKey(relay);
+            var field = Snapshot(AllFields).FirstOrDefault(f => string.Equals(f.Key, settingKey, StringComparison.Ordinal));
+            if (field is not null)
+            {
+                return field.Value;
+            }
+        }
+
+        var key = relay.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Prefs?.RelayLabels is not null && Prefs.RelayLabels.TryGetValue(key, out var saved)
+            ? saved
+            : string.Empty;
+    }
+
+    public string GetEffectiveRelayLabel(int relay)
+    {
+        if (_relayNameDrafts.TryGetEdit(relay, out var draft))
+        {
+            return draft;
+        }
+
+        return GetSavedRelayLabel(relay);
+    }
+
+    public void SetRelayNameDraft(int relay, string? value) =>
+        _relayNameDrafts.SetEdit(relay, value ?? string.Empty, GetSavedRelayLabel(relay));
+
     private readonly LoadCancellationScope _loadScope = new();
     private string? _loadedGatePhone;
     private (string? ServerUrl, string? Token) _loadedSession;
 
-    public BoardSettingsViewModel(DoorkingApiClient api)
+    public BoardSettingsViewModel(DoorkingApiClient api, GateResourceRegistry? resources = null)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
+        _resources = resources ?? new GateResourceRegistry(api);
+        _activeResources = _resources.ForGate(string.Empty);
+        AttachResourceEvents();
         GatePhone = string.Empty;
         SelectedGroup = string.Empty;
         PulledAt = string.Empty;
         SavedAt = string.Empty;
+    }
+
+    private bool _resourcesAttached;
+    private int _draftProjectionVersion;
+
+    /// <summary>Bumped only when the view model itself changes displayed draft values (refusal, prune, reconcile, clear/reset).</summary>
+    public int DraftProjectionVersion => Volatile.Read(ref _draftProjectionVersion);
+
+    private void NotifyDraftProjectionChanged()
+    {
+        Interlocked.Increment(ref _draftProjectionVersion);
+        OnPropertyChanged(nameof(DraftProjectionVersion));
+    }
+
+    /// <summary>Subscribes to the shared gate resource registry and reconciles drafts against the current snapshots.</summary>
+    public void AttachResourceEvents()
+    {
+        _resources.Cleared -= OnResourcesCleared;
+        _resources.Cleared += OnResourcesCleared;
+        _resourcesAttached = true;
+        AttachResources(_resources.ForGate(GatePhone));
+
+        if (_activeResources.Prefs.Snapshot is { } currentPrefs)
+        {
+            ApplyPrefsSnapshot(currentPrefs);
+        }
+
+        if (_activeResources.Settings.Snapshot is { } currentSettings)
+        {
+            ApplySettingsSnapshot(currentSettings);
+        }
+    }
+
+    /// <summary>Unsubscribes from the shared gate resource registry and active gate resources so a closed page can be collected.</summary>
+    public void DetachResourceEvents()
+    {
+        _resourcesAttached = false;
+        _resources.Cleared -= OnResourcesCleared;
+        _activeResources.Prefs.BaselineChanged -= OnPrefsBaselineChanged;
+        _activeResources.Settings.BaselineChanged -= OnSettingsBaselineChanged;
+    }
+
+    private void OnResourcesCleared(object? sender, EventArgs e) =>
+        ViewModelSyncHelper.PostToContext(_syncContext, () =>
+        {
+            _loadScope.CancelActive();
+            IsLoading = false;
+            _draftValues.Clear();
+            _relayNameDrafts.Clear();
+            _displayedSettingsRevision = null;
+            _displayedPrefsRevision = null;
+            _loadedGatePhone = null;
+            AttachResources(_resources.ForGate(GatePhone));
+            Prefs = null;
+            PendingDraftCount = 0;
+            RecomputeRelayEntryCodeRangeErrors();
+            OnPropertyChanged(nameof(DraftValues));
+            NotifyDraftProjectionChanged();
+            OnPropertyChanged(nameof(PrefsLoadError));
+            OnPropertyChanged(nameof(HasPrefsLoadError));
+        });
+
+    private void AttachResources(GateResources next)
+    {
+        _activeResources.Prefs.BaselineChanged -= OnPrefsBaselineChanged;
+        _activeResources.Settings.BaselineChanged -= OnSettingsBaselineChanged;
+        _activeResources = next;
+        if (_resourcesAttached)
+        {
+            _activeResources.Prefs.BaselineChanged += OnPrefsBaselineChanged;
+            _activeResources.Settings.BaselineChanged += OnSettingsBaselineChanged;
+        }
+    }
+
+    private void OnPrefsBaselineChanged(ResourceSnapshot<GatePrefsDto> snapshot) =>
+        ViewModelSyncHelper.PostToContext(_syncContext, () => ApplyPrefsSnapshot(snapshot));
+
+    private void ApplyPrefsSnapshot(ResourceSnapshot<GatePrefsDto> snapshot)
+    {
+        var prefs = snapshot.Data;
+        var dropped = 0;
+        if (!IsSeries1812)
+        {
+            if (snapshot.Origin == ResourceChangeOrigin.Save && snapshot.SubmittedTag is Dictionary<int, string> submittedRelays)
+            {
+                _relayNameDrafts.AcknowledgeSubmitted(submittedRelays);
+            }
+
+            dropped = _relayNameDrafts.ReconcileWithSaved(relay =>
+            {
+                var k = relay.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return prefs.RelayLabels.TryGetValue(k, out var s) ? s : string.Empty;
+            });
+        }
+
+        _displayedPrefsRevision = snapshot.Revision;
+        Prefs = prefs;
+        PruneHiddenDrafts();
+        RecomputeRelayEntryCodeRangeErrors();
+        if (dropped > 0)
+        {
+            ErrorMessage = "Some unsaved relay name edits were cleared because another change was saved.";
+        }
+
+        OnPropertyChanged(nameof(PrefsLoadError));
+        OnPropertyChanged(nameof(HasPrefsLoadError));
+    }
+
+    private void OnSettingsBaselineChanged(ResourceSnapshot<SettingsReply> snapshot) =>
+        ViewModelSyncHelper.PostToContext(_syncContext, () => ApplySettingsSnapshot(snapshot));
+
+    private void ApplySettingsSnapshot(ResourceSnapshot<SettingsReply> snapshot)
+    {
+        var reply = snapshot.Data;
+        var prevRevision = _displayedSettingsRevision;
+        var revisionChanged = !string.IsNullOrWhiteSpace(prevRevision)
+            && !string.Equals(prevRevision, snapshot.Revision, StringComparison.Ordinal);
+
+        var isOwnSaveReload = false;
+        if (snapshot.Origin == ResourceChangeOrigin.Save)
+        {
+            if (snapshot.SubmittedTag is Dictionary<string, string> submittedDrafts)
+            {
+                _draftValues.AcknowledgeSubmitted(submittedDrafts);
+            }
+            else if (snapshot.SubmittedTag is Dictionary<int, string> submittedRelays)
+            {
+                _relayNameDrafts.AcknowledgeSubmitted(submittedRelays);
+            }
+            else if (snapshot.SubmittedTag is OwnSettingsReloadTag reloadTag
+                && _pendingSettingsReloadId == reloadTag.SubmissionId)
+            {
+                isOwnSaveReload = string.IsNullOrWhiteSpace(reloadTag.ExpectedRevision)
+                    || string.Equals(snapshot.Revision, reloadTag.ExpectedRevision, StringComparison.Ordinal);
+                _pendingSettingsReloadId = null;
+            }
+        }
+
+        _displayedSettingsRevision = snapshot.Revision;
+        if (!string.IsNullOrWhiteSpace(reply.SystemFamily))
+        {
+            SystemFamily = SystemFamilies.Normalize(reply.SystemFamily);
+        }
+
+        BoardInfo = reply.BoardInfo;
+        PulledAt = reply.Pulled;
+        SavedAt = reply.Saved;
+
+        var fieldByKey = reply.Fields.ToDictionary(f => f.Key, StringComparer.Ordinal);
+        var secretKeys = reply.Fields.Where(f => f.Secret).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+        var effectiveRevisionChanged = revisionChanged && !isOwnSaveReload;
+        var hadSecretDraft = effectiveRevisionChanged && _draftValues.Keys.Any(secretKeys.Contains);
+        var dropped = _draftValues.ReconcileWithSaved(
+            key => fieldByKey.TryGetValue(key, out var f) ? f.Value : string.Empty,
+            key => fieldByKey.TryGetValue(key, out var f) && IsSettingEditable(f),
+            secretKeys: secretKeys,
+            revisionChanged: effectiveRevisionChanged);
+        var secretDroppedByRevision = hadSecretDraft && _draftValues.Keys.All(k => !secretKeys.Contains(k));
+
+        if (IsSeries1812)
+        {
+            dropped += _relayNameDrafts.ReconcileWithSaved(
+                relay =>
+                {
+                    var key = Series1812Helper.RelayNameSettingKey(relay);
+                    return fieldByKey.TryGetValue(key, out var f) ? f.Value : string.Empty;
+                },
+                relay =>
+                {
+                    var key = Series1812Helper.RelayNameSettingKey(relay);
+                    return fieldByKey.TryGetValue(key, out var f) && f.Editable;
+                },
+                revisionChanged: revisionChanged);
+        }
+
+        if (secretDroppedByRevision)
+        {
+            ErrorMessage = "Settings changed elsewhere. Enter the password again.";
+        }
+        else if (dropped > 0)
+        {
+            ErrorMessage = "Some unsaved edits were cleared because another change was saved.";
+        }
+
+        PendingDraftCount = _draftValues.Count;
+        RecomputeRelayEntryCodeRangeErrors();
+        OnPropertyChanged(nameof(DraftValues));
+        NotifyDraftProjectionChanged();
+
+        var seenGroups = new HashSet<string>(StringComparer.Ordinal);
+        var orderedGroups = new List<string>();
+        foreach (var field in reply.Fields)
+        {
+            if (!string.IsNullOrWhiteSpace(field.Group) && seenGroups.Add(field.Group))
+            {
+                orderedGroups.Add(field.Group);
+            }
+        }
+
+        ViewModelSyncHelper.SafeReplace(_syncLock, AllFields, reply.Fields);
+        ViewModelSyncHelper.SafeReplace(_syncLock, Groups, orderedGroups);
+
+        if (string.IsNullOrWhiteSpace(SelectedGroup) || !seenGroups.Contains(SelectedGroup))
+        {
+            SelectedGroup = orderedGroups.Count > 0 ? orderedGroups[0] : string.Empty;
+        }
+
+        RebuildVisibleFields();
+        OnPropertyChanged(nameof(IsEightLineDisplayPreferred));
+        OnPropertyChanged(nameof(HasSchemaFields));
+        OnPropertyChanged(nameof(BoardFirmwareNotices));
+        OnPropertyChanged(nameof(SettingsRevision));
+    }
+
+    partial void OnGatePhoneChanged(string value)
+    {
+        _displayedSettingsRevision = null;
+        _displayedPrefsRevision = null;
+        AttachResources(_resources.ForGate(value));
+        if (_activeResources.Prefs.Snapshot is { } currentPrefs)
+        {
+            ApplyPrefsSnapshot(currentPrefs);
+        }
+        else
+        {
+            Prefs = null;
+        }
+
+        if (_activeResources.Settings.Snapshot is { } currentSettings)
+        {
+            ApplySettingsSnapshot(currentSettings);
+        }
+
+        OnPropertyChanged(nameof(PrefsLoadError));
+        OnPropertyChanged(nameof(HasPrefsLoadError));
     }
 
     public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
@@ -32,9 +321,9 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     public ObservableCollection<GateSettingRowDto> AllFields { get; } = [];
     public ObservableCollection<GateSettingRowDto> VisibleFields { get; } = [];
 
-    public IReadOnlyDictionary<string, string> DraftValues => _draftValues;
+    public IReadOnlyDictionary<string, string> DraftValues => _draftValues.SnapshotValues();
 
-    public event EventHandler<GatePrefsDto>? PrefsUpdated;
+    public event EventHandler? WorkingCopyChanged;
 
     public bool IsEightLineDisplayPreferred => DisplayModeHelper.PreferEightLineDisplay(Snapshot(AllFields));
 
@@ -128,6 +417,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         _loadedGatePhone = null;
         _loadedSession = default;
         _loadScope.CancelActive();
+        IsLoading = false;
     }
 
     [RelayCommand]
@@ -166,56 +456,75 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
         var (loadCts, version) = _loadScope.Begin(ct);
         var loadToken = loadCts.Token;
+        var sameGatePrecheck = force
+            && string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal)
+            && _loadedSession == session;
+        if (!sameGatePrecheck)
+        {
+            Prefs = _activeResources.Prefs.Data;
+        }
+
+        if (!sameGatePrecheck)
+        {
+            _draftValues.Clear();
+            _relayNameDrafts.Clear();
+            _displayedPrefsRevision = null;
+        }
 
         IsLoading = true;
         ErrorMessage = null;
 
         try
         {
-            var settingsTask = _api.GetSettingsAsync(targetPhone, loadToken);
-            var prefsTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetPrefsAsync(targetPhone, loadToken), loadToken);
-            await Task.WhenAll(settingsTask, prefsTask);
-
+            // Read preferences before settings through VersionedResource so a superseded read
+            // waits for the newer preferences read before settings loads.
+            var prefsStatus = await _activeResources.Prefs.LoadWithStatusAsync(loadToken);
             if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
             {
                 return;
             }
 
-            var reply = settingsTask.Result;
-            Prefs = prefsTask.Result;
-            SystemFamily = SystemFamilies.Normalize(reply.SystemFamily);
-            BoardInfo = reply.BoardInfo;
-            PulledAt = reply.Pulled;
-            SavedAt = reply.Saved;
-
-            _draftValues.Clear();
-            PendingDraftCount = 0;
-            RecomputeRelayEntryCodeRangeErrors();
-            OnPropertyChanged(nameof(DraftValues));
-
-            var seenGroups = new HashSet<string>(StringComparer.Ordinal);
-            var orderedGroups = new List<string>();
-            foreach (var field in reply.Fields)
+            var prefsFailed = false;
+            if (prefsStatus == ResourceLoadStatus.Loaded)
             {
-                if (!string.IsNullOrWhiteSpace(field.Group) && seenGroups.Add(field.Group))
+                if (!_resourcesAttached && _activeResources.Prefs.Snapshot is { } prefsSnapshot)
                 {
-                    orderedGroups.Add(field.Group);
+                    ApplyPrefsSnapshot(prefsSnapshot);
                 }
             }
-
-            ViewModelSyncHelper.SafeReplace(_syncLock, AllFields, reply.Fields);
-            ViewModelSyncHelper.SafeReplace(_syncLock, Groups, orderedGroups);
-
-            if (string.IsNullOrWhiteSpace(SelectedGroup) || !seenGroups.Contains(SelectedGroup))
+            else if (prefsStatus == ResourceLoadStatus.Failed)
             {
-                SelectedGroup = orderedGroups.Count > 0 ? orderedGroups[0] : string.Empty;
+                prefsFailed = true;
+                ErrorMessage = "Could not refresh gate preferences. Retry loading.";
             }
 
-            RebuildVisibleFields();
-            OnPropertyChanged(nameof(IsEightLineDisplayPreferred));
-            OnPropertyChanged(nameof(HasSchemaFields));
-            OnPropertyChanged(nameof(BoardFirmwareNotices));
+            OnPropertyChanged(nameof(PrefsLoadError));
+            OnPropertyChanged(nameof(HasPrefsLoadError));
 
+            var settingsStatus = await _activeResources.Settings.LoadWithStatusAsync(loadToken);
+            if (loadToken.IsCancellationRequested || !_loadScope.IsCurrent(version))
+            {
+                return;
+            }
+
+            if (settingsStatus == ResourceLoadStatus.Failed)
+            {
+                if (!force || !string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal))
+                {
+                    _loadedGatePhone = null;
+                }
+
+                ReloadRequired = true;
+                ErrorMessage = _activeResources.Settings.LoadError ?? "Could not load board settings.";
+                return;
+            }
+
+            if (!_resourcesAttached && _activeResources.Settings.Snapshot is { } settingsSnapshot)
+            {
+                ApplySettingsSnapshot(settingsSnapshot);
+            }
+
+            ReloadRequired = prefsFailed;
             _loadedGatePhone = targetPhone;
             _loadedSession = session;
         }
@@ -227,7 +536,12 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         {
             if (_loadScope.IsCurrent(version))
             {
-                _loadedGatePhone = null;
+                if (!force || !string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal))
+                {
+                    _loadedGatePhone = null;
+                }
+
+                ReloadRequired = true;
                 ErrorMessage = ex.Message;
             }
         }
@@ -244,6 +558,127 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     public bool IsSettingVisible(GateSettingRowDto row) =>
         row is null || Capabilities.SupportsCapability(row.Requires);
+
+    public static readonly string[] FacilityCodeDependentKeys =
+    [
+        "facilityCode1", "facilityCode2", "facilityCode3", "facilityCode4", "facilityCode5",
+        "facilityCode6", "facilityCode7", "facilityCode8", "facilityCode9", "facilityCode10",
+    ];
+
+    public static readonly string[] ApbDependentKeys =
+    [
+        "apbRelaysIn", "apbRelaysOut", "apbCounterEvery", "apbCounterReset",
+        "apbResyncAll", "apbResyncList", "apbScheduleEnabled", "apbScheduleTime", "apbScheduleDays",
+    ];
+
+    public static readonly string[] ApbResyncDependentKeys = ["apbResyncList"];
+
+    public static readonly string[] ApbScheduleDependentKeys = ["apbScheduleTime", "apbScheduleDays"];
+
+    /// <summary>
+    /// True when a dependent settings section should stay visible: the controlling switch is on
+    /// or any dependent key has an unsaved edit. An emptied value counts too: saving it deletes the
+    /// stored one, so it must not be hidden.
+    /// </summary>
+    public bool ShowDependent(string controllingKey, IReadOnlyList<string> dependentKeys)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(controllingKey);
+        ArgumentNullException.ThrowIfNull(dependentKeys);
+
+        var controlling = GetEffectiveValue(controllingKey);
+        var isOn = !string.IsNullOrWhiteSpace(controlling)
+            && !string.Equals(controlling, "No", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(controlling, "Off", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(controlling, "false", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(controlling, "0", StringComparison.Ordinal);
+        if (isOn)
+        {
+            return true;
+        }
+
+        foreach (var key in dependentKeys)
+        {
+            if (_draftValues.TryGetEdit(key, out _))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Matches the web client rule: locks any setting key belonging to a Tracker-controlled relay.</summary>
+    public static bool IsRelayKeyLocked(string key, IReadOnlySet<int> lockedRelays)
+    {
+        if (string.IsNullOrEmpty(key) || lockedRelays.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var relay in lockedRelays)
+        {
+            var prefix = $"relay{relay}";
+            if (key.StartsWith(prefix, StringComparison.Ordinal)
+                && (key.Length == prefix.Length || !char.IsDigit(key[prefix.Length])))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public IReadOnlySet<int> LockedRelays
+    {
+        get
+        {
+            var tracker = Prefs?.Tracker;
+            if (!SupportsTracker || tracker is not { Enabled: true })
+            {
+                return new HashSet<int>();
+            }
+
+            var locked = new HashSet<int>();
+            for (var relay = 0; relay < MaxRelays; relay++)
+            {
+                if (RelayHelper.IsTrackerCommandRelay(relay, tracker, SupportsTracker))
+                {
+                    locked.Add(relay);
+                }
+            }
+
+            return locked;
+        }
+    }
+
+    public bool HasLoadedOpenableRelays { get; private set; }
+
+    private static bool TryParseElevatorMaskRelay(string key, out int relay)
+    {
+        relay = -1;
+        if (string.IsNullOrEmpty(key)
+            || !key.StartsWith("relay", StringComparison.Ordinal)
+            || !key.EndsWith("Elevators", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var numPart = key.AsSpan(5, key.Length - 5 - 9);
+        return int.TryParse(numPart, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out relay);
+    }
+
+    private bool IsUnavailableElevatorMask(string key) =>
+        HasLoadedOpenableRelays
+        && Prefs is not null
+        && TryParseElevatorMaskRelay(key, out var elevRelay)
+        && !VisibleRelayIndices.Contains(elevRelay);
+
+    public bool IsSettingEditable(GateSettingRowDto row) =>
+        row is not null
+        && row.Editable
+        && IsSettingVisible(row)
+        && !IsRelayKeyLocked(row.Key, LockedRelays)
+        && !IsUnavailableElevatorMask(row.Key);
 
     public bool HasField(string key) => GetField(key) is not null;
 
@@ -269,7 +704,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     {
         foreach (var field in Snapshot(AllFields))
         {
-            if (!field.Editable || !string.Equals(field.Group, "Facility Codes", StringComparison.Ordinal))
+            if (!field.Editable || !IsSettingVisible(field) || !string.Equals(field.Group, "Facility Codes", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -439,6 +874,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             Capabilities = GateCapabilities.EmptyRestricted;
             BoardInfo = null;
             OpenableRelays = [];
+            HasLoadedOpenableRelays = false;
             PruneHiddenDrafts();
             RecomputeRelayEntryCodeRangeErrors();
             return;
@@ -464,7 +900,17 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             BoardInfo = null;
         }
 
-        OpenableRelays = openableRelays ?? [];
+        if (openableRelays is not null)
+        {
+            OpenableRelays = openableRelays;
+            HasLoadedOpenableRelays = true;
+        }
+        else if (isGateSwitch)
+        {
+            OpenableRelays = [];
+            HasLoadedOpenableRelays = false;
+        }
+
         PruneHiddenDrafts();
         RecomputeRelayEntryCodeRangeErrors();
     }
@@ -475,7 +921,9 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         foreach (var key in _draftValues.Keys.ToArray())
         {
             var field = GetField(key);
-            if (field is not null && !IsSettingVisible(field))
+            if ((field is not null && !IsSettingVisible(field))
+                || IsRelayKeyLocked(key, LockedRelays)
+                || IsUnavailableElevatorMask(key))
             {
                 _draftValues.Remove(key);
                 removed = true;
@@ -485,7 +933,9 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         if (removed)
         {
             PendingDraftCount = _draftValues.Count;
+            ErrorMessage = "Some unsaved board settings edits were cleared because they can no longer be edited.";
             OnPropertyChanged(nameof(DraftValues));
+            NotifyDraftProjectionChanged();
         }
     }
 
@@ -500,7 +950,13 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
         if (IsSeries1812)
         {
-            var patch = Series1812Helper.ChangedRelayNameSettings(Prefs?.RelayLabels, relayLabels, MaxRelays);
+            var currentSaved = new Dictionary<string, string>(StringComparer.Ordinal);
+            for (var relay = 0; relay < MaxRelays; relay++)
+            {
+                currentSaved[relay.ToString(System.Globalization.CultureInfo.InvariantCulture)] = GetSavedRelayLabel(relay);
+            }
+
+            var patch = Series1812Helper.ChangedRelayNameSettings(currentSaved, relayLabels, MaxRelays);
             if (patch.Count == 0)
             {
                 return;
@@ -510,20 +966,46 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             ErrorMessage = null;
             BannerMessage = null;
 
+            var submitted1812 = _relayNameDrafts.BeginSubmit();
             try
             {
-                await _api.SaveSettingsAsync(GatePhone, new Dictionary<string, string>(patch), ct);
-                var refreshed = await ViewModelApiHelper.TryApiCallAsync(() => _api.GetPrefsAsync(GatePhone, ct), ct);
-                if (refreshed is not null)
+                var save = await _activeResources.SaveSettingsAsync(
+                    new Dictionary<string, string>(patch),
+                    _displayedSettingsRevision,
+                    submitted1812,
+                    ct);
+                if (!save.Succeeded)
                 {
-                    Prefs = refreshed;
-                    PrefsUpdated?.Invoke(this, refreshed);
+                    _relayNameDrafts.EndSubmitFailed();
+                    ErrorMessage = save.ErrorMessage;
+                    return;
                 }
 
+                _relayNameDrafts.AcknowledgeSubmitted(submitted1812);
+                var reloadId = Guid.NewGuid();
+                _pendingSettingsReloadId = reloadId;
+                var settingsReload = await _activeResources.Settings.LoadAfterOwnSaveAsync(
+                    new OwnSettingsReloadTag(reloadId, save.Reply?.Revision),
+                    ct);
+                if (settingsReload == ResourceLoadStatus.Loaded && !_resourcesAttached && _activeResources.Settings.Snapshot is { } s)
+                {
+                    ApplySettingsSnapshot(s);
+                }
+
+                var prefsReload = await _activeResources.Prefs.LoadWithStatusAsync(ct);
+                if (prefsReload == ResourceLoadStatus.Loaded && !_resourcesAttached && _activeResources.Prefs.Snapshot is { } ps)
+                {
+                    ApplyPrefsSnapshot(ps);
+                }
+
+                OnPropertyChanged(nameof(PrefsLoadError));
+                OnPropertyChanged(nameof(HasPrefsLoadError));
+                WorkingCopyChanged?.Invoke(this, EventArgs.Empty);
                 BannerMessage = "Relay names saved.";
             }
             catch (Exception ex)
             {
+                _relayNameDrafts.EndSubmitFailed();
                 ErrorMessage = ex.Message;
             }
             finally
@@ -566,12 +1048,29 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
                 return;
             }
 
-            Prefs = await _api.UpdatePrefsAsync(GatePhone, new GatePrefsUpdate { RelayLabels = cleaned }, ct);
-            PrefsUpdated?.Invoke(this, Prefs);
-            BannerMessage = "Relay names saved.";
+            var submitted = _relayNameDrafts.BeginSubmit();
+            var save = await _activeResources.SavePrefsAsync(
+                new GatePrefsUpdate { RelayLabels = cleaned },
+                _displayedPrefsRevision,
+                submitted,
+                ct);
+            if (save.Succeeded && Prefs is not null)
+            {
+                BannerMessage = "Relay names saved.";
+            }
+            else
+            {
+                _relayNameDrafts.EndSubmitFailed(relay =>
+                {
+                    var k = relay.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    return Prefs?.RelayLabels.TryGetValue(k, out var s) == true ? s : string.Empty;
+                });
+                ErrorMessage = save.ErrorMessage;
+            }
         }
         catch (Exception ex)
         {
+            _relayNameDrafts.EndSubmitFailed();
             ErrorMessage = ex.Message;
         }
         finally
@@ -586,8 +1085,10 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         value ??= string.Empty;
 
         var original = GetField(key);
-        if (original is not null && !IsSettingVisible(original))
+        if (original is not null && !IsSettingEditable(original))
         {
+            OnPropertyChanged(nameof(DraftValues));
+            NotifyDraftProjectionChanged();
             return;
         }
 
@@ -601,14 +1102,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             return;
         }
 
-        if (original is not null && string.Equals(original.Value, value, StringComparison.Ordinal))
-        {
-            _draftValues.Remove(key);
-        }
-        else
-        {
-            _draftValues[key] = value;
-        }
+        _draftValues.SetEdit(key, value, original?.Value ?? string.Empty);
 
         PendingDraftCount = _draftValues.Count;
         RecomputeRelayEntryCodeRangeErrors();
@@ -620,8 +1114,8 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         var touched = new HashSet<int>();
         for (var relay = 0; relay <= 2; relay++)
         {
-            if (_draftValues.ContainsKey($"relay{relay}EntryCodeRangeFrom")
-                || _draftValues.ContainsKey($"relay{relay}EntryCodeRangeTo"))
+            if (_draftValues.TryGetEdit($"relay{relay}EntryCodeRangeFrom", out _)
+                || _draftValues.TryGetEdit($"relay{relay}EntryCodeRangeTo", out _))
             {
                 touched.Add(relay);
             }
@@ -656,7 +1150,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     {
         var fields = Snapshot(AllFields);
         var maxRelays = MaxRelays;
-        var filtered = SettingValue1812.StripMaskedSecretEdits(fields, _draftValues);
+        var filtered = SettingValue1812.StripMaskedSecretEdits(fields, _draftValues.SnapshotValues());
         foreach (var (key, value) in filtered)
         {
             var field = fields.FirstOrDefault(f => string.Equals(f.Key, key, StringComparison.Ordinal));
@@ -673,7 +1167,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     public string GetEffectiveValue(string key)
     {
-        if (_draftValues.TryGetValue(key, out var draft))
+        if (_draftValues.TryGetEdit(key, out var draft))
         {
             return draft;
         }
@@ -690,6 +1184,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         RecomputeRelayEntryCodeRangeErrors();
         ErrorMessage = null;
         OnPropertyChanged(nameof(DraftValues));
+        NotifyDraftProjectionChanged();
     }
 
     [RelayCommand]
@@ -700,19 +1195,40 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             return null;
         }
 
-        var changes = SettingValue1812.StripMaskedSecretEdits(Snapshot(AllFields), _draftValues);
+        if (!_activeResources.Settings.HasBaseline)
+        {
+            ErrorMessage = "Reload board settings before saving.";
+            return null;
+        }
+
+        var prevError = ErrorMessage;
+        PruneHiddenDrafts();
+        var pruneNotice = !string.Equals(ErrorMessage, prevError, StringComparison.Ordinal) ? ErrorMessage : null;
+        var submitted = _draftValues.BeginSubmit();
+        var fields = Snapshot(AllFields);
+        var changes = SettingValue1812.StripMaskedSecretEdits(fields, submitted);
+        foreach (var field in fields)
+        {
+            if (!IsSettingEditable(field))
+            {
+                changes.Remove(field.Key);
+            }
+        }
+
         if (changes.Count == 0)
         {
             _draftValues.Clear();
             PendingDraftCount = 0;
             RecomputeRelayEntryCodeRangeErrors();
             OnPropertyChanged(nameof(DraftValues));
+            NotifyDraftProjectionChanged();
             return null;
         }
 
         RecomputeRelayEntryCodeRangeErrors();
         if (HasRelayEntryCodeRangeErrors)
         {
+            _draftValues.EndSubmitFailed();
             ErrorMessage = RelayEntryCodeRangeErrors.Values.First();
             BannerMessage = null;
             return null;
@@ -721,34 +1237,57 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         var validationError = GetFirstDraftValidationError();
         if (validationError is not null)
         {
+            _draftValues.EndSubmitFailed();
             ErrorMessage = validationError;
             BannerMessage = null;
             return null;
         }
 
         IsSaving = true;
-        ErrorMessage = null;
+        ErrorMessage = pruneNotice;
         BannerMessage = null;
 
         try
         {
-            var reply = await _api.SaveSettingsAsync(GatePhone, changes, ct);
-            _draftValues.Clear();
-            PendingDraftCount = 0;
+            var save = await _activeResources.SaveSettingsAsync(changes, _displayedSettingsRevision, submitted, ct);
+            if (!save.Succeeded || save.Reply is not { } reply)
+            {
+                _draftValues.EndSubmitFailed();
+                ErrorMessage = save.ErrorMessage;
+                return null;
+            }
+
+            _draftValues.AcknowledgeSubmitted(submitted);
+            PendingDraftCount = _draftValues.Count;
             RecomputeRelayEntryCodeRangeErrors();
             OnPropertyChanged(nameof(DraftValues));
 
-            await LoadInternalAsync(GatePhone, force: true, ct);
-            if (IsSeries1812 && Prefs is not null)
+            var reloadId = Guid.NewGuid();
+            _pendingSettingsReloadId = reloadId;
+            var reloadStatus = await _activeResources.Settings.LoadAfterOwnSaveAsync(
+                new OwnSettingsReloadTag(reloadId, reply.Revision),
+                ct);
+            if (reloadStatus == ResourceLoadStatus.Loaded && !_resourcesAttached && _activeResources.Settings.Snapshot is { } s)
             {
-                PrefsUpdated?.Invoke(this, Prefs);
+                ApplySettingsSnapshot(s);
+            }
+
+            if (IsSeries1812)
+            {
+                var prefsReload = await _activeResources.Prefs.LoadWithStatusAsync(ct);
+                if (prefsReload == ResourceLoadStatus.Loaded && !_resourcesAttached && _activeResources.Prefs.Snapshot is { } ps)
+                {
+                    ApplyPrefsSnapshot(ps);
+                }
             }
 
             BannerMessage = $"Saved changes to {reply.ChangedBlocks.Count} block(s) in working copy.";
+            WorkingCopyChanged?.Invoke(this, EventArgs.Empty);
             return reply;
         }
         catch (Exception ex)
         {
+            _draftValues.EndSubmitFailed();
             ErrorMessage = ex.Message;
             return null;
         }

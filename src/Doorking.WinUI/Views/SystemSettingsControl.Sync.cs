@@ -39,6 +39,18 @@ public sealed partial class SystemSettingsControl
             IsBusy = _vm.IsLoading || _vm.IsBusy;
             ErrorText = _vm.ErrorMessage ?? string.Empty;
             WarningText = _vm.WarningMessage ?? string.Empty;
+            OnPropertyChanged(nameof(PrefsLoadError));
+            OnPropertyChanged(nameof(HasPrefsLoadError));
+            OnPropertyChanged(nameof(CanSavePrefs));
+            OnPropertyChanged(nameof(CanSelectDkCloudSystem));
+            OnPropertyChanged(nameof(LoginDroppedEditsNotice));
+            OnPropertyChanged(nameof(HasLoginDroppedEditsNotice));
+            OnPropertyChanged(nameof(AlertsDroppedEditsNotice));
+            OnPropertyChanged(nameof(HasAlertsDroppedEditsNotice));
+            OnPropertyChanged(nameof(DeviceAssociationDroppedEditsNotice));
+            OnPropertyChanged(nameof(HasDeviceAssociationDroppedEditsNotice));
+            OnPropertyChanged(nameof(PortalDroppedEditsNotice));
+            OnPropertyChanged(nameof(HasPortalDroppedEditsNotice));
             BannerText = _vm.BannerMessage ?? string.Empty;
             foreach (var btn in _relayHoldRemoveButtons)
             {
@@ -46,32 +58,83 @@ public sealed partial class SystemSettingsControl
             }
         }
 
+        if ((flags & SyncFlags.DkCloud) != 0 && (flags & SyncFlags.GateLogin) == 0)
+        {
+            RebuildDkCloudSystemItems();
+            NotifyDkCloudPropertiesChanged();
+        }
+
         if ((flags & SyncFlags.GateLogin) != 0)
         {
             if (_vm.GateLogin is { } login)
             {
-                DksUser = login.DksUser ?? string.Empty;
-                DksLoginDescription = !_vm.IsConnTypeKnown
-                    ? SystemSettingsViewModel.UnknownConnTypeNote
-                    : ConnTypeHelper.IsClient(login.ConnType)
-                    ? $"{ConnTypeHelper.GetLabel(login.ConnType)}: synced via desktop browser Web Serial. No DKS Cloud login is stored."
-                    : ConnTypeHelper.IsDirect(login.ConnType)
-                        ? $"{ConnTypeHelper.GetLabel(login.ConnType)}: direct link from the server. No DKS Cloud login is stored."
-                        : login.DksPasswordSet
-                            ? "DKS Cloud password is stored on the server."
-                            : "No DKS Cloud password is currently stored.";
-                DksPasswordPlaceholder = login.DksPasswordSet
-                    ? "Password set (leave blank to keep)"
-                    : "Enter DKS password";
-                GateDksPhone = login.DksPhone ?? string.Empty;
-                GateNetHost = login.NetHost ?? string.Empty;
-                GateNetPort = login.NetPort ?? Series1812Helper.DefaultNetPort(_vm.SystemFamily);
-                GateSerialDevice = login.SerialDevice ?? string.Empty;
-                RebuildGateSerialBaudItems(_vm.AvailableSerialBauds, login.SerialBaud);
-                RebuildGateBoardModelItems(login.BoardModel);
-                RebuildGateBoardRevisionItems(login.BoardRevision);
-                SelectGateMemPlus(login.MemPlus);
-                RebuildGateConnTypeItems(login.ConnType);
+                _isSyncingGateLogin = true;
+                try
+                {
+                    var draft = _vm.LoginDraft;
+                    OnPropertyChanged(nameof(DksUser));
+                    DksLoginDescription = !_vm.IsConnTypeKnown
+                        ? SystemSettingsViewModel.UnknownConnTypeNote
+                        : ConnTypeHelper.IsClient(login.ConnType)
+                        ? $"{ConnTypeHelper.GetLabel(login.ConnType)}: synced via desktop browser Web Serial. No DKS Cloud login is stored."
+                        : ConnTypeHelper.IsDirect(login.ConnType)
+                            ? $"{ConnTypeHelper.GetLabel(login.ConnType)}: direct link from the server. No DKS Cloud login is stored."
+                            : login.DksPasswordSet
+                                ? "DKS Cloud password is stored on the server."
+                                : "No DKS Cloud password is currently stored.";
+                    DksPasswordPlaceholder = login.DksPasswordSet
+                        ? "Password set (leave blank to keep)"
+                        : "Enter DKS password";
+                    OnPropertyChanged(nameof(GateDksPhone));
+                    OnPropertyChanged(nameof(GateNetHost));
+                    OnPropertyChanged(nameof(GateNetPort));
+                    OnPropertyChanged(nameof(GateSerialDevice));
+                    RebuildGateSerialBaudItems(_vm.AvailableSerialBauds, draft.SerialBaud);
+                    RebuildGateBoardModelItems(draft.BoardModel);
+                    RebuildGateBoardRevisionItems(draft.BoardRevision);
+                    SelectGateMemPlus(draft.MemPlus);
+                    RebuildGateConnTypeItems(draft.ConnType);
+                    OnPropertyChanged(nameof(DkCloudDraftEnabled));
+
+                    RebuildDkCloudSystemItems();
+                    NotifyDkCloudPropertiesChanged();
+                }
+                finally
+                {
+                    _isSyncingGateLogin = false;
+                }
+            }
+            else
+            {
+                _isSyncingGateLogin = true;
+                _isSyncingGateConnType = true;
+                _isSyncingGateProfile = true;
+                _isSyncingGateSerialBaud = true;
+                try
+                {
+                    DksLoginDescription = string.Empty;
+                    DksPasswordPlaceholder = "Enter new DKS password";
+                    OnPropertyChanged(nameof(DksUser));
+                    OnPropertyChanged(nameof(GateDksPhone));
+                    OnPropertyChanged(nameof(GateNetHost));
+                    OnPropertyChanged(nameof(GateNetPort));
+                    OnPropertyChanged(nameof(GateSerialDevice));
+                    OnPropertyChanged(nameof(DkCloudDraftEnabled));
+                    GateConnTypeComboBox?.SelectedIndex = -1;
+                    GateSerialBaudComboBox?.SelectedIndex = -1;
+                    GateBoardModelComboBox?.SelectedIndex = -1;
+                    GateBoardRevisionComboBox?.SelectedIndex = -1;
+                    GateMemPlusComboBox?.SelectedIndex = -1;
+                    RebuildDkCloudSystemItems();
+                    NotifyDkCloudPropertiesChanged();
+                }
+                finally
+                {
+                    _isSyncingGateSerialBaud = false;
+                    _isSyncingGateProfile = false;
+                    _isSyncingGateConnType = false;
+                    _isSyncingGateLogin = false;
+                }
             }
 
             LiveRelaysSupported = _vm.LiveRelaysSupported;
@@ -80,6 +143,7 @@ public sealed partial class SystemSettingsControl
             OnPropertyChanged(nameof(SupportsHiddenDirectory));
             OnPropertyChanged(nameof(SupportsTracker));
             OnPropertyChanged(nameof(SupportsElevators));
+            OnPropertyChanged(nameof(SupportsDirDigits));
             OnPropertyChanged(nameof(SupportsMemPlus));
             OnPropertyChanged(nameof(SupportsApb));
             OnPropertyChanged(nameof(ShowTrackerCard));
@@ -102,8 +166,8 @@ public sealed partial class SystemSettingsControl
 
         if ((flags & SyncFlags.BoardProfileOptions) != 0 && (flags & SyncFlags.GateLogin) == 0)
         {
-            RebuildGateBoardModelItems(_selectedGateBoardModel);
-            RebuildGateBoardRevisionItems(_selectedGateBoardRevision);
+            RebuildGateBoardModelItems(_vm.LoginDraft.BoardModel);
+            RebuildGateBoardRevisionItems(_vm.LoginDraft.BoardRevision);
             OnPropertyChanged(nameof(ShowBoardModelSelector));
             OnPropertyChanged(nameof(ShowBoardRevisionSelector));
         }
@@ -118,11 +182,19 @@ public sealed partial class SystemSettingsControl
             ApplyBridgeSync();
         }
 
-        if ((flags & SyncFlags.ConnTypeOptions) != 0)
+        if ((flags & SyncFlags.ConnTypeOptions) != 0 && _vm.GateLogin is not null)
         {
-            RebuildGateSerialBaudItems(_vm.AvailableSerialBauds, SelectedGateSerialBaud());
-            RebuildGateConnTypeItems(_selectedGateConnType);
-            NetPortHintText = _vm.AllowedPortsHint;
+            _isSyncingGateLogin = true;
+            try
+            {
+                RebuildGateSerialBaudItems(_vm.AvailableSerialBauds, _vm.LoginDraft.SerialBaud);
+                RebuildGateConnTypeItems(_vm.LoginDraft.ConnType);
+                NetPortHintText = _vm.AllowedPortsHint;
+            }
+            finally
+            {
+                _isSyncingGateLogin = false;
+            }
         }
 
         if ((flags & SyncFlags.Branding) != 0)
@@ -169,30 +241,11 @@ public sealed partial class SystemSettingsControl
             _isSyncingForms = true;
             try
             {
-                RepeatedDeniedEnabled = _vm.RepeatedDeniedEnabled;
-                RepeatedDeniedThreshold = _vm.RepeatedDeniedThreshold;
-                RepeatedDeniedWindowMinutes = _vm.RepeatedDeniedWindowMinutes;
-
-                var deviceSig = BuildDeviceAssociationSignature(_vm.Prefs?.DeviceAssociation);
-                if (forceRebuild || !string.Equals(_lastDeviceAssociationSignature, deviceSig, StringComparison.Ordinal))
-                {
-                    _deviceAssociationDrafts.Clear();
-                    if (_vm.Prefs?.DeviceAssociation is { Count: > 0 } configuredRanges)
-                    {
-                        foreach (var range in configuredRanges.Take(SystemSettingsViewModel.MaxDeviceAssociations))
-                        {
-                            _deviceAssociationDrafts.Add(new DeviceRangeDto
-                            {
-                                Name = range.Name ?? string.Empty,
-                                From = range.From ?? string.Empty,
-                                To = range.To ?? string.Empty,
-                            });
-                        }
-                    }
-
-                    _lastDeviceAssociationSignature = deviceSig;
-                    RebuildDeviceAssociationRows();
-                }
+                OnPropertyChanged(nameof(RepeatedDeniedEnabled));
+                OnPropertyChanged(nameof(IsRepeatedDeniedRuleEditable));
+                OnPropertyChanged(nameof(RepeatedDeniedThreshold));
+                OnPropertyChanged(nameof(RepeatedDeniedWindowMinutes));
+                RebuildDeviceAssociationRows();
             }
             finally
             {
@@ -202,8 +255,8 @@ public sealed partial class SystemSettingsControl
 
         if ((flags & SyncFlags.ExtraRecipients) != 0)
         {
-            var extraItems = _vm.Snapshot(_vm.ExtraRecipients)
-                .Select((r, idx) => new AlertExtraRecipientDisplayItem(idx, r))
+            var extraItems = _vm.GetVisibleAlertRecipientRows()
+                .Select(row => new AlertExtraRecipientDisplayItem(row.Id, row.ToDto()))
                 .ToList();
             UiDispatcherHelper.SyncCollection(ExtraRecipientItems, extraItems);
             ExtraRecipientsCountText = string.Format(
@@ -400,11 +453,38 @@ public sealed partial class SystemSettingsControl
             }
         }
 
+        // Capability/visibility updates never rewrite unsaved Gate Configuration form inputs.
+        if ((flags & SyncFlags.GateConfigCaps) != 0)
+        {
+            OnPropertyChanged(nameof(SupportsApb));
+            OnPropertyChanged(nameof(SupportsElevators));
+            OnPropertyChanged(nameof(SupportsDirDigits));
+            OnPropertyChanged(nameof(ShowTrackerCard));
+            OnPropertyChanged(nameof(TrackerCardDescription));
+            if (IsGateConfigSectionLoaded && GateConfigAreaCodesCombo is not null)
+            {
+                var currentAreaCode = GetSelectedComboTag(
+                    GateConfigAreaCodesCombo,
+                    _vm.Prefs?.GateConfig?.AreaCodes ?? _shellVm.Session?.Defaults?.AreaCodes ?? "10 Area Codes");
+                _isSyncingForms = true;
+                try
+                {
+                    RebuildAreaCodeOptions(currentAreaCode);
+                    XamlHelpers.SelectComboByTag(GateConfigAreaCodesCombo, currentAreaCode, 0);
+                }
+                finally
+                {
+                    _isSyncingForms = false;
+                }
+            }
+        }
+
         // Section 2: Gate Configuration (x:Load deferred)
         if ((flags & SyncFlags.PrefsGateConfig) != 0)
         {
             OnPropertyChanged(nameof(SupportsApb));
             OnPropertyChanged(nameof(SupportsElevators));
+            OnPropertyChanged(nameof(SupportsDirDigits));
             OnPropertyChanged(nameof(ShowTrackerCard));
             OnPropertyChanged(nameof(TrackerCardDescription));
             if (!IsGateConfigSectionLoaded)

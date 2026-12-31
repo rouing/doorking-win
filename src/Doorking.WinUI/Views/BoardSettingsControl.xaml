@@ -154,6 +154,22 @@
         <!--  Feedback Banners  -->
         <StackPanel Grid.Row="2" Spacing="8">
             <InfoBar
+                x:Name="ReloadRequiredInfoBar"
+                AutomationProperties.AutomationId="BoardReloadRequiredInfoBar"
+                Severity="Warning"
+                IsClosable="False"
+                IsOpen="{x:Bind ReloadRequired, Mode=OneWay}"
+                Message="Could not refresh board settings. Reload before saving.">
+                <InfoBar.ActionButton>
+                    <Button
+                        AutomationProperties.AutomationId="BoardReloadRetryButton"
+                        Content="Retry"
+                        IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                        Click="OnRefreshClick" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <InfoBar
                 x:Name="ErrorInfoBar"
                 Severity="Error"
                 IsClosable="True"

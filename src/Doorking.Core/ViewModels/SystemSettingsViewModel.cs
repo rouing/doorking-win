@@ -40,6 +40,13 @@ public sealed class GateBrandingChangedEventArgs : EventArgs
     public string? LogoSlug { get; }
 }
 
+public enum SaveGateLoginResult
+{
+    Committed,
+    Checking,
+    Failed,
+}
+
 public sealed partial class SystemSettingsViewModel : ObservableObject
 {
     public const int MaxDeviceAssociations = 10;
@@ -69,21 +76,1283 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     private bool _suppressEmailPortAutoAdjust;
     private GateInfoDto? _activeGate;
 
+    private readonly GateResourceRegistry _resources;
+    private GateResources _activeResources;
+
+    public GateResources Resources => _activeResources;
+    public VersionedResource<GatePrefsDto> PrefsResource => _activeResources.Prefs;
+    public VersionedResource<GateLoginDto> LoginResource => _activeResources.Login;
+
+    public string? PrefsLoadError => _activeResources.Prefs.LoadError;
+    public bool HasPrefsLoadError => !string.IsNullOrWhiteSpace(_activeResources.Prefs.LoadError);
+
+    /// <summary>Per-field drafts for Alert rules and email-keyed extra recipients.</summary>
+    public KeyedDraftMap<string, string> AlertsDraft { get; } =
+        new(StringComparer.Ordinal, StringComparer.Ordinal);
+
+    /// <summary>Per-field drafts for Resident Portal preferences.</summary>
+    public KeyedDraftMap<string, string> PortalDraft { get; } =
+        new(StringComparer.Ordinal, StringComparer.Ordinal);
+
     public SystemSettingsViewModel(
         DoorkingApiClient api,
         BridgeAdminLockRegistry bridgeLocks,
-        AppShellViewModel? shell = null)
+        AppShellViewModel? shell = null,
+        GateResourceRegistry? resources = null)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _bridgeLocks = bridgeLocks;
         _shell = shell;
+        _resources = resources ?? new GateResourceRegistry(api);
+        _activeResources = _resources.ForGate(string.Empty);
+        LoginDraft.Changed += () =>
+        {
+            Interlocked.Increment(ref _loginDraftVersion);
+            OnPropertyChanged(nameof(LoginDraftVersion));
+        };
+        PortalDraft.Changed += () =>
+        {
+            Interlocked.Increment(ref _portalDraftVersion);
+            OnPropertyChanged(nameof(PortalDraftVersion));
+            OnPropertyChanged(nameof(PortalAllowSocialLogin));
+        };
+        AlertsDraft.Changed += () =>
+        {
+            Interlocked.Increment(ref _alertsDraftVersion);
+            OnPropertyChanged(nameof(AlertsDraftVersion));
+            OnPropertyChanged(nameof(RepeatedDeniedEnabled));
+            OnPropertyChanged(nameof(RepeatedDeniedThreshold));
+            OnPropertyChanged(nameof(RepeatedDeniedWindowMinutes));
+        };
+        GateConfigDraft.Changed += () =>
+        {
+            Interlocked.Increment(ref _gateConfigDraftVersion);
+            OnPropertyChanged(nameof(GateConfigDraftVersion));
+        };
+        AttachResourceEvents();
         GatePhone = string.Empty;
+    }
+
+    private int _loginDraftVersion;
+    private int _portalDraftVersion;
+    private int _alertsDraftVersion;
+    private int _gateConfigDraftVersion;
+
+    /// <summary>Bumped whenever <see cref="LoginDraft"/> effective values change.</summary>
+    public int LoginDraftVersion => Volatile.Read(ref _loginDraftVersion);
+
+    /// <summary>Bumped whenever <see cref="PortalDraft"/> effective values change.</summary>
+    public int PortalDraftVersion => Volatile.Read(ref _portalDraftVersion);
+
+    /// <summary>Bumped whenever <see cref="AlertsDraft"/> effective values change.</summary>
+    public int AlertsDraftVersion => Volatile.Read(ref _alertsDraftVersion);
+
+    /// <summary>Bumped whenever <see cref="GateConfigDraft"/> effective values change.</summary>
+    public int GateConfigDraftVersion => Volatile.Read(ref _gateConfigDraftVersion);
+
+    private readonly SynchronizationContext? _syncContext = SynchronizationContext.Current;
+    private bool _resourcesAttached;
+    private string? _displayedPrefsRevision;
+    private string? _displayedLoginRevision;
+    private (Guid Id, GateLoginUpdateRequest Request)? _pendingLoginSubmission;
+
+    /// <summary>Subscribes to the shared gate resource registry and reconciles drafts against the current snapshots.</summary>
+    public void AttachResourceEvents()
+    {
+        _resources.Cleared -= OnResourcesCleared;
+        _resources.Cleared += OnResourcesCleared;
+        _resourcesAttached = true;
+        AttachResources(_resources.ForGate(GatePhone));
+
+        if (_activeResources.Prefs.Snapshot is { } currentPrefs)
+        {
+            ApplyPrefsSnapshot(currentPrefs);
+        }
+
+        if (_activeResources.Login.Snapshot is { } currentLogin)
+        {
+            ApplyLoginSnapshot(currentLogin);
+        }
+    }
+
+    /// <summary>Unsubscribes from the shared gate resource registry and active gate resources so a closed page can be collected.</summary>
+    public void DetachResourceEvents()
+    {
+        _resourcesAttached = false;
+        _resources.Cleared -= OnResourcesCleared;
+        _activeResources.Prefs.BaselineChanged -= OnPrefsBaselineChanged;
+        _activeResources.Login.BaselineChanged -= OnLoginBaselineChanged;
+    }
+
+    private void OnResourcesCleared(object? sender, EventArgs e) =>
+        ViewModelSyncHelper.PostToContext(_syncContext, () =>
+        {
+            _loadScope.CancelActive();
+            IsLoading = false;
+            _displayedPrefsRevision = null;
+            _displayedLoginRevision = null;
+            ClearDkCloudDiscovery();
+            ResetSelectedConnTypeCapabilities();
+            LoginDraft.Reset(null);
+            GateConfigDraft.Clear();
+            PortalDraft.Clear();
+            AlertsDraft.Clear();
+            DeviceAssociationRows.Clear();
+            AlertRecipientRows.Clear();
+            ClearBridgeClaimAssignSilently();
+            PortalDroppedEditsNotice = null;
+            AlertsDroppedEditsNotice = null;
+            DeviceAssociationDroppedEditsNotice = null;
+            LoginDroppedEditsNotice = null;
+            AttachResources(_resources.ForGate(GatePhone));
+            GateLogin = null;
+            Prefs = null;
+            OnPropertyChanged(nameof(LoginBaselineError));
+            OnPropertyChanged(nameof(PrefsLoadError));
+            OnPropertyChanged(nameof(HasPrefsLoadError));
+            OnPropertyChanged(nameof(HasPrefsBaseline));
+            NotifyRowVersionsChanged();
+        });
+
+    private void AttachResources(GateResources next)
+    {
+        _activeResources.Prefs.BaselineChanged -= OnPrefsBaselineChanged;
+        _activeResources.Login.BaselineChanged -= OnLoginBaselineChanged;
+        _activeResources = next;
+        if (_resourcesAttached)
+        {
+            _activeResources.Prefs.BaselineChanged += OnPrefsBaselineChanged;
+            _activeResources.Login.BaselineChanged += OnLoginBaselineChanged;
+        }
+    }
+
+    private void OnPrefsBaselineChanged(ResourceSnapshot<GatePrefsDto> snapshot) =>
+        ViewModelSyncHelper.PostToContext(_syncContext, () => ApplyPrefsSnapshot(snapshot));
+
+    private void ApplyPrefsSnapshot(ResourceSnapshot<GatePrefsDto> snapshot)
+    {
+        var prefs = snapshot.Data;
+        var dropped = 0;
+
+        if (snapshot.Origin == ResourceChangeOrigin.Save && snapshot.SubmittedTag is Dictionary<string, string> submittedGateConfig)
+        {
+            GateConfigDraft.AcknowledgeSubmitted(submittedGateConfig, (k, v) => k == "siteName" ? v.Trim() : v);
+        }
+        else if (snapshot.Origin == ResourceChangeOrigin.Save && snapshot.SubmittedTag is PortalSubmittedTag portalTag)
+        {
+            PortalDraft.AcknowledgeSubmitted(portalTag.Fields);
+        }
+        else if (snapshot.Origin == ResourceChangeOrigin.Save && snapshot.SubmittedTag is AlertsSubmittedTag alertsTag)
+        {
+            AlertsDraft.AcknowledgeSubmitted(alertsTag.Fields);
+        }
+        var ownDeviceTag = snapshot.Origin == ResourceChangeOrigin.Save
+            && snapshot.SubmittedTag is DeviceAssocRowsSubmittedTag deviceTag
+            && _pendingDeviceAssocSubmissionId == deviceTag.SubmissionId
+                ? deviceTag
+                : null;
+        if (ownDeviceTag is not null)
+        {
+            _pendingDeviceAssocSubmissionId = null;
+        }
+        var ownAlertsTag = snapshot.Origin == ResourceChangeOrigin.Save
+            ? snapshot.SubmittedTag as AlertsSubmittedTag
+            : null;
+
+        var droppedGateConfig = ReconcileGateConfigDraft(prefs);
+        var droppedPortal = ReconcilePortalDraft(prefs);
+        var droppedAlerts = ReconcileAlertsDraft(prefs) + ReconcileAlertRecipientRows(prefs, ownAlertsTag);
+        var droppedDeviceAssoc = ReconcileDeviceAssociationRows(prefs, ownDeviceTag);
+        dropped = droppedGateConfig + droppedPortal + droppedAlerts + droppedDeviceAssoc;
+
+        _displayedPrefsRevision = snapshot.Revision;
+        Prefs = prefs;
+        OnPropertyChanged(nameof(HasPrefsBaseline));
+        NotifyRowVersionsChanged();
+        const string droppedSettingsMsg = "Some unsaved settings edits were cleared because another change was saved.";
+        if (droppedPortal > 0)
+        {
+            PortalDroppedEditsNotice = droppedSettingsMsg;
+        }
+
+        if (droppedAlerts > 0)
+        {
+            AlertsDroppedEditsNotice = droppedSettingsMsg;
+        }
+
+        if (droppedDeviceAssoc > 0)
+        {
+            DeviceAssociationDroppedEditsNotice = droppedSettingsMsg;
+        }
+
+        if (dropped > 0)
+        {
+            WarningMessage = droppedSettingsMsg;
+        }
+
+        OnPropertyChanged(nameof(PrefsLoadError));
+        OnPropertyChanged(nameof(HasPrefsLoadError));
+    }
+
+    private sealed record PortalSubmittedTag(Dictionary<string, string> Fields);
+    /// <summary>Single authoritative editable rows for Device Association.</summary>
+    public ObservableCollection<DeviceAssociationRow> DeviceAssociationRows { get; } = [];
+
+    /// <summary>Single authoritative editable rows for Alert Extra Recipients.</summary>
+    public ObservableCollection<AlertRecipientRow> AlertRecipientRows { get; } = [];
+
+    /// <summary>Monotonic counter raised whenever <see cref="AlertRecipientRows"/> or <see cref="DeviceAssociationRows"/> changes.</summary>
+    public int AlertRecipientRowsVersion { get; private set; }
+    public int DeviceAssociationRowsVersion { get; private set; }
+
+    /// <summary>Displayed login snapshot revision for callers capturing choice bases.</summary>
+    public string? DisplayedLoginRevision => _displayedLoginRevision;
+
+    /// <summary>Displayed preferences snapshot revision for callers capturing choice bases.</summary>
+    public string? DisplayedPrefsRevision => _displayedPrefsRevision;
+
+    /// <summary>True when preferences have a loaded baseline revision allowing saves.</summary>
+    public bool HasPrefsBaseline => _activeResources.Prefs.HasBaseline;
+
+    /// <summary>Combined state of the page-level "Assign to this gate" checkbox and its captured login revision.</summary>
+    public sealed record BridgeClaimAssignChoice(bool Enabled, string? BasedOnRevision);
+
+    private BridgeClaimAssignChoice _bridgeClaimAssign = new(false, null);
+    private Guid? _pendingClaimAssignSubmissionId;
+
+    public bool IsBridgeClaimAssignChecked => _bridgeClaimAssign.Enabled;
+    public string? BridgeClaimAssignBasedOn => _bridgeClaimAssign.BasedOnRevision;
+    public string? BridgeClaimAssignNotice { get; private set; }
+
+    public void SetBridgeClaimAssign(bool enabled)
+    {
+        _bridgeClaimAssign = enabled
+            ? new BridgeClaimAssignChoice(true, _displayedLoginRevision)
+            : new BridgeClaimAssignChoice(false, null);
+        if (!enabled)
+        {
+            BridgeClaimAssignNotice = null;
+        }
+
+        OnPropertyChanged(nameof(IsBridgeClaimAssignChecked));
+        OnPropertyChanged(nameof(BridgeClaimAssignBasedOn));
+        OnPropertyChanged(nameof(BridgeClaimAssignNotice));
+    }
+
+    public void DismissBridgeClaimAssignNotice()
+    {
+        BridgeClaimAssignNotice = null;
+        OnPropertyChanged(nameof(BridgeClaimAssignNotice));
+    }
+
+    private void ClearBridgeClaimAssignSilently()
+    {
+        _bridgeClaimAssign = new BridgeClaimAssignChoice(false, null);
+        BridgeClaimAssignNotice = null;
+        OnPropertyChanged(nameof(IsBridgeClaimAssignChecked));
+        OnPropertyChanged(nameof(BridgeClaimAssignBasedOn));
+        OnPropertyChanged(nameof(BridgeClaimAssignNotice));
+    }
+    private sealed record DeviceAssocRowSubmission(Guid RowId, DeviceRangeDto? SubmittedDto, bool WasRemoved);
+    private sealed record DeviceAssocRowsSubmittedTag(Guid SubmissionId, List<DeviceAssocRowSubmission> Rows);
+    private Guid? _pendingDeviceAssocSubmissionId;
+    private sealed record AlertRecipientRowSubmission(Guid RowId, AlertExtraRecipient? SubmittedDto, bool WasRemoved);
+    private sealed record AlertsSubmittedTag(Dictionary<string, string> Fields, List<AlertRecipientRowSubmission>? Recipients = null);
+
+    private bool IsGateConfigFieldEditable(string key) =>
+        key != "antiPassBack" || !HasLoadedCapabilities || Capabilities.SupportsApb;
+
+    private int ReconcileGateConfigDraft(GatePrefsDto prefs) =>
+        GateConfigDraft.ReconcileWithSaved(
+            key => GetSavedGateConfigField(key, prefs.GateConfig),
+            IsGateConfigFieldEditable,
+            normalize: (k, v) => k == "siteName" ? v.Trim() : v);
+
+    private string DefaultBuzzRelaysCsv
+    {
+        get
+        {
+            if (!HasLoadedOpenableRelays)
+            {
+                return string.Empty;
+            }
+
+            var maxRelays = MaxRelays > 0 ? MaxRelays : int.MaxValue;
+            var first = OpenableRelays.Where(r => r < maxRelays).Order().FirstOrDefault(-1);
+            return first >= 0
+                ? first.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : string.Empty;
+        }
+    }
+
+    private string GetSavedPortalField(string key, ResidentPortalPrefsDto? portal) => key switch
+    {
+        "enabled" => (portal?.Enabled ?? false).ToString(),
+        "buzzEnabled" => (portal?.BuzzEnabled ?? false).ToString(),
+        "buzzRelays" => portal?.BuzzRelays is { } relays
+            ? string.Join(',', relays.Order())
+            : DefaultBuzzRelaysCsv,
+        "pulseSeconds" => (portal?.PulseSeconds ?? 4).ToString(System.Globalization.CultureInfo.InvariantCulture),
+        "maxRerollsPerDay" => (portal?.MaxRerollsPerDay ?? 2).ToString(System.Globalization.CultureInfo.InvariantCulture),
+        "autoSendReroll" => (portal?.AutoSendReroll ?? false).ToString(),
+        "autoSendVisibility" => (portal?.AutoSendVisibility ?? false).ToString(),
+        "showSnapshots" => (portal?.ShowSnapshots ?? false).ToString(),
+        "allowRequests" => (portal?.AllowRequests ?? true).ToString(),
+        "requirePasskeyForBuzz" => (portal?.RequirePasskeyForBuzz ?? false).ToString(),
+        "allowSocialLogin" => (portal?.AllowSocialLogin ?? true).ToString(),
+        _ => string.Empty,
+    };
+
+    public string? PortalDroppedEditsNotice
+    {
+        get => _portalDroppedEditsNotice;
+        private set => SetProperty(ref _portalDroppedEditsNotice, value);
+    }
+
+    public string? AlertsDroppedEditsNotice
+    {
+        get => _alertsDroppedEditsNotice;
+        private set => SetProperty(ref _alertsDroppedEditsNotice, value);
+    }
+
+    public string? DeviceAssociationDroppedEditsNotice
+    {
+        get => _deviceAssociationDroppedEditsNotice;
+        private set => SetProperty(ref _deviceAssociationDroppedEditsNotice, value);
+    }
+
+    public string? LoginDroppedEditsNotice
+    {
+        get => _loginDroppedEditsNotice;
+        private set => SetProperty(ref _loginDroppedEditsNotice, value);
+    }
+
+    private string? _portalDroppedEditsNotice;
+    private string? _alertsDroppedEditsNotice;
+    private string? _deviceAssociationDroppedEditsNotice;
+    private string? _loginDroppedEditsNotice;
+
+    public void DismissPortalDroppedEditsNotice() => PortalDroppedEditsNotice = null;
+    public void DismissAlertsDroppedEditsNotice() => AlertsDroppedEditsNotice = null;
+    public void DismissDeviceAssociationDroppedEditsNotice() => DeviceAssociationDroppedEditsNotice = null;
+    public void DismissLoginDroppedEditsNotice() => LoginDroppedEditsNotice = null;
+
+    public string GetEffectivePortalField(string key) =>
+        PortalDraft.TryGetEdit(key, out var draft)
+            ? draft
+            : GetSavedPortalField(key, Prefs?.ResidentPortal);
+
+    public bool GetEffectivePortalBool(string key) =>
+        bool.TryParse(GetEffectivePortalField(key), out var parsed) && parsed;
+
+    public int GetEffectivePortalInt(string key, int fallback) =>
+        int.TryParse(GetEffectivePortalField(key), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : fallback;
+
+    private HashSet<int> IntersectWithOpenableIfUnstored(HashSet<int> relays)
+    {
+        if (Prefs?.ResidentPortal?.BuzzRelays is not null || !HasLoadedOpenableRelays)
+        {
+            return relays;
+        }
+
+        var maxRelays = MaxRelays > 0 ? MaxRelays : int.MaxValue;
+        relays.RemoveWhere(r => !OpenableRelays.Contains(r) || r >= maxRelays);
+        return relays;
+    }
+
+    public HashSet<int> GetEffectivePortalBuzzRelays()
+    {
+        var raw = GetEffectivePortalField("buzzRelays");
+        var set = new HashSet<int>();
+        foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (int.TryParse(part, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var relay))
+            {
+                set.Add(relay);
+            }
+        }
+
+        return IntersectWithOpenableIfUnstored(set);
+    }
+
+    private bool IsPortalFieldEditable(string key, GatePrefsDto? prefsOverride)
+    {
+        if (key == "enabled")
+        {
+            return true;
+        }
+
+        var portal = (prefsOverride ?? Prefs)?.ResidentPortal;
+        var enabled = PortalDraft.TryGetEdit("enabled", out var enDraft)
+            ? bool.TryParse(enDraft, out var enParsed) && enParsed
+            : portal?.Enabled == true;
+        if (!enabled)
+        {
+            return false;
+        }
+
+        if (key is "buzzEnabled" or "buzzRelays" or "pulseSeconds" or "requirePasskeyForBuzz"
+            && !HasLoadedOpenableRelays)
+        {
+            return false;
+        }
+
+        if (key is "buzzRelays" or "pulseSeconds" or "requirePasskeyForBuzz")
+        {
+            return PortalDraft.TryGetEdit("buzzEnabled", out var bzDraft)
+                ? bool.TryParse(bzDraft, out var bzParsed) && bzParsed
+                : portal?.BuzzEnabled == true;
+        }
+
+        if (!HasLoadedCapabilities)
+        {
+            return true;
+        }
+
+        if (key == "autoSendReroll")
+        {
+            return SupportsServerInitiated;
+        }
+
+        if (key == "autoSendVisibility")
+        {
+            return SupportsServerInitiated && SupportsHiddenDirectory;
+        }
+
+        return true;
+    }
+
+    private bool IsPortalFieldEditable(string key) => IsPortalFieldEditable(key, null);
+
+    private static readonly HashSet<string> BuzzRelaysKeySet = new(StringComparer.Ordinal) { "buzzRelays" };
+
+    public void SetPortalField(string key, string value)
+    {
+        if (!IsPortalFieldEditable(key))
+        {
+            return;
+        }
+
+        var keepWhenEqual = key == "buzzRelays" && Prefs?.ResidentPortal?.BuzzRelays is null;
+        PortalDraft.SetEdit(key, value ?? string.Empty, GetSavedPortalField(key, Prefs?.ResidentPortal), keepWhenEqual);
+        PortalDraft.PruneLocked(IsPortalFieldEditable);
+    }
+
+    private int ReconcilePortalDraft(GatePrefsDto prefs)
+    {
+        // Reconcile saved changes first so the effective enabled/buzzEnabled values reflect the
+        // reloaded snapshot before pruning fields that became locked/hidden.
+        var preserve = prefs.ResidentPortal?.BuzzRelays is null ? BuzzRelaysKeySet : null;
+        var dropped = PortalDraft.ReconcileWithSaved(
+            key => GetSavedPortalField(key, prefs.ResidentPortal),
+            preserveKeys: preserve);
+        dropped += PortalDraft.PruneLocked(key => IsPortalFieldEditable(key, prefs));
+        return dropped;
+    }
+
+    /// <summary>Saves only edited, currently editable Resident Portal fields.</summary>
+    public async Task SavePortalEditsAsync(CancellationToken ct = default)
+    {
+        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return;
+        }
+
+        PortalDraft.PruneLocked(IsPortalFieldEditable);
+        var submitted = PortalDraft.BeginSubmit();
+        var resultingEnabled = GetEffectivePortalBool("enabled");
+        var resultingBuzz = GetEffectivePortalBool("buzzEnabled");
+        var mustPersistBuzzRelays = Prefs?.ResidentPortal?.BuzzRelays is null
+            && resultingEnabled
+            && resultingBuzz
+            && HasLoadedOpenableRelays;
+        if (submitted.Count == 0 && !mustPersistBuzzRelays)
+        {
+            return;
+        }
+
+        List<int>? buzzRelaysPatch = null;
+        if (submitted.TryGetValue("buzzRelays", out var br))
+        {
+            var parsed = new HashSet<int>(
+                br.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(s => int.Parse(s, System.Globalization.CultureInfo.InvariantCulture)));
+            buzzRelaysPatch = IntersectWithOpenableIfUnstored(parsed)
+                .Order()
+                .ToList();
+        }
+        else if (mustPersistBuzzRelays)
+        {
+            buzzRelaysPatch = GetEffectivePortalBuzzRelays()
+                .Order()
+                .ToList();
+        }
+
+        var patch = new ResidentPortalPrefsUpdate
+        {
+            Enabled = submitted.TryGetValue("enabled", out var en) ? bool.Parse(en) : null,
+            BuzzEnabled = submitted.TryGetValue("buzzEnabled", out var bz) ? bool.Parse(bz) : null,
+            BuzzRelays = buzzRelaysPatch,
+            PulseSeconds = submitted.TryGetValue("pulseSeconds", out var ps) ? int.Parse(ps, System.Globalization.CultureInfo.InvariantCulture) : null,
+            MaxRerollsPerDay = submitted.TryGetValue("maxRerollsPerDay", out var mr) ? int.Parse(mr, System.Globalization.CultureInfo.InvariantCulture) : null,
+            AutoSendReroll = submitted.TryGetValue("autoSendReroll", out var asr) ? bool.Parse(asr) : null,
+            AutoSendVisibility = submitted.TryGetValue("autoSendVisibility", out var asv) ? bool.Parse(asv) : null,
+            ShowSnapshots = submitted.TryGetValue("showSnapshots", out var ss) ? bool.Parse(ss) : null,
+            AllowRequests = submitted.TryGetValue("allowRequests", out var ar) ? bool.Parse(ar) : null,
+            RequirePasskeyForBuzz = submitted.TryGetValue("requirePasskeyForBuzz", out var rp) ? bool.Parse(rp) : null,
+            AllowSocialLogin = submitted.TryGetValue("allowSocialLogin", out var sl) ? bool.Parse(sl) : null,
+        };
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+        try
+        {
+            if (await UpdatePrefsWithRevisionAsync(new GatePrefsUpdate { ResidentPortal = patch }, new PortalSubmittedTag(submitted), ct))
+            {
+                BannerMessage = "Resident portal settings saved.";
+            }
+            else
+            {
+                var preserve = Prefs?.ResidentPortal?.BuzzRelays is null ? BuzzRelaysKeySet : null;
+                PortalDraft.EndSubmitFailed(k => GetSavedPortalField(k, Prefs?.ResidentPortal), preserve);
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private static string GetSavedAlertField(string key, GateAlertSettings? alerts)
+    {
+        if (key == "repeatedDenied.enabled") return (alerts?.RepeatedDenied.Enabled ?? true).ToString();
+        if (key == "repeatedDenied.threshold") return (alerts?.RepeatedDenied.Threshold ?? 3).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (key == "repeatedDenied.windowMinutes") return (alerts?.RepeatedDenied.WindowMinutes ?? 10).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        return string.Empty;
+    }
+
+    public string GetEffectiveAlertRuleField(string key) =>
+        AlertsDraft.TryGetEdit(key, out var draft)
+            ? draft
+            : GetSavedAlertField(key, Prefs?.Alerts);
+
+    public bool GetEffectiveAlertRuleEnabled() =>
+        bool.TryParse(GetEffectiveAlertRuleField("repeatedDenied.enabled"), out var parsed) && parsed;
+
+    public int GetEffectiveAlertRuleThreshold() =>
+        int.TryParse(GetEffectiveAlertRuleField("repeatedDenied.threshold"), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : 3;
+
+    public int GetEffectiveAlertRuleWindowMinutes() =>
+        int.TryParse(GetEffectiveAlertRuleField("repeatedDenied.windowMinutes"), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : 10;
+
+    private void NotifyRowVersionsChanged()
+    {
+        AlertRecipientRowsVersion++;
+        DeviceAssociationRowsVersion++;
+        OnPropertyChanged(nameof(AlertRecipientRowsVersion));
+        OnPropertyChanged(nameof(DeviceAssociationRowsVersion));
+    }
+
+    public List<AlertExtraRecipient> GetEffectiveAlertRecipients() =>
+        [.. AlertRecipientRows.Where(r => !r.IsRemoved).Select(r => r.ToDto())];
+
+    public IReadOnlyList<AlertRecipientRow> GetVisibleAlertRecipientRows() =>
+        [.. AlertRecipientRows.Where(r => !r.IsRemoved)];
+
+    private bool IsAlertFieldEditable(string key, GatePrefsDto? prefsOverride)
+    {
+        if (key is "repeatedDenied.threshold" or "repeatedDenied.windowMinutes")
+        {
+            var alerts = (prefsOverride ?? Prefs)?.Alerts;
+            return AlertsDraft.TryGetEdit("repeatedDenied.enabled", out var enDraft)
+                ? bool.TryParse(enDraft, out var enParsed) && enParsed
+                : alerts?.RepeatedDenied.Enabled == true;
+        }
+
+        return true;
+    }
+
+    private bool IsAlertFieldEditable(string key) => IsAlertFieldEditable(key, null);
+
+    public void SetAlertRuleField(string key, string value)
+    {
+        if (!IsAlertFieldEditable(key))
+        {
+            return;
+        }
+
+        AlertsDraft.SetEdit(key, value ?? string.Empty, GetSavedAlertField(key, Prefs?.Alerts));
+        AlertsDraft.PruneLocked(IsAlertFieldEditable);
+    }
+
+    /// <summary>
+    /// Adds or edits an alert recipient row by immutable <paramref name="rowId"/>.
+    /// When <paramref name="expectedPrefsRevision"/> is supplied and the baseline moved while an
+    /// edit dialog was open, refuses if the target row was changed or removed by another admin.
+    /// Returns an error message when refused, or null on success.
+    /// </summary>
+    public string? SetAlertRecipientRow(Guid? rowId, AlertExtraRecipient recipient, string? expectedPrefsRevision = null, AlertExtraRecipient? expectedOriginal = null)
+    {
+        ArgumentNullException.ThrowIfNull(recipient);
+        var trimmedEmail = (recipient.Email ?? string.Empty).Trim();
+
+        if (rowId is { } id)
+        {
+            var existing = AlertRecipientRows.FirstOrDefault(r => r.Id == id);
+            if (existing is null || existing.IsRemoved)
+            {
+                return "This recipient was removed by another change. Review the updated list and try again.";
+            }
+
+            if (expectedOriginal is not null)
+            {
+                if (!AreAlertRecipientsEqual(existing.ToDto(), expectedOriginal))
+                {
+                    return "This recipient was changed elsewhere while you were editing. Review the updated list and try again.";
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(expectedPrefsRevision)
+                && !string.Equals(expectedPrefsRevision, _displayedPrefsRevision, StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(existing.LastServerRevision)
+                && !string.Equals(existing.LastServerRevision, expectedPrefsRevision, StringComparison.Ordinal))
+            {
+                return "This recipient was changed elsewhere while you were editing. Review the updated list and try again.";
+            }
+
+            if (AlertRecipientRows.Any(r => !r.IsRemoved && r.Id != id
+                && string.Equals(r.Email.Trim(), trimmedEmail, StringComparison.OrdinalIgnoreCase)))
+            {
+                return "This email address is already in the extra recipients list.";
+            }
+
+            existing.Email = trimmedEmail;
+            existing.Label = recipient.Label ?? string.Empty;
+            existing.Categories = [.. recipient.Categories];
+            NotifyRowVersionsChanged();
+            return null;
+        }
+
+        if (AlertRecipientRows.Any(r => !r.IsRemoved
+            && string.Equals(r.Email.Trim(), trimmedEmail, StringComparison.OrdinalIgnoreCase)))
+        {
+            return "This email address is already in the extra recipients list.";
+        }
+
+        AlertRecipientRows.Add(new AlertRecipientRow(null, trimmedEmail, recipient.Label, recipient.Categories));
+        NotifyRowVersionsChanged();
+        return null;
+    }
+
+    /// <summary>
+    /// Removes an alert recipient row by immutable <paramref name="rowId"/>.
+    /// When <paramref name="expectedPrefsRevision"/> is supplied and the row was changed or removed
+    /// elsewhere since the confirmation dialog opened, refuses and returns a user-facing message.
+    /// </summary>
+    public string? RemoveAlertRecipientRow(Guid rowId, string? expectedPrefsRevision = null, AlertExtraRecipient? expectedOriginal = null)
+    {
+        var existing = AlertRecipientRows.FirstOrDefault(r => r.Id == rowId);
+        if (existing is null || existing.IsRemoved)
+        {
+            return "This recipient was already removed by another change.";
+        }
+
+        if (expectedOriginal is not null)
+        {
+            if (!AreAlertRecipientsEqual(existing.ToDto(), expectedOriginal))
+            {
+                return "This recipient was changed elsewhere while you were confirming removal. Review the updated list and try again.";
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(expectedPrefsRevision)
+            && !string.Equals(expectedPrefsRevision, _displayedPrefsRevision, StringComparison.Ordinal)
+            && !string.IsNullOrWhiteSpace(existing.LastServerRevision)
+            && !string.Equals(existing.LastServerRevision, expectedPrefsRevision, StringComparison.Ordinal))
+        {
+            return "This recipient was changed elsewhere while you were confirming removal. Review the updated list and try again.";
+        }
+
+        if (existing.Original is null)
+        {
+            AlertRecipientRows.Remove(existing);
+        }
+        else
+        {
+            existing.IsRemoved = true;
+        }
+
+        NotifyRowVersionsChanged();
+        return null;
+    }
+
+    public void SetAlertRecipientDraft(AlertExtraRecipient recipient)
+    {
+        ArgumentNullException.ThrowIfNull(recipient);
+        var match = AlertRecipientRows.FirstOrDefault(r => !r.IsRemoved
+            && string.Equals(r.Email.Trim(), (recipient.Email ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase));
+        SetAlertRecipientRow(match?.Id, recipient);
+    }
+
+    private int ReconcileAlertRecipientRows(GatePrefsDto prefs, AlertsSubmittedTag? ownSubmitted)
+    {
+        var savedList = prefs.Alerts?.ExtraRecipients ?? [];
+        var ownById = ownSubmitted?.Recipients?.ToDictionary(r => r.RowId)
+            ?? [];
+        var matchedSaved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var removedSavedEmails = AlertRecipientRows
+            .Where(r => r.IsRemoved && r.Original is not null)
+            .Select(r => r.Original!.Email.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var dropped = 0;
+
+        foreach (var row in AlertRecipientRows.ToArray())
+        {
+            if (ownById.TryGetValue(row.Id, out var sub))
+            {
+                if (sub.WasRemoved && row.IsRemoved)
+                {
+                    AlertRecipientRows.Remove(row);
+                    continue;
+                }
+
+                if (!sub.WasRemoved && sub.SubmittedDto is { } subDto)
+                {
+                    // Take normalized values (lowercased email, trimmed/capped label) from the server reply.
+                    var serverNormalized = savedList.FirstOrDefault(s =>
+                        string.Equals(s.Email.Trim(), subDto.Email.Trim(), StringComparison.OrdinalIgnoreCase)) ?? subDto;
+                    row.Original = new AlertExtraRecipient
+                    {
+                        Email = serverNormalized.Email.Trim(),
+                        Label = serverNormalized.Label,
+                        Categories = [.. serverNormalized.Categories],
+                    };
+                    var unchangedSinceSubmit =
+                        string.Equals(row.Email.Trim(), subDto.Email.Trim(), StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(row.Label.Trim(), (subDto.Label ?? string.Empty).Trim(), StringComparison.Ordinal)
+                        && row.Categories.OrderBy(c => c, StringComparer.Ordinal)
+                            .SequenceEqual(subDto.Categories.OrderBy(c => c, StringComparer.Ordinal), StringComparer.Ordinal);
+                    if (unchangedSinceSubmit)
+                    {
+                        row.Email = row.Original.Email;
+                        row.Label = row.Original.Label ?? string.Empty;
+                        row.Categories = [.. row.Original.Categories];
+                    }
+
+                    matchedSaved.Add(row.Original.Email.Trim());
+                    continue;
+                }
+            }
+
+            if (row.Original is null)
+            {
+                // Do not treat a saved recipient whose row is marked removed as a collision.
+                var collided = savedList.FirstOrDefault(s =>
+                    !removedSavedEmails.Contains(s.Email.Trim())
+                    && string.Equals(s.Email.Trim(), row.Email.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (collided is not null)
+                {
+                    AlertRecipientRows.Remove(row);
+                    dropped++;
+                }
+
+                continue;
+            }
+
+            var serverMatch = savedList.FirstOrDefault(s => row.MatchesSaved(s));
+            if (serverMatch is null)
+            {
+                if (row.IsDirty)
+                {
+                    dropped++;
+                }
+
+                AlertRecipientRows.Remove(row);
+                continue;
+            }
+
+            matchedSaved.Add(serverMatch.Email.Trim());
+            if (!row.IsDirty)
+            {
+                if (!row.IsOriginalEqualTo(serverMatch))
+                {
+                    row.LastServerRevision = prefs.Revision;
+                }
+
+                row.Original = new AlertExtraRecipient
+                {
+                    Email = serverMatch.Email.Trim(),
+                    Label = serverMatch.Label,
+                    Categories = [.. serverMatch.Categories],
+                };
+                row.Email = serverMatch.Email.Trim();
+                row.Label = serverMatch.Label ?? string.Empty;
+                row.Categories = [.. serverMatch.Categories];
+            }
+            else if (!row.IsOriginalEqualTo(serverMatch))
+            {
+                // Another admin changed this row under our local edit: drop edit, adopt server row.
+                row.LastServerRevision = prefs.Revision;
+                row.Original = new AlertExtraRecipient
+                {
+                    Email = serverMatch.Email.Trim(),
+                    Label = serverMatch.Label,
+                    Categories = [.. serverMatch.Categories],
+                };
+                row.Email = serverMatch.Email.Trim();
+                row.Label = serverMatch.Label ?? string.Empty;
+                row.Categories = [.. serverMatch.Categories];
+                row.IsRemoved = false;
+                dropped++;
+            }
+        }
+
+        foreach (var saved in savedList)
+        {
+            if (matchedSaved.Add(saved.Email.Trim()))
+            {
+                AlertRecipientRows.Add(new AlertRecipientRow(saved, saved.Email, saved.Label, saved.Categories));
+            }
+        }
+
+        // Enforce email uniqueness across the whole effective list after reconciliation so a
+        // foreign addition colliding with a locally renamed recipient drops the colliding edit.
+        var seenEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in AlertRecipientRows.Where(r => !r.IsRemoved && !r.IsDirty).ToArray())
+        {
+            seenEmails.Add(row.Email.Trim());
+        }
+
+        foreach (var row in AlertRecipientRows.Where(r => !r.IsRemoved && r.IsDirty).ToArray())
+        {
+            if (!seenEmails.Add(row.Email.Trim()))
+            {
+                if (row.Original is { } orig)
+                {
+                    row.Email = orig.Email;
+                    row.Label = orig.Label ?? string.Empty;
+                    row.Categories = [.. orig.Categories];
+                }
+                else
+                {
+                    AlertRecipientRows.Remove(row);
+                }
+
+                dropped++;
+            }
+        }
+
+        return dropped;
+    }
+
+    private int ReconcileAlertsDraft(GatePrefsDto prefs)
+    {
+        var dropped = AlertsDraft.ReconcileWithSaved(key => GetSavedAlertField(key, prefs.Alerts));
+        dropped += AlertsDraft.PruneLocked(key => IsAlertFieldEditable(key, prefs));
+        return dropped;
+    }
+
+    /// <summary>Saves edited alert rule fields and email-keyed recipient changes merged over the current baseline.</summary>
+    public async Task SaveAlertEditsAsync(CancellationToken ct = default)
+    {
+        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return;
+        }
+
+        AlertsDraft.PruneLocked(IsAlertFieldEditable);
+        var submitted = AlertsDraft.BeginSubmit();
+        var hasDirtyRecipients = AlertRecipientRows.Any(r => r.IsDirty);
+        if (submitted.Count == 0 && !hasDirtyRecipients)
+        {
+            return;
+        }
+
+        var current = Prefs?.Alerts ?? new GateAlertSettings();
+        var nextRule = new RepeatedDeniedRule
+        {
+            Enabled = submitted.TryGetValue("repeatedDenied.enabled", out var en) ? bool.Parse(en) : current.RepeatedDenied.Enabled,
+            Threshold = submitted.TryGetValue("repeatedDenied.threshold", out var th) ? int.Parse(th, System.Globalization.CultureInfo.InvariantCulture) : current.RepeatedDenied.Threshold,
+            WindowMinutes = submitted.TryGetValue("repeatedDenied.windowMinutes", out var wm) ? int.Parse(wm, System.Globalization.CultureInfo.InvariantCulture) : current.RepeatedDenied.WindowMinutes,
+        };
+        var submittedRecipients = AlertRecipientRows
+            .Select(r => new AlertRecipientRowSubmission(r.Id, r.IsRemoved ? null : r.ToDto(), r.IsRemoved))
+            .ToList();
+        var nextRecipients = AlertRecipientRows.Where(r => !r.IsRemoved).Select(r => r.ToDto()).ToList();
+
+        var uniqueCheck = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in nextRecipients)
+        {
+            if (!uniqueCheck.Add(r.Email.Trim()))
+            {
+                ErrorMessage = $"Duplicate alert recipient email \"{r.Email}\". Remove or rename the duplicate before saving.";
+                return;
+            }
+        }
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+        try
+        {
+            var sanitized = SanitizeGateAlertSettings(new GateAlertSettings
+            {
+                RepeatedDenied = nextRule,
+                ExtraRecipients = nextRecipients,
+            });
+            if (await UpdatePrefsWithRevisionAsync(new GatePrefsUpdate { Alerts = sanitized }, new AlertsSubmittedTag(submitted, submittedRecipients), ct))
+            {
+                BannerMessage = "Alert settings saved.";
+            }
+            else
+            {
+                AlertsDraft.EndSubmitFailed(k => GetSavedAlertField(k, Prefs?.Alerts));
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private static bool AreAlertRecipientsEqual(AlertExtraRecipient a, AlertExtraRecipient b) =>
+        string.Equals(a.Email.Trim(), b.Email.Trim(), StringComparison.OrdinalIgnoreCase)
+        && string.Equals((a.Label ?? string.Empty).Trim(), (b.Label ?? string.Empty).Trim(), StringComparison.Ordinal)
+        && a.Categories.OrderBy(c => c, StringComparer.Ordinal)
+            .SequenceEqual(b.Categories.OrderBy(c => c, StringComparer.Ordinal), StringComparer.Ordinal);
+
+    private static string EncodeLengthPrefixed(string value) =>
+        $"{value.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)}:{value}";
+
+    private static string DeviceAssocKey(DeviceRangeDto r) =>
+        EncodeLengthPrefixed((r.Name ?? string.Empty).Trim())
+        + EncodeLengthPrefixed((r.From ?? string.Empty).Trim())
+        + EncodeLengthPrefixed((r.To ?? string.Empty).Trim());
+
+    private static string? ValidateDeviceAssociationRange(DeviceRangeDto r)
+    {
+        var name = (r.Name ?? string.Empty).Trim();
+        var fromText = (r.From ?? string.Empty).Trim();
+        var toText = (r.To ?? string.Empty).Trim();
+        if (name.Length == 0)
+        {
+            return "Each device association needs a name.";
+        }
+
+        if (!long.TryParse(fromText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var from)
+            || !long.TryParse(toText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var to))
+        {
+            return $"Device association \"{name}\" needs numeric From and To values.";
+        }
+
+        if (from > to)
+        {
+            return $"Device association \"{name}\" has a From value greater than To.";
+        }
+
+        return null;
+    }
+
+    /// <summary>Adds a new device association row with an immutable identity.</summary>
+    public DeviceAssociationRow AddDeviceAssociationRow(DeviceRangeDto range)
+    {
+        ArgumentNullException.ThrowIfNull(range);
+        var row = new DeviceAssociationRow(
+            original: null,
+            (range.Name ?? string.Empty).Trim(),
+            (range.From ?? string.Empty).Trim(),
+            (range.To ?? string.Empty).Trim());
+        DeviceAssociationRows.Add(row);
+        NotifyRowVersionsChanged();
+        return row;
+    }
+
+    /// <summary>Updates a device association row in place by immutable <paramref name="rowId"/>.</summary>
+    public void UpdateDeviceAssociationRow(Guid rowId, string name, string from, string to)
+    {
+        var row = DeviceAssociationRows.FirstOrDefault(r => r.Id == rowId);
+        if (row is null)
+        {
+            return;
+        }
+
+        row.Name = name ?? string.Empty;
+        row.From = from ?? string.Empty;
+        row.To = to ?? string.Empty;
+    }
+
+    /// <summary>Removes a device association row by immutable <paramref name="rowId"/>.</summary>
+    public void RemoveDeviceAssociationRow(Guid rowId)
+    {
+        var row = DeviceAssociationRows.FirstOrDefault(r => r.Id == rowId);
+        if (row is null)
+        {
+            return;
+        }
+
+        if (row.Original is null)
+        {
+            DeviceAssociationRows.Remove(row);
+        }
+        else
+        {
+            row.IsRemoved = true;
+        }
+
+        NotifyRowVersionsChanged();
+    }
+
+    public IReadOnlyList<DeviceAssociationRow> GetVisibleDeviceAssociationRows() =>
+        [.. DeviceAssociationRows.Where(r => !r.IsRemoved)];
+
+    public void AddDeviceAssociationDraft(DeviceRangeDto range) => AddDeviceAssociationRow(range);
+
+    public List<DeviceRangeDto> GetEffectiveDeviceAssociations() =>
+        [.. DeviceAssociationRows.Where(r => !r.IsRemoved).Select(r => r.ToDto())];
+
+    private int ReconcileDeviceAssociationRows(GatePrefsDto prefs, DeviceAssocRowsSubmittedTag? ownSubmitted)
+    {
+        var savedList = prefs.DeviceAssociation ?? [];
+        var dropped = 0;
+
+        if (ownSubmitted is not null)
+        {
+            // After an own save the server preserves row order and normalizes values (e.g. pads
+            // card numbers to five digits). Match submitted non-removed rows in order against the
+            // server answer so no duplicate row is created.
+            var ownById = ownSubmitted.Rows.ToDictionary(r => r.RowId);
+            var serverIndex = 0;
+            foreach (var row in DeviceAssociationRows.ToArray())
+            {
+                if (!ownById.TryGetValue(row.Id, out var sub))
+                {
+                    continue;
+                }
+
+                if (sub.WasRemoved)
+                {
+                    if (row.IsRemoved)
+                    {
+                        DeviceAssociationRows.Remove(row);
+                    }
+
+                    continue;
+                }
+
+                if (serverIndex < savedList.Count)
+                {
+                    var normalized = savedList[serverIndex++];
+                    var unchangedSinceSubmit = sub.SubmittedDto is { } subDto
+                        && string.Equals(row.Name.Trim(), (subDto.Name ?? string.Empty).Trim(), StringComparison.Ordinal)
+                        && string.Equals(row.From.Trim(), (subDto.From ?? string.Empty).Trim(), StringComparison.Ordinal)
+                        && string.Equals(row.To.Trim(), (subDto.To ?? string.Empty).Trim(), StringComparison.Ordinal);
+
+                    row.Original = new DeviceRangeDto
+                    {
+                        Name = (normalized.Name ?? string.Empty).Trim(),
+                        From = (normalized.From ?? string.Empty).Trim(),
+                        To = (normalized.To ?? string.Empty).Trim(),
+                    };
+                    if (unchangedSinceSubmit)
+                    {
+                        row.Name = row.Original.Name ?? string.Empty;
+                        row.From = row.Original.From ?? string.Empty;
+                        row.To = row.Original.To ?? string.Empty;
+                    }
+                }
+            }
+
+            while (serverIndex < savedList.Count)
+            {
+                var extra = savedList[serverIndex++];
+                DeviceAssociationRows.Add(new DeviceAssociationRow(extra, extra.Name ?? string.Empty, extra.From ?? string.Empty, extra.To ?? string.Empty));
+            }
+
+            return 0;
+        }
+
+        var matchedKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in DeviceAssociationRows.ToArray())
+        {
+            if (row.Original is null)
+            {
+                // Drop unsaved addition if another admin saved the exact same range.
+                var collided = savedList.FirstOrDefault(s =>
+                    string.Equals(DeviceAssocKey(s), DeviceAssocKey(row.ToDto()), StringComparison.Ordinal));
+                if (collided is not null)
+                {
+                    DeviceAssociationRows.Remove(row);
+                    dropped++;
+                }
+
+                continue;
+            }
+
+            var serverMatch = savedList.FirstOrDefault(s => row.MatchesSaved(s));
+            if (serverMatch is null)
+            {
+                if (row.IsDirty)
+                {
+                    dropped++;
+                }
+
+                DeviceAssociationRows.Remove(row);
+                continue;
+            }
+
+            matchedKeys.Add(DeviceAssocKey(serverMatch));
+        }
+
+        foreach (var saved in savedList)
+        {
+            var key = DeviceAssocKey(saved);
+            if (matchedKeys.Add(key))
+            {
+                DeviceAssociationRows.Add(new DeviceAssociationRow(saved, saved.Name ?? string.Empty, saved.From ?? string.Empty, saved.To ?? string.Empty));
+            }
+        }
+
+        return dropped;
+    }
+
+    /// <summary>Saves device association rows built directly from <see cref="DeviceAssociationRows"/>.</summary>
+    public async Task SaveDeviceAssociationEditsAsync(CancellationToken ct = default)
+    {
+        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return;
+        }
+
+        if (!DeviceAssociationRows.Any(r => r.IsDirty))
+        {
+            return;
+        }
+
+        var candidate = GetEffectiveDeviceAssociations();
+        if (candidate.Count > MaxDeviceAssociations)
+        {
+            ErrorMessage = $"At most {MaxDeviceAssociations} device association ranges are allowed.";
+            return;
+        }
+
+        foreach (var range in candidate)
+        {
+            if (ValidateDeviceAssociationRange(range) is { } validationError)
+            {
+                ErrorMessage = validationError;
+                return;
+            }
+        }
+
+        var submissionId = Guid.NewGuid();
+        _pendingDeviceAssocSubmissionId = submissionId;
+        var submitted = DeviceAssociationRows
+            .Select(r => new DeviceAssocRowSubmission(r.Id, r.IsRemoved ? null : r.ToDto(), r.IsRemoved))
+            .ToList();
+
+        IsBusy = true;
+        ErrorMessage = null;
+        BannerMessage = null;
+        try
+        {
+            if (await UpdatePrefsWithRevisionAsync(
+                    new GatePrefsUpdate { DeviceAssociation = candidate },
+                    new DeviceAssocRowsSubmittedTag(submissionId, submitted),
+                    ct))
+            {
+                BannerMessage = "Device association ranges saved.";
+            }
+        }
+        finally
+        {
+            if (_pendingDeviceAssocSubmissionId == submissionId)
+            {
+                _pendingDeviceAssocSubmissionId = null;
+            }
+
+            IsBusy = false;
+        }
+    }
+
+    private void OnLoginBaselineChanged(ResourceSnapshot<GateLoginDto> snapshot) =>
+        ViewModelSyncHelper.PostToContext(_syncContext, () => ApplyLoginSnapshot(snapshot));
+
+    private void ApplyLoginSnapshot(ResourceSnapshot<GateLoginDto> snapshot)
+    {
+        if (snapshot.Origin == ResourceChangeOrigin.Save
+            && snapshot.SubmittedTag is LoginSubmittedTag loginTag
+            && _pendingLoginSubmission is { } pending
+            && pending.Id == loginTag.SubmissionId)
+        {
+            if (loginTag.IsPartial202)
+            {
+                LoginDraft.SavePartial202Accepted(snapshot.Data, pending.Request);
+            }
+            else
+            {
+                LoginDraft.SaveOk(snapshot.Data, pending.Request);
+                _pendingLoginSubmission = null;
+            }
+        }
+        else
+        {
+            if (snapshot.Origin == ResourceChangeOrigin.ConflictReload)
+            {
+                // The server rejected our PUT with 409; end the submitted state before reconciling
+                // so reloaded values from another admin replace our conflicting edits.
+                LoginDraft.SaveFailed();
+                _pendingLoginSubmission = null;
+            }
+
+            LoginDraft.Reloaded(snapshot.Data);
+            SurfaceDroppedLoginEditsNotice();
+        }
+
+        var isOwnClaimAssign = snapshot.Origin == ResourceChangeOrigin.Save
+            && snapshot.SubmittedTag is ClaimAssignSubmittedTag claimTag
+            && _pendingClaimAssignSubmissionId == claimTag.SubmissionId;
+        if (isOwnClaimAssign)
+        {
+            _pendingClaimAssignSubmissionId = null;
+            ClearBridgeClaimAssignSilently();
+        }
+        else if (_bridgeClaimAssign.Enabled
+            && !string.IsNullOrWhiteSpace(_bridgeClaimAssign.BasedOnRevision)
+            && !string.Equals(_bridgeClaimAssign.BasedOnRevision, snapshot.Revision, StringComparison.Ordinal))
+        {
+            _bridgeClaimAssign = new BridgeClaimAssignChoice(false, null);
+            BridgeClaimAssignNotice = "Connection settings changed elsewhere. Review and tick Assign again.";
+            OnPropertyChanged(nameof(IsBridgeClaimAssignChecked));
+            OnPropertyChanged(nameof(BridgeClaimAssignBasedOn));
+            OnPropertyChanged(nameof(BridgeClaimAssignNotice));
+        }
+
+        _displayedLoginRevision = snapshot.Revision;
+        GateLogin = snapshot.Data;
+        OnPropertyChanged(nameof(LoginBaselineError));
+    }
+
+    private void SurfaceDroppedLoginEditsNotice()
+    {
+        if (!string.IsNullOrWhiteSpace(LoginDraft.DroppedEditsNotice))
+        {
+            LoginDroppedEditsNotice = LoginDraft.DroppedEditsNotice;
+            WarningMessage = LoginDraft.DroppedEditsNotice;
+        }
     }
 
     public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
         ViewModelSyncHelper.Snapshot(_syncLock, source);
 
     public event EventHandler? GateDataRefreshRequested;
+
+    public event EventHandler? CameraDataChanged;
     public event EventHandler<GateBrandingChangedEventArgs>? BrandingChanged;
 
     public ObservableCollection<GateUserDto> GateUsers { get; } = [];
@@ -396,6 +1665,50 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial string GatePhone { get; set; }
 
+    partial void OnGatePhoneChanged(string value)
+    {
+        _displayedPrefsRevision = null;
+        _displayedLoginRevision = null;
+        ClearDkCloudDiscovery();
+        ResetSelectedConnTypeCapabilities();
+        LoginDraft.Reset(null);
+        GateConfigDraft.Clear();
+        PortalDraft.Clear();
+        AlertsDraft.Clear();
+        DeviceAssociationRows.Clear();
+        AlertRecipientRows.Clear();
+        ClearBridgeClaimAssignSilently();
+        PortalDroppedEditsNotice = null;
+        AlertsDroppedEditsNotice = null;
+        DeviceAssociationDroppedEditsNotice = null;
+        LoginDroppedEditsNotice = null;
+        AttachResources(_resources.ForGate(value));
+        NotifyRowVersionsChanged();
+        if (_activeResources.Prefs.Snapshot is { } currentPrefs)
+        {
+            ApplyPrefsSnapshot(currentPrefs);
+        }
+        else
+        {
+            Prefs = null;
+        }
+
+        if (_activeResources.Login.Snapshot is { } currentLogin)
+        {
+            ApplyLoginSnapshot(currentLogin);
+        }
+        else
+        {
+            GateLogin = null;
+        }
+
+        OnPropertyChanged(nameof(LoginBaselineError));
+        OnPropertyChanged(nameof(PrefsLoadError));
+        OnPropertyChanged(nameof(HasPrefsLoadError));
+    }
+
+    public GateLoginDraftState LoginDraft { get; } = new();
+
     [ObservableProperty]
     public partial int DirDigits { get; set; } = 3;
 
@@ -422,11 +1735,47 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(SupportsHiddenDirectory))]
     [NotifyPropertyChangedFor(nameof(SupportsTracker))]
     [NotifyPropertyChangedFor(nameof(SupportsElevators))]
+    [NotifyPropertyChangedFor(nameof(SupportsDirDigits))]
+    [NotifyPropertyChangedFor(nameof(SupportsDkCloud))]
+    [NotifyPropertyChangedFor(nameof(EffectiveSupportsDkCloud))]
+    [NotifyPropertyChangedFor(nameof(CanEnableOrDiscoverSelectedDkCloud))]
+    [NotifyPropertyChangedFor(nameof(DkCloudEnabled))]
+    [NotifyPropertyChangedFor(nameof(DkCloudEntrySystemId))]
     [NotifyPropertyChangedFor(nameof(MaxRelays))]
     [NotifyPropertyChangedFor(nameof(AllowedPortsHint))]
     public partial GateLoginDto? GateLogin { get; set; }
 
-    partial void OnGateLoginChanged(GateLoginDto? value) => RelayHolds = value?.RelayHolds ?? [];
+    partial void OnGateLoginChanged(GateLoginDto? value)
+    {
+        RelayHolds = value?.RelayHolds ?? [];
+        if (value is null || !LoginDraft.HasUnsavedTargetEdit)
+        {
+            ResetSelectedConnTypeCapabilities();
+        }
+        else
+        {
+            SyncTargetCapabilitiesForCurrentTarget();
+        }
+
+        SettleCapabilityDependentDrafts(settleLogin: value is not null);
+    }
+
+    private void SettleCapabilityDependentDrafts(bool settleLogin)
+    {
+        if (settleLogin && HasLoadedCapabilities)
+        {
+            LoginDraft.SetSupportsMemPlus(SupportsMemPlus);
+            SurfaceDroppedLoginEditsNotice();
+        }
+
+        var portalDropped = PortalDraft.PruneLocked(IsPortalFieldEditable);
+        if (portalDropped > 0)
+        {
+            PortalDroppedEditsNotice = "Some unsaved settings edits were cleared because they can no longer be edited.";
+        }
+
+        GateConfigDraft.PruneLocked(IsGateConfigFieldEditable);
+    }
 
     [ObservableProperty]
     public partial IReadOnlyList<BoardModelInfoDto> BoardModels { get; set; } = [];
@@ -447,6 +1796,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ConnTypeOptions))]
     [NotifyPropertyChangedFor(nameof(AllowedPortsHint))]
     [NotifyPropertyChangedFor(nameof(ShowBridgeSection))]
+    [NotifyPropertyChangedFor(nameof(CanEnableOrDiscoverSelectedDkCloud))]
     public partial TransportsInfo? Transports { get; set; }
 
     private GateInfoDto? FallbackGate =>
@@ -471,7 +1821,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(BoardRevision));
         OnPropertyChanged(nameof(ProfileMismatchNotice));
         OnPropertyChanged(nameof(AvailableSerialBauds));
+        OnPropertyChanged(nameof(HasLoadedCapabilities));
         OnPropertyChanged(nameof(SupportsMemPlus));
+        OnPropertyChanged(nameof(CanEditAutoSendReroll));
+        OnPropertyChanged(nameof(CanEditAutoSendVisibility));
+        SettleCapabilityDependentDrafts(settleLogin: GateLogin is not null || FallbackGate is not null);
         OnPropertyChanged(nameof(SupportsApb));
         OnPropertyChanged(nameof(AreaCodeModes));
         OnPropertyChanged(nameof(BoardSummaryText));
@@ -480,6 +1834,10 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(SupportsHiddenDirectory));
         OnPropertyChanged(nameof(SupportsTracker));
         OnPropertyChanged(nameof(SupportsElevators));
+        OnPropertyChanged(nameof(SupportsDirDigits));
+        OnPropertyChanged(nameof(SupportsDkCloud));
+        OnPropertyChanged(nameof(EffectiveSupportsDkCloud));
+        OnPropertyChanged(nameof(CanEnableOrDiscoverSelectedDkCloud));
         OnPropertyChanged(nameof(MaxRelays));
         OnPropertyChanged(nameof(AllowedPortsHint));
     }
@@ -504,13 +1862,72 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     private GateCapabilities Capabilities =>
         GateLogin?.Capabilities ?? FallbackGate?.Capabilities ?? GateCapabilities.EmptyRestricted;
 
+    public bool HasLoadedCapabilities =>
+        GateLogin?.Capabilities is not null || FallbackGate?.Capabilities is not null;
+
+    public bool CanEditAutoSendReroll => !HasLoadedCapabilities || SupportsServerInitiated;
+
+    public bool CanEditAutoSendVisibility => !HasLoadedCapabilities || (SupportsServerInitiated && SupportsHiddenDirectory);
+
     public string? BoardRevision => GateLogin is not null ? GateLogin.BoardRevision : FallbackGate?.BoardRevision;
 
     public string? ProfileMismatchNotice =>
         ConnTypeHelper.FormatProfileMismatchNotice(SystemFamily, GateLogin?.ProfileCheck);
 
-    public IReadOnlyList<int> AvailableSerialBauds =>
-        ConnTypeHelper.NormalizeSerialBauds(Capabilities.SerialBauds);
+    public enum TargetCapabilitiesState
+    {
+        PENDING,
+        READY,
+        FAILED,
+    }
+
+    public readonly record struct TargetCapabilitiesKey(
+        string SystemFamily,
+        string ConnType,
+        string BoardModel,
+        string BoardRevision,
+        string MemPlus);
+
+    public sealed record TargetCapabilitiesResult(
+        TargetCapabilitiesKey Key,
+        TargetCapabilitiesState State,
+        GateCapabilities? Value = null,
+        string? Error = null);
+
+    public TargetCapabilitiesKey CurrentTargetKey => new(
+        SystemFamily,
+        ConnTypeHelper.Normalize(LoginDraft.ConnType),
+        LoginDraft.BoardModel?.Trim() ?? string.Empty,
+        LoginDraft.BoardRevision?.Trim() ?? string.Empty,
+        LoginDraft.MemPlus?.Trim() ?? string.Empty);
+
+    public TargetCapabilitiesKey SavedTargetKey => new(
+        SystemFamily,
+        ConnTypeHelper.Normalize(GateLogin?.ConnType),
+        GateLogin?.BoardModel?.Trim() ?? string.Empty,
+        GateLogin?.BoardRevision?.Trim() ?? string.Empty,
+        GateLogin?.MemPlus?.Trim() ?? string.Empty);
+
+    private TargetCapabilitiesResult? ActiveMatchedTarget =>
+        ActiveTargetCapabilities is { } target && target.Key == CurrentTargetKey
+            ? target
+            : null;
+
+    public IReadOnlyList<int> AvailableSerialBauds
+    {
+        get
+        {
+            if (CurrentTargetKey == SavedTargetKey && GateLogin?.Capabilities is { } savedCaps)
+            {
+                return ConnTypeHelper.NormalizeSerialBauds(savedCaps.SerialBauds);
+            }
+
+            var source = ActiveMatchedTarget is { State: TargetCapabilitiesState.READY, Value: { } targetCaps }
+                ? targetCaps.SerialBauds
+                : Capabilities.SerialBauds;
+            return ConnTypeHelper.NormalizeSerialBauds(source);
+        }
+    }
 
     public bool SupportsMemPlus => Capabilities.SupportsMemPlus;
 
@@ -524,14 +1941,313 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     public bool SupportsElevators => Capabilities.SupportsElevators;
 
+    public bool SupportsDirDigits => Capabilities.SupportsDirDigits;
+
+    public bool SupportsDkCloud => Capabilities.SupportsDkCloud;
+
+    public bool EffectiveSupportsDkCloud =>
+        SelectedConnTypeSupportsDkCloud ?? SupportsDkCloud;
+
+    public bool CanEnableOrDiscoverSelectedDkCloud =>
+        Transports?.CloudWebEnabled == true && EffectiveSupportsDkCloud;
+
+    public bool DkCloudEnabled => GateLogin?.DkCloudEnabled == true;
+
+    public string? DkCloudEntrySystemId => GateLogin?.DkCloudEntrySystemId;
+
+    private int _dkCloudDiscoverVersion;
+    private int _connTypeCapsVersion;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AvailableSerialBauds))]
+    [NotifyPropertyChangedFor(nameof(SelectedConnTypeSupportsDkCloud))]
+    [NotifyPropertyChangedFor(nameof(EffectiveSupportsDkCloud))]
+    [NotifyPropertyChangedFor(nameof(CanEnableOrDiscoverSelectedDkCloud))]
+    [NotifyPropertyChangedFor(nameof(IsCheckingSelectedConnTypeCaps))]
+    [NotifyPropertyChangedFor(nameof(SelectedConnTypeCapsError))]
+    public partial TargetCapabilitiesResult? ActiveTargetCapabilities { get; set; }
+
+    public bool? SelectedConnTypeSupportsDkCloud =>
+        CurrentTargetKey == SavedTargetKey
+            ? null
+            : ActiveMatchedTarget is { State: TargetCapabilitiesState.READY, Value: { } v }
+                ? v.SupportsDkCloud
+                : null;
+
+    public bool IsCheckingSelectedConnTypeCaps =>
+        CurrentTargetKey != SavedTargetKey
+        && ActiveMatchedTarget is { State: TargetCapabilitiesState.PENDING };
+
+    public string? SelectedConnTypeCapsError =>
+        CurrentTargetKey != SavedTargetKey
+        && ActiveMatchedTarget is { State: TargetCapabilitiesState.FAILED, Error: { } err }
+            ? err
+            : null;
+
+    public bool HasReadyTargetCapabilitiesForCurrentTarget =>
+        (CurrentTargetKey == SavedTargetKey && GateLogin?.Capabilities is not null)
+        || ActiveMatchedTarget is { State: TargetCapabilitiesState.READY, Value: not null };
+
+    public void ResetSelectedConnTypeCapabilities()
+    {
+        Interlocked.Increment(ref _connTypeCapsVersion);
+        ActiveTargetCapabilities = CurrentTargetKey == SavedTargetKey && GateLogin?.Capabilities is { } savedCaps
+            ? new TargetCapabilitiesResult(CurrentTargetKey, TargetCapabilitiesState.READY, savedCaps)
+            : null;
+    }
+
+    /// <summary>
+    /// Ensures <see cref="ActiveTargetCapabilities"/> matches <see cref="CurrentTargetKey"/>.
+    /// Restores saved capabilities immediately when returning to <see cref="SavedTargetKey"/>;
+    /// otherwise starts a request when there is no pending or ready answer (or always when
+    /// <paramref name="force"/> is true).
+    /// </summary>
+    public void SyncTargetCapabilitiesForCurrentTarget(bool force = false)
+    {
+        if (CurrentTargetKey == SavedTargetKey)
+        {
+            ResetSelectedConnTypeCapabilities();
+            return;
+        }
+
+        if (!force
+            && ActiveMatchedTarget is { State: TargetCapabilitiesState.PENDING or TargetCapabilitiesState.READY })
+        {
+            return;
+        }
+
+        _ = FetchSelectedConnTypeCapabilitiesAsync(
+            LoginDraft.ConnType,
+            LoginDraft.BoardModel,
+            LoginDraft.BoardRevision,
+            LoginDraft.MemPlus);
+    }
+
+    public async Task<bool?> FetchSelectedConnTypeCapabilitiesAsync(
+        string connType,
+        string? boardModel = null,
+        string? boardRevision = null,
+        string? memPlus = null,
+        CancellationToken ct = default)
+    {
+        var phone = GatePhone;
+        var key = new TargetCapabilitiesKey(
+            SystemFamily,
+            ConnTypeHelper.Normalize(connType),
+            boardModel?.Trim() ?? string.Empty,
+            boardRevision?.Trim() ?? string.Empty,
+            memPlus?.Trim() ?? string.Empty);
+
+        if (key == SavedTargetKey && GateLogin?.Capabilities is { } savedCaps)
+        {
+            Interlocked.Increment(ref _connTypeCapsVersion);
+            ActiveTargetCapabilities = new TargetCapabilitiesResult(key, TargetCapabilitiesState.READY, savedCaps);
+            return savedCaps.SupportsDkCloud;
+        }
+
+        var version = Interlocked.Increment(ref _connTypeCapsVersion);
+        ActiveTargetCapabilities = new TargetCapabilitiesResult(key, TargetCapabilitiesState.PENDING);
+
+        try
+        {
+            var reply = await _api.GetGateCapabilitiesAsync(
+                key.SystemFamily,
+                key.ConnType,
+                fallbackConnType: false,
+                string.IsNullOrEmpty(key.BoardModel) ? null : key.BoardModel,
+                string.IsNullOrEmpty(key.BoardRevision) ? null : key.BoardRevision,
+                string.IsNullOrEmpty(key.MemPlus) ? null : key.MemPlus,
+                ct);
+            if (version != Volatile.Read(ref _connTypeCapsVersion)
+                || !string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            ActiveTargetCapabilities = new TargetCapabilitiesResult(key, TargetCapabilitiesState.READY, reply.Capabilities);
+            return reply.Capabilities.SupportsDkCloud;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            if (version == Volatile.Read(ref _connTypeCapsVersion))
+            {
+                ActiveTargetCapabilities = null;
+            }
+
+            return null;
+        }
+        catch (Exception ex)
+        {
+            if (version == Volatile.Read(ref _connTypeCapsVersion)
+                && string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            {
+                ActiveTargetCapabilities = new TargetCapabilitiesResult(key, TargetCapabilitiesState.FAILED, Error: ex.Message);
+            }
+
+            return null;
+        }
+    }
+
+    [ObservableProperty]
+    public partial IReadOnlyList<DkCloudDiscoverSystemDto> DkCloudSystems { get; set; } = [];
+
+    public string? SelectedDkCloudSystemId
+    {
+        get => LoginDraft.DkCloudEntrySystemId;
+        set
+        {
+            LoginDraft.SetDkCloudEntrySystemId(value);
+            OnPropertyChanged();
+        }
+    }
+
+    [ObservableProperty]
+    public partial bool IsDiscoveringDkCloud { get; set; }
+
+    [ObservableProperty]
+    public partial string? DkCloudDiscoverError { get; set; }
+
+    public string? LoginBaselineError => LoginDraft.ReloadError;
+
+    /// <summary>
+    /// Refreshes only <c>GET /api/gates/{phone}/login</c> through <see cref="LoginResource"/>
+    /// without reloading unrelated settings tabs or clearing user edits in <see cref="LoginDraft"/>.
+    /// </summary>
+    public async Task<bool> RefreshGateLoginOnlyAsync(CancellationToken ct = default)
+    {
+        var phone = GatePhone;
+        if (string.IsNullOrWhiteSpace(phone))
+        {
+            return false;
+        }
+
+        var owner = _activeResources;
+        var status = await owner.Login.LoadWithStatusAsync(ct);
+        if (!ReferenceEquals(_activeResources, owner) || !string.Equals(GatePhone, phone, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (status == ResourceLoadStatus.Loaded)
+        {
+            if (!_resourcesAttached && owner.Login.Snapshot is { } s)
+            {
+                ApplyLoginSnapshot(s);
+            }
+
+            OnPropertyChanged(nameof(LoginBaselineError));
+            return true;
+        }
+
+        if (status == ResourceLoadStatus.Failed)
+        {
+            LoginDraft.ReloadFailed(owner.Login.LoadError);
+            OnPropertyChanged(nameof(LoginBaselineError));
+        }
+
+        return false;
+    }
+
+    public void ClearDkCloudDiscovery()
+    {
+        Interlocked.Increment(ref _dkCloudDiscoverVersion);
+        DkCloudSystems = [];
+        LoginDraft.SetDkCloudEntrySystemId(null);
+        DkCloudDiscoverError = null;
+        IsDiscoveringDkCloud = false;
+        OnPropertyChanged(nameof(SelectedDkCloudSystemId));
+    }
+
+    public async Task<IReadOnlyList<DkCloudDiscoverSystemDto>?> DiscoverDkCloudForGateAsync(
+        string? dksUser = null,
+        string? dksPassword = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(GatePhone) || !CanEnableOrDiscoverSelectedDkCloud)
+        {
+            return null;
+        }
+
+        var version = Interlocked.Increment(ref _dkCloudDiscoverVersion);
+        var phone = GatePhone;
+        IsDiscoveringDkCloud = true;
+        DkCloudDiscoverError = null;
+        DkCloudSystems = [];
+        LoginDraft.SetDkCloudEntrySystemId(null);
+        OnPropertyChanged(nameof(SelectedDkCloudSystemId));
+
+        try
+        {
+            var request = new EditGateDkCloudDiscoverRequest(
+                string.IsNullOrWhiteSpace(dksUser) ? null : dksUser.Trim(),
+                string.IsNullOrEmpty(dksPassword) ? null : dksPassword);
+            var reply = await _api.DiscoverDkCloudForGateAsync(phone, request, ct);
+            if (version != Volatile.Read(ref _dkCloudDiscoverVersion)
+                || !string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            DkCloudSystems = reply.Systems;
+            LoginDraft.SetDkCloudEntrySystemId(DkCloudHelper.GetPreselectedSystemId(reply.Systems));
+            OnPropertyChanged(nameof(SelectedDkCloudSystemId));
+            return reply.Systems;
+        }
+        catch (OperationCanceledException)
+        {
+            if (version == Volatile.Read(ref _dkCloudDiscoverVersion))
+            {
+                IsDiscoveringDkCloud = false;
+            }
+
+            return null;
+        }
+        catch (Exception ex)
+        {
+            if (version == Volatile.Read(ref _dkCloudDiscoverVersion)
+                && string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            {
+                DkCloudDiscoverError = ex.Message;
+            }
+
+            return null;
+        }
+        finally
+        {
+            if (version == Volatile.Read(ref _dkCloudDiscoverVersion))
+            {
+                IsDiscoveringDkCloud = false;
+            }
+        }
+    }
+
     public int MaxRelays => Capabilities.MaxRelays;
 
     public bool HasLoadedOpenableRelays { get; private set; }
 
     public void ApplyOpenableRelays(IReadOnlyList<int>? openableRelays)
     {
-        HasLoadedOpenableRelays = openableRelays is not null;
-        OpenableRelays = openableRelays ?? [];
+        var nextLoaded = openableRelays is not null;
+        var nextRelays = openableRelays ?? [];
+        var loadedChanged = HasLoadedOpenableRelays != nextLoaded;
+        var listChanged = !OpenableRelays.SequenceEqual(nextRelays);
+        HasLoadedOpenableRelays = nextLoaded;
+        OpenableRelays = nextRelays;
+        var portalDropped = PortalDraft.PruneLocked(IsPortalFieldEditable);
+        if (portalDropped > 0)
+        {
+            PortalDroppedEditsNotice = "Some unsaved settings edits were cleared because they can no longer be edited.";
+        }
+
+        if (loadedChanged)
+        {
+            OnPropertyChanged(nameof(HasLoadedOpenableRelays));
+        }
+
+        if (listChanged && ReferenceEquals(OpenableRelays, nextRelays))
+        {
+            OnPropertyChanged(nameof(OpenableRelays));
+        }
     }
 
     public string AllowedPortsHint => ConnTypeHelper.FormatAllowedPortsHint(Transports, SystemFamily);
@@ -581,17 +2297,13 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     public partial GatePrefsDto? Prefs { get; set; }
 
 
-    [ObservableProperty]
-    public partial bool PortalAllowSocialLogin { get; set; } = true;
+    public bool PortalAllowSocialLogin => GetEffectivePortalBool("allowSocialLogin");
 
-    [ObservableProperty]
-    public partial bool RepeatedDeniedEnabled { get; set; } = true;
+    public bool RepeatedDeniedEnabled => GetEffectiveAlertRuleEnabled();
 
-    [ObservableProperty]
-    public partial int RepeatedDeniedThreshold { get; set; } = 3;
+    public int RepeatedDeniedThreshold => GetEffectiveAlertRuleThreshold();
 
-    [ObservableProperty]
-    public partial int RepeatedDeniedWindowMinutes { get; set; } = 10;
+    public int RepeatedDeniedWindowMinutes => GetEffectiveAlertRuleWindowMinutes();
 
     [ObservableProperty]
     public partial TestAlertReply? LastTestAlertResult { get; set; }
@@ -888,6 +2600,61 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         _loadedGatePhone = null;
         _loadedSession = default;
         _loadScope.CancelActive();
+        IsLoading = false;
+        ClearDkCloudDiscovery();
+        ResetSelectedConnTypeCapabilities();
+        LoginDraft.Reset(null);
+        GateConfigDraft.Clear();
+        PortalDraft.Clear();
+        AlertsDraft.Clear();
+        DeviceAssociationRows.Clear();
+        AlertRecipientRows.Clear();
+        ClearBridgeClaimAssignSilently();
+        PortalDroppedEditsNotice = null;
+        AlertsDroppedEditsNotice = null;
+        DeviceAssociationDroppedEditsNotice = null;
+        LoginDroppedEditsNotice = null;
+        Prefs = _activeResources.Prefs.Data;
+        NotifyRowVersionsChanged();
+        OnPropertyChanged(nameof(LoginBaselineError));
+        OnPropertyChanged(nameof(PrefsLoadError));
+        OnPropertyChanged(nameof(HasPrefsLoadError));
+    }
+
+    /// <summary>Refreshes only <c>GET /api/gates/{phone}/prefs</c> through <see cref="PrefsResource"/>.</summary>
+    public async Task<bool> RefreshPrefsOnlyAsync(CancellationToken ct = default)
+    {
+        var phone = GatePhone;
+        if (string.IsNullOrWhiteSpace(phone))
+        {
+            return false;
+        }
+
+        var ok = await _activeResources.Prefs.LoadAsync(ct);
+        OnPropertyChanged(nameof(PrefsLoadError));
+        OnPropertyChanged(nameof(HasPrefsLoadError));
+        return ok;
+    }
+
+    /// <summary>
+    /// Activates a Serial Bridge through the revision-bound login save flow using only the
+    /// connection type and chosen bridge.
+    /// </summary>
+    public Task<SaveGateLoginResult> ActivateBridgeAsync(string bridgeId, string? basedOn, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bridgeId);
+        if (string.IsNullOrWhiteSpace(basedOn))
+        {
+            ErrorMessage = "Cannot activate a bridge until connection settings are loaded. Retry loading first.";
+            return Task.FromResult(SaveGateLoginResult.Failed);
+        }
+
+        var req = new GateLoginUpdateRequest(
+            dksUser: null,
+            connType: ConnTypes.SerialBridge,
+            bridgeDevice: bridgeId,
+            expectedRevision: basedOn);
+        return SaveGateLoginAsync(req, ct);
     }
 
     [RelayCommand]
@@ -935,14 +2702,16 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             DomainError = null;
             DomainStatusMessage = null;
             ResetGateEmailLocalState();
+            ClearDkCloudDiscovery();
+            ResetSelectedConnTypeCapabilities();
             GateLogin = null;
             if (!string.Equals(MatchedGate?.PhoneNumber, targetPhone, StringComparison.Ordinal))
             {
                 MatchedGate = null;
             }
 
-            HasLoadedOpenableRelays = MatchesCurrentGate(_activeGate) && _activeGate?.OpenableRelays is not null;
-            OpenableRelays = HasLoadedOpenableRelays ? _activeGate!.OpenableRelays : [];
+            var hasLoadedRelays = MatchesCurrentGate(_activeGate) && _activeGate?.OpenableRelays is not null;
+            ApplyOpenableRelays(hasLoadedRelays ? _activeGate!.OpenableRelays : null);
             ApiKeyScopes = [];
             AvailableWebhookEventsError = null;
             ViewModelSyncHelper.SafeReplace(_syncLock, AvailableWebhookEvents, null);
@@ -956,12 +2725,12 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            var loginTask = TryApiCallAsync(() => _api.GetGateLoginAsync(targetPhone, loadToken), loadToken);
+            var loginTask = _activeResources.Login.LoadWithStatusAsync(loadToken);
             var usersTask = TryApiCallAsync(() => _api.GetGateUsersAsync(targetPhone, loadToken), loadToken);
             var shareInvitesTask = IsAdmin
                 ? TryApiCallAsync(() => _api.ListGateShareInvitesAsync(targetPhone, loadToken), loadToken)
                 : Task.FromResult<ShareInvitesResponse?>(null);
-            var prefsTask = TryApiCallAsync(() => _api.GetPrefsAsync(targetPhone, loadToken), loadToken);
+            var prefsTask = _activeResources.Prefs.LoadWithStatusAsync(loadToken);
             var camerasTask = TryApiCallAsync(() => _api.GetCamerasAsync(targetPhone, loadToken), loadToken);
             var apiKeysTask = TryApiCallAsync(() => _api.GetApiKeysAsync(targetPhone, loadToken), loadToken);
             var versionTask = TryApiCallAsync(() => _api.GetVersionAsync(loadToken), loadToken);
@@ -1002,8 +2771,27 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 return;
             }
 
-            GateLogin = loginTask.Result;
-            Prefs = prefsTask.Result;
+            if (loginTask.Result == ResourceLoadStatus.Loaded)
+            {
+                if (!_resourcesAttached && _activeResources.Login.Snapshot is { } ls)
+                {
+                    ApplyLoginSnapshot(ls);
+                }
+            }
+            else if (loginTask.Result == ResourceLoadStatus.Failed && _activeResources.Login.LoadError is { } loginErr)
+            {
+                LoginDraft.ReloadFailed(loginErr);
+                OnPropertyChanged(nameof(LoginBaselineError));
+            }
+
+            if (prefsTask.Result == ResourceLoadStatus.Loaded && !_resourcesAttached && _activeResources.Prefs.Snapshot is { } ps)
+            {
+                ApplyPrefsSnapshot(ps);
+            }
+
+            OnPropertyChanged(nameof(PrefsLoadError));
+            OnPropertyChanged(nameof(HasPrefsLoadError));
+
             Cameras = camerasTask.Result?.Settings;
             if (residentsTask.Result is { DirDigits: > 0 } resReply)
             {
@@ -1015,8 +2803,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             if (matchedGate is not null)
             {
                 MatchedGate = matchedGate;
-                OpenableRelays = matchedGate.OpenableRelays;
-                HasLoadedOpenableRelays = true;
+                ApplyOpenableRelays(matchedGate.OpenableRelays);
                 ApplyGateBranding(matchedGate);
             }
 
@@ -1068,12 +2855,12 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
     }
 
-    public async Task SaveGateLoginAsync(GateLoginUpdateRequest request, CancellationToken ct = default)
+    public async Task<SaveGateLoginResult> SaveGateLoginAsync(GateLoginUpdateRequest request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (IsBusy || string.IsNullOrWhiteSpace(GatePhone))
         {
-            return;
+            return SaveGateLoginResult.Failed;
         }
 
         var validationError = GetGateLoginValidationError(request);
@@ -1082,7 +2869,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             BannerMessage = null;
             WarningMessage = null;
             ErrorMessage = validationError;
-            return;
+            LoginDraft.SaveFailed();
+            return SaveGateLoginResult.Failed;
         }
 
         IsBusy = true;
@@ -1091,75 +2879,267 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         BannerMessage = null;
 
         var phone = GatePhone;
+        var owner = _activeResources;
+        var basedOn = !string.IsNullOrWhiteSpace(request.ExpectedRevision)
+            ? request.ExpectedRevision
+            : _displayedLoginRevision;
+        bool IsSameOwner() => ReferenceEquals(_activeResources, owner) && string.Equals(GatePhone, phone, StringComparison.Ordinal);
+
+        var submissionId = Guid.NewGuid();
+        _pendingLoginSubmission = (submissionId, request);
+        LoginDraft.ClearDroppedEditsNotice();
         try
         {
-            var reply = await _api.UpdateGateLoginAsync(phone, request, ct);
-            if (!reply.Checking)
+            var save = await owner.SaveLoginAsync(request, basedOn, submissionId, ct);
+            if (!IsSameOwner())
             {
-                var updated = await _api.GetGateLoginAsync(phone, ct);
-                if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
+                return SaveGateLoginResult.Failed;
+            }
+
+            if (!save.Succeeded || save.Reply is not { } reply)
+            {
+                _pendingLoginSubmission = null;
+                LoginDraft.SaveFailed();
+                SurfaceDroppedLoginEditsNotice();
+                ErrorMessage = save.ErrorMessage;
+                OnPropertyChanged(nameof(LoginBaselineError));
+                if (save.WasConflict && !save.Reloaded)
                 {
-                    GateLogin = updated;
-                    BannerMessage = "Gate connection updated.";
+                    // Refresh only RelayHolds on non-revision 409 so unsaved form state and the refusal message remain intact.
+                    var refreshed = await TryApiCallAsync(() => _api.GetGateLoginAsync(phone, ct), ct);
+                    if (refreshed is not null && IsSameOwner())
+                    {
+                        RelayHolds = refreshed.RelayHolds;
+                    }
                 }
 
-                await ApplySavedGateConnectionToShellAsync(phone, updated, ct);
-                return;
+                return SaveGateLoginResult.Failed;
+            }
+
+            if (!reply.Checking)
+            {
+                // 200 reply was already adopted by owner.SaveLoginAsync when reply.Login was non-null.
+                if (reply.Login is { } committedLogin)
+                {
+                    if (!_resourcesAttached && owner.Login.Snapshot is { } s)
+                    {
+                        ApplyLoginSnapshot(s);
+                    }
+
+                    BannerMessage = "Gate connection updated.";
+                    await ApplySavedGateConnectionToShellAsync(phone, committedLogin, ct);
+                }
+                else
+                {
+                    LoginDraft.SaveOk(null, request);
+                    BannerMessage = "Gate connection updated.";
+                    var status = await owner.Login.LoadWithStatusAsync(ct);
+                    if (!IsSameOwner())
+                    {
+                        return SaveGateLoginResult.Failed;
+                    }
+
+                    if (status == ResourceLoadStatus.Loaded && owner.Login.Data is { } refreshed)
+                    {
+                        if (!_resourcesAttached && owner.Login.Snapshot is { } s)
+                        {
+                            ApplyLoginSnapshot(s);
+                        }
+
+                        await ApplySavedGateConnectionToShellAsync(phone, refreshed, ct);
+                    }
+                    else if (status == ResourceLoadStatus.Failed)
+                    {
+                        LoginDraft.ReloadFailed("Saved, but could not refresh connection settings.");
+                    }
+                }
+
+                OnPropertyChanged(nameof(LoginBaselineError));
+                if (!IsSameOwner())
+                {
+                    return SaveGateLoginResult.Failed;
+                }
+
+                GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
+                return SaveGateLoginResult.Committed;
+            }
+
+            // HTTP 202: partial profile commit was already adopted by owner.SaveLoginAsync.
+            if (reply.Login is not null && !_resourcesAttached && owner.Login.Snapshot is { } partialSnap)
+            {
+                ApplyLoginSnapshot(partialSnap);
             }
 
             IsGateLoginChecking = true;
             BannerMessage = "Checking the new master code or connection type with a residents pull. It is saved when the pull succeeds.";
-            var job = await WaitForGateJobAsync(phone, ct);
-            var refreshed = await _api.GetGateLoginAsync(phone, ct);
-            if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            var checkOutcome = await WaitForGateJobAsync(phone, reply.JobId, ct);
+            if (!IsSameOwner())
             {
-                GateLogin = refreshed;
+                return SaveGateLoginResult.Failed;
+            }
 
-                if (job is null || string.Equals(job.State, "running", StringComparison.OrdinalIgnoreCase))
-                {
-                    BannerMessage = "The check is still running. See the gate job for progress.";
-                }
-                else if (string.Equals(job.State, "failed", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(job.State, "error", StringComparison.OrdinalIgnoreCase))
-                {
+            var checkReloadStatus = ResourceLoadStatus.Superseded;
+            var result = SaveGateLoginResult.Checking;
+            switch (checkOutcome.Status)
+            {
+                case LoginCheckStatus.Succeeded:
+                    checkReloadStatus = await owner.Login.LoadAfterOwnSaveAsync(
+                        new LoginSubmittedTag(submissionId, IsPartial202: false),
+                        ct);
+                    if (!IsSameOwner())
+                    {
+                        SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
+                        return SaveGateLoginResult.Failed;
+                    }
+
+                    if (checkReloadStatus == ResourceLoadStatus.Loaded && !_resourcesAttached && owner.Login.Snapshot is { } s)
+                    {
+                        ApplyLoginSnapshot(s);
+                    }
+
+                    // Settle independently of whether the tagged GET or a concurrent ordinary GET won.
+                    SettlePendingLoginSubmission(
+                        submissionId,
+                        succeeded: true,
+                        checkReloadStatus == ResourceLoadStatus.Failed ? null : owner.Login.Data,
+                        request);
+
+                    if (checkReloadStatus == ResourceLoadStatus.Failed)
+                    {
+                        if (LoginDraft.Saved is { } confirmed)
+                        {
+                            GateLogin = confirmed;
+                            OnPropertyChanged(nameof(LoginDraftVersion));
+                        }
+
+                        LoginDraft.ReloadFailed("Gate login saved, but could not refresh connection settings.");
+                    }
+
+                    var committedLabel = ConnTypeHelper.GetLabel(LoginDraft.Saved?.ConnType ?? LoginDraft.ConnType);
+                    BannerMessage = $"Gate login saved. Connection type: {committedLabel}.";
+                    result = SaveGateLoginResult.Committed;
+                    break;
+
+                case LoginCheckStatus.Failed:
+                    // End submission first so a foreign revision adopted during or after the check
+                    // clears submitted secrets, while same-revision failures after a 202 partial
+                    // commit still preserve the user's secret for retry.
+                    SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
+                    checkReloadStatus = await owner.Login.LoadWithStatusAsync(ct);
+                    if (!IsSameOwner())
+                    {
+                        return SaveGateLoginResult.Failed;
+                    }
+
+                    if (checkReloadStatus == ResourceLoadStatus.Loaded && !_resourcesAttached && owner.Login.Snapshot is { } fs)
+                    {
+                        ApplyLoginSnapshot(fs);
+                    }
+
                     BannerMessage = null;
-                    ErrorMessage = string.IsNullOrWhiteSpace(job.Error)
+                    ErrorMessage = string.IsNullOrWhiteSpace(checkOutcome.Job?.Error)
                         ? "Not saved: the residents pull failed."
-                        : $"Not saved: {job.Error}";
-                }
-                else
-                {
-                    BannerMessage = $"Gate login saved. Connection type: {GateConnTypeLabel}.";
-                }
+                        : $"Not saved: {checkOutcome.Job.Error}";
+                    result = SaveGateLoginResult.Failed;
+                    break;
+
+                case LoginCheckStatus.Unknown:
+                    SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
+                    checkReloadStatus = await owner.Login.LoadWithStatusAsync(ct);
+                    if (!IsSameOwner())
+                    {
+                        return SaveGateLoginResult.Failed;
+                    }
+
+                    if (checkReloadStatus == ResourceLoadStatus.Loaded && !_resourcesAttached && owner.Login.Snapshot is { } us)
+                    {
+                        ApplyLoginSnapshot(us);
+                    }
+
+                    BannerMessage = null;
+                    var reloadedNote = checkReloadStatus == ResourceLoadStatus.Loaded
+                        ? " Connection settings were reloaded."
+                        : string.Empty;
+                    WarningMessage = string.IsNullOrWhiteSpace(LoginDraft.DroppedEditsNotice)
+                        ? $"Could not confirm whether the check finished.{reloadedNote}"
+                        : $"Could not confirm whether the check finished.{reloadedNote} {LoginDraft.DroppedEditsNotice}";
+                    result = SaveGateLoginResult.Failed;
+                    break;
+
+                case LoginCheckStatus.StillRunning:
+                    SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
+                    checkReloadStatus = await owner.Login.LoadWithStatusAsync(ct);
+                    if (!IsSameOwner())
+                    {
+                        return SaveGateLoginResult.Failed;
+                    }
+
+                    if (checkReloadStatus == ResourceLoadStatus.Loaded && !_resourcesAttached && owner.Login.Snapshot is { } rs)
+                    {
+                        ApplyLoginSnapshot(rs);
+                    }
+
+                    BannerMessage = "The check is still running. See the gate job for progress.";
+                    result = SaveGateLoginResult.Checking;
+                    break;
             }
 
-            await ApplySavedGateConnectionToShellAsync(phone, refreshed, ct);
-        }
-        catch (DoorkingApiException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Conflict)
-        {
-            if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            if (checkReloadStatus == ResourceLoadStatus.Failed && checkOutcome.Status != LoginCheckStatus.Succeeded)
             {
-                ErrorMessage = ex.Message;
+                LoginDraft.ReloadFailed("Could not refresh connection settings after check.");
             }
 
-            // Refresh only RelayHolds on 409 so unsaved form state and the refusal message remain intact.
-            var refreshed = await TryApiCallAsync(() => _api.GetGateLoginAsync(phone, ct), ct);
-            if (refreshed is not null && string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            OnPropertyChanged(nameof(LoginBaselineError));
+            if (checkReloadStatus == ResourceLoadStatus.Loaded && owner.Login.Data is { } reloadedLogin)
             {
-                RelayHolds = refreshed.RelayHolds;
+                await ApplySavedGateConnectionToShellAsync(phone, reloadedLogin, ct);
             }
+
+            if (result == SaveGateLoginResult.Committed)
+            {
+                GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
+            }
+
+            return result;
         }
         catch (Exception ex)
         {
-            if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
+            if (IsSameOwner())
             {
                 ErrorMessage = ex.Message;
             }
+
+            return SaveGateLoginResult.Failed;
         }
         finally
         {
+            SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
             IsGateLoginChecking = false;
             IsBusy = false;
+        }
+    }
+
+    private void SettlePendingLoginSubmission(
+        Guid submissionId,
+        bool succeeded,
+        GateLoginDto? latestLogin,
+        GateLoginUpdateRequest request)
+    {
+        if (_pendingLoginSubmission?.Id != submissionId)
+        {
+            return;
+        }
+
+        _pendingLoginSubmission = null;
+        if (succeeded)
+        {
+            LoginDraft.SaveOk(latestLogin, request);
+        }
+        else
+        {
+            LoginDraft.SaveFailed();
+            SurfaceDroppedLoginEditsNotice();
         }
     }
 
@@ -1230,22 +3210,109 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
     }
 
-    private async Task<JobDto?> WaitForGateJobAsync(string phone, CancellationToken ct)
+    private enum LoginCheckStatus
     {
-        var deadline = DateTimeOffset.UtcNow + GateLoginCheckTimeout;
-        JobDto? job = null;
-        do
-        {
-            await Task.Delay(GateLoginCheckPollInterval, ct);
-            job = await _api.GetJobAsync(phone, ct);
-            if (job is null || !string.Equals(job.State, "running", StringComparison.OrdinalIgnoreCase))
-            {
-                return job;
-            }
-        }
-        while (DateTimeOffset.UtcNow < deadline);
+        Succeeded,
+        Failed,
+        Unknown,
+        StillRunning,
+    }
 
-        return job;
+    private readonly record struct LoginCheckOutcome(LoginCheckStatus Status, JobDto? Job);
+
+    private async Task<LoginCheckOutcome> WaitForGateJobAsync(string phone, string? expectedJobId, CancellationToken ct)
+    {
+        const int maxConsecutivePollErrors = 10;
+        var deadline = DateTimeOffset.UtcNow + GateLoginCheckTimeout;
+        var consecutiveErrors = 0;
+        var hasExpectedId = !string.IsNullOrWhiteSpace(expectedJobId);
+        var firstCheck = true;
+
+        while (true)
+        {
+            if (!firstCheck)
+            {
+                if (DateTimeOffset.UtcNow >= deadline)
+                {
+                    return new LoginCheckOutcome(LoginCheckStatus.StillRunning, null);
+                }
+
+                await Task.Delay(GateLoginCheckPollInterval, ct);
+            }
+
+            firstCheck = false;
+            JobDto? job;
+            try
+            {
+                job = await _api.GetJobAsync(phone, ct);
+                consecutiveErrors = 0;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                consecutiveErrors++;
+                if (consecutiveErrors >= maxConsecutivePollErrors)
+                {
+                    return new LoginCheckOutcome(LoginCheckStatus.Unknown, null);
+                }
+
+                continue;
+            }
+
+            if (job is null)
+            {
+                return new LoginCheckOutcome(LoginCheckStatus.Unknown, null);
+            }
+
+            var state = job.State ?? string.Empty;
+            if (hasExpectedId)
+            {
+                if (!string.Equals(job.Id, expectedJobId, StringComparison.Ordinal))
+                {
+                    return new LoginCheckOutcome(LoginCheckStatus.Unknown, job);
+                }
+
+                if (string.Equals(state, "running", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (string.Equals(state, "done", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new LoginCheckOutcome(LoginCheckStatus.Succeeded, job);
+                }
+
+                if (string.Equals(state, "failed", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(state, "error", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new LoginCheckOutcome(LoginCheckStatus.Failed, job);
+                }
+
+                return new LoginCheckOutcome(LoginCheckStatus.Unknown, job);
+            }
+
+            // Fallback when server omits jobId.
+            if (string.Equals(state, "running", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (string.Equals(state, "done", StringComparison.OrdinalIgnoreCase))
+            {
+                return new LoginCheckOutcome(LoginCheckStatus.Succeeded, job);
+            }
+
+            if (string.Equals(state, "failed", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(state, "error", StringComparison.OrdinalIgnoreCase))
+            {
+                return new LoginCheckOutcome(LoginCheckStatus.Failed, job);
+            }
+
+            return new LoginCheckOutcome(LoginCheckStatus.Unknown, job);
+        }
     }
 
     public async Task<CreateGateUserReply?> CreateGateUserAsync(
@@ -1643,18 +3710,13 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            Prefs = await _api.UpdatePrefsAsync(
-                GatePhone,
-                new GatePrefsUpdate { RequireStrongAdmin = enabled },
-                ct);
-            BannerMessage = enabled
-                ? "Strong sign-in is now required for admin actions on this gate."
-                : "Standard step-up rules restored.";
-            GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
+            if (await UpdatePrefsWithRevisionAsync(new GatePrefsUpdate { RequireStrongAdmin = enabled }, ct))
+            {
+                BannerMessage = enabled
+                    ? "Strong sign-in is now required for admin actions on this gate."
+                    : "Standard step-up rules restored.";
+                GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
+            }
         }
         finally
         {
@@ -1736,10 +3798,63 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
     }
 
-    public async Task SaveGateConfigAsync(GateConfigDto gateConfig, CancellationToken ct = default)
+    public KeyedDraftMap<string, string> GateConfigDraft { get; } =
+        new(StringComparer.Ordinal, StringComparer.Ordinal);
+
+    private static string GetSavedGateConfigField(string key, GateConfigDto? cfg) => key switch
     {
-        ArgumentNullException.ThrowIfNull(gateConfig);
+        "siteName" => cfg?.SiteName ?? string.Empty,
+        "memorySize" => cfg?.MemorySize ?? string.Empty,
+        "areaCodes" => cfg?.AreaCodes ?? string.Empty,
+        "antiPassBack" => cfg?.AntiPassBack ?? "N",
+        "interface1816" => cfg?.Interface1816 ?? "N",
+        _ => string.Empty,
+    };
+
+    public string GetEffectiveGateConfigField(string key, string fallback = "")
+    {
+        if (GateConfigDraft.TryGetEdit(key, out var draft))
+        {
+            return draft;
+        }
+
+        var saved = GetSavedGateConfigField(key, Prefs?.GateConfig);
+        return string.IsNullOrWhiteSpace(saved) ? fallback : saved;
+    }
+
+    public void SetGateConfigField(string key, string value)
+    {
+        if (!IsGateConfigFieldEditable(key))
+        {
+            return;
+        }
+
+        var saved = GetSavedGateConfigField(key, Prefs?.GateConfig);
+        GateConfigDraft.SetEdit(key, value ?? string.Empty, saved);
+        GateConfigDraft.PruneLocked(IsGateConfigFieldEditable);
+    }
+
+    private static GateConfigPatchDto BuildGateConfigPatch(Dictionary<string, string> submitted) =>
+        new()
+        {
+            SiteName = submitted.TryGetValue("siteName", out var s) ? s.Trim() : null,
+            MemorySize = submitted.TryGetValue("memorySize", out var m) ? m : null,
+            AreaCodes = submitted.TryGetValue("areaCodes", out var ac) ? ac : null,
+            AntiPassBack = submitted.TryGetValue("antiPassBack", out var a) ? a : null,
+            Interface1816 = submitted.TryGetValue("interface1816", out var iface) ? iface : null,
+        };
+
+    /// <summary>Saves only the edited Gate Configuration fields with <c>expectedRevision</c>.</summary>
+    public async Task SaveGateConfigEditsAsync(CancellationToken ct = default)
+    {
         if (IsBusy || string.IsNullOrWhiteSpace(GatePhone) || IsSeries1812)
+        {
+            return;
+        }
+
+        GateConfigDraft.PruneLocked(IsGateConfigFieldEditable);
+        var submitted = GateConfigDraft.BeginSubmit();
+        if (submitted.Count == 0)
         {
             return;
         }
@@ -1747,23 +3862,23 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         IsBusy = true;
         ErrorMessage = null;
         BannerMessage = null;
-
         try
         {
-            var effectiveConfig = !Capabilities.SupportsApb
-                && !string.Equals(gateConfig.AntiPassBack, "N", StringComparison.OrdinalIgnoreCase)
-                ? gateConfig with { AntiPassBack = "N" }
-                : gateConfig;
-            Prefs = await _api.UpdatePrefsAsync(
-                GatePhone,
-                new GatePrefsUpdate { GateConfig = effectiveConfig },
-                ct);
-            BannerMessage = "Gate configuration saved.";
-            GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
+            var patch = BuildGateConfigPatch(submitted);
+            if (await UpdatePrefsWithRevisionAsync(new GatePrefsUpdate { GateConfig = patch }, submitted, ct))
+            {
+                BannerMessage = "Gate configuration saved.";
+                GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
+            }
+            else
+            {
+                GateConfigDraft.EndSubmitFailed(k => GetSavedGateConfigField(k, Prefs?.GateConfig));
+            }
         }
-        catch (Exception ex)
+        catch
         {
-            ErrorMessage = ex.Message;
+            GateConfigDraft.EndSubmitFailed();
+            throw;
         }
         finally
         {
@@ -1784,19 +3899,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            var nextTracker = enabled
-                ? new TrackerPrefsUpdate(Enabled: true)
-                : new TrackerPrefsUpdate(Enabled: false, Tracker1: false, Tracker2: false);
-            Prefs = await _api.UpdatePrefsAsync(
-                GatePhone,
-                new GatePrefsUpdate { Tracker = nextTracker },
-                ct);
-            BannerMessage = enabled ? "Tracker expansion enabled." : "Tracker expansion disabled.";
-            GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
+            if (await UpdatePrefsWithRevisionAsync(new GatePrefsUpdate { Tracker = new TrackerPrefsUpdate(Enabled: enabled) }, ct))
+            {
+                BannerMessage = enabled ? "Tracker expansion enabled." : "Tracker expansion disabled.";
+                GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
+            }
         }
         finally
         {
@@ -1804,7 +3911,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
     }
 
-    public async Task SaveFeaturesAsync(GateFeaturesDto features, CancellationToken ct = default)
+    public async Task SaveFeaturesAsync(FeaturesPrefsUpdate features, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(features);
         if (IsBusy || string.IsNullOrWhiteSpace(GatePhone))
@@ -1818,16 +3925,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            Prefs = await _api.UpdatePrefsAsync(
-                GatePhone,
-                new GatePrefsUpdate { Features = features },
-                ct);
-            BannerMessage = "Display features updated.";
-            GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
+            if (await UpdatePrefsWithRevisionAsync(new GatePrefsUpdate { Features = features }, ct))
+            {
+                BannerMessage = "Display features updated.";
+                GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
+            }
         }
         finally
         {
@@ -1903,7 +4005,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             var reply = await _api.SaveCamerasAsync(GatePhone, request, ct);
             Cameras = reply.Settings ?? (await _api.GetCamerasAsync(GatePhone, ct)).Settings;
             BannerMessage = "Camera settings saved. Use Test to verify channels.";
-            GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
+            CameraDataChanged?.Invoke(this, EventArgs.Empty);
             return Cameras;
         }
         catch (Exception ex)
@@ -2020,159 +4122,35 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
     }
 
-    public async Task SavePortalPrefsAsync(ResidentPortalPrefsUpdate portalPrefs, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(portalPrefs);
-        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone))
-        {
-            return;
-        }
-
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
-        {
-            Prefs = await _api.UpdatePrefsAsync(GatePhone, new GatePrefsUpdate { ResidentPortal = portalPrefs }, ct);
-            BannerMessage = "Resident portal settings saved.";
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
-
-    public async Task SaveDeviceAssociationAsync(IReadOnlyList<DeviceRangeDto> ranges, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(ranges);
-        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone))
-        {
-            return;
-        }
-
-        if (ranges.Count > MaxDeviceAssociations)
-        {
-            ErrorMessage = $"At most {MaxDeviceAssociations} device association ranges are allowed.";
-            return;
-        }
-
-        var cleaned = ranges
-            .Select(r => new DeviceRangeDto
-            {
-                Name = (r.Name ?? string.Empty).Trim(),
-                From = (r.From ?? string.Empty).Trim(),
-                To = (r.To ?? string.Empty).Trim(),
-            })
-            .Where(r => !string.IsNullOrEmpty(r.Name) || !string.IsNullOrEmpty(r.From) || !string.IsNullOrEmpty(r.To))
-            .Take(MaxDeviceAssociations)
-            .ToList();
-
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
-        {
-            Prefs = await _api.UpdatePrefsAsync(GatePhone, new GatePrefsUpdate { DeviceAssociation = cleaned }, ct);
-            BannerMessage = "Device association ranges saved.";
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
-
     partial void OnPrefsChanged(GatePrefsDto? value)
     {
-        PortalAllowSocialLogin = value?.ResidentPortal?.AllowSocialLogin ?? true;
         ApplyAlertSettingsFromPrefs(value);
+        OnPropertyChanged(nameof(PortalAllowSocialLogin));
+        OnPropertyChanged(nameof(RepeatedDeniedEnabled));
+        OnPropertyChanged(nameof(RepeatedDeniedThreshold));
+        OnPropertyChanged(nameof(RepeatedDeniedWindowMinutes));
     }
 
-    public void AddOrUpdateExtraRecipient(AlertExtraRecipient recipient, int? editIndex = null)
+    private Task<bool> UpdatePrefsWithRevisionAsync(GatePrefsUpdate update, CancellationToken ct) =>
+        UpdatePrefsWithRevisionAsync(update, submittedTag: null, ct);
+
+    private async Task<bool> UpdatePrefsWithRevisionAsync(GatePrefsUpdate update, object? submittedTag, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(recipient);
-        var normalized = NormalizeExtraRecipient(recipient);
-
-        lock (_syncLock)
+        var save = await _activeResources.SavePrefsAsync(update, _displayedPrefsRevision, submittedTag, ct);
+        if (save.Succeeded && !_resourcesAttached && _activeResources.Prefs.Snapshot is { } ps)
         {
-            if (editIndex is int idx && idx >= 0 && idx < ExtraRecipients.Count)
-            {
-                ExtraRecipients[idx] = normalized;
-            }
-            else if (ExtraRecipients.Count < MaxExtraAlertRecipients)
-            {
-                ExtraRecipients.Add(normalized);
-            }
-        }
-    }
-
-    public void RemoveExtraRecipient(int index)
-    {
-        lock (_syncLock)
-        {
-            if (index >= 0 && index < ExtraRecipients.Count)
-            {
-                ExtraRecipients.RemoveAt(index);
-            }
-        }
-    }
-
-    public async Task SaveAlertSettingsAsync(
-        GateAlertSettings? overrideSettings = null,
-        CancellationToken ct = default)
-    {
-        if (IsBusy || string.IsNullOrWhiteSpace(GatePhone))
-        {
-            return;
+            ApplyPrefsSnapshot(ps);
         }
 
-        var source = overrideSettings ?? new GateAlertSettings
+        OnPropertyChanged(nameof(PrefsLoadError));
+        OnPropertyChanged(nameof(HasPrefsLoadError));
+        if (!save.Succeeded)
         {
-            RepeatedDenied = new RepeatedDeniedRule
-            {
-                Enabled = RepeatedDeniedEnabled,
-                Threshold = RepeatedDeniedThreshold,
-                WindowMinutes = RepeatedDeniedWindowMinutes,
-            },
-            ExtraRecipients = [.. Snapshot(ExtraRecipients)],
-        };
-
-        var sanitized = SanitizeGateAlertSettings(source);
-        if (sanitized.ExtraRecipients.Count > MaxExtraAlertRecipients)
-        {
-            ErrorMessage = $"At most {MaxExtraAlertRecipients} extra email recipients are allowed.";
-            return;
+            ErrorMessage = save.ErrorMessage;
+            return false;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
-        {
-            Prefs = await _api.UpdatePrefsAsync(
-                GatePhone,
-                new GatePrefsUpdate { Alerts = sanitized },
-                ct);
-            BannerMessage = "Alert settings saved.";
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        return true;
     }
 
     public async Task<TestAlertReply?> SendTestAlertAsync(
@@ -2211,12 +4189,6 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     private void ApplyAlertSettingsFromPrefs(GatePrefsDto? prefs)
     {
         var alerts = prefs?.Alerts ?? GateAlertSettings.CreateDefault();
-        var rule = alerts.RepeatedDenied ?? new RepeatedDeniedRule();
-
-        RepeatedDeniedEnabled = rule.Enabled;
-        RepeatedDeniedThreshold = Math.Clamp(rule.Threshold, MinRepeatedDeniedThreshold, MaxRepeatedDeniedThreshold);
-        RepeatedDeniedWindowMinutes = Math.Clamp(rule.WindowMinutes, MinRepeatedDeniedWindowMinutes, MaxRepeatedDeniedWindowMinutes);
-
         var copied = (alerts.ExtraRecipients ?? [])
             .Take(MaxExtraAlertRecipients)
             .Select(NormalizeExtraRecipient)

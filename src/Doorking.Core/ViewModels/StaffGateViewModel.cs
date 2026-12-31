@@ -68,6 +68,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 {
     private readonly DoorkingApiClient _api;
     private readonly GateSseClient _sseClient;
+    private readonly GateResourceRegistry _resources;
     private readonly object _syncLock = new();
     private readonly SynchronizationContext? _syncContext;
     private readonly LoadCancellationScope _loadScope = new();
@@ -76,11 +77,14 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     private string? _loadedGatePhone;
     private (string? ServerUrl, string? Token) _loadedSession;
 
-    public StaffGateViewModel(DoorkingApiClient api, GateSseClient sseClient)
+    public StaffGateViewModel(DoorkingApiClient api, GateSseClient sseClient, GateResourceRegistry? resources = null)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _sseClient = sseClient ?? throw new ArgumentNullException(nameof(sseClient));
+        _resources = resources ?? new GateResourceRegistry(api);
+        _activeResources = _resources.ForGate(string.Empty);
         _syncContext = SynchronizationContext.Current;
+        AttachResourceEvents();
 
         GatePhone = string.Empty;
         SearchQuery = string.Empty;
@@ -89,6 +93,75 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         PulledAt = string.Empty;
         SavedAt = string.Empty;
         RelaysCheckedAt = string.Empty;
+    }
+
+    private GateResources _activeResources;
+    private bool _resourcesAttached;
+    private string? _displayedPrefsRevision;
+
+    public GateResources Resources => _activeResources;
+
+    /// <summary>Subscribes to the shared gate resource registry and active gate preferences snapshots.</summary>
+    public void AttachResourceEvents()
+    {
+        _resources.Cleared -= OnResourcesCleared;
+        _resources.Cleared += OnResourcesCleared;
+        _resourcesAttached = true;
+        AttachResources(_resources.ForGate(GatePhone));
+
+        if (_activeResources.Prefs.Snapshot is { } currentPrefs)
+        {
+            ApplyPrefsSnapshot(currentPrefs);
+        }
+    }
+
+    /// <summary>Unsubscribes from the shared gate resource registry and active gate preferences.</summary>
+    public void DetachResourceEvents()
+    {
+        _resourcesAttached = false;
+        _resources.Cleared -= OnResourcesCleared;
+        _activeResources.Prefs.BaselineChanged -= OnPrefsBaselineChanged;
+    }
+
+    private void OnResourcesCleared(object? sender, EventArgs e) =>
+        ViewModelSyncHelper.PostToContext(_syncContext, () =>
+        {
+            _displayedPrefsRevision = null;
+            AttachResources(_resources.ForGate(GatePhone));
+            Prefs = null;
+        });
+
+    private void AttachResources(GateResources next)
+    {
+        _activeResources.Prefs.BaselineChanged -= OnPrefsBaselineChanged;
+        _activeResources = next;
+        if (_resourcesAttached)
+        {
+            _activeResources.Prefs.BaselineChanged += OnPrefsBaselineChanged;
+        }
+    }
+
+    private void OnPrefsBaselineChanged(ResourceSnapshot<GatePrefsDto> snapshot) =>
+        ViewModelSyncHelper.PostToContext(_syncContext, () => ApplyPrefsSnapshot(snapshot));
+
+    private void ApplyPrefsSnapshot(ResourceSnapshot<GatePrefsDto> snapshot)
+    {
+        _displayedPrefsRevision = snapshot.Revision;
+        Prefs = snapshot.Data;
+    }
+
+    partial void OnGatePhoneChanged(string value)
+    {
+        _displayedPrefsRevision = null;
+        AttachResources(_resources.ForGate(value));
+        if (_activeResources.Prefs.Snapshot is { } currentPrefs)
+        {
+            ApplyPrefsSnapshot(currentPrefs);
+        }
+        else
+        {
+            Prefs = null;
+        }
     }
 
     public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
@@ -309,6 +382,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             || !string.Equals(previousFamily, nextFamily, StringComparison.Ordinal)
             || !string.Equals(previousConnType, nextConnType, StringComparison.Ordinal);
 
+        IsAdmin = string.Equals(gate?.Role, "admin", StringComparison.OrdinalIgnoreCase);
+        DkCloudEnabled = gate?.DkCloudEnabled == true;
         SystemFamily = nextFamily;
         BoardInfo = gate?.BoardInfo;
         BoardRevision = gate?.BoardRevision;
@@ -318,9 +393,24 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         SupportsServerInitiated = Capabilities.ServerInitiated;
         SupportsLiveRelays = Capabilities.LiveRelays;
         UsesFullImageSync = Capabilities.FullImageSync;
-        if (!SupportsServerInitiated)
+        if (!SupportsServerInitiated || gateChanged)
         {
-            SendPreview = null;
+            InvalidateSendPreview();
+        }
+
+        if (gateChanged)
+        {
+            Interlocked.Increment(ref _workingCopyPublishVersion);
+            Interlocked.Increment(ref _jobPublishVersion);
+            _lastTerminalJobKey = null;
+            CurrentJob = null;
+            HasWorkingCopy = false;
+            HasWorkingCopyEdits = false;
+            PortalReconcilePending = false;
+            NonBinaryPending = false;
+            ViewModelSyncHelper.SafeReplace(_syncLock, Conflicts, Array.Empty<ConflictViewDto>());
+            OnPropertyChanged(nameof(CanOfferSend));
+            OnPropertyChanged(nameof(CanResetWorkingCopy));
         }
 
         if (!SupportsLiveRelays || gateChanged)
@@ -383,7 +473,37 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     public partial int DirDigits { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanResetWorkingCopy))]
+    public partial bool HasWorkingCopy { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUnsentOrPendingChanges))]
+    [NotifyPropertyChangedFor(nameof(CanOfferSend))]
+    [NotifyPropertyChangedFor(nameof(CanResetWorkingCopy))]
     public partial bool HasWorkingCopyEdits { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUnsentOrPendingChanges))]
+    [NotifyPropertyChangedFor(nameof(CanOfferSend))]
+    public partial bool PortalReconcilePending { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUnsentOrPendingChanges))]
+    [NotifyPropertyChangedFor(nameof(CanOfferSend))]
+    public partial bool NonBinaryPending { get; set; }
+
+    public bool HasUnsentOrPendingChanges =>
+        HasWorkingCopyEdits || PortalReconcilePending || NonBinaryPending;
+
+    public bool CanOfferSend =>
+        DkCloudHelper.CanOfferSend(
+            HasWorkingCopyEdits,
+            PortalReconcilePending,
+            NonBinaryPending,
+            Conflicts.Count);
+
+    public bool CanResetWorkingCopy =>
+        DkCloudHelper.CanOfferReset(HasWorkingCopy, HasWorkingCopyEdits, Conflicts.Count);
 
     [ObservableProperty]
     public partial string PulledAt { get; set; }
@@ -394,13 +514,145 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial long? TxNextBefore { get; set; }
 
+    private int _sendPreviewRequestVersion;
+    private int _workingCopyPublishVersion;
+    private int _jobPublishVersion;
+    private long _gateEventVersion;
+    private long _sendPreviewGateEventVersion;
+    private string? _lastTerminalJobKey;
+    private bool _suppressTerminalJobRefresh;
+
+    public event EventHandler? GateInfoRefreshRequested;
+
+    public event EventHandler<GateEventPayload>? GateEventApplied;
+
+    public bool DkCloudEnabled { get; private set; }
+
+    public long GateEventVersion => Volatile.Read(ref _gateEventVersion);
+
+    public long SendPreviewGateEventVersion => _sendPreviewGateEventVersion;
+
+    public void HandleGateEvent(GateEventPayload payload, bool isInitialOnConnect)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        var nextConnType = ConnTypeHelper.Normalize(payload.ConnType);
+        var nextCaps = payload.Capabilities ?? GateCapabilities.EmptyRestricted;
+        var differs = !string.Equals(ConnType, nextConnType, StringComparison.Ordinal)
+            || DkCloudEnabled != payload.DkCloudEnabled
+            || !Equals(Capabilities, nextCaps);
+
+        if (isInitialOnConnect && !differs)
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref _gateEventVersion);
+        InvalidateSendPreview();
+
+        if (differs)
+        {
+            ConnType = nextConnType;
+            DkCloudEnabled = payload.DkCloudEnabled;
+            Capabilities = nextCaps;
+            SupportsServerInitiated = nextCaps.ServerInitiated;
+            SupportsLiveRelays = nextCaps.LiveRelays;
+            UsesFullImageSync = nextCaps.FullImageSync;
+            if (SupportsLiveRelays)
+            {
+                RebuildVisibleRelays();
+            }
+        }
+
+        GateEventApplied?.Invoke(this, payload);
+        GateInfoRefreshRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CloudRecovery))]
+    [NotifyPropertyChangedFor(nameof(CanCloudRetry))]
+    [NotifyPropertyChangedFor(nameof(CanCloudOverwrite))]
+    [NotifyPropertyChangedFor(nameof(CloudOverwriteConflict))]
+    public partial bool IsAdmin { get; set; }
+
+    private void InvalidateSendPreview()
+    {
+        Interlocked.Increment(ref _sendPreviewRequestVersion);
+        SendPreview = null;
+        IsSendPreviewBusy = false;
+    }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsLinkOffline))]
     [NotifyPropertyChangedFor(nameof(LinkOfflineNote))]
     [NotifyPropertyChangedFor(nameof(IsOutOfBandConflict))]
     [NotifyPropertyChangedFor(nameof(OutOfBandConflict))]
     [NotifyPropertyChangedFor(nameof(OutOfBandErrorMessage))]
+    [NotifyPropertyChangedFor(nameof(CloudRecovery))]
+    [NotifyPropertyChangedFor(nameof(CloudConflicts))]
+    [NotifyPropertyChangedFor(nameof(HasCloudConflicts))]
+    [NotifyPropertyChangedFor(nameof(HasCloudRecoveryBanner))]
+    [NotifyPropertyChangedFor(nameof(CanCloudRetry))]
+    [NotifyPropertyChangedFor(nameof(CanCloudRepairInPortal))]
+    [NotifyPropertyChangedFor(nameof(CanCloudCheckPull))]
+    [NotifyPropertyChangedFor(nameof(CanCloudOverwrite))]
+    [NotifyPropertyChangedFor(nameof(CloudOverwriteConflict))]
+    [NotifyPropertyChangedFor(nameof(CloudRecoveryErrorMessage))]
     public partial JobDto? CurrentJob { get; set; }
+
+    private static bool IsValidDiffHash(string? value)
+    {
+        if (value is null || value.Length != 64)
+        {
+            return false;
+        }
+
+        foreach (var ch in value)
+        {
+            if (!Uri.IsHexDigit(ch))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsTerminalJob(JobDto? job) =>
+        job is not null
+        && !string.Equals(job.State, "running", StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(job.State, "idle", StringComparison.OrdinalIgnoreCase);
+
+    private static string TerminalJobKey(string phone, JobDto job) =>
+        $"{phone}|{job.State}|{job.StartedAt}|{job.FinishedAt}|{job.ErrorCode}";
+
+    public void ApplyJobEvent(JobDto job)
+    {
+        Interlocked.Increment(ref _jobPublishVersion);
+        CurrentJob = job;
+    }
+
+    partial void OnCurrentJobChanged(JobDto? oldValue, JobDto? newValue)
+    {
+        if (!IsTerminalJob(newValue) || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return;
+        }
+
+        if (_suppressTerminalJobRefresh)
+        {
+            return;
+        }
+
+        var key = TerminalJobKey(GatePhone, newValue!);
+        if (string.Equals(_lastTerminalJobKey, key, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastTerminalJobKey = key;
+        // Gate-info refresh is driven by the SSE `gate` event; finished jobs refresh working-copy state.
+        _ = RefreshWorkingCopyStateAsync();
+    }
 
     public bool IsOutOfBandConflict =>
         string.Equals(CurrentJob?.State, "failed", StringComparison.OrdinalIgnoreCase)
@@ -418,16 +670,60 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 : CurrentJob!.Error)
             : null;
 
+    private string? NormalizedCloudRecovery =>
+        CurrentJob is not null
+        && string.Equals(CurrentJob.State, "failed", StringComparison.OrdinalIgnoreCase)
+        && !IsOutOfBandConflict
+            ? CloudRecoveryActions.Normalize(CurrentJob.Recovery)
+            : null;
+
+    public CloudRecoveryKind CloudRecovery => DkCloudHelper.GetRecoveryKind(CurrentJob, IsAdmin);
+
+    public IReadOnlyList<CloudConflictItemDto> CloudConflicts =>
+        NormalizedCloudRecovery is not null
+            ? (CurrentJob?.Conflicts ?? [])
+            : [];
+
+    public bool HasCloudConflicts => CloudConflicts.Count > 0;
+
+    public bool HasCloudRecoveryBanner => NormalizedCloudRecovery is not null;
+
+    public bool CanCloudRetry => CloudRecovery == CloudRecoveryKind.Retry;
+
+    public bool CanCloudRepairInPortal => NormalizedCloudRecovery == CloudRecoveryActions.RepairInPortal;
+
+    public bool CanCloudCheckPull => NormalizedCloudRecovery == CloudRecoveryActions.CheckPull;
+
+    public bool CanCloudOverwrite => CloudRecovery == CloudRecoveryKind.Overwrite;
+
+    public OutOfBandConflictKey? CloudOverwriteConflict =>
+        CanCloudOverwrite && !string.IsNullOrWhiteSpace(GatePhone)
+            ? new OutOfBandConflictKey(GatePhone, CurrentJob?.StartedAt, CurrentJob?.FinishedAt)
+            : null;
+
+    public string CloudRecoveryErrorMessage =>
+        HasCloudRecoveryBanner
+            ? (string.IsNullOrWhiteSpace(CurrentJob?.Error)
+                ? "The DK Cloud send needs attention."
+                : CurrentJob!.Error)
+            : string.Empty;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(BridgeUnsafeWarning))]
-    [NotifyPropertyChangedFor(nameof(ProfileBlockers))]
-    [NotifyPropertyChangedFor(nameof(HasProfileBlockers))]
+    [NotifyPropertyChangedFor(nameof(SendBlockers))]
+    [NotifyPropertyChangedFor(nameof(HasSendBlockers))]
+    [NotifyPropertyChangedFor(nameof(HasClockWarning))]
+    [NotifyPropertyChangedFor(nameof(ClockWarningNote))]
     [NotifyPropertyChangedFor(nameof(CanConfirmSend))]
     public partial SendPreviewDto? SendPreview { get; set; }
 
-    public IReadOnlyList<SendChangeDto> ProfileBlockers => SendPreview?.ProfileBlockers ?? [];
+    public IReadOnlyList<SendBlockerDto> SendBlockers => SendPreview?.SendBlockers ?? [];
 
-    public bool HasProfileBlockers => ProfileBlockers.Count > 0;
+    public bool HasSendBlockers => SendBlockers.Count > 0;
+
+    public bool HasClockWarning => SendPreview?.ClockWarning == true;
+
+    public string ClockWarningNote => HasClockWarning ? DkCloudHelper.ClockWarningNote : string.Empty;
 
     /// <summary>Warning shown in the Send preview when a Serial Bridge cannot send a board section safely; empty otherwise.</summary>
     public string BridgeUnsafeWarning =>
@@ -435,12 +731,12 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             ? string.Empty
             : $"The bridge cannot safely send the \"{SendPreview!.BridgeUnsafeSection!.Trim()}\" section of the board image, so this send is blocked.";
 
-    /// <summary>False when the Send preview is blocked by a Serial Bridge unsafe section, profile blockers, or disabled writes.</summary>
+    /// <summary>False when the Send preview is blocked by a Serial Bridge unsafe section, send blockers, or disabled writes.</summary>
     public bool CanConfirmSend =>
         WritesEnabled
         && SendPreview is not null
         && string.IsNullOrWhiteSpace(SendPreview.BridgeUnsafeSection)
-        && !HasProfileBlockers;
+        && !HasSendBlockers;
 
     /// <summary>True when the current job could not reach the gate because its Serial Bridge is offline.</summary>
     public bool IsLinkOffline => CurrentJob?.LinkOffline == true;
@@ -526,6 +822,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         _loadedSession = default;
         _loadScope.CancelActive();
         _olderTxScope.CancelActive();
+        IsLoading = false;
+        IsRefreshing = false;
+        IsLoadingOlderTransactions = false;
     }
 
     [RelayCommand]
@@ -767,24 +1066,46 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
         try
         {
-            bool? enableExpansion = enabled ? true : null;
-            var nextTracker = trackerIndex == 1
-                ? new TrackerPrefsUpdate(Enabled: enableExpansion, Tracker1: enabled)
-                : new TrackerPrefsUpdate(Enabled: enableExpansion, Tracker2: enabled);
+            var gateRes = _resources.ForGate(phone);
+            AttachResources(gateRes);
+            if (!gateRes.Prefs.HasBaseline)
+            {
+                await gateRes.Prefs.LoadAsync(ct);
+                if (GatePhone != phone)
+                {
+                    return;
+                }
 
-            var prefs = await _api.UpdatePrefsAsync(
-                phone,
-                new GatePrefsUpdate { Tracker = nextTracker },
-                ct);
+                if (!_resourcesAttached && gateRes.Prefs.Snapshot is { } loadedSnap)
+                {
+                    ApplyPrefsSnapshot(loadedSnap);
+                }
+            }
+
+            var nextTracker = trackerIndex == 1
+                ? new TrackerPrefsUpdate(Tracker1: enabled)
+                : new TrackerPrefsUpdate(Tracker2: enabled);
+
+            var save = await gateRes.SavePrefsAsync(new GatePrefsUpdate { Tracker = nextTracker }, _displayedPrefsRevision, ct: ct);
             if (GatePhone != phone)
             {
                 return;
             }
 
-            Prefs = prefs;
+            if (!_resourcesAttached && gateRes.Prefs.Snapshot is { } latestSnap)
+            {
+                ApplyPrefsSnapshot(latestSnap);
+            }
+
+            if (!save.Succeeded)
+            {
+                ErrorMessage = save.ErrorMessage;
+                return;
+            }
             BannerMessage = enabled
                 ? $"Tracker {trackerIndex} enabled. Send to update the gate."
                 : $"Tracker {trackerIndex} disabled. Send to update the gate.";
+            await RefreshWorkingCopyStateAsync(ct);
 
             try
             {
@@ -834,20 +1155,38 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         ErrorMessage = null;
         BannerMessage = null;
 
+        var targetPhone = GatePhone;
+        var jobVersion = Interlocked.Increment(ref _jobPublishVersion);
         try
         {
-            await _api.StartPullAsync(GatePhone, what, ct);
+            await _api.StartPullAsync(targetPhone, what, ct);
+            if (!string.Equals(GatePhone, targetPhone, StringComparison.Ordinal))
+            {
+                return;
+            }
+
             BannerMessage = $"Started pulling {what} from gate.";
-            CurrentJob = await _api.GetJobAsync(GatePhone, ct);
+            var fetchedJob = await _api.GetJobAsync(targetPhone, ct);
+            if (jobVersion == Volatile.Read(ref _jobPublishVersion)
+                && string.Equals(GatePhone, targetPhone, StringComparison.Ordinal))
+            {
+                CurrentJob = fetchedJob;
+            }
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (string.Equals(GatePhone, targetPhone, StringComparison.Ordinal))
+            {
+                ErrorMessage = ex.Message;
+            }
         }
     }
 
     [RelayCommand]
-    public async Task LoadSendPreviewAsync(CancellationToken ct = default)
+    public async Task LoadSendPreviewAsync(CancellationToken ct = default) =>
+        _ = await FetchSendPreviewAsync(ct);
+
+    public async Task<SendPreviewDto?> FetchSendPreviewAsync(CancellationToken ct = default)
     {
         if (!SupportsServerInitiated || IsSendPreviewBusy || string.IsNullOrWhiteSpace(GatePhone))
         {
@@ -856,31 +1195,64 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 ErrorMessage = ConnTypeHelper.LocalSerialSyncNote;
             }
 
-            return;
+            return null;
         }
 
+        var targetPhone = GatePhone;
+        var version = Interlocked.Increment(ref _sendPreviewRequestVersion);
+        var capturedGateVersion = Volatile.Read(ref _gateEventVersion);
         IsSendPreviewBusy = true;
         ErrorMessage = null;
 
         try
         {
-            SendPreview = await _api.PreviewSendAsync(GatePhone, ct);
+            var preview = await _api.PreviewSendAsync(targetPhone, ct);
+            if (version != Volatile.Read(ref _sendPreviewRequestVersion)
+                || capturedGateVersion != Volatile.Read(ref _gateEventVersion)
+                || !string.Equals(GatePhone, targetPhone, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            _sendPreviewGateEventVersion = capturedGateVersion;
+            SendPreview = preview;
+            return preview;
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (version == Volatile.Read(ref _sendPreviewRequestVersion)
+                && string.Equals(GatePhone, targetPhone, StringComparison.Ordinal))
+            {
+                ErrorMessage = ex.Message;
+            }
+
+            return null;
         }
         finally
         {
-            IsSendPreviewBusy = false;
+            if (version == Volatile.Read(ref _sendPreviewRequestVersion))
+            {
+                IsSendPreviewBusy = false;
+            }
         }
     }
 
     [RelayCommand]
     public Task ConfirmSendAsync(CancellationToken ct = default) =>
-        SendCoreAsync(forceOverwrite: false, ct);
+        SendCoreAsync(forceOverwrite: false, expectedDiffHash: SendPreview?.DiffHash, expectedGatePhone: GatePhone, expectedGateEventVersion: _sendPreviewGateEventVersion, ct);
 
-    public Task OverwriteOutOfBandAsync(OutOfBandConflictKey acknowledged, CancellationToken ct = default)
+    public Task ConfirmSendAsync(
+        string? expectedDiffHash,
+        string? expectedGatePhone = null,
+        long? expectedGateEventVersion = null,
+        CancellationToken ct = default) =>
+        SendCoreAsync(forceOverwrite: false, expectedDiffHash, expectedGatePhone, expectedGateEventVersion, ct);
+
+    public Task OverwriteOutOfBandAsync(
+        OutOfBandConflictKey acknowledged,
+        string? expectedDiffHash,
+        long? expectedGateEventVersion = null,
+        CancellationToken ct = default)
     {
         if (acknowledged is null || OutOfBandConflict != acknowledged)
         {
@@ -889,13 +1261,53 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return Task.CompletedTask;
         }
 
-        return SendCoreAsync(forceOverwrite: true, ct);
+        return SendCoreAsync(forceOverwrite: true, expectedDiffHash, acknowledged.GatePhone, expectedGateEventVersion, ct);
     }
 
-    private async Task SendCoreAsync(bool forceOverwrite, CancellationToken ct)
+    public Task OverwriteCloudConflictAsync(
+        OutOfBandConflictKey acknowledged,
+        string? expectedDiffHash,
+        long? expectedGateEventVersion = null,
+        CancellationToken ct = default)
+    {
+        if (!IsAdmin
+            || acknowledged is null
+            || CloudRecovery != CloudRecoveryKind.Overwrite
+            || CloudOverwriteConflict != acknowledged)
+        {
+            BannerMessage = null;
+            ErrorMessage = "The gate's status changed. Review it before overwriting.";
+            return Task.CompletedTask;
+        }
+
+        return SendCoreAsync(forceOverwrite: true, expectedDiffHash, acknowledged.GatePhone, expectedGateEventVersion, ct);
+    }
+
+    private async Task SendCoreAsync(
+        bool forceOverwrite,
+        string? expectedDiffHash,
+        string? expectedGatePhone,
+        long? expectedGateEventVersion,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(GatePhone))
         {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(expectedGatePhone)
+            && !string.Equals(GatePhone, expectedGatePhone, StringComparison.Ordinal))
+        {
+            BannerMessage = null;
+            ErrorMessage = "The selected gate changed. Review it before sending.";
+            return;
+        }
+
+        if (expectedGateEventVersion is long expectedVersion
+            && expectedVersion != Volatile.Read(ref _gateEventVersion))
+        {
+            BannerMessage = null;
+            ErrorMessage = "Gate settings changed. Preview again before sending.";
             return;
         }
 
@@ -914,33 +1326,80 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (!string.IsNullOrWhiteSpace(SendPreview?.BridgeUnsafeSection))
+        if (SendPreview is null)
+        {
+            BannerMessage = null;
+            ErrorMessage = "Preview the changes before sending.";
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(SendPreview.BridgeUnsafeSection))
         {
             BannerMessage = null;
             ErrorMessage = BridgeUnsafeWarning;
             return;
         }
 
-        if (HasProfileBlockers)
+        if (HasSendBlockers)
         {
             BannerMessage = null;
-            ErrorMessage = $"Send blocked: {ProfileBlockers.Count} unsent change(s) require features not supported by this gate's board profile.";
+            ErrorMessage = $"Send blocked: {SendBlockers.Count} issue(s) must be resolved before sending.";
+            return;
+        }
+
+        if (!IsValidDiffHash(expectedDiffHash))
+        {
+            BannerMessage = null;
+            ErrorMessage = "Preview the changes before sending.";
+            return;
+        }
+
+        if (expectedGateEventVersion is null)
+        {
+            BannerMessage = null;
+            ErrorMessage = "Preview the changes before sending.";
             return;
         }
 
         ErrorMessage = null;
         BannerMessage = null;
 
+        var targetPhone = GatePhone;
         try
         {
-            await _api.StartSendAsync(GatePhone, forceOverwrite, ct);
+            var jobVersion = Interlocked.Increment(ref _jobPublishVersion);
+            await _api.StartSendAsync(targetPhone, forceOverwrite, expectedDiffHash, ct);
+            if (!string.Equals(GatePhone, targetPhone, StringComparison.Ordinal))
+            {
+                return;
+            }
+
             SendPreview = null;
             BannerMessage = "Sending changes to gate.";
-            CurrentJob = await _api.GetJobAsync(GatePhone, ct);
+            var fetchedJob = await _api.GetJobAsync(targetPhone, ct);
+            if (jobVersion == Volatile.Read(ref _jobPublishVersion)
+                && string.Equals(GatePhone, targetPhone, StringComparison.Ordinal))
+            {
+                CurrentJob = fetchedJob;
+            }
+        }
+        catch (DoorkingApiException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Conflict)
+        {
+            if (!string.Equals(GatePhone, targetPhone, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var conflictMessage = ex.Message;
+            await FetchSendPreviewAsync(ct);
+            ErrorMessage = conflictMessage;
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (string.Equals(GatePhone, targetPhone, StringComparison.Ordinal))
+            {
+                ErrorMessage = ex.Message;
+            }
         }
     }
 
@@ -1371,7 +1830,29 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                     if (ev is GateStreamEvent.JobUpdate jobUpdate)
                     {
                         var job = jobUpdate.Job;
-                        ViewModelSyncHelper.PostToContext(_syncContext, () => CurrentJob = job);
+                        ViewModelSyncHelper.PostToContext(_syncContext, () =>
+                        {
+                            if (token.IsCancellationRequested || !string.Equals(GatePhone, phone, StringComparison.Ordinal))
+                            {
+                                return;
+                            }
+
+                            ApplyJobEvent(job);
+                        });
+                    }
+                    else if (ev is GateStreamEvent.GateUpdate gateUpdate)
+                    {
+                        var payload = gateUpdate.Gate;
+                        var isInitial = gateUpdate.IsInitialOnConnect;
+                        ViewModelSyncHelper.PostToContext(_syncContext, () =>
+                        {
+                            if (token.IsCancellationRequested || !string.Equals(GatePhone, phone, StringComparison.Ordinal))
+                            {
+                                return;
+                            }
+
+                            HandleGateEvent(payload, isInitial);
+                        });
                     }
                 }
             }
@@ -1411,11 +1892,25 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         if (!string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal))
         {
             _loadedGatePhone = null;
+            InvalidateSendPreview();
+            Interlocked.Increment(ref _workingCopyPublishVersion);
+            _lastTerminalJobKey = null;
+            CurrentJob = null;
+            HasWorkingCopy = false;
+            HasWorkingCopyEdits = false;
+            PortalReconcilePending = false;
+            NonBinaryPending = false;
+            ViewModelSyncHelper.SafeReplace(_syncLock, Conflicts, Array.Empty<ConflictViewDto>());
+            OnPropertyChanged(nameof(CanOfferSend));
+            OnPropertyChanged(nameof(CanResetWorkingCopy));
         }
 
         _olderTxScope.CancelActive();
+        IsLoadingOlderTransactions = false;
         var (loadCts, version) = _loadScope.Begin(ct);
         var loadToken = loadCts.Token;
+        var publishVersion = Interlocked.Increment(ref _workingCopyPublishVersion);
+        var jobVersion = Interlocked.Increment(ref _jobPublishVersion);
 
         IsLoading = initial;
         IsRefreshing = !initial;
@@ -1427,7 +1922,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             var txTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetTransactionsAsync(targetPhone, null, loadToken), loadToken);
             var jobTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetJobAsync(targetPhone, loadToken), loadToken);
             var camerasTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetCamerasAsync(targetPhone, loadToken), loadToken);
-            var prefsTask = ViewModelApiHelper.TryApiCallAsync(() => _api.GetPrefsAsync(targetPhone, loadToken), loadToken);
+            var targetResources = _resources.ForGate(targetPhone);
+            AttachResources(targetResources);
+            var prefsTask = targetResources.Prefs.LoadWithStatusAsync(loadToken);
 
             await Task.WhenAll(residentsTask, txTask, jobTask, camerasTask, prefsTask);
 
@@ -1473,16 +1970,22 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 }
             }
 
-            if (prefsTask.Result is not null)
+            if (prefsTask.Result == ResourceLoadStatus.Loaded)
             {
-                Prefs = prefsTask.Result;
+                if (!_resourcesAttached && targetResources.Prefs.Snapshot is { } ps)
+                {
+                    ApplyPrefsSnapshot(ps);
+                }
             }
-            else if (initial)
+            else if (initial
+                && prefsTask.Result == ResourceLoadStatus.Failed
+                && targetResources.Prefs.Data is null)
             {
+                _displayedPrefsRevision = null;
                 Prefs = null;
             }
 
-            if (residentsReply is not null)
+            if (residentsReply is not null && publishVersion == Volatile.Read(ref _workingCopyPublishVersion))
             {
                 var filterUnchanged = string.Equals((SearchQuery ?? string.Empty).Trim(), capturedQuery, StringComparison.Ordinal)
                     && string.Equals((SelectedDirectoryFilter ?? "Resident").Trim(), capturedFilter, StringComparison.Ordinal)
@@ -1502,7 +2005,19 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
             ViewModelSyncHelper.SafeReplace(_syncLock, ConfiguredCameras, camerasTask.Result?.Settings?.Channels);
 
-            CurrentJob = jobTask.Result;
+            if (jobVersion == Volatile.Read(ref _jobPublishVersion))
+            {
+                _suppressTerminalJobRefresh = true;
+                try
+                {
+                    CurrentJob = jobTask.Result;
+                }
+                finally
+                {
+                    _suppressTerminalJobRefresh = false;
+                }
+            }
+
             _loadedGatePhone = targetPhone;
             _loadedSession = session;
         }
@@ -1530,9 +2045,59 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         }
     }
 
+    public async Task RefreshCamerasAsync(CancellationToken ct = default)
+    {
+        var targetPhone = GatePhone;
+        if (string.IsNullOrWhiteSpace(targetPhone))
+        {
+            return;
+        }
+
+        var reply = await ViewModelApiHelper.TryApiCallAsync(() => _api.GetCamerasAsync(targetPhone, ct), ct);
+        if (reply is null || !string.Equals(GatePhone, targetPhone, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        ViewModelSyncHelper.SafeReplace(_syncLock, ConfiguredCameras, reply.Settings?.Channels);
+    }
+
+    public async Task RefreshWorkingCopyStateAsync(CancellationToken ct = default)
+    {
+        var targetPhone = GatePhone;
+        if (string.IsNullOrWhiteSpace(targetPhone))
+        {
+            return;
+        }
+
+        var version = Interlocked.Increment(ref _workingCopyPublishVersion);
+        var reply = await ViewModelApiHelper.TryApiCallAsync(() => _api.GetResidentsAsync(targetPhone, ct), ct);
+        if (reply is null
+            || version != Volatile.Read(ref _workingCopyPublishVersion)
+            || !string.Equals(GatePhone, targetPhone, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        ApplyResidentsReply(reply);
+    }
+
     private async Task RefreshResidentsAsync(CancellationToken ct)
     {
-        var reply = await _api.GetResidentsAsync(GatePhone, ct);
+        var targetPhone = GatePhone;
+        if (string.IsNullOrWhiteSpace(targetPhone))
+        {
+            return;
+        }
+
+        var version = Interlocked.Increment(ref _workingCopyPublishVersion);
+        var reply = await _api.GetResidentsAsync(targetPhone, ct);
+        if (version != Volatile.Read(ref _workingCopyPublishVersion)
+            || !string.Equals(GatePhone, targetPhone, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         var capturedQuery = (SearchQuery ?? string.Empty).Trim();
         var capturedFilter = (SelectedDirectoryFilter ?? "Resident").Trim();
         var capturedShowEmpty = ShowEmptySlots;
@@ -1543,6 +2108,12 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             precomputed = await Task.Run(
                 () => ComputeResidentFilter(reply.Rows, capturedQuery, capturedFilter, capturedShowEmpty),
                 ct);
+        }
+
+        if (version != Volatile.Read(ref _workingCopyPublishVersion)
+            || !string.Equals(GatePhone, targetPhone, StringComparison.Ordinal))
+        {
+            return;
         }
 
         var filterUnchanged = string.Equals((SearchQuery ?? string.Empty).Trim(), capturedQuery, StringComparison.Ordinal)
@@ -1556,12 +2127,17 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         (int ResidentCount, int VendorCount, List<ResidentRowDto> Matched)? precomputed = null)
     {
         DirDigits = reply.DirDigits;
+        HasWorkingCopy = reply.Cache.Exists;
         HasWorkingCopyEdits = reply.Cache.Edited;
+        PortalReconcilePending = reply.Cache.PortalReconcilePending;
+        NonBinaryPending = reply.Cache.NonBinaryPending;
         PulledAt = reply.Pulled;
         SavedAt = reply.Saved;
 
         ViewModelSyncHelper.SafeReplace(_syncLock, Residents, reply.Rows);
         ViewModelSyncHelper.SafeReplace(_syncLock, Conflicts, reply.Cache.Conflicts);
+        OnPropertyChanged(nameof(CanOfferSend));
+        OnPropertyChanged(nameof(CanResetWorkingCopy));
 
         if (precomputed is var (residentCount, vendorCount, matched))
         {
@@ -1780,6 +2356,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        DetachResourceEvents();
         StopLiveUpdates();
         _loadScope.CancelActive();
         _olderTxScope.CancelActive();

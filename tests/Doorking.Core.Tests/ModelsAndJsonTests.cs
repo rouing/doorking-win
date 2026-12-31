@@ -1576,9 +1576,12 @@ public sealed class ModelsAndJsonTests
         var job = JsonSerializer.Deserialize("""{"state":"failed","errorCode":"BOARD_CHANGED_OUT_OF_BAND","error":"changed"}""", DoorkingJsonContext.Default.JobDto)!;
         Assert.Equal(JobErrorCodes.BoardChangedOutOfBand, job.ErrorCode);
 
-        var preview = JsonSerializer.Deserialize("""{"profileBlockers":[{"key":"relay0","label":"Relay 0","change":"blocked"}]}""", DoorkingJsonContext.Default.SendPreviewDto)!;
-        Assert.Equal("relay0", Assert.Single(preview.ProfileBlockers).Key);
-        Assert.Equal("blocked", preview.ProfileBlockers[0].Change);
+        var preview = JsonSerializer.Deserialize("""{"sendBlockers":[{"source":"board_profile","code":"RELAY0_UNSUPPORTED","change":{"key":"relay0","label":"Relay 0","change":"blocked"},"message":"Relay 0 not supported"}]}""", DoorkingJsonContext.Default.SendPreviewDto)!;
+        var blocker = Assert.Single(preview.SendBlockers);
+        Assert.Equal(SendBlockerSources.BoardProfile, blocker.Source);
+        Assert.Equal("RELAY0_UNSUPPORTED", blocker.Code);
+        Assert.Equal("relay0", blocker.Change!.Key);
+        Assert.Equal("Relay 0 not supported", blocker.Message);
 
         var setting = JsonSerializer.Deserialize("""{"key":"outsideLine","requires":"supportsOutsideLineDigit"}""", DoorkingJsonContext.Default.GateSettingRowDto)!;
         Assert.Equal("supportsOutsideLineDigit", setting.Requires);

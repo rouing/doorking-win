@@ -125,7 +125,7 @@ public sealed partial class BoardSettingsControl
         var enabled = IsYes(_vm.GetEffectiveValue("facilityEnabled"));
         FacilityEnabledToggle.IsOn = enabled;
         FacilityEnabledModifiedBadge.Visibility = IsFieldModified("facilityEnabled") ? Visibility.Visible : Visibility.Collapsed;
-        FacilityCodesGridBorder.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        FacilityCodesGridBorder.Visibility = _vm.ShowDependent("facilityEnabled", BoardSettingsViewModel.FacilityCodeDependentKeys) ? Visibility.Visible : Visibility.Collapsed;
 
         for (var i = 0; i < 10; i++)
         {
@@ -156,7 +156,7 @@ public sealed partial class BoardSettingsControl
         var isOn = FacilityEnabledToggle.IsOn;
         UpdateDraft("facilityEnabled", isOn ? "Yes" : "No");
         FacilityEnabledModifiedBadge.Visibility = IsFieldModified("facilityEnabled") ? Visibility.Visible : Visibility.Collapsed;
-        FacilityCodesGridBorder.Visibility = isOn ? Visibility.Visible : Visibility.Collapsed;
+        FacilityCodesGridBorder.Visibility = _vm.ShowDependent("facilityEnabled", BoardSettingsViewModel.FacilityCodeDependentKeys) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnClearFacilityCodesClick(object sender, RoutedEventArgs e)

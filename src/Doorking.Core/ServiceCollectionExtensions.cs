@@ -1,5 +1,6 @@
 using Doorking.Core.Auth;
 using Doorking.Core.Bridge;
+using Doorking.Core.Domain;
 using Doorking.Core.Network;
 using Doorking.Core.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
@@ -64,6 +65,7 @@ public static class ServiceCollectionExtensions
         });
 
         services.TryAddSingleton<BridgeAdminLockRegistry>();
+        services.TryAddSingleton(sp => new GateResourceRegistry(sp.GetRequiredService<DoorkingApiClient>()));
         services.TryAddSingleton<AppShellViewModel>();
         services.TryAddTransient<SignInViewModel>();
         services.TryAddTransient<GatePickerViewModel>();

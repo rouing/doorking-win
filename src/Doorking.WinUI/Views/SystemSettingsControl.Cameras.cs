@@ -102,32 +102,6 @@ public sealed partial class SystemSettingsControl
         }
     }
 
-    private static string BuildDeviceAssociationSignature(List<DeviceRangeDto>? ranges)
-    {
-        if (ranges is null || ranges.Count == 0)
-        {
-            return "empty";
-        }
-
-        return string.Join(
-            '|',
-            ranges.Take(SystemSettingsViewModel.MaxDeviceAssociations)
-                .Select(static r => $"{r.Name ?? string.Empty}\x1f{r.From ?? string.Empty}\x1f{r.To ?? string.Empty}"));
-    }
-
-    private string BuildPortalBuzzRelaysSignature()
-    {
-        var maxRelays = _vm.MaxRelays;
-        var openable = _vm.OpenableRelays
-            .Where(r => r < maxRelays)
-            .ToList();
-        var labels = _vm.Prefs?.RelayLabels;
-        var relaysPart = string.Join(
-            '|',
-            openable.Select(r => $"{r}={RelayHelper.GetRelayLabel(r, labels)}:{(_selectedPortalBuzzRelays.Contains(r) ? 1 : 0)}"));
-        return relaysPart;
-    }
-
     private string BuildCameraChannelsSignature(List<CameraChannelDto>? channels)
     {
         var openable = _vm.OpenableRelays;
@@ -309,8 +283,9 @@ public sealed partial class SystemSettingsControl
         }
 
         DeviceAssociationRowsPanel.Children.Clear();
+        var rows = _vm.GetVisibleDeviceAssociationRows();
 
-        if (_deviceAssociationDrafts.Count == 0)
+        if (rows.Count == 0)
         {
             var emptyText = new TextBlock
             {
@@ -332,10 +307,11 @@ public sealed partial class SystemSettingsControl
             return;
         }
 
-        for (var i = 0; i < _deviceAssociationDrafts.Count; i++)
+        for (var i = 0; i < rows.Count; i++)
         {
             var idx = i;
-            var draft = _deviceAssociationDrafts[idx];
+            var row = rows[idx];
+            var rowId = row.Id;
 
             var rowGrid = new Grid { ColumnSpacing = 8 };
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -347,28 +323,36 @@ public sealed partial class SystemSettingsControl
             {
                 Header = idx == 0 ? "Device Name" : null,
                 PlaceholderText = "e.g. Clickers",
-                Text = draft.Name,
+                Text = row.Name,
             };
             AutomationProperties.SetAutomationId(nameBox, $"SysDeviceAssocName_{idx}");
-            nameBox.TextChanged += (_, _) => draft.Name = nameBox.Text ?? string.Empty;
 
             var fromBox = new TextBox
             {
                 Header = idx == 0 ? "From" : null,
                 PlaceholderText = "00000",
-                Text = draft.From,
+                Text = row.From,
             };
             AutomationProperties.SetAutomationId(fromBox, $"SysDeviceAssocFrom_{idx}");
-            fromBox.TextChanged += (_, _) => draft.From = fromBox.Text ?? string.Empty;
 
             var toBox = new TextBox
             {
                 Header = idx == 0 ? "To" : null,
                 PlaceholderText = "65405",
-                Text = draft.To,
+                Text = row.To,
             };
             AutomationProperties.SetAutomationId(toBox, $"SysDeviceAssocTo_{idx}");
-            toBox.TextChanged += (_, _) => draft.To = toBox.Text ?? string.Empty;
+
+            void CommitRow() =>
+                _vm.UpdateDeviceAssociationRow(
+                    rowId,
+                    nameBox.Text ?? string.Empty,
+                    fromBox.Text ?? string.Empty,
+                    toBox.Text ?? string.Empty);
+
+            nameBox.TextChanged += (_, _) => CommitRow();
+            fromBox.TextChanged += (_, _) => CommitRow();
+            toBox.TextChanged += (_, _) => CommitRow();
 
             var removeBtn = new Button
             {
@@ -378,11 +362,8 @@ public sealed partial class SystemSettingsControl
             AutomationProperties.SetAutomationId(removeBtn, $"SysDeviceAssocRemove_{idx}");
             removeBtn.Click += (_, _) =>
             {
-                if (idx >= 0 && idx < _deviceAssociationDrafts.Count)
-                {
-                    _deviceAssociationDrafts.RemoveAt(idx);
-                    RebuildDeviceAssociationRows();
-                }
+                _vm.RemoveDeviceAssociationRow(rowId);
+                RebuildDeviceAssociationRows();
             };
 
             Grid.SetColumn(nameBox, 0);
@@ -401,23 +382,64 @@ public sealed partial class SystemSettingsControl
         OnPropertyChanged(nameof(CanAddDeviceAssociation));
     }
 
-    private void OnAddDeviceAssociationClick(object sender, RoutedEventArgs e)
+    private async void OnAddDeviceAssociationClick(object sender, RoutedEventArgs e)
     {
-        if (_deviceAssociationDrafts.Count >= SystemSettingsViewModel.MaxDeviceAssociations)
+        if (_vm.GetEffectiveDeviceAssociations().Count >= SystemSettingsViewModel.MaxDeviceAssociations)
         {
             return;
         }
 
-        _deviceAssociationDrafts.Add(new DeviceRangeDto());
-        RebuildDeviceAssociationRows();
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            var nameBox = new TextBox { Header = "Device Name", PlaceholderText = "e.g. Clickers" };
+            var fromBox = new TextBox { Header = "From", PlaceholderText = "00000" };
+            var toBox = new TextBox { Header = "To", PlaceholderText = "65405" };
+            var form = new StackPanel { Spacing = 12, MinWidth = 360 };
+            form.Children.Add(nameBox);
+            form.Children.Add(fromBox);
+            form.Children.Add(toBox);
+
+            var result = await _dialogService.ShowAsync(
+                () => XamlRoot,
+                xamlRoot => new ContentDialog
+                {
+                    XamlRoot = xamlRoot,
+                    Title = "Add device association",
+                    Content = form,
+                    PrimaryButtonText = "Add",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Primary,
+                });
+
+            if (result != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            var added = new DeviceRangeDto
+            {
+                Name = (nameBox.Text ?? string.Empty).Trim(),
+                From = (fromBox.Text ?? string.Empty).Trim(),
+                To = (toBox.Text ?? string.Empty).Trim(),
+            };
+            if (string.IsNullOrEmpty(added.Name) && string.IsNullOrEmpty(added.From) && string.IsNullOrEmpty(added.To))
+            {
+                return;
+            }
+
+            _vm.AddDeviceAssociationDraft(added);
+            RebuildDeviceAssociationRows();
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnAddDeviceAssociationClick");
     }
 
     private async void OnSaveDeviceAssociationClick(object sender, RoutedEventArgs e)
     {
         await UiErrorGuard.RunAsync(async () =>
         {
-            await _vm.SaveDeviceAssociationAsync(_deviceAssociationDrafts);
-            ApplySync(SyncFlags.Status | SyncFlags.PrefsGeneral, forceRebuild: true);
+            await _vm.SaveDeviceAssociationEditsAsync();
+            ApplySync(
+                SyncFlags.Status | SyncFlags.PrefsGeneral,
+                forceRebuild: false);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnSaveDeviceAssociationClick");
     }
 

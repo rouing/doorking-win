@@ -318,9 +318,9 @@
                     Grid.Column="1"
                     Style="{StaticResource StatusBadgeBorderStyle}"
                     VerticalAlignment="Center"
-                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasWorkingCopyEdits), Mode=OneWay}">
+                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasUnsentOrPendingChanges), Mode=OneWay}">
                     <TextBlock
-                        Text="Unsent Working Copy Edits"
+                        Text="Unsent Working Copy Changes"
                         Style="{StaticResource CaptionTextBlockStyle}"
                         Foreground="{ThemeResource WarningAccentBrush}" />
                 </Border>
@@ -356,6 +356,66 @@
                                 Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanAdminForceOverwrite), Mode=OneWay}"
                                 IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
                                 Click="OnOutOfBandOverwriteClick" />
+                        </StackPanel>
+                    </InfoBar.Content>
+                </InfoBar>
+
+                <InfoBar
+                    x:Name="CloudRecoveryInfoBar"
+                    AutomationProperties.AutomationId="CloudRecoveryInfoBar"
+                    Severity="Error"
+                    IsClosable="False"
+                    IsOpen="{x:Bind HasCloudRecoveryBanner, Mode=OneWay}"
+                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasCloudRecoveryBanner), Mode=OneWay}"
+                    Title="DK Cloud send needs attention"
+                    Message="{x:Bind CloudRecoveryErrorMessage, Mode=OneWay}">
+                    <InfoBar.Content>
+                        <StackPanel Spacing="8" Margin="0,0,0,12">
+                            <ScrollViewer
+                                MaxHeight="160"
+                                VerticalScrollBarVisibility="Auto"
+                                HorizontalScrollBarVisibility="Disabled"
+                                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasCloudConflicts), Mode=OneWay}">
+                                <ItemsRepeater ItemsSource="{x:Bind CloudConflictItems}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="4" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="models:CloudConflictItemDto">
+                                            <TextBlock
+                                                Text="{x:Bind helpers:XamlHelpers.FormatCloudConflictSummary(Kind, DirectoryCode, Fields)}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                TextWrapping="Wrap" />
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </ScrollViewer>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    AutomationProperties.AutomationId="CloudRetrySendButton"
+                                    Content="Send Again"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanCloudRetry), Mode=OneWay}"
+                                    IsEnabled="{x:Bind CanRetryCloudSendNow, Mode=OneWay}"
+                                    Click="OnCloudRetrySendClick" />
+                                <HyperlinkButton
+                                    AutomationProperties.AutomationId="CloudRepairInPortalLink"
+                                    Content="Open DK Cloud Portal"
+                                    NavigateUri="https://access.doorking.com"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanCloudRepairInPortal), Mode=OneWay}" />
+                                <Button
+                                    AutomationProperties.AutomationId="CloudCheckPullButton"
+                                    Content="Pull"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanCloudCheckPull), Mode=OneWay}"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    Click="OnPullResidentsClick" />
+                                <Button
+                                    AutomationProperties.AutomationId="CloudOverwriteButton"
+                                    Content="Overwrite"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanCloudOverwrite), Mode=OneWay}"
+                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    Click="OnCloudOverwriteClick" />
+                            </StackPanel>
                         </StackPanel>
                     </InfoBar.Content>
                 </InfoBar>
@@ -1418,7 +1478,7 @@
                                         x:Name="ResetWorkingCopyButton"
                                         AutomationProperties.AutomationId="ResetWorkingCopyButton"
                                         Content="Reset to Gate"
-                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasWorkingCopyEdits), Mode=OneWay}"
+                                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanResetWorkingCopy), Mode=OneWay}"
                                         Click="OnResetWorkingCopyClick" />
                                 </StackPanel>
 
@@ -1458,21 +1518,21 @@
                                             Message="{x:Bind BridgeUnsafeWarning, Mode=OneWay}" />
 
                                         <InfoBar
-                                            AutomationProperties.AutomationId="ProfileBlockersInfoBar"
+                                            AutomationProperties.AutomationId="SendBlockersInfoBar"
                                             Severity="Error"
                                             IsClosable="False"
-                                            IsOpen="{x:Bind HasProfileBlockers, Mode=OneWay}"
-                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasProfileBlockers), Mode=OneWay}"
-                                            Title="Blocked by board profile">
+                                            IsOpen="{x:Bind HasSendBlockers, Mode=OneWay}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasSendBlockers), Mode=OneWay}"
+                                            Title="Send blocked">
                                             <InfoBar.Content>
-                                                <ItemsRepeater ItemsSource="{x:Bind ProfileBlockerItems}" Margin="0,0,0,12">
+                                                <ItemsRepeater ItemsSource="{x:Bind SendBlockerItems}" Margin="0,0,0,12">
                                                     <ItemsRepeater.Layout>
                                                         <StackLayout Spacing="4" />
                                                     </ItemsRepeater.Layout>
                                                     <ItemsRepeater.ItemTemplate>
-                                                        <DataTemplate x:DataType="models:SendChangeDto">
+                                                        <DataTemplate x:DataType="models:SendBlockerDto">
                                                             <TextBlock
-                                                                Text="{x:Bind helpers:XamlHelpers.FormatProfileBlockerSummary(Label, Fields)}"
+                                                                Text="{x:Bind helpers:XamlHelpers.FormatSendBlockerSummary(Change, Message)}"
                                                                 Style="{StaticResource CaptionTextBlockStyle}"
                                                                 TextWrapping="Wrap" />
                                                         </DataTemplate>
@@ -1480,6 +1540,14 @@
                                                 </ItemsRepeater>
                                             </InfoBar.Content>
                                         </InfoBar>
+
+                                        <InfoBar
+                                            AutomationProperties.AutomationId="SendPreviewClockWarningInfoBar"
+                                            Severity="Warning"
+                                            IsClosable="False"
+                                            IsOpen="{x:Bind HasClockWarning, Mode=OneWay}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasClockWarning), Mode=OneWay}"
+                                            Message="{x:Bind ClockWarningNote, Mode=OneWay}" />
 
                                         <TextBlock
                                             AutomationProperties.AutomationId="SendPreviewFullImageSyncNote"
@@ -1798,7 +1866,7 @@
                         <views:BoardSettingsControl
                             x:Name="LiveRelaysSettingsControl"
                             x:Load="{x:Bind IsLiveRelaysSettingsLoaded, Mode=OneWay}"
-                            PrefsUpdated="OnBoardSettingsPrefsUpdated" />
+                            WorkingCopyChanged="OnBoardSettingsWorkingCopyChanged" />
                     </StackPanel>
                 </ScrollViewer>
 
@@ -1825,7 +1893,7 @@
                     x:Name="BoardSettingsPaneControl"
                     x:Load="{x:Bind IsBoardSettingsLoaded, Mode=OneWay}"
                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsBoardSettingsPane), Mode=OneWay}"
-                    PrefsUpdated="OnBoardSettingsPrefsUpdated" />
+                    WorkingCopyChanged="OnBoardSettingsWorkingCopyChanged" />
 
                 <!--  Pane 7: System Settings  -->
                 <views:SystemSettingsControl
@@ -1834,6 +1902,7 @@
                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSystemSettingsPane), Mode=OneWay}"
                     GateDataDeleted="OnGateDataDeleted"
                     GateDataRefreshRequested="OnGateDataRefreshRequested"
+                    CameraDataChanged="OnCameraDataChanged"
                     BrandingChanged="OnGateBrandingChanged" />
 
                 <!--  Pane 8: Account & Settings  -->

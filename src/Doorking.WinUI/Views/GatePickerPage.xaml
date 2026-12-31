@@ -206,6 +206,12 @@
                                         <Border
                                             Style="{StaticResource StatusBadgeBorderStyle}"
                                             VerticalAlignment="Center"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(DkCloudEnabled)}">
+                                            <TextBlock Text="DK Cloud" Style="{StaticResource CaptionTextBlockStyle}" />
+                                        </Border>
+                                        <Border
+                                            Style="{StaticResource StatusBadgeBorderStyle}"
+                                            VerticalAlignment="Center"
                                             Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(FormattedPhoneNumber)}">
                                             <TextBlock Text="{x:Bind FormattedPhoneNumber}" Style="{StaticResource CaptionTextBlockStyle}" />
                                         </Border>
