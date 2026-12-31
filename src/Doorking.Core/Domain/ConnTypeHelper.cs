@@ -14,7 +14,7 @@ public sealed record ConnTypeOption(
 
 /// <summary>
 /// Gate connection type labels, helper text and capability checks.
-/// Mirrors the <c>ConnType</c> / <c>GateCapabilities</c> schemas in <c>api/docs/openapi.json</c>.
+/// Mirrors the <c>ConnType</c> / <c>GateCapabilities</c> schemas in <c>api/docs7/openapi.json</c>.
 /// </summary>
 public static class ConnTypeHelper
 {
