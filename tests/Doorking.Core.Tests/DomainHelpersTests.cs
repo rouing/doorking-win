@@ -703,7 +703,9 @@ public sealed class DomainHelpersTests
         var weekdays = BoardFieldCodec.ParseDayMask("0111110");
         Assert.Equal([false, true, true, true, true, true, false], weekdays);
         Assert.Equal("0111110", BoardFieldCodec.FormatDayMask(weekdays));
-        Assert.Equal(string.Empty, BoardFieldCodec.FormatDayMask([false, false, false, false, false, false, false]));
+        Assert.Equal("0000000", BoardFieldCodec.FormatDayMask([false, false, false, false, false, false, false]));
+        Assert.Equal(string.Empty, BoardFieldCodec.FormatDayMask(null));
+        Assert.Equal(string.Empty, BoardFieldCodec.FormatDayMask([]));
         Assert.Equal([false, false, false, false, false, false, false], BoardFieldCodec.ParseDayMask(null));
 
         // 19-bit relay mask

@@ -9,7 +9,7 @@ namespace Doorking.Core.Domain;
 /// <summary>
 /// Exports residents to RFC 4180 CSV using <see cref="CsvWriter"/> without reflection (NativeAOT-safe).
 /// </summary>
-public static class CsvResidentExporter
+public static partial class CsvResidentExporter
 {
     private static readonly string[] HeaderColumns =
     [
@@ -43,28 +43,27 @@ public static class CsvResidentExporter
         "Note",
     ];
 
+    [GeneratedRegex("^'*(?:[\\t\\r\\n]|[\\t\\r\\n ]*[=+\\-@])")]
+    private static partial Regex FormulaTriggerRegex();
+
     // Neutralizes spreadsheet formula injection by prefixing cells that start with formula triggers.
-    public static string SanitizeFormulaCell(string? value)
+    public static string SanitizeFormulaCell(string? value) =>
+        string.IsNullOrEmpty(value)
+            ? string.Empty
+            : FormulaTriggerRegex().IsMatch(value)
+                ? $"'{value}"
+                : value;
+
+    // Exact inverse of SanitizeFormulaCell: strips one leading apostrophe only when the remainder would have triggered sanitization.
+    public static string UnsanitizeFormulaCell(string? value)
     {
-        if (string.IsNullOrEmpty(value))
+        if (string.IsNullOrEmpty(value) || value[0] != '\'')
         {
-            return string.Empty;
+            return value ?? string.Empty;
         }
 
-        if (value[0] is '\t' or '\r' or '\n')
-        {
-            return $"'{value}";
-        }
-
-        var i = 0;
-        while (i < value.Length && value[i] == ' ')
-        {
-            i++;
-        }
-
-        return i < value.Length && value[i] is '=' or '+' or '-' or '@'
-            ? $"'{value}"
-            : value;
+        var rest = value[1..];
+        return FormulaTriggerRegex().IsMatch(rest) ? rest : value;
     }
 
     public static string Export(IEnumerable<ResidentRowDto> rows, bool isSeries1812 = false)
@@ -260,7 +259,7 @@ public static partial class CsvResidentImporter
                     DirectoryCode = directoryCode,
                     SlotIndex = slotIndex,
                     DeviceOnly = deviceOnly ? true : null,
-                    Name = name,
+                    Name = string.IsNullOrEmpty(name) ? null : name,
                     Phone = string.IsNullOrEmpty(rawPhone1812) ? null : rawPhone1812,
                     DevType = string.IsNullOrEmpty(devType) ? null : devType,
                     DeviceNumber = string.IsNullOrEmpty(deviceNumber) ? null : deviceNumber,
@@ -332,7 +331,7 @@ public static partial class CsvResidentImporter
             rows.Add(new ResidentEditRequest
             {
                 DirectoryCode = directoryCode,
-                Name = name,
+                Name = string.IsNullOrEmpty(name) ? null : name,
                 Type = type,
                 Vendor = vendor,
                 Hidden = hidden,
@@ -405,7 +404,7 @@ public static partial class CsvResidentImporter
             return string.Empty;
         }
 
-        return (reader.GetString(columnIndex) ?? string.Empty).Trim();
+        return CsvResidentExporter.UnsanitizeFormulaCell(reader.GetString(columnIndex)).Trim();
     }
 
     private static (string AreaCode, string Phone) SplitAreaAndPhone(string rawArea, string rawPhone)

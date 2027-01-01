@@ -53,15 +53,18 @@ public sealed partial class SchedulesViewModel : ObservableObject
         string.Equals(action, "send", StringComparison.OrdinalIgnoreCase)
         || string.Equals(action, "send_changes", StringComparison.OrdinalIgnoreCase);
 
-    public string? GetScheduleValidationError(ScheduleInputDto input)
+    private static bool IsStoredAction(IReadOnlyList<string>? storedActions, string action) =>
+        storedActions is not null && storedActions.Contains(action, StringComparer.OrdinalIgnoreCase);
+
+    public string? GetScheduleValidationError(ScheduleInputDto input, IReadOnlyList<string>? storedActions = null)
     {
         ArgumentNullException.ThrowIfNull(input);
-        if (!SupportsServerInitiated && input.Actions.Any(static a => !IsSnapshotAction(a)))
+        if (!SupportsServerInitiated && input.Actions.Any(a => !IsSnapshotAction(a) && !IsStoredAction(storedActions, a)))
         {
             return ConnTypeHelper.LocalSerialSchedulesNote;
         }
 
-        if (!WritesEnabled && input.Actions.Any(IsSendAction))
+        if (!WritesEnabled && input.Actions.Any(a => IsSendAction(a) && !IsStoredAction(storedActions, a)))
         {
             return WritesDisabledSchedulesNote;
         }
@@ -163,7 +166,10 @@ public sealed partial class SchedulesViewModel : ObservableObject
             return null;
         }
 
-        var validationError = GetScheduleValidationError(input);
+        var storedActions = Snapshot(Schedules)
+            .FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.Ordinal))
+            ?.Actions;
+        var validationError = GetScheduleValidationError(input, storedActions);
         if (validationError is not null)
         {
             BannerMessage = null;

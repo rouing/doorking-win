@@ -293,6 +293,8 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         List<string> boardRevisionValues = [];
         IReadOnlyList<int> serialBaudOptions = [];
         var currentSupportsMemPlus = false;
+        int? desiredSerialBaud = null;
+        var desiredBoardRevision = string.Empty;
         var isSyncingAddGate = false;
 
         var connTypeOptions = ConnTypeHelper.GetAvailableOptions(_vm.Transports);
@@ -390,7 +392,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
         var dkCloudSystemIds = new List<string>();
         var isSyncingDkCloud = false;
 
-        void SyncDkCloudUi(bool clearIfUnsupported = false)
+        void SyncDkCloudUi()
         {
             if (dialogClosed)
             {
@@ -401,20 +403,6 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             var available = _vm.CanUseAddGateDkCloud && option is not null;
 
             dkCloudPanel.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
-            if (!available && clearIfUnsupported)
-            {
-                isSyncingDkCloud = true;
-                try
-                {
-                    dkCloudToggle.IsOn = false;
-                }
-                finally
-                {
-                    isSyncingDkCloud = false;
-                }
-
-                _vm.ClearAddGateDkCloudDiscovery();
-            }
 
             var showPicker = available && dkCloudToggle.IsOn;
             dkCloudFindButton.Visibility = showPicker ? Visibility.Visible : Visibility.Collapsed;
@@ -465,11 +453,6 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             if (isSyncingDkCloud)
             {
                 return;
-            }
-
-            if (!dkCloudToggle.IsOn)
-            {
-                _vm.ClearAddGateDkCloudDiscovery();
             }
 
             SyncDkCloudUi();
@@ -713,9 +696,6 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             var revs = _vm.BoardRevisions;
             var values = new List<string>(revs.Count + 1) { string.Empty };
             values.AddRange(revs);
-            var prevRev = boardRevisionBox.SelectedIndex >= 0 && boardRevisionBox.SelectedIndex < boardRevisionValues.Count
-                ? boardRevisionValues[boardRevisionBox.SelectedIndex]
-                : string.Empty;
             boardRevisionValues = values;
 
             boardRevisionBox.Items.Clear();
@@ -725,18 +705,15 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
                 boardRevisionBox.Items.Add(string.Equals(rev, "Z", StringComparison.OrdinalIgnoreCase) ? "Z or higher" : rev);
             }
 
-            var nextIdx = hasModel ? Math.Max(0, values.IndexOf(prevRev)) : 0;
+            var nextIdx = hasModel ? Math.Max(0, values.IndexOf(desiredBoardRevision)) : 0;
             boardRevisionBox.SelectedIndex = nextIdx;
             boardRevisionBox.Visibility = hasModel && revs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         void RebuildSerialBauds(IReadOnlyList<int> nextRates)
         {
-            int? prevBaud = serialBaudBox.SelectedIndex >= 0 && serialBaudBox.SelectedIndex < serialBaudOptions.Count
-                ? serialBaudOptions[serialBaudBox.SelectedIndex]
-                : null;
             serialBaudOptions = ConnTypeHelper.NormalizeSerialBauds(nextRates);
-            var targetBaud = ConnTypeHelper.ResolveSerialBaud(serialBaudOptions, prevBaud);
+            var targetBaud = ConnTypeHelper.ResolveSerialBaud(serialBaudOptions, desiredSerialBaud);
             serialBaudBox.Items.Clear();
             var targetIdx = -1;
             for (var i = 0; i < serialBaudOptions.Count; i++)
@@ -788,7 +765,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             phoneBox.PlaceholderText = option.IsDirect
                 ? "Leave blank to let the server assign a gate key"
                 : "e.g. 5551234567 (optional when DKS System Phone is set)";
-            SyncDkCloudUi(clearIfUnsupported: true);
+            SyncDkCloudUi();
         }
 
         void RebuildConnTypeOptions(string? preferredConnType, IReadOnlyList<string>? allowedConnTypes)
@@ -960,10 +937,6 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
                     var caps = reply.Capabilities;
                     currentSupportsMemPlus = caps.SupportsMemPlus;
                     memPlusBox.Visibility = currentSupportsMemPlus ? Visibility.Visible : Visibility.Collapsed;
-                    if (!currentSupportsMemPlus)
-                    {
-                        memPlusBox.SelectedIndex = 0;
-                    }
 
                     RebuildConnTypeOptions(reply.ConnType, caps.AllowedConnTypes);
                     RebuildSerialBauds(caps.SerialBauds);
@@ -997,20 +970,55 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
 
         retryCapsButton.Click += (_, _) => _ = RefreshAddGateCapabilitiesAsync();
 
+        var lastFamily = SelectedFamily();
+        var familyDrafts = new Dictionary<string, (string? BoardModel, string? BoardRevision, int MemPlusIndex, string ConnType, int? SerialBaud, bool DkCloudEnabled, bool SupportsMemPlus)>(StringComparer.Ordinal);
+
+        void SaveFamilyDraft(string familyKey) =>
+            familyDrafts[familyKey] = (
+                SelectedBoardModel(),
+                desiredBoardRevision,
+                memPlusBox.SelectedIndex,
+                SelectedConnType(),
+                desiredSerialBaud,
+                dkCloudToggle.IsOn,
+                currentSupportsMemPlus);
+
         void ApplyFamilySelection()
         {
             var family = SelectedFamily();
+            if (!string.Equals(family, lastFamily, StringComparison.Ordinal))
+            {
+                SaveFamilyDraft(lastFamily);
+                lastFamily = family;
+            }
+
+            familyDrafts.TryGetValue(family, out var restored);
             _vm.SelectedSystemFamily = family;
             isSyncingAddGate = true;
             try
             {
-                var prevConn = SelectedConnType();
-                currentSupportsMemPlus = false;
-                memPlusBox.SelectedIndex = 0;
-                memPlusBox.Visibility = Visibility.Collapsed;
+                var prevConn = string.IsNullOrEmpty(restored.ConnType) ? SelectedConnType() : restored.ConnType;
+                currentSupportsMemPlus = restored.SupportsMemPlus;
+                desiredBoardRevision = restored.BoardRevision ?? string.Empty;
+                desiredSerialBaud = restored.SerialBaud;
+                memPlusBox.SelectedIndex = restored.MemPlusIndex >= 0 && restored.MemPlusIndex < memPlusBox.Items.Count
+                    ? restored.MemPlusIndex
+                    : 0;
+                memPlusBox.Visibility = currentSupportsMemPlus ? Visibility.Visible : Visibility.Collapsed;
                 RebuildBoardModels(family);
+                if (!string.IsNullOrEmpty(restored.BoardModel))
+                {
+                    var modelIdx = boardModelValues.IndexOf(restored.BoardModel);
+                    if (modelIdx >= 0)
+                    {
+                        boardModelBox.SelectedIndex = modelIdx;
+                    }
+                }
+
                 RebuildBoardRevisions();
                 RebuildConnTypeOptions(prevConn, allowedConnTypes: null);
+                dkCloudToggle.IsOn = restored.DkCloudEnabled;
+
                 netPortHintText.Text = ConnTypeHelper.FormatAllowedPortsHint(_vm.Transports, family);
                 var currentPort = double.IsNaN(netPortBox.Value) ? -1 : (int)Math.Round(netPortBox.Value);
                 if (currentPort is -1 or ConnTypeHelper.DefaultNetPort or Series1812Helper.Series1812DefaultNetPort)
@@ -1061,6 +1069,7 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
                 return;
             }
 
+            desiredBoardRevision = SelectedBoardRevision() ?? string.Empty;
             _ = RefreshAddGateCapabilitiesAsync();
         };
         memPlusBox.SelectionChanged += (_, _) =>
@@ -1071,6 +1080,18 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
             }
 
             _ = RefreshAddGateCapabilitiesAsync();
+        };
+        serialBaudBox.SelectionChanged += (_, _) =>
+        {
+            if (isSyncingAddGate)
+            {
+                return;
+            }
+
+            var baudIdx = serialBaudBox.SelectedIndex;
+            desiredSerialBaud = baudIdx >= 0 && baudIdx < serialBaudOptions.Count
+                ? serialBaudOptions[baudIdx]
+                : null;
         };
         connTypeBox.SelectionChanged += (_, _) =>
         {
@@ -1148,14 +1169,15 @@ public sealed partial class GatePickerPage : Page, INotifyPropertyChanged
                     systemFamily: SelectedFamily(),
                     boardModel: SelectedBoardModel(),
                     boardRevision: SelectedBoardRevision(),
-                    memPlus: currentSupportsMemPlus ? SelectedMemPlus() : null,
-                    dkCloudEnabled: dkCloudPanel.Visibility == Visibility.Visible && dkCloudToggle.IsOn ? true : null,
-                    dkCloudEntrySystemId: dkCloudPanel.Visibility == Visibility.Visible && dkCloudToggle.IsOn
+                    memPlus: SelectedMemPlus(),
+                    dkCloudEnabled: dkCloudToggle.IsOn ? true : null,
+                    dkCloudEntrySystemId: dkCloudToggle.IsOn
                         && dkCloudSystemCombo.SelectedIndex >= 0
                         && dkCloudSystemCombo.SelectedIndex < dkCloudSystemIds.Count
                         ? dkCloudSystemIds[dkCloudSystemCombo.SelectedIndex]
                         : null),
-                    currentSupportsMemPlus);
+                    currentSupportsMemPlus,
+                    _vm.CanUseAddGateDkCloud);
 
                 var validationError = _vm.GetAddGateValidationError(request);
                 if (validationError is not null)

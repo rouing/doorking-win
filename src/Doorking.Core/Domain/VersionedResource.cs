@@ -40,9 +40,9 @@ public readonly record struct VersionedSaveResult<TReply>(
     bool IsSettingsChanged = false);
 
 /// <summary>
-/// Single owner per gate and resource (<c>/login</c>, <c>/prefs</c>, <c>/settings</c>).
+/// Single owner per gate and resource (<c>/login</c>, <c>/prefs</c>, <c>/settings</c>, <c>/cameras</c>, <c>/email</c>).
 /// Holds the last good snapshot (data + revision together), orders reads and save adoptions with
-/// one monotonic version, runs one save at a time, requires <c>basedOn</c> from the form's
+/// one monotonic version, runs one save at a time, optionally requires <c>basedOn</c> from the form's
 /// displayed snapshot (refusing to send when the owner has a newer snapshot), and reloads
 /// once on HTTP 409 <c>SETTINGS_CHANGED</c>.
 /// </summary>
@@ -52,6 +52,7 @@ public sealed class VersionedResource<T>
     private readonly Func<T, string?> _revisionSelector;
     private readonly Func<string, CancellationToken, Task<T>> _loadFunc;
     private readonly string _resourceLabel;
+    private readonly bool _requiresRevision;
     private string _gatePhone;
     private ResourceSnapshot<T>? _snapshot;
     private readonly object _loadLock = new();
@@ -65,13 +66,15 @@ public sealed class VersionedResource<T>
         string gatePhone,
         string resourceLabel,
         Func<T, string?> revisionSelector,
-        Func<string, CancellationToken, Task<T>> loadFunc)
+        Func<string, CancellationToken, Task<T>> loadFunc,
+        bool requiresRevision = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(resourceLabel);
         _gatePhone = gatePhone ?? string.Empty;
         _resourceLabel = resourceLabel;
         _revisionSelector = revisionSelector ?? throw new ArgumentNullException(nameof(revisionSelector));
         _loadFunc = loadFunc ?? throw new ArgumentNullException(nameof(loadFunc));
+        _requiresRevision = requiresRevision;
     }
 
     /// <summary>Raised whenever an authoritative snapshot is adopted, with data, revision, origin, and submission tag together.</summary>
@@ -80,7 +83,9 @@ public sealed class VersionedResource<T>
     public string GatePhone => _gatePhone;
     public ResourceSnapshot<T>? Snapshot => _snapshot;
     public T? Data => _snapshot?.Data;
-    public bool HasBaseline => _snapshot is { } s && !string.IsNullOrWhiteSpace(s.Revision);
+    public bool HasBaseline => _requiresRevision
+        ? _snapshot is { } s && !string.IsNullOrWhiteSpace(s.Revision)
+        : _snapshot is not null;
     public bool IsSaving { get; private set; }
     public bool IsLoading => Volatile.Read(ref _activeLoads) > 0;
     public string? LoadError { get; private set; }
@@ -154,8 +159,21 @@ public sealed class VersionedResource<T>
     /// Reloads the resource immediately after an own save whose reply omitted full data, tagging
     /// the resulting snapshot with <paramref name="submittedTag"/> so listeners treat it as own.
     /// </summary>
-    public Task<ResourceLoadStatus> LoadAfterOwnSaveAsync(object submittedTag, CancellationToken ct = default) =>
-        LoadWithStatusCoreAsync(ResourceChangeOrigin.Save, submittedTag, ct);
+    public async Task<ResourceLoadStatus> LoadAfterOwnSaveAsync(object? submittedTag = null, CancellationToken ct = default)
+    {
+        var generation = Volatile.Read(ref _generation);
+        var status = await LoadWithStatusCoreAsync(ResourceChangeOrigin.Save, submittedTag, ct);
+        if (status != ResourceLoadStatus.Loaded
+            && !_requiresRevision
+            && generation == Volatile.Read(ref _generation)
+            && _snapshot is null
+            && string.IsNullOrWhiteSpace(LoadError))
+        {
+            LoadError = $"Could not load {_resourceLabel}.";
+        }
+
+        return status;
+    }
 
     private Task<ResourceLoadStatus> LoadWithStatusCoreAsync(
         ResourceChangeOrigin origin,
@@ -194,7 +212,8 @@ public sealed class VersionedResource<T>
         try
         {
             var data = await _loadFunc(_gatePhone, ct);
-            if (generation != Volatile.Read(ref _generation))
+            if (generation != Volatile.Read(ref _generation)
+                || (!_requiresRevision && IsSaving))
             {
                 return ResourceLoadStatus.Superseded;
             }
@@ -222,7 +241,8 @@ public sealed class VersionedResource<T>
         }
         catch (Exception ex)
         {
-            if (generation != Volatile.Read(ref _generation))
+            if (generation != Volatile.Read(ref _generation)
+                || (!_requiresRevision && IsSaving))
             {
                 return ResourceLoadStatus.Superseded;
             }
@@ -320,7 +340,7 @@ public sealed class VersionedResource<T>
     /// Executes one serialized save with a reply-derived <paramref name="submittedTagSelector"/>
     /// (for example to distinguish HTTP 200 commits from HTTP 202 partial profile commits).
     /// </summary>
-    public async Task<VersionedSaveResult<TReply>> SaveAsync<TReply>(
+    public Task<VersionedSaveResult<TReply>> SaveAsync<TReply>(
         string? basedOn,
         Func<string, CancellationToken, Task<TReply>> putFunc,
         Func<TReply, T?> extractData,
@@ -335,21 +355,21 @@ public sealed class VersionedResource<T>
         {
             var msg = $"No active gate loaded for {_resourceLabel}.";
             SaveError = msg;
-            return new VersionedSaveResult<TReply>(false, false, false, msg, default);
+            return Task.FromResult(new VersionedSaveResult<TReply>(false, false, false, msg, default));
         }
 
         if (_snapshot is not { } current || string.IsNullOrWhiteSpace(current.Revision))
         {
             var msg = $"Cannot save {_resourceLabel} until the latest settings are loaded. Retry loading first.";
             SaveError = msg;
-            return new VersionedSaveResult<TReply>(false, false, false, msg, default);
+            return Task.FromResult(new VersionedSaveResult<TReply>(false, false, false, msg, default));
         }
 
         if (string.IsNullOrWhiteSpace(basedOn))
         {
             var msg = $"Cannot save {_resourceLabel} until the latest settings are loaded. Retry loading first.";
             SaveError = msg;
-            return new VersionedSaveResult<TReply>(false, false, false, msg, default);
+            return Task.FromResult(new VersionedSaveResult<TReply>(false, false, false, msg, default));
         }
 
         if (!string.Equals(current.Revision, basedOn, StringComparison.Ordinal))
@@ -357,21 +377,80 @@ public sealed class VersionedResource<T>
             var msg = $"Someone else changed {_resourceLabel}. Latest saved values were reloaded — review and save again.";
             SaveError = msg;
             BaselineChanged?.Invoke(current);
-            return new VersionedSaveResult<TReply>(false, true, true, msg, default, IsSettingsChanged: true);
+            return Task.FromResult(new VersionedSaveResult<TReply>(false, true, true, msg, default, IsSettingsChanged: true));
         }
 
         if (IsSaving)
         {
             var msg = $"A save for {_resourceLabel} is already in progress.";
-            return new VersionedSaveResult<TReply>(false, false, false, msg, default);
+            return Task.FromResult(new VersionedSaveResult<TReply>(false, false, false, msg, default));
         }
 
+        return ExecuteSaveAsync(
+            token => putFunc(basedOn, token),
+            extractData,
+            submittedTagSelector,
+            ct);
+    }
+
+    /// <summary>
+    /// Executes one serialized mutation for a resource without server revisions (<c>requiresRevision: false</c>).
+    /// Invalidates reads started before or during the mutation on both success and failure so overlapping
+    /// reads can never overwrite unsaved drafts or set a stale load error.
+    /// </summary>
+    public Task<VersionedSaveResult<TReply>> SaveUnversionedAsync<TReply>(
+        Func<CancellationToken, Task<TReply>> mutateFunc,
+        Func<TReply, T?> extractData,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(mutateFunc);
+        ArgumentNullException.ThrowIfNull(extractData);
+
+        if (_requiresRevision)
+        {
+            throw new InvalidOperationException($"Resource '{_resourceLabel}' requires a revision; use SaveAsync.");
+        }
+
+        if (string.IsNullOrWhiteSpace(_gatePhone))
+        {
+            var msg = $"No active gate loaded for {_resourceLabel}.";
+            SaveError = msg;
+            return Task.FromResult(new VersionedSaveResult<TReply>(false, false, false, msg, default));
+        }
+
+        if (_snapshot is null)
+        {
+            var msg = $"Cannot save {_resourceLabel} until the latest settings are loaded. Retry loading first.";
+            SaveError = msg;
+            return Task.FromResult(new VersionedSaveResult<TReply>(false, false, false, msg, default));
+        }
+
+        if (IsSaving)
+        {
+            var msg = $"A save for {_resourceLabel} is already in progress.";
+            return Task.FromResult(new VersionedSaveResult<TReply>(false, false, false, msg, default));
+        }
+
+        return ExecuteSaveAsync(
+            mutateFunc,
+            extractData,
+            static _ => null,
+            ct);
+    }
+
+    private async Task<VersionedSaveResult<TReply>> ExecuteSaveAsync<TReply>(
+        Func<CancellationToken, Task<TReply>> mutateFunc,
+        Func<TReply, T?> extractData,
+        Func<TReply, object?> submittedTagSelector,
+        CancellationToken ct)
+    {
         var generation = Volatile.Read(ref _generation);
         IsSaving = true;
         SaveError = null;
+
         try
         {
-            var reply = await putFunc(basedOn, ct);
+            var reply = await mutateFunc(ct);
             if (generation != Volatile.Read(ref _generation))
             {
                 return new VersionedSaveResult<TReply>(false, false, false, null, default);
@@ -383,14 +462,19 @@ public sealed class VersionedResource<T>
             }
             else
             {
-                // Reply omitted full data (e.g. PUT /settings or POST /bridges): void older reads
-                // without pairing a new revision with stale data.
+                // Reply omitted full data (e.g. PUT /settings, POST /bridges, or empty PUT /cameras):
+                // void older reads without pairing a new revision with stale data.
+                // Unversioned resources have no revision guard, so drop the obsolete baseline until reloaded.
                 Interlocked.Increment(ref _version);
+                if (!_requiresRevision)
+                {
+                    _snapshot = null;
+                }
             }
 
             return new VersionedSaveResult<TReply>(true, false, false, null, reply);
         }
-        catch (DoorkingApiException ex) when (ex.IsSettingsChanged)
+        catch (DoorkingApiException ex) when (_requiresRevision && ex.IsSettingsChanged)
         {
             if (generation != Volatile.Read(ref _generation))
             {
@@ -437,6 +521,12 @@ public sealed class VersionedResource<T>
         {
             if (generation == Volatile.Read(ref _generation))
             {
+                if (!_requiresRevision)
+                {
+                    // Without revisions, void every read that overlapped this mutation.
+                    Interlocked.Increment(ref _version);
+                }
+
                 IsSaving = false;
             }
         }

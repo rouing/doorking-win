@@ -89,7 +89,7 @@ public sealed partial class SystemSettingsControl
                     OnPropertyChanged(nameof(GateNetHost));
                     OnPropertyChanged(nameof(GateNetPort));
                     OnPropertyChanged(nameof(GateSerialDevice));
-                    RebuildGateSerialBaudItems(_vm.AvailableSerialBauds, draft.SerialBaud);
+                    RebuildGateSerialBaudItems(_vm.AvailableSerialBauds, draft.GetEffectiveSerialBaud(_vm.AvailableSerialBauds));
                     RebuildGateBoardModelItems(draft.BoardModel);
                     RebuildGateBoardRevisionItems(draft.BoardRevision);
                     SelectGateMemPlus(draft.MemPlus);
@@ -187,7 +187,7 @@ public sealed partial class SystemSettingsControl
             _isSyncingGateLogin = true;
             try
             {
-                RebuildGateSerialBaudItems(_vm.AvailableSerialBauds, _vm.LoginDraft.SerialBaud);
+                RebuildGateSerialBaudItems(_vm.AvailableSerialBauds, _vm.LoginDraft.GetEffectiveSerialBaud(_vm.AvailableSerialBauds));
                 RebuildGateConnTypeItems(_vm.LoginDraft.ConnType);
                 NetPortHintText = _vm.AllowedPortsHint;
             }
@@ -370,8 +370,11 @@ public sealed partial class SystemSettingsControl
             EmailStatusIsError = _vm.EmailStatusIsError;
             EmailStatusText = _vm.EmailStatusMessage ?? string.Empty;
 
+            var emailOwner = _vm.Resources;
             var serverSettings = _vm.GateEmailSettings;
-            if (forceRebuild || !ReferenceEquals(_lastSyncedGateEmailSettings, serverSettings))
+            if (forceRebuild
+                || !ReferenceEquals(_lastSyncedEmailOwner, emailOwner)
+                || !ReferenceEquals(_lastSyncedGateEmailSettings, serverSettings))
             {
                 _isSyncingForms = true;
                 try
@@ -405,6 +408,7 @@ public sealed partial class SystemSettingsControl
                         EmailSmtpPasswordBox.Password = string.Empty;
                     }
 
+                    _lastSyncedEmailOwner = emailOwner;
                     _lastSyncedGateEmailSettings = serverSettings;
                 }
                 finally
@@ -510,23 +514,40 @@ public sealed partial class SystemSettingsControl
         if (cameraFlags != 0)
         {
             OnPropertyChanged(nameof(CanTestOrDeleteCameras));
+            OnPropertyChanged(nameof(CanSaveCameras));
+            OnPropertyChanged(nameof(HasCamerasLoadError));
+            OnPropertyChanged(nameof(CamerasLoadErrorText));
             if (!IsCamerasSectionLoaded)
             {
                 _deferredSyncFlags |= cameraFlags;
             }
             else
             {
+                var cameraFormSynced = false;
                 if ((cameraFlags & SyncFlags.Cameras) != 0)
                 {
-                    _isSyncingForms = true;
-                    try
+                    var ownerChanged = !ReferenceEquals(_lastSyncedCameraOwner, _vm.Resources);
+                    var dataChanged = !ReferenceEquals(_lastSyncedCameras, _vm.Cameras)
+                        || _lastSyncedHasLoadedCameras != _vm.HasLoadedCameras;
+                    if (ownerChanged || dataChanged)
                     {
-                        SyncCameraFormFromVm(forceRebuild);
+                        _isSyncingForms = true;
+                        try
+                        {
+                            SyncCameraFormFromVm();
+                        }
+                        finally
+                        {
+                            _isSyncingForms = false;
+                        }
+
+                        cameraFormSynced = true;
                     }
-                    finally
-                    {
-                        _isSyncingForms = false;
-                    }
+                }
+
+                if (!cameraFormSynced && (cameraFlags & SyncFlags.CameraRelays) != 0)
+                {
+                    RebuildCameraChannelRows();
                 }
 
                 if ((cameraFlags & SyncFlags.CameraTest) != 0)

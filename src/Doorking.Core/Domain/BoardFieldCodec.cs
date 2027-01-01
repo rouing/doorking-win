@@ -88,8 +88,9 @@ public static class BoardFieldCodec
     }
 
     /// <summary>
-    /// Formats a Sun..Sat boolean list into a 7-character <c>'0'</c>/<c>'1'</c> bitmask,
-    /// or <c>""</c> when null, empty, or all <see langword="false"/>.
+    /// Formats a Sun..Sat boolean list into a 7-character <c>'0'</c>/<c>'1'</c> bitmask
+    /// (including <c>"0000000"</c> when all days are <see langword="false"/>), or <c>""</c>
+    /// only when <paramref name="days"/> is <see langword="null"/> or empty (explicit unset).
     /// </summary>
     public static string FormatDayMask(IReadOnlyList<bool>? days)
     {
@@ -99,18 +100,12 @@ public static class BoardFieldCodec
         }
 
         var chars = new char[DayCount];
-        var anyTrue = false;
         for (var i = 0; i < DayCount; i++)
         {
-            var isSet = i < days.Count && days[i];
-            chars[i] = isSet ? '1' : '0';
-            if (isSet)
-            {
-                anyTrue = true;
-            }
+            chars[i] = i < days.Count && days[i] ? '1' : '0';
         }
 
-        return anyTrue ? new string(chars) : string.Empty;
+        return new string(chars);
     }
 
     /// <summary>

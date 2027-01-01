@@ -349,6 +349,10 @@ public sealed partial class SystemSettingsControl
 
     public bool CanSaveGateEmail => IsAdmin && _vm.CanSaveGateEmail;
 
+    public bool HasGateEmailLoadError => IsAdmin && _vm.HasGateEmailLoadError;
+
+    public string GateEmailLoadErrorText => _vm.GateEmailLoadError ?? string.Empty;
+
     public bool CanTestGateEmail => IsAdmin && _vm.CanTestGateEmail;
 
     public bool CanResetGateEmail => IsAdmin && _vm.CanResetGateEmail;
@@ -369,6 +373,8 @@ public sealed partial class SystemSettingsControl
         OnPropertyChanged(nameof(EmailSmtpPasswordHint));
         OnPropertyChanged(nameof(CanEditGateEmail));
         OnPropertyChanged(nameof(CanSaveGateEmail));
+        OnPropertyChanged(nameof(HasGateEmailLoadError));
+        OnPropertyChanged(nameof(GateEmailLoadErrorText));
         OnPropertyChanged(nameof(CanTestGateEmail));
         OnPropertyChanged(nameof(CanResetGateEmail));
     }
@@ -616,6 +622,19 @@ public sealed partial class SystemSettingsControl
                 return;
             }
 
+            if (string.Equals(_vm.EmailMode, "default", StringComparison.OrdinalIgnoreCase)
+                && _vm.GateEmailSettings?.Smtp is not null)
+            {
+                var confirmed = await ConfirmActionAsync(
+                    "Switch to Platform Email",
+                    "Switch this gate to platform email? Saved custom SMTP server settings and credentials will be removed. From Name and Reply-To will be saved as entered.",
+                    "Switch to Platform Email");
+                if (!confirmed)
+                {
+                    return;
+                }
+            }
+
             var saved = await _vm.SaveGateEmailAsync();
             ApplySync(SyncFlags.GateEmail, forceRebuild: saved is not null);
         }, msg =>
@@ -641,6 +660,21 @@ public sealed partial class SystemSettingsControl
             EmailStatusIsError = true;
             EmailStatusText = msg;
         }, "SystemSettingsControl.OnTestGateEmailClick");
+    }
+
+    private async void OnRetryGateEmailLoadClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (await _vm.RefreshGateEmailAsync())
+            {
+                ApplySync(SyncFlags.GateEmail, forceRebuild: true);
+            }
+        }, msg =>
+        {
+            EmailStatusIsError = true;
+            EmailStatusText = msg;
+        }, "SystemSettingsControl.OnRetryGateEmailLoadClick");
     }
 
     private async void OnResetGateEmailClick(object sender, RoutedEventArgs e)

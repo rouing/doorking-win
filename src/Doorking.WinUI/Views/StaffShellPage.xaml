@@ -1563,7 +1563,23 @@
                                             </ItemsRepeater.Layout>
                                             <ItemsRepeater.ItemTemplate>
                                                 <DataTemplate x:DataType="models:SendChangeDto">
-                                                    <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatSendChangeSummary(Label, Change)}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                    <StackPanel Spacing="2">
+                                                        <TextBlock Text="{x:Bind helpers:XamlHelpers.FormatSendChangeSummary(Label, Change)}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                        <ItemsRepeater ItemsSource="{x:Bind Fields}" Visibility="{x:Bind helpers:XamlHelpers.PositiveToVisibility(Fields.Count)}">
+                                                            <ItemsRepeater.Layout>
+                                                                <StackLayout Spacing="2" />
+                                                            </ItemsRepeater.Layout>
+                                                            <ItemsRepeater.ItemTemplate>
+                                                                <DataTemplate x:DataType="models:SendFieldChangeDto">
+                                                                    <TextBlock
+                                                                        Text="{x:Bind helpers:XamlHelpers.FormatFieldDiff(Field, From, To)}"
+                                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                                        Foreground="{ThemeResource SubtleTextBrush}"
+                                                                        TextWrapping="Wrap" />
+                                                                </DataTemplate>
+                                                            </ItemsRepeater.ItemTemplate>
+                                                        </ItemsRepeater>
+                                                    </StackPanel>
                                                 </DataTemplate>
                                             </ItemsRepeater.ItemTemplate>
                                         </ItemsRepeater>

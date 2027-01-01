@@ -636,6 +636,91 @@ public sealed class SettingsViewModels1812Tests
     }
 
     [Fact]
+    public async Task SchedulesViewModel_StoredUnavailableAction_AllowedOnUpdateRefusedOnNewAndCreate()
+    {
+        var api = CreateApi(req =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath.EndsWith("/schedules", StringComparison.Ordinal))
+            {
+                return StubHttpMessageHandler.JsonResponse("""
+                {
+                  "schedules": [
+                    { "id": "sch-1", "days": [1], "time": "02:00", "actions": ["send", "residents"], "enabled": true }
+                  ]
+                }
+                """);
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""
+            { "id": "sch-1", "days": [1], "time": "02:00", "actions": ["send", "residents"], "enabled": true }
+            """);
+        });
+
+        var vm = new SchedulesViewModel(api);
+        vm.ApplyGateConnection(new GateInfoDto
+        {
+            PhoneNumber = "5550100",
+            ConnType = ConnTypes.NetworkTcp,
+            SystemFamily = SystemFamilies.Series1812,
+            Capabilities = new GateCapabilities(systemFamily: SystemFamilies.Series1812, serverInitiated: true, writesEnabled: false),
+        });
+
+        await vm.LoadAsync("5550100");
+        Assert.Single(vm.Schedules);
+
+        // Keeping stored unavailable "send" on PUT succeeds.
+        var kept = await vm.UpdateScheduleAsync("sch-1", new ScheduleInputDto([1], "02:00", ["send", "residents"], true));
+        Assert.NotNull(kept);
+
+        // Removing stored unavailable "send" on PUT succeeds.
+        var removed = await vm.UpdateScheduleAsync("sch-1", new ScheduleInputDto([1], "02:00", ["residents"], true));
+        Assert.NotNull(removed);
+
+        // Adding a non-stored unavailable action ("send_changes") on PUT is refused.
+        var added = await vm.UpdateScheduleAsync("sch-1", new ScheduleInputDto([1], "02:00", ["send_changes"], true));
+        Assert.Null(added);
+        Assert.Equal(SchedulesViewModel.WritesDisabledSchedulesNote, vm.ErrorMessage);
+
+        // Creating a new schedule with an unavailable action is refused.
+        var created = await vm.CreateScheduleAsync(new ScheduleInputDto([1], "02:00", ["send"], true));
+        Assert.Null(created);
+        Assert.Equal(SchedulesViewModel.WritesDisabledSchedulesNote, vm.ErrorMessage);
+
+        // Legacy alias tokens ("send_changes", "pull_residents") must match exact stored tokens.
+        var aliasApi = CreateApi(req =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath.EndsWith("/schedules", StringComparison.Ordinal))
+            {
+                return StubHttpMessageHandler.JsonResponse("""
+                {
+                  "schedules": [
+                    { "id": "sch-2", "days": [1], "time": "02:00", "actions": ["send_changes", "pull_residents"], "enabled": true }
+                  ]
+                }
+                """);
+            }
+
+            return StubHttpMessageHandler.JsonResponse("""
+            { "id": "sch-2", "days": [1], "time": "02:00", "actions": ["send_changes", "pull_residents"], "enabled": true }
+            """);
+        });
+
+        var aliasVm = new SchedulesViewModel(aliasApi);
+        aliasVm.ApplyGateConnection(new GateInfoDto
+        {
+            PhoneNumber = "5550100",
+            ConnType = ConnTypes.LocalSerial,
+            SystemFamily = SystemFamilies.Series30,
+            Capabilities = new GateCapabilities(systemFamily: SystemFamilies.Series30, serverInitiated: false, writesEnabled: false),
+        });
+
+        await aliasVm.LoadAsync("5550100");
+        Assert.NotNull(await aliasVm.UpdateScheduleAsync("sch-2", new ScheduleInputDto([1], "02:00", ["send_changes", "pull_residents"], true)));
+        Assert.Null(await aliasVm.UpdateScheduleAsync("sch-2", new ScheduleInputDto([1], "02:00", ["send", "pull_residents"], true)));
+        Assert.Null(await aliasVm.UpdateScheduleAsync("sch-2", new ScheduleInputDto([1], "02:00", ["send_changes", "residents"], true)));
+    }
+
+    [Fact]
     public async Task BoardSettingsViewModel_SaveDraftsAsync_OmitsBlank1812SecretsAndSubmitsNonEmptyReplacement()
     {
         const string masked = "\u2022\u2022\u2022\u2022";

@@ -340,23 +340,26 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
         var defaultActions = serverInitiated
             ? (string[])["residents", "transactions"]
             : (string[])["snapshots"];
-        var selectedActions = new HashSet<string>(
-            (existing?.Actions ?? defaultActions).Select(static a => a switch
-            {
-                "pull_residents" => "residents",
-                "pull_transactions" => "transactions",
-                "pull_snapshots" => "snapshots",
-                "send_changes" => "send",
-                _ => a,
-            }),
-            StringComparer.Ordinal);
-        if (!serverInitiated)
+        static string NormalizeAction(string action) => action switch
         {
-            selectedActions.RemoveWhere(static a => !SchedulesViewModel.IsSnapshotAction(a));
-            if (selectedActions.Count == 0)
+            "pull_residents" => "residents",
+            "pull_transactions" => "transactions",
+            "pull_snapshots" => "snapshots",
+            "send_changes" => "send",
+            _ => action,
+        };
+
+        var storedActionsByCanonical = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in existing?.Actions ?? defaultActions)
+        {
+            var canonical = NormalizeAction(raw);
+            if (!storedActionsByCanonical.TryGetValue(canonical, out var tokens))
             {
-                selectedActions.Add("snapshots");
+                tokens = [];
+                storedActionsByCanonical[canonical] = tokens;
             }
+
+            tokens.Add(raw);
         }
 
         (int Day, string Label, string Id)[] daySpecs =
@@ -430,24 +433,37 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
             });
         }
 
-        var actionBoxes = new List<(string Action, CheckBox Box)>(4);
+        var actionBoxes = new List<(IReadOnlyList<string> Actions, CheckBox Box)>(4);
+        var preservedActions = new List<string>();
         foreach (var (action, label, id) in actionSpecs)
         {
-            if (!serverInitiated && !SchedulesViewModel.IsSnapshotAction(action))
+            var isStored = storedActionsByCanonical.TryGetValue(action, out var storedTokens);
+            var unavailableOnLocalLink = !serverInitiated && !SchedulesViewModel.IsSnapshotAction(action);
+            var unavailableSend = SchedulesViewModel.IsSendAction(action) && !_writesEnabled;
+            var isUnavailable = unavailableOnLocalLink || unavailableSend;
+
+            if (unavailableOnLocalLink && !isStored)
             {
                 continue;
             }
 
-            var isSendDisabled = SchedulesViewModel.IsSendAction(action) && !_writesEnabled;
             var box = new CheckBox
             {
-                Content = label,
-                IsEnabled = !isSendDisabled,
-                IsChecked = !isSendDisabled && selectedActions.Contains(action),
+                Content = isUnavailable && isStored ? $"{label} (unavailable now, stored)" : label,
+                IsEnabled = isStored || !isUnavailable,
+                IsChecked = isStored,
             };
             AutomationProperties.SetAutomationId(box, id);
-            actionBoxes.Add((action, box));
+            actionBoxes.Add((isStored ? storedTokens! : [action], box));
             actionsStack.Children.Add(box);
+        }
+
+        foreach (var (canonical, tokens) in storedActionsByCanonical)
+        {
+            if (!actionSpecs.Any(s => string.Equals(s.Action, canonical, StringComparison.OrdinalIgnoreCase)))
+            {
+                preservedActions.AddRange(tokens);
+            }
         }
 
         var enabledCheckBox = new CheckBox
@@ -498,7 +514,11 @@ public sealed partial class SchedulesControl : UserControl, INotifyPropertyChang
         dialog.PrimaryButtonClick += (_, args) =>
         {
             var days = dayBoxes.Where(d => d.Box.IsChecked == true).Select(d => d.Day).ToList();
-            var actions = actionBoxes.Where(a => a.Box.IsChecked == true).Select(a => a.Action).ToList();
+            var actions = actionBoxes
+                .Where(a => a.Box.IsChecked == true)
+                .SelectMany(a => a.Actions)
+                .Concat(preservedActions)
+                .ToList();
 
             if (days.Count == 0)
             {

@@ -52,11 +52,13 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
         BoardProfileOptions = 1 << 20,
         DkCloud = 1 << 21,
         GateConfigCaps = 1 << 22,
+        CameraStatus = 1 << 23,
+        CameraRelays = 1 << 24,
         PortalSection = PrefsPortal | Reports | Requests,
         GateConfigSection = PrefsGateConfig,
-        CamerasSection = Cameras | CameraTest,
+        CamerasSection = Cameras | CameraStatus | CameraRelays | CameraTest,
         IntegrationsSection = ApiKeys | Webhooks,
-        All = Status | GateLogin | BoardProfileOptions | PrefsGeneral | PrefsPortal | PrefsGateConfig | Cameras | CameraTest
+        All = Status | GateLogin | BoardProfileOptions | PrefsGeneral | PrefsPortal | PrefsGateConfig | Cameras | CameraStatus | CameraRelays | CameraTest
             | GateUsers | ApiKeys | Webhooks | Reports | Requests | ExtraRecipients | Branding | GateSso
             | CustomDomain | GateEmail | ConnTypeOptions | Bridges | RelayHolds,
     }
@@ -84,7 +86,9 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private bool _isGateConfigSectionLoaded;
     private bool _isCamerasSectionLoaded;
     private bool _isIntegrationsSectionLoaded;
-    private string _lastCameraChannelsSignature = string.Empty;
+    private GateResources? _lastSyncedCameraOwner;
+    private CameraSettingsDto? _lastSyncedCameras;
+    private bool _lastSyncedHasLoadedCameras;
     private bool _isSyncingForms;
     private bool _isBusy;
     private string _dksLoginDescription = "Configure DoorKing DKS Cloud login credentials.";
@@ -94,6 +98,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private List<string> _gateBoardModelValues = [];
     private List<string> _gateBoardRevisionValues = [];
     private IReadOnlyList<int> _gateSerialBaudOptions = [];
+    private List<int?> _gateSerialBaudItemValues = [];
     private readonly List<Button> _relayHoldRemoveButtons = [];
     private bool _isSyncingGateConnType;
     private bool _isSyncingGateProfile;
@@ -173,6 +178,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private string _emailFromAddress = string.Empty;
     private string _emailSmtpUsername = string.Empty;
     private string _emailMetaLine = string.Empty;
+    private GateResources? _lastSyncedEmailOwner;
     private GateEmailSettingsReply? _lastSyncedGateEmailSettings;
 
     public SystemSettingsControl()
@@ -424,6 +430,23 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public bool CanAddDeviceAssociation => !IsBusy && _vm.GetEffectiveDeviceAssociations().Count < SystemSettingsViewModel.MaxDeviceAssociations;
     public bool CanAddCameraChannel => !IsBusy && _cameraChannelDrafts.Count < 8;
     public bool CanTestOrDeleteCameras => !IsBusy && _vm.Cameras is not null;
+
+    public bool CanSaveCameras => !IsBusy && _vm.CanSaveCameras;
+
+    public bool HasCamerasLoadError => _vm.HasCamerasLoadError;
+
+    public string CamerasLoadErrorText => _vm.CamerasLoadError ?? string.Empty;
+
+    private async void OnRetryCamerasLoadClick(object sender, RoutedEventArgs e)
+    {
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            if (await _vm.RefreshCamerasAsync())
+            {
+                ApplySync(SyncFlags.Status | SyncFlags.Cameras, forceRebuild: true);
+            }
+        }, msg => ErrorText = msg, "SystemSettingsControl.OnRetryCamerasLoadClick");
+    }
     public bool IsRepeatedDeniedRuleEditable => !IsBusy && RepeatedDeniedEnabled;
     public bool CanAddExtraRecipient => !IsBusy && ExtraRecipientItems.Count < SystemSettingsViewModel.MaxExtraAlertRecipients;
     public bool IsGateSerialBaudEnabled => !IsBusy && _gateSerialBaudOptions.Count > 0;
@@ -557,6 +580,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 OnPropertyChanged(nameof(CanAddDeviceAssociation));
                 OnPropertyChanged(nameof(CanAddCameraChannel));
                 OnPropertyChanged(nameof(CanTestOrDeleteCameras));
+                OnPropertyChanged(nameof(CanSaveCameras));
                 OnPropertyChanged(nameof(IsRepeatedDeniedRuleEditable));
                 OnPropertyChanged(nameof(CanAddExtraRecipient));
                 OnPropertyChanged(nameof(IsGateSerialBaudEnabled));
@@ -970,7 +994,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
             return;
         }
 
-        if (string.Equals(_loadedPhone, gatePhone, StringComparison.Ordinal))
+        if (string.Equals(_loadedPhone, gatePhone, StringComparison.Ordinal)
+            && _vm.IsLoadedForGate(gatePhone))
         {
             return;
         }
@@ -1187,8 +1212,15 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 or nameof(SystemSettingsViewModel.HasCustomEmailSettings)
                 or nameof(SystemSettingsViewModel.EmailSmtpCredentialsChanged)
                 or nameof(SystemSettingsViewModel.CanSaveGateEmail)
+                or nameof(SystemSettingsViewModel.GateEmailLoadError)
+                or nameof(SystemSettingsViewModel.HasGateEmailLoadError)
+                or nameof(SystemSettingsViewModel.HasLoadedGateEmail)
                 or nameof(SystemSettingsViewModel.CanTestGateEmail)
                 or nameof(SystemSettingsViewModel.CanResetGateEmail) => SyncFlags.GateEmail,
+            nameof(SystemSettingsViewModel.CanSaveCameras)
+                or nameof(SystemSettingsViewModel.CamerasLoadError)
+                or nameof(SystemSettingsViewModel.HasCamerasLoadError) => SyncFlags.CameraStatus,
+            nameof(SystemSettingsViewModel.HasLoadedCameras) => SyncFlags.Cameras,
             nameof(SystemSettingsViewModel.RelayHolds) => SyncFlags.RelayHolds,
             nameof(SystemSettingsViewModel.BoardModels)
                 or nameof(SystemSettingsViewModel.BoardRevisions) => SyncFlags.BoardProfileOptions,
@@ -1205,9 +1237,9 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 or nameof(SystemSettingsViewModel.CanEditAutoSendVisibility)
                 or nameof(SystemSettingsViewModel.SupportsHiddenDirectory) => SyncFlags.GateLogin | SyncFlags.Bridges | SyncFlags.PrefsPortal,
             nameof(SystemSettingsViewModel.LoginDraftVersion) => SyncFlags.GateLogin | SyncFlags.DkCloud,
-            nameof(SystemSettingsViewModel.PortalDraftVersion)
-                or nameof(SystemSettingsViewModel.OpenableRelays)
-                or nameof(SystemSettingsViewModel.HasLoadedOpenableRelays) => SyncFlags.PrefsPortal,
+            nameof(SystemSettingsViewModel.PortalDraftVersion) => SyncFlags.PrefsPortal,
+            nameof(SystemSettingsViewModel.OpenableRelays)
+                or nameof(SystemSettingsViewModel.HasLoadedOpenableRelays) => SyncFlags.PrefsPortal | SyncFlags.CameraRelays,
             nameof(SystemSettingsViewModel.AlertsDraftVersion) => SyncFlags.PrefsGeneral,
             nameof(SystemSettingsViewModel.GateConfigDraftVersion) => SyncFlags.PrefsGateConfig,
             nameof(SystemSettingsViewModel.IsDiscoveringDkCloud)
@@ -1226,7 +1258,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
                 or nameof(SystemSettingsViewModel.SupportsDirDigits)
                 or nameof(SystemSettingsViewModel.AreaCodeModes) => SyncFlags.GateConfigCaps,
             nameof(SystemSettingsViewModel.Prefs) =>
-                SyncFlags.PrefsGeneral | SyncFlags.ExtraRecipients | SyncFlags.PrefsPortal | SyncFlags.PrefsGateConfig | SyncFlags.Cameras | SyncFlags.RelayHolds,
+                SyncFlags.PrefsGeneral | SyncFlags.ExtraRecipients | SyncFlags.PrefsPortal | SyncFlags.PrefsGateConfig | SyncFlags.CameraRelays | SyncFlags.RelayHolds,
             nameof(SystemSettingsViewModel.AlertRecipientRowsVersion) => SyncFlags.ExtraRecipients,
             nameof(SystemSettingsViewModel.DeviceAssociationRowsVersion) => SyncFlags.PrefsGeneral,
             nameof(SystemSettingsViewModel.HasPrefsBaseline)

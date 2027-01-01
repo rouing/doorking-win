@@ -735,9 +735,7 @@ public sealed partial class SystemSettingsControl
         }
 
         var claimText = (groupClaimBox.Text ?? string.Empty).Trim();
-        GateSsoRoleMapDto? roleMap = !string.IsNullOrEmpty(claimText) || roleMapDict.Count > 0
-            ? new GateSsoRoleMapDto(string.IsNullOrEmpty(claimText) ? null : claimText, roleMapDict)
-            : null;
+        var roleMap = new GateSsoRoleMapDto(string.IsNullOrEmpty(claimText) ? null : claimText, roleMapDict);
 
         var maxAgeHours = double.IsNaN(maxAgeBox.Value)
             ? 0
@@ -752,7 +750,7 @@ public sealed partial class SystemSettingsControl
             allowedDomains: allowedDomains,
             autoCreate: autoCreateToggle.IsOn,
             roleMap: roleMap,
-            strongAcrs: strongAcrs.Count > 0 ? strongAcrs : null,
+            strongAcrs: strongAcrs,
             maxAgeHours: maxAgeHours,
             passwords: passwordsToggle.IsOn,
             defaultForNew: defaultForNewToggle.IsOn,

@@ -536,6 +536,7 @@ public sealed partial class BridgeProvisionDialog : UserControl, IDisposable
         Sec2Panel.Visibility = XamlHelpers.BoolToVisibility(info.IsSec2Required && !unlocked);
         SettingsPanel.Visibility = XamlHelpers.BoolToVisibility(unlocked);
         StaticIpPanel.Visibility = XamlHelpers.BoolToVisibility(StaticIpBox.IsChecked == true);
+        StaticStoredNoteText.Visibility = XamlHelpers.BoolToVisibility(info.Network.Ipv4Mode == "static");
         WifiPanel.Visibility = XamlHelpers.BoolToVisibility(wifiAllowed);
         WifiNoteText.Visibility = XamlHelpers.BoolToVisibility(wifiCapable && !wifiAllowed);
         ClaimPanel.Visibility = XamlHelpers.BoolToVisibility(!info.Linked && !string.IsNullOrWhiteSpace(_settings.GatePhone));
@@ -579,15 +580,26 @@ public sealed partial class BridgeProvisionDialog : UserControl, IDisposable
     {
         static string? Blank(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
         var useStatic = StaticIpBox.IsChecked == true;
+        var ethIp = Blank(EthIpBox.Text);
+        var ethMask = Blank(EthMaskBox.Text);
+        var ethGateway = Blank(EthGatewayBox.Text);
+        var ethDns = Blank(EthDnsBox.Text);
+        var staticAlreadySaved = _info?.Network.Ipv4Mode == "static";
+        var omitUnchangedStatic = useStatic
+            && staticAlreadySaved
+            && ethIp is null
+            && ethMask is null
+            && ethGateway is null
+            && ethDns is null;
         var request = new BridgeConfigureRequest
         {
             ServerHost = Blank(ServerHostBox.Text),
             Hostname = Blank(HostnameBox.Text),
-            EthUseStatic = useStatic,
-            EthIp = useStatic ? Blank(EthIpBox.Text) : null,
-            EthNetmask = useStatic ? Blank(EthMaskBox.Text) : null,
-            EthGateway = useStatic ? Blank(EthGatewayBox.Text) : null,
-            EthDns = useStatic ? Blank(EthDnsBox.Text) : null,
+            EthUseStatic = omitUnchangedStatic ? null : useStatic,
+            EthIp = !omitUnchangedStatic && useStatic ? ethIp : null,
+            EthNetmask = !omitUnchangedStatic && useStatic ? ethMask : null,
+            EthGateway = !omitUnchangedStatic && useStatic ? ethGateway : null,
+            EthDns = !omitUnchangedStatic && useStatic ? ethDns : null,
         };
         if (WifiPanel.Visibility == Visibility.Visible)
         {
@@ -620,7 +632,7 @@ public sealed partial class BridgeProvisionDialog : UserControl, IDisposable
         return string.IsNullOrEmpty(currentHost)
             || hostChanged
             || (request.Hostname is { } host && host != info.Network.Hostname)
-            || (request.EthUseStatic == true) != (info.Network.Ipv4Mode == "static")
+            || (request.EthUseStatic is bool reqStatic && reqStatic != (info.Network.Ipv4Mode == "static"))
             || request.EthIp is not null
             || request.HasWifiFields;
     }

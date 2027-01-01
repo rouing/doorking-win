@@ -10,16 +10,72 @@ namespace Doorking.WinUI.Helpers;
 
 public static class XamlHelpers
 {
-    public static void SelectComboByTag(ComboBox combo, string? tag, int fallbackIndex = -1)
+    private static readonly DependencyProperty IsSyntheticComboItemProperty = DependencyProperty.RegisterAttached(
+        "IsSyntheticComboItem",
+        typeof(bool),
+        typeof(XamlHelpers),
+        new PropertyMetadata(false));
+
+    private static int FindComboIndexByTag(ComboBox combo, string? tag)
     {
         for (var i = 0; i < combo.Items.Count; i++)
         {
             if (combo.Items[i] is ComboBoxItem { Tag: string itemTag }
                 && string.Equals(itemTag, tag, StringComparison.OrdinalIgnoreCase))
             {
-                combo.SelectedIndex = i;
-                return;
+                return i;
             }
+        }
+
+        return -1;
+    }
+
+    public static void SelectComboByTag(ComboBox combo, string? tag, int fallbackIndex = -1)
+    {
+        var idx = FindComboIndexByTag(combo, tag);
+        if (idx >= 0)
+        {
+            combo.SelectedIndex = idx;
+            return;
+        }
+
+        if (fallbackIndex >= 0 && fallbackIndex < combo.Items.Count)
+        {
+            combo.SelectedIndex = fallbackIndex;
+        }
+    }
+
+    /// <summary>
+    /// Selects the item whose string <c>Tag</c> matches <paramref name="tag"/>; removes any stale
+    /// synthetic item for a different tag, and when non-empty and unlisted appends a synthetic item
+    /// labeled <c>"{tag} (stored)"</c> and selects it so saves never overwrite it.
+    /// </summary>
+    public static void SelectComboByTagOrAdd(ComboBox combo, string? tag, int fallbackIndex = -1)
+    {
+        for (var i = combo.Items.Count - 1; i >= 0; i--)
+        {
+            if (combo.Items[i] is ComboBoxItem item
+                && (bool)item.GetValue(IsSyntheticComboItemProperty)
+                && !string.Equals(item.Tag as string, tag, StringComparison.OrdinalIgnoreCase))
+            {
+                combo.Items.RemoveAt(i);
+            }
+        }
+
+        var idx = FindComboIndexByTag(combo, tag);
+        if (idx >= 0)
+        {
+            combo.SelectedIndex = idx;
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(tag))
+        {
+            var added = new ComboBoxItem { Content = $"{tag} (stored)", Tag = tag };
+            added.SetValue(IsSyntheticComboItemProperty, true);
+            combo.Items.Add(added);
+            combo.SelectedIndex = combo.Items.Count - 1;
+            return;
         }
 
         if (fallbackIndex >= 0 && fallbackIndex < combo.Items.Count)
@@ -233,6 +289,41 @@ public static class XamlHelpers
         var fromDisplay = string.IsNullOrEmpty(from) ? "(empty)" : from;
         var toDisplay = string.IsNullOrEmpty(to) ? "(empty)" : to;
         return $"{field}: {fromDisplay} → {toDisplay}";
+    }
+
+    public static StackPanel BuildChangeBlock(SendChangeDto change)
+    {
+        var itemStack = new StackPanel { Spacing = 4 };
+        var titleBlock = new TextBlock
+        {
+            Text = FormatSendChangeSummary(change.Label, change.Change),
+            TextWrapping = TextWrapping.Wrap,
+        };
+        if (Application.Current.Resources.TryGetValue("BodyStrongTextBlockStyle", out var strongStyleObj)
+            && strongStyleObj is Style strongStyle)
+        {
+            titleBlock.Style = strongStyle;
+        }
+
+        itemStack.Children.Add(titleBlock);
+
+        foreach (var field in change.Fields)
+        {
+            var fieldBlock = new TextBlock
+            {
+                Text = FormatFieldDiff(field.Field, field.From, field.To),
+                TextWrapping = TextWrapping.Wrap,
+            };
+            if (Application.Current.Resources.TryGetValue("CaptionTextBlockStyle", out var captionStyleObj)
+                && captionStyleObj is Style captionStyle)
+            {
+                fieldBlock.Style = captionStyle;
+            }
+
+            itemStack.Children.Add(fieldBlock);
+        }
+
+        return itemStack;
     }
 
     public static string FormatRevertedBy(HistoryRevertedByDto? revertedBy)

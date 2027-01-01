@@ -307,7 +307,9 @@ public sealed partial class StaffShellPage
                         return;
                     }
 
-                    if (!string.IsNullOrWhiteSpace(entryCode) && (entryCode.Length != entryCodeDigits || !entryCode.All(char.IsAsciiDigit)))
+                    if (ResidentEditDiffBuilder.ShouldValidateEntryCode(existing, entryCode)
+                        && !string.IsNullOrWhiteSpace(entryCode)
+                        && (entryCode.Length != entryCodeDigits || !entryCode.All(char.IsAsciiDigit)))
                     {
                         validationText.Text = $"Entry code must be exactly {entryCodeDigits} digits, or click Generate Safe Code.";
                         validationText.Visibility = Visibility.Visible;
@@ -362,7 +364,11 @@ public sealed partial class StaffShellPage
 
         if (isEdit)
         {
-            await _vm.UpdateResidentAsync(existing!.DirectoryCode, builtRequest);
+            var patch = ResidentEditDiffBuilder.BuildSeries30Update(existing!, builtRequest);
+            if (patch is not null)
+            {
+                await _vm.UpdateResidentAsync(existing!.DirectoryCode, patch);
+            }
         }
         else
         {
@@ -421,7 +427,7 @@ public sealed partial class StaffShellPage
         {
             Header = "Device type",
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            ItemsSource = new[] { "None", "Card", "Transmitter", "Access code", "Other" },
+            ItemsSource = (string[])["None", "Card", "Transmitter", "Access code", "Other"],
             SelectedIndex = (existing?.DevType?.ToLowerInvariant()) switch
             {
                 "card" => 1,
@@ -580,6 +586,24 @@ public sealed partial class StaffShellPage
             }
         };
 
+        var dormantPhoneNote = new TextBlock
+        {
+            Text = "Stored on the gate, not in use",
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+        };
+        if (Application.Current.Resources.TryGetValue("CaptionTextBlockStyle", out var dormantStyleObj)
+            && dormantStyleObj is Style dormantStyle)
+        {
+            dormantPhoneNote.Style = dormantStyle;
+        }
+
+        if (Application.Current.Resources.TryGetValue("SubtleTextBrush", out var dormantBrushObj)
+            && dormantBrushObj is Brush dormantBrush)
+        {
+            dormantPhoneNote.Foreground = dormantBrush;
+        }
+
         var noteBox = new TextBox
         {
             Header = "Note",
@@ -594,16 +618,32 @@ public sealed partial class StaffShellPage
             var slotKey = CurrentSlotKey();
             var deviceOnly = existing?.DeviceOnly == true || Series1812ResidentHelper.IsDeviceOnlySlot(slotKey);
             var phoneAllowed = Series1812ResidentHelper.PhoneAllowedForSlot(slotKey);
+            var hasDormantPhone = !phoneAllowed && isEdit && !string.IsNullOrWhiteSpace(existing?.Phone);
             nameBox.Header = deviceOnly ? "Name (optional)" : "Name";
-            phoneBox.IsEnabled = phoneAllowed;
             if (!phoneAllowed)
             {
-                phoneBox.Text = string.Empty;
-                phoneBox.PlaceholderText = "Unavailable on this slot (DirCode 24..50 only)";
+                if (hasDormantPhone)
+                {
+                    phoneBox.Text = existing!.Phone;
+                    phoneBox.IsEnabled = true;
+                    phoneBox.IsReadOnly = true;
+                    dormantPhoneNote.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    phoneBox.Text = string.Empty;
+                    phoneBox.IsReadOnly = false;
+                    phoneBox.IsEnabled = false;
+                    phoneBox.PlaceholderText = "Unavailable on this slot (DirCode 24..50 only)";
+                    dormantPhoneNote.Visibility = Visibility.Collapsed;
+                }
             }
             else
             {
+                phoneBox.IsReadOnly = false;
+                phoneBox.IsEnabled = true;
                 phoneBox.PlaceholderText = "Up to 20 chars: digits and * # , - ( )";
+                dormantPhoneNote.Visibility = Visibility.Collapsed;
             }
 
             emailBox.Visibility = deviceOnly ? Visibility.Collapsed : Visibility.Visible;
@@ -634,6 +674,7 @@ public sealed partial class StaffShellPage
         formStack.Children.Add(isEdit ? slotReadOnly : slotCombo);
         formStack.Children.Add(nameBox);
         formStack.Children.Add(phoneBox);
+        formStack.Children.Add(dormantPhoneNote);
         formStack.Children.Add(devTypeCombo);
         formStack.Children.Add(devRow);
         formStack.Children.Add(relayModeCombo);
@@ -695,14 +736,18 @@ public sealed partial class StaffShellPage
                         return;
                     }
 
-                    var phone = Series1812ResidentHelper.PhoneAllowedForSlot(slotKey) ? phoneBox.Text.Trim() : string.Empty;
-                    var phoneErr = Series1812ResidentHelper.ValidatePhone(phone, slotKey);
-                    if (phoneErr is not null)
+                    var phoneAllowed = Series1812ResidentHelper.PhoneAllowedForSlot(slotKey);
+                    var phone = phoneAllowed ? phoneBox.Text.Trim() : string.Empty;
+                    if (phoneAllowed)
                     {
-                        validationText.Text = phoneErr;
-                        validationText.Visibility = Visibility.Visible;
-                        args.Cancel = true;
-                        return;
+                        var phoneErr = Series1812ResidentHelper.ValidatePhone(phone, slotKey);
+                        if (phoneErr is not null)
+                        {
+                            validationText.Text = phoneErr;
+                            validationText.Visibility = Visibility.Visible;
+                            args.Cancel = true;
+                            return;
+                        }
                     }
 
                     var devType = SelectedDevType();
@@ -743,7 +788,9 @@ public sealed partial class StaffShellPage
                         DeviceOnly = deviceOnly,
                         Name = name.Trim(),
                         Phone = phone,
-                        DevType = formattedDevice.Length > 0 ? devType : string.Empty,
+                        DevType = formattedDevice.Length > 0 || string.Equals(devType, existing?.DevType, StringComparison.OrdinalIgnoreCase)
+                            ? devType
+                            : string.Empty,
                         DeviceNumber = formattedDevice,
                         TimeZones = (int[])[.. selectedZones],
                         RelayMode = relayModeCombo.SelectedIndex == 1 ? "hold" : "momentary",
@@ -763,7 +810,14 @@ public sealed partial class StaffShellPage
 
         if (isEdit)
         {
-            await _vm.UpdateResidentAsync(existing!.DirectoryCode, builtRequest);
+            var patch = ResidentEditDiffBuilder.BuildSeries1812Update(
+                existing!,
+                builtRequest,
+                Series1812ResidentHelper.PhoneAllowedForSlot(existing!.DirectoryCode));
+            if (patch is not null)
+            {
+                await _vm.UpdateResidentAsync(existing!.DirectoryCode, patch);
+            }
         }
         else
         {

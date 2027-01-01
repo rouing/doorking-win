@@ -206,6 +206,12 @@
                             x:Name="StaticIpPanel"
                             Spacing="8"
                             Visibility="Collapsed">
+                            <TextBlock
+                                x:Name="StaticStoredNoteText"
+                                Text="Static address stored on the bridge"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource SubtleTextBrush}"
+                                Visibility="Collapsed" />
                             <TextBox
                                 x:Name="EthIpBox"
                                 AutomationProperties.AutomationId="BridgeProvisionEthIpBox"

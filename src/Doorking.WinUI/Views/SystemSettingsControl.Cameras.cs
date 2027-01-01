@@ -26,7 +26,7 @@ namespace Doorking.WinUI.Views;
 /// <summary>Camera channels, snapshots, and device association handlers for System Settings.</summary>
 public sealed partial class SystemSettingsControl
 {
-    private void SyncCameraFormFromVm(bool forceRebuild)
+    private void SyncCameraFormFromVm()
     {
         if (CamSerialBox is null
             || CamUsernameBox is null
@@ -45,43 +45,48 @@ public sealed partial class SystemSettingsControl
         }
 
         var cam = _vm.Cameras;
+        var owner = _vm.Resources;
+        if (!ReferenceEquals(_lastSyncedCameraOwner, owner) || !_vm.HasLoadedCameras)
+        {
+            CamPasswordBox.Password = string.Empty;
+        }
+
+        _lastSyncedCameraOwner = owner;
+        _lastSyncedCameras = cam;
+        _lastSyncedHasLoadedCameras = _vm.HasLoadedCameras;
+
         CamSerialBox.Text = cam?.Serial ?? string.Empty;
         CamUsernameBox.Text = cam?.Username ?? string.Empty;
         CamPasswordBox.PlaceholderText = cam is not null ? "Saved (leave blank to keep)" : "Enter recorder password";
         CamClockOffsetBox.Value = cam?.ClockOffset ?? 0;
 
         var mode = string.IsNullOrWhiteSpace(cam?.Mode) ? "snapshots" : cam!.Mode;
-        XamlHelpers.SelectComboByTag(CamModeCombo, mode, 0);
-        XamlHelpers.SelectComboByTag(CamEventsCombo, string.IsNullOrWhiteSpace(cam?.Events) ? "access" : cam!.Events, 0);
-        XamlHelpers.SelectComboByTag(CamFramesCombo, (cam?.Frames ?? 3).ToString(CultureInfo.InvariantCulture), 2);
-        XamlHelpers.SelectComboByTag(CamFramesAfterCombo, (cam?.FramesAfter ?? 0).ToString(CultureInfo.InvariantCulture), 0);
-        XamlHelpers.SelectComboByTag(CamClipTriesCombo, (cam?.ClipTries ?? 2).ToString(CultureInfo.InvariantCulture), 1);
-        XamlHelpers.SelectComboByTag(CamKeepDaysCombo, (cam?.KeepDays ?? 0).ToString(CultureInfo.InvariantCulture), 4);
+        XamlHelpers.SelectComboByTagOrAdd(CamModeCombo, mode, 0);
+        XamlHelpers.SelectComboByTagOrAdd(CamEventsCombo, string.IsNullOrWhiteSpace(cam?.Events) ? "access" : cam!.Events, 0);
+        XamlHelpers.SelectComboByTagOrAdd(CamFramesCombo, (cam?.Frames ?? 3).ToString(CultureInfo.InvariantCulture), 2);
+        XamlHelpers.SelectComboByTagOrAdd(CamFramesAfterCombo, (cam?.FramesAfter ?? 0).ToString(CultureInfo.InvariantCulture), 0);
+        XamlHelpers.SelectComboByTagOrAdd(CamClipTriesCombo, (cam?.ClipTries ?? 2).ToString(CultureInfo.InvariantCulture), 1);
+        XamlHelpers.SelectComboByTagOrAdd(CamKeepDaysCombo, (cam?.KeepDays ?? 0).ToString(CultureInfo.InvariantCulture), 4);
         CamBackfillHoursBox.Value = cam?.BackfillHours ?? 24;
         CamEnabledToggle.IsOn = cam?.Enabled ?? true;
 
         UpdateCameraModeEnabledStates(string.Equals(mode, "video", StringComparison.OrdinalIgnoreCase));
 
-        var camChannelsSig = BuildCameraChannelsSignature(cam?.Channels);
-        if (forceRebuild || !string.Equals(_lastCameraChannelsSignature, camChannelsSig, StringComparison.Ordinal))
+        _cameraChannelDrafts.Clear();
+        if (cam?.Channels is { Count: > 0 } channels)
         {
-            _cameraChannelDrafts.Clear();
-            if (cam?.Channels is { Count: > 0 } channels)
+            foreach (var ch in channels.Take(8))
             {
-                foreach (var ch in channels.Take(8))
+                _cameraChannelDrafts.Add(new CameraChannelDto
                 {
-                    _cameraChannelDrafts.Add(new CameraChannelDto
-                    {
-                        Channel = ch.Channel,
-                        Name = ch.Name ?? string.Empty,
-                        Relays = ch.Relays is not null ? [.. ch.Relays] : [],
-                    });
-                }
+                    Channel = ch.Channel,
+                    Name = ch.Name ?? string.Empty,
+                    Relays = ch.Relays is not null ? [.. ch.Relays] : [],
+                });
             }
-
-            _lastCameraChannelsSignature = camChannelsSig;
-            RebuildCameraChannelRows();
         }
+
+        RebuildCameraChannelRows();
     }
 
     private void UpdateCameraModeEnabledStates(bool isVideo)
@@ -102,20 +107,6 @@ public sealed partial class SystemSettingsControl
         }
     }
 
-    private string BuildCameraChannelsSignature(List<CameraChannelDto>? channels)
-    {
-        var openable = _vm.OpenableRelays;
-        var labels = _vm.Prefs?.RelayLabels;
-        var relayMeta = string.Join(',', openable.Select(r => $"{r}={RelayHelper.GetRelayLabel(r, labels)}"));
-        var chPart = channels is null || channels.Count == 0
-            ? "empty"
-            : string.Join(
-                '|',
-                channels.Take(8).Select(static c =>
-                    $"{c.Channel}\x1f{c.Name ?? string.Empty}\x1f{string.Join(',', c.Relays ?? [])}"));
-        return $"{relayMeta}||{chPart}";
-    }
-
     private void RebuildCameraChannelRows()
     {
         if (CameraChannelsPanel is null)
@@ -129,7 +120,7 @@ public sealed partial class SystemSettingsControl
         {
             var emptyText = new TextBlock
             {
-                Text = "No camera channels configured. Click \"Add Channel\" to add channels 1–8.",
+                Text = "No camera channels configured. Click \"Add Channel\" to add up to 8 channel rows (channels 1–64).",
                 TextWrapping = TextWrapping.Wrap,
             };
             ApplyCaptionSubtleStyle(emptyText);
@@ -157,16 +148,16 @@ public sealed partial class SystemSettingsControl
             {
                 Header = "Channel #",
                 Minimum = 1,
-                Maximum = 8,
+                Maximum = 64,
                 SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
-                Value = Math.Clamp(draft.Channel, 1, 8),
+                Value = Math.Clamp(draft.Channel, 1, 64),
             };
             AutomationProperties.SetAutomationId(chBox, $"SysCamChannelNum_{idx}");
             chBox.ValueChanged += (_, args) =>
             {
                 if (!double.IsNaN(args.NewValue))
                 {
-                    draft.Channel = Math.Clamp((int)Math.Round(args.NewValue), 1, 8);
+                    draft.Channel = Math.Clamp((int)Math.Round(args.NewValue), 1, 64);
                 }
             };
 
@@ -530,20 +521,20 @@ public sealed partial class SystemSettingsControl
                 Channels = _cameraChannelDrafts
                     .Select(c => new CameraChannelDto
                     {
-                        Channel = Math.Clamp(c.Channel, 1, 8),
+                        Channel = Math.Clamp(c.Channel, 1, 64),
                         Name = (c.Name ?? string.Empty).Trim(),
                         Relays = [.. c.Relays.Distinct().OrderBy(static r => r)],
                     })
                     .ToList(),
             };
 
-            await _vm.SaveCamerasAsync(request);
-            if (string.IsNullOrWhiteSpace(_vm.ErrorMessage) && CamPasswordBox is not null)
+            var saved = await _vm.SaveCamerasAsync(request);
+            if (saved is not null && CamPasswordBox is not null)
             {
                 CamPasswordBox.Password = string.Empty;
             }
 
-            ApplySync(SyncFlags.Status | SyncFlags.Cameras, forceRebuild: true);
+            ApplySync(saved is not null ? SyncFlags.Status | SyncFlags.Cameras : SyncFlags.Status, forceRebuild: saved is not null);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnSaveCamerasClick");
     }
 
@@ -565,8 +556,8 @@ public sealed partial class SystemSettingsControl
                 return;
             }
 
-            await _vm.DeleteCamerasAsync();
-            ApplySync(SyncFlags.Status | SyncFlags.Cameras | SyncFlags.CameraTest, forceRebuild: true);
+            var deleted = await _vm.DeleteCamerasAsync();
+            ApplySync(deleted ? SyncFlags.Status | SyncFlags.Cameras | SyncFlags.CameraTest : SyncFlags.Status, forceRebuild: deleted);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnDeleteCamerasClick");
     }
 

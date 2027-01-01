@@ -447,7 +447,7 @@ public sealed partial class BoardSettingsControl
                         return;
                     }
 
-                    UpdateDraft("relayPostalSwitch", SetBitAt(_vm.GetEffectiveValue("relayPostalSwitch"), r, capturedPostal.IsChecked == true, 3));
+                    UpdateDraft("relayPostalSwitch", SetBitAt(_vm.GetEffectiveValue("relayPostalSwitch"), r, capturedPostal.IsChecked == true, 8));
                     UpdateRelayCardBadge(card);
                 }
 
@@ -465,7 +465,7 @@ public sealed partial class BoardSettingsControl
                         return;
                     }
 
-                    UpdateDraft("relayRotaryDial9", SetBitAt(_vm.GetEffectiveValue("relayRotaryDial9"), r, capturedRotary.IsChecked == true, 3));
+                    UpdateDraft("relayRotaryDial9", SetBitAt(_vm.GetEffectiveValue("relayRotaryDial9"), r, capturedRotary.IsChecked == true, 8));
                     UpdateRelayCardBadge(card);
                 }
 

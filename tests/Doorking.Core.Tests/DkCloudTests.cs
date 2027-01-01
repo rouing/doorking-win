@@ -1768,7 +1768,16 @@ public sealed class DkCloudTests
             "DoorkingApiClient.cs",
             "GateResources.cs",
         };
-        string[] forbiddenCalls = ["_api.UpdatePrefsAsync(", "_api.SaveSettingsAsync(", "_api.UpdateGateLoginAsync("];
+        string[] forbiddenCalls =
+        [
+            "_api.UpdatePrefsAsync(",
+            "_api.SaveSettingsAsync(",
+            "_api.UpdateGateLoginAsync(",
+            "_api.SaveCamerasAsync(",
+            "_api.DeleteCamerasAsync(",
+            "_api.UpdateGateEmailAsync(",
+            "_api.DeleteGateEmailAsync(",
+        ];
         var violations = new List<string>();
         foreach (var file in Directory.EnumerateFiles(srcRoot, "*.cs", SearchOption.AllDirectories))
         {
@@ -4010,7 +4019,7 @@ public sealed class DkCloudTests
     }
 
     [Fact]
-    public async Task PortalPasskeyEdit_ForeignDisablesBuzz_409ReloadOmitsPasskeyAndSetsNotice()
+    public async Task PortalPasskeyEdit_ForeignDisablesBuzz_409ReloadRetainsEditWithoutNotice()
     {
         var store = CreateStore();
         var serverRev = 1;
@@ -4051,17 +4060,19 @@ public sealed class DkCloudTests
         serverRev = 2; // Admin B disables Buzz.
 
         await vm.SavePortalEditsAsync();
-        Assert.NotNull(vm.PortalDroppedEditsNotice);
+        Assert.Null(vm.PortalDroppedEditsNotice);
+        Assert.Equal("False", vm.GetEffectivePortalField("requirePasskeyForBuzz"));
 
         vm.SetPortalField("maxRerollsPerDay", "5");
         await vm.SavePortalEditsAsync();
         Assert.Equal(2, putBodies.Count);
         Assert.Contains("\"maxRerollsPerDay\":5", putBodies[1], StringComparison.Ordinal);
         Assert.DoesNotContain("requirePasskeyForBuzz", putBodies[1], StringComparison.Ordinal);
+        Assert.Equal("False", vm.GetEffectivePortalField("requirePasskeyForBuzz"));
     }
 
     [Fact]
-    public async Task PortalPasskeyEdit_ForeignDisablesPortal_409ReloadOmitsChildEditsAndSetsNotice()
+    public async Task PortalPasskeyEdit_ForeignDisablesPortal_409ReloadRetainsChildEditsWithoutNotice()
     {
         var store = CreateStore();
         var serverRev = 1;
@@ -4097,7 +4108,9 @@ public sealed class DkCloudTests
         serverRev = 2; // Admin B disables the entire portal.
 
         await vm.SavePortalEditsAsync();
-        Assert.NotNull(vm.PortalDroppedEditsNotice);
+        Assert.Null(vm.PortalDroppedEditsNotice);
+        Assert.Equal("False", vm.GetEffectivePortalField("requirePasskeyForBuzz"));
+        Assert.Equal("5", vm.GetEffectivePortalField("maxRerollsPerDay"));
 
         // Retry sends nothing because all edited child fields are locked while portal is off.
         await vm.SavePortalEditsAsync();
@@ -4105,7 +4118,54 @@ public sealed class DkCloudTests
     }
 
     [Fact]
-    public void PortalPasskeyEdit_SingleAdminBuzzOnOffOn_DropsHiddenEditOnOff()
+    public async Task PortalPasskeyEdit_ParentOffSaveReloadParentOn_RetainsChildEditWithoutNotice()
+    {
+        var store = CreateStore();
+        var serverBuzzEnabled = true;
+        var serverRev = 1;
+        using var http = new HttpClient(new FuncHandler(async (req, ct) =>
+        {
+            if (req.Method == HttpMethod.Put && req.RequestUri!.AbsolutePath.EndsWith("/prefs", StringComparison.Ordinal))
+            {
+                var body = await req.Content!.ReadAsStringAsync(ct);
+                if (body.Contains("\"buzzEnabled\":false", StringComparison.Ordinal))
+                {
+                    serverBuzzEnabled = false;
+                }
+
+                serverRev++;
+                return JsonReply($$$"""{"revision":"rev-{{{serverRev}}}","residentPortal":{"enabled":true,"buzzEnabled":{{{(serverBuzzEnabled ? "true" : "false")}}},"requirePasskeyForBuzz":true}}""");
+            }
+
+            return JsonReply($$$"""{"revision":"rev-{{{serverRev}}}","residentPortal":{"enabled":true,"buzzEnabled":{{{(serverBuzzEnabled ? "true" : "false")}}},"requirePasskeyForBuzz":true}}""");
+        }))
+        {
+            BaseAddress = new Uri("https://example.test/"),
+        };
+
+        var vm = new SystemSettingsViewModel(new DoorkingApiClient(http, store), new BridgeAdminLockRegistry()) { GatePhone = "5550100" };
+        vm.ApplyOpenableRelays([0, 1, 2]);
+        vm.PrefsResource.AdoptRead(new GatePrefsDto
+        {
+            Revision = "rev-1",
+            ResidentPortal = new ResidentPortalPrefsDto { Enabled = true, BuzzEnabled = true, RequirePasskeyForBuzz = true },
+        });
+
+        vm.SetPortalField("requirePasskeyForBuzz", "False");
+        vm.SetPortalField("buzzEnabled", "False");
+        await vm.SavePortalEditsAsync();
+        Assert.Null(vm.PortalDroppedEditsNotice);
+
+        await vm.RefreshPrefsOnlyAsync();
+        Assert.Null(vm.PortalDroppedEditsNotice);
+
+        vm.SetPortalField("buzzEnabled", "True");
+        Assert.Equal("False", vm.GetEffectivePortalField("requirePasskeyForBuzz"));
+        Assert.Null(vm.PortalDroppedEditsNotice);
+    }
+
+    [Fact]
+    public void PortalPasskeyEdit_SingleAdminBuzzOnOffOn_RetainsChildEdit()
     {
         var store = CreateStore();
         using var http = new HttpClient(new FuncHandler((_, _) => Task.FromResult(JsonReply("{}"))))
@@ -4126,7 +4186,7 @@ public sealed class DkCloudTests
 
         vm.SetPortalField("buzzEnabled", "False");
         vm.SetPortalField("buzzEnabled", "True");
-        Assert.Equal("True", vm.GetEffectivePortalField("requirePasskeyForBuzz"));
+        Assert.Equal("False", vm.GetEffectivePortalField("requirePasskeyForBuzz"));
     }
 
     [Fact]
@@ -4220,32 +4280,32 @@ public sealed class DkCloudTests
             Capabilities = new GateCapabilities(systemFamily: SystemFamilies.Series30, supportsApb: true, serverInitiated: true),
         });
 
-        // 1. Buzz off-on drops requirePasskeyForBuzz and fires Changed.
+        // 1. Buzz off-on retains requirePasskeyForBuzz and fires Changed.
         vm.SetPortalField("buzzEnabled", "True");
         vm.SetPortalField("requirePasskeyForBuzz", "True");
         var beforeBuzzOff = portalChanged;
         vm.SetPortalField("buzzEnabled", "False");
         Assert.True(portalChanged > beforeBuzzOff);
         vm.SetPortalField("buzzEnabled", "True");
-        Assert.False(vm.GetEffectivePortalBool("requirePasskeyForBuzz"));
+        Assert.True(vm.GetEffectivePortalBool("requirePasskeyForBuzz"));
         await vm.SavePortalEditsAsync();
-        Assert.DoesNotContain("requirePasskeyForBuzz", putBodies.Last(), StringComparison.Ordinal);
+        Assert.Contains("requirePasskeyForBuzz", putBodies.Last(), StringComparison.Ordinal);
 
-        // 2. Portal off-on drops maxRerollsPerDay and fires Changed.
+        // 2. Portal off-on retains maxRerollsPerDay and fires Changed.
         vm.SetPortalField("maxRerollsPerDay", "7");
         var beforePortalOff = portalChanged;
         vm.SetPortalField("enabled", "False");
         Assert.True(portalChanged > beforePortalOff);
         vm.SetPortalField("enabled", "True");
-        Assert.Equal(3, vm.GetEffectivePortalInt("maxRerollsPerDay", 3));
+        Assert.Equal(7, vm.GetEffectivePortalInt("maxRerollsPerDay", 3));
 
-        // 3. Alert rule off-on drops threshold and fires Changed.
+        // 3. Alert rule off-on retains threshold and fires Changed.
         vm.SetAlertRuleField("repeatedDenied.threshold", "9");
         var beforeAlertOff = alertsChanged;
         vm.SetAlertRuleField("repeatedDenied.enabled", "False");
         Assert.True(alertsChanged > beforeAlertOff);
         vm.SetAlertRuleField("repeatedDenied.enabled", "True");
-        Assert.Equal(3, vm.GetEffectiveAlertRuleThreshold());
+        Assert.Equal(9, vm.GetEffectiveAlertRuleThreshold());
 
         // 4. TCP -> RS-232 -> TCP drops NetHost and fires Changed.
         vm.LoginDraft.SetNetHost("host-b.test");

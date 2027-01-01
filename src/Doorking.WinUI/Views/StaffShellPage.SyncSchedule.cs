@@ -524,23 +524,56 @@ public sealed partial class StaffShellPage
                 return;
             }
 
-            var modeCombo = new ComboBox
+            var preview = await _vm.ImportResidentsCsvAsync(csvText, dryRun: true);
+            if (preview is null)
             {
-                Header = "Import Mode",
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                SelectedIndex = 0,
-            };
-            modeCombo.Items.Add(new ComboBoxItem { Content = "Merge (add new & update matching directory codes)", Tag = "merge" });
-            modeCombo.Items.Add(new ComboBoxItem { Content = "Replace (overwrite working copy with CSV rows)", Tag = "replace" });
-            AutomationProperties.SetAutomationId(modeCombo, "ImportCsvModeComboBox");
+                SyncFromVm();
+                return;
+            }
 
-            var content = new StackPanel { Spacing = 12, MinWidth = 420 };
+            var content = new StackPanel { Spacing = 10, MinWidth = 440 };
             content.Children.Add(new TextBlock
             {
-                Text = $"Selected file: {Path.GetFileName(file.Path)}",
+                Text = $"File: {Path.GetFileName(file.Path)}",
                 TextWrapping = TextWrapping.Wrap,
             });
-            content.Children.Add(modeCombo);
+            content.Children.Add(new TextBlock
+            {
+                Text = $"Preview: {preview.Added} to add, {preview.Updated} to update, {preview.Errors.Count} error(s).",
+                TextWrapping = TextWrapping.Wrap,
+            });
+
+            if (preview.Changes.Count > 0)
+            {
+                var changesList = new StackPanel { Spacing = 8 };
+                foreach (var change in preview.Changes.Take(20))
+                {
+                    changesList.Children.Add(XamlHelpers.BuildChangeBlock(change));
+                }
+
+                if (preview.Changes.Count > 20)
+                {
+                    changesList.Children.Add(new TextBlock
+                    {
+                        Text = $"…and {preview.Changes.Count - 20} more.",
+                        TextWrapping = TextWrapping.Wrap,
+                    });
+                }
+
+                content.Children.Add(changesList);
+            }
+
+            if (preview.Errors.Count > 0)
+            {
+                var errorsText = string.Join(
+                    Environment.NewLine,
+                    preview.Errors.Take(10).Select(err => $"Row {err.Row} (#{err.DirectoryCode}): {err.Error}"));
+                content.Children.Add(new TextBlock
+                {
+                    Text = preview.Errors.Count > 10 ? $"{errorsText}{Environment.NewLine}…and {preview.Errors.Count - 10} more error(s)." : errorsText,
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
 
             var result = await _dialogService.ShowAsync(
                 () => XamlRoot,
@@ -549,10 +582,16 @@ public sealed partial class StaffShellPage
                     var dialog = new ContentDialog
                     {
                         XamlRoot = root,
-                        Title = "Import Residents CSV",
-                        Content = content,
-                        PrimaryButtonText = "Import",
+                        Title = "Preview CSV Import",
+                        Content = new ScrollViewer
+                        {
+                            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                            MaxHeight = 420,
+                            Content = content,
+                        },
+                        PrimaryButtonText = "Apply Import",
                         CloseButtonText = "Cancel",
+                        IsPrimaryButtonEnabled = preview.Errors.Count == 0,
                         DefaultButton = ContentDialogButton.Primary,
                     };
                     AutomationProperties.SetAutomationId(dialog, "ImportCsvModeDialog");
@@ -564,8 +603,7 @@ public sealed partial class StaffShellPage
                 return;
             }
 
-            var mode = (modeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "merge";
-            await _vm.ImportResidentsCsvAsync(csvText, mode);
+            await _vm.ImportResidentsCsvAsync(csvText, dryRun: false);
             SyncFromVm();
         }, msg => ErrorText = msg, "StaffShellPage.OnImportCsvClick");
     }
@@ -655,14 +693,10 @@ public sealed partial class StaffShellPage
         }
         else if (preview.Changes.Count > 0)
         {
-            var changesList = new StackPanel { Spacing = 4 };
+            var changesList = new StackPanel { Spacing = 8 };
             foreach (var change in preview.Changes)
             {
-                changesList.Children.Add(new TextBlock
-                {
-                    Text = XamlHelpers.FormatSendChangeSummary(change.Label, change.Change),
-                    TextWrapping = TextWrapping.Wrap,
-                });
+                changesList.Children.Add(XamlHelpers.BuildChangeBlock(change));
             }
 
             body.Children.Add(new ScrollViewer

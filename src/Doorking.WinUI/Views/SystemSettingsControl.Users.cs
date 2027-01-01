@@ -144,14 +144,6 @@ public sealed partial class SystemSettingsControl
             }
 
             var draft = _vm.LoginDraft;
-            var selectedConnType = draft.ConnType;
-            if (selectedConnType is ConnTypes.LocalSerial or ConnTypes.Rs232
-                && (draft.SerialBaud ?? SelectedGateSerialBaud()) is null)
-            {
-                ErrorText = ConnTypeHelper.NoSerialBaudAvailableError;
-                return;
-            }
-
             if ((draft.DkCloudEnabled && !_vm.DkCloudEnabled)
                 || (_vm.DkCloudEnabled && _vm.LoginDraft.HasUnsavedConnTypeEdit))
             {
@@ -550,13 +542,27 @@ public sealed partial class SystemSettingsControl
         {
             var rates = ConnTypeHelper.NormalizeSerialBauds(allowedRates);
             _gateSerialBaudOptions = rates;
+            var itemValues = new List<int?>();
             GateSerialBaudComboBox.Items.Clear();
+            if (selectedBaud is null)
+            {
+                itemValues.Add(null);
+                GateSerialBaudComboBox.Items.Add("Not set");
+            }
+            else if (!rates.Contains(selectedBaud.Value))
+            {
+                itemValues.Add(selectedBaud.Value);
+                GateSerialBaudComboBox.Items.Add($"{selectedBaud.Value.ToString(CultureInfo.InvariantCulture)} (stored)");
+            }
+
             foreach (var baud in rates)
             {
+                itemValues.Add(baud);
                 GateSerialBaudComboBox.Items.Add(baud.ToString(CultureInfo.InvariantCulture));
             }
 
-            SelectGateSerialBaud(ConnTypeHelper.ResolveSerialBaud(rates, selectedBaud));
+            _gateSerialBaudItemValues = itemValues;
+            SelectGateSerialBaud(selectedBaud);
         }
         finally
         {
@@ -569,15 +575,12 @@ public sealed partial class SystemSettingsControl
     private void SelectGateSerialBaud(int? baud)
     {
         var index = -1;
-        if (baud is int value)
+        for (var i = 0; i < _gateSerialBaudItemValues.Count; i++)
         {
-            for (var i = 0; i < _gateSerialBaudOptions.Count; i++)
+            if (_gateSerialBaudItemValues[i] == baud)
             {
-                if (_gateSerialBaudOptions[i] == value)
-                {
-                    index = i;
-                    break;
-                }
+                index = i;
+                break;
             }
         }
 
@@ -595,8 +598,8 @@ public sealed partial class SystemSettingsControl
     private int? SelectedGateSerialBaud()
     {
         var index = GateSerialBaudComboBox.SelectedIndex;
-        return index >= 0 && index < _gateSerialBaudOptions.Count
-            ? _gateSerialBaudOptions[index]
+        return index >= 0 && index < _gateSerialBaudItemValues.Count
+            ? _gateSerialBaudItemValues[index]
             : null;
     }
 
@@ -967,6 +970,15 @@ public sealed partial class SystemSettingsControl
             {
                 ssoProviderCombo.SelectedIndex = matchedProviderIndex;
             }
+            else if (!string.IsNullOrWhiteSpace(draftSsoProviderId))
+            {
+                ssoProviderCombo.Items.Add(new ComboBoxItem
+                {
+                    Content = "Unavailable provider (stored)",
+                    Tag = draftSsoProviderId,
+                });
+                ssoProviderCombo.SelectedIndex = ssoProviderCombo.Items.Count - 1;
+            }
             else if (!string.Equals(draftSsoMode, "off", StringComparison.OrdinalIgnoreCase) && gateSsoProviders.Count > 0)
             {
                 ssoProviderCombo.SelectedIndex = firstEnabledIndex >= 0 ? firstEnabledIndex : 0;
@@ -1051,18 +1063,8 @@ public sealed partial class SystemSettingsControl
                 draftEmail = emailBox.Text ?? string.Empty;
                 draftPhone = phoneBox.Text ?? string.Empty;
                 draftTempPassword = tempPasswordBox.Password ?? string.Empty;
-                if (string.Equals(draftRole, "resident", StringComparison.OrdinalIgnoreCase))
-                {
-                    draftSsoMode = "off";
-                    draftSsoProviderId = null;
-                }
-                else
-                {
-                    draftSsoMode = (ssoModeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "off";
-                    draftSsoProviderId = string.Equals(draftSsoMode, "off", StringComparison.OrdinalIgnoreCase)
-                        ? null
-                        : (ssoProviderCombo.SelectedItem as ComboBoxItem)?.Tag as string;
-                }
+                draftSsoMode = (ssoModeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? draftSsoMode;
+                draftSsoProviderId = (ssoProviderCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? draftSsoProviderId;
             }
 
             forceResetButton.Click += (_, _) =>

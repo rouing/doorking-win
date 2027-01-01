@@ -1124,8 +1124,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 return;
             }
             BannerMessage = enabled
-                ? $"Tracker {trackerIndex} enabled. Send to update the gate."
-                : $"Tracker {trackerIndex} disabled. Send to update the gate.";
+                ? $"Tracker {trackerIndex} enabled. Review Send Preview for any relay time changes before sending."
+                : $"Tracker {trackerIndex} disabled. Review Send Preview for any relay time changes before sending.";
             await RefreshWorkingCopyStateAsync(ct);
 
             try
@@ -1721,7 +1721,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     public async Task<ResidentImportReply?> ImportResidentsCsvAsync(
         string csvText,
-        string mode = "merge",
+        bool dryRun = false,
         CancellationToken ct = default)
     {
         if (IsEditBusy || string.IsNullOrWhiteSpace(GatePhone))
@@ -1744,10 +1744,14 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         {
             var reply = await _api.ImportResidentsAsync(
                 GatePhone,
-                new ResidentImportRequest(parsedRows, mode),
+                new ResidentImportRequest(parsedRows, dryRun ? true : null),
                 ct);
-            BannerMessage = $"Imported {reply.Added} added, {reply.Updated} updated.";
-            await RefreshResidentsAsync(ct);
+            if (!dryRun)
+            {
+                BannerMessage = $"Imported {reply.Added} added, {reply.Updated} updated.";
+                await RefreshResidentsAsync(ct);
+            }
+
             return reply;
         }
         catch (Exception ex)

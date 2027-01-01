@@ -9,10 +9,15 @@ public sealed record LoginSubmittedTag(Guid SubmissionId, bool IsPartial202);
 /// <summary>Opaque submission tag for a register-and-assign bridge claim.</summary>
 public sealed record ClaimAssignSubmittedTag(Guid SubmissionId);
 
+/// <summary>Loaded camera settings snapshot payload (allows distinguishing unloaded from empty/null settings).</summary>
+public sealed record CameraResourceData(CameraSettingsDto? Settings);
+
 /// <summary>
-/// Single gate-scoped owner of <c>/login</c>, <c>/prefs</c>, and <c>/settings</c>.
+/// Single gate-scoped owner of <c>/login</c>, <c>/prefs</c>, <c>/settings</c>, <c>/cameras</c>, and <c>/email</c>.
 /// This is the sole production caller of <see cref="DoorkingApiClient.UpdateGateLoginAsync"/>,
-/// <see cref="DoorkingApiClient.UpdatePrefsAsync"/>, and <see cref="DoorkingApiClient.SaveSettingsAsync"/>.
+/// <see cref="DoorkingApiClient.UpdatePrefsAsync"/>, <see cref="DoorkingApiClient.SaveSettingsAsync"/>,
+/// <see cref="DoorkingApiClient.SaveCamerasAsync"/>, <see cref="DoorkingApiClient.DeleteCamerasAsync"/>,
+/// <see cref="DoorkingApiClient.UpdateGateEmailAsync"/>, and <see cref="DoorkingApiClient.DeleteGateEmailAsync"/>.
 /// </summary>
 public sealed class GateResources
 {
@@ -40,12 +45,28 @@ public sealed class GateResources
             "board settings",
             s => s.Revision,
             (phone, ct) => _api.GetSettingsAsync(phone, ct));
+
+        Cameras = new VersionedResource<CameraResourceData>(
+            GatePhone,
+            "camera settings",
+            _ => null,
+            async (phone, ct) => new CameraResourceData((await _api.GetCamerasAsync(phone, ct)).Settings),
+            requiresRevision: false);
+
+        GateEmail = new VersionedResource<GateEmailSettingsReply>(
+            GatePhone,
+            "outbound email settings",
+            _ => null,
+            (phone, ct) => _api.GetGateEmailAsync(phone, ct),
+            requiresRevision: false);
     }
 
     public string GatePhone { get; }
     public VersionedResource<GateLoginDto> Login { get; }
     public VersionedResource<GatePrefsDto> Prefs { get; }
     public VersionedResource<SettingsReply> Settings { get; }
+    public VersionedResource<CameraResourceData> Cameras { get; }
+    public VersionedResource<GateEmailSettingsReply> GateEmail { get; }
 
     /// <summary>Saves preferences built from <paramref name="basedOn"/>.</summary>
     public Task<VersionedSaveResult<GatePrefsDto>> SavePrefsAsync(
@@ -129,12 +150,52 @@ public sealed class GateResources
             ct);
     }
 
+    /// <summary>Saves camera settings through the single gate-scoped owner.</summary>
+    public Task<VersionedSaveResult<CameraSettingsReply>> SaveCamerasAsync(
+        SaveCameraSettingsRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return Cameras.SaveUnversionedAsync(
+            token => _api.SaveCamerasAsync(GatePhone, request, token),
+            reply => reply?.Settings is { } s ? new CameraResourceData(s) : null,
+            ct);
+    }
+
+    /// <summary>Deletes camera settings through the single gate-scoped owner.</summary>
+    public Task<VersionedSaveResult<OkResponse>> DeleteCamerasAsync(CancellationToken ct = default) =>
+        Cameras.SaveUnversionedAsync(
+            token => _api.DeleteCamerasAsync(GatePhone, token),
+            _ => new CameraResourceData(null),
+            ct);
+
+    /// <summary>Saves outbound email settings through the single gate-scoped owner.</summary>
+    public Task<VersionedSaveResult<GateEmailSettingsReply>> SaveGateEmailAsync(
+        UpdateGateEmailRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return GateEmail.SaveUnversionedAsync(
+            token => _api.UpdateGateEmailAsync(GatePhone, request, token),
+            reply => reply,
+            ct);
+    }
+
+    /// <summary>Resets outbound email settings to platform default through the single gate-scoped owner.</summary>
+    public Task<VersionedSaveResult<DeleteGateEmailReply>> ResetGateEmailAsync(CancellationToken ct = default) =>
+        GateEmail.SaveUnversionedAsync(
+            token => _api.DeleteGateEmailAsync(GatePhone, token),
+            reply => reply?.Email,
+            ct);
+
     /// <summary>Invalidates all baselines and drops any in-flight reads or saves for this gate.</summary>
     public void Invalidate()
     {
         Login.Reset(GatePhone);
         Prefs.Reset(GatePhone);
         Settings.Reset(GatePhone);
+        Cameras.Reset(GatePhone);
+        GateEmail.Reset(GatePhone);
     }
 }
 

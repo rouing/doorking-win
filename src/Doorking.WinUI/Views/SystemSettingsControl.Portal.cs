@@ -616,7 +616,7 @@ public sealed partial class SystemSettingsControl
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.SaveTrackerEnabledAsync(TrackerEnabledToggle.IsOn);
-            ApplySync(SyncFlags.Status | SyncFlags.PrefsGateConfig | SyncFlags.PrefsPortal | SyncFlags.Cameras, forceRebuild: false);
+            ApplySync(SyncFlags.Status | SyncFlags.PrefsGateConfig | SyncFlags.PrefsPortal | SyncFlags.CameraRelays, forceRebuild: false);
         }, msg => ErrorText = msg, "SystemSettingsControl.OnTrackerEnabledToggled");
     }
 

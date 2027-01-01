@@ -2,8 +2,9 @@ namespace Doorking.Core.Domain;
 
 /// <summary>
 /// Generic edit-lifecycle map: each edit remembers the saved value it
-/// started from, ends when the saved value changes under it or equals it, ends when its field is
-/// locked or hidden, secret edits end on external revision changes, and save acknowledgement
+/// started from, ends when the saved value changes under it or equals it, stays retained while
+/// excluded from submit by a predicate (or pruned explicitly via <see cref="PruneLocked"/>),
+/// secret edits end on external revision changes, and save acknowledgement
 /// rebases newer in-flight edits onto the committed value so own saves never trigger false conflicts.
 /// </summary>
 public sealed class KeyedDraftMap<TKey, TValue>
@@ -145,13 +146,23 @@ public sealed class KeyedDraftMap<TKey, TValue>
         return removed;
     }
 
-    /// <summary>Marks the current edits as submitted and returns a snapshot to send.</summary>
-    public Dictionary<TKey, TValue> BeginSubmit()
+    /// <summary>
+    /// Marks eligible edits as submitted and returns a snapshot to send.
+    /// When <paramref name="include"/> is supplied, keys for which it returns <see langword="false"/>
+    /// remain retained locally without being sent or marked in-flight.
+    /// </summary>
+    public Dictionary<TKey, TValue> BeginSubmit(Func<TKey, bool>? include = null)
     {
-        var snapshot = SnapshotValues();
+        var snapshot = new Dictionary<TKey, TValue>(_edits.Count, _edits.Comparer);
         _inFlightKeys.Clear();
-        foreach (var key in snapshot.Keys)
+        foreach (var (key, entry) in _edits)
         {
+            if (include is not null && !include(key))
+            {
+                continue;
+            }
+
+            snapshot[key] = entry.Value;
             _inFlightKeys.Add(key);
         }
 

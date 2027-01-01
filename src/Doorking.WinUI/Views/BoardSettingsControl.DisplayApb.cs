@@ -323,15 +323,20 @@ public sealed partial class BoardSettingsControl
         ApbDetailsPanel.Visibility = _vm.ShowDependent("apbMode", BoardSettingsViewModel.ApbDependentKeys) ? Visibility.Visible : Visibility.Collapsed;
 
         var openable = _vm.OpenableRelays;
+        var openableSet = new HashSet<int>(openable);
+        var storedIn = BoardFieldCodec.ParseRelayList(_vm.GetEffectiveValue("apbRelaysIn"));
+        var storedOut = BoardFieldCodec.ParseRelayList(_vm.GetEffectiveValue("apbRelaysOut"));
+        List<int> displayIn = [.. openable.Concat(storedIn.Order()).Distinct()];
+        List<int> displayOut = [.. openable.Concat(storedOut.Order()).Distinct()];
         var labels = _vm.Prefs?.RelayLabels;
-        var sig = BuildRelaySignature(openable, labels);
+        var sig = $"{BuildRelaySignature(openable, labels)}|{BuildRelaySignature(displayIn, labels)}|{BuildRelaySignature(displayOut, labels)}";
         if (!string.Equals(_apbRelaysSignature, sig, StringComparison.Ordinal))
-
         {
             BuildApbRelayCheckBoxes(
                 ApbRelaysInPanel,
                 _apbRelaysInBoxes,
-                openable,
+                displayIn,
+                openableSet,
                 labels,
                 "apbRelaysIn",
                 "BoardApbRelayIn",
@@ -341,7 +346,8 @@ public sealed partial class BoardSettingsControl
             BuildApbRelayCheckBoxes(
                 ApbRelaysOutPanel,
                 _apbRelaysOutBoxes,
-                openable,
+                displayOut,
+                openableSet,
                 labels,
                 "apbRelaysOut",
                 "BoardApbRelayOut",
@@ -406,7 +412,8 @@ public sealed partial class BoardSettingsControl
     private void BuildApbRelayCheckBoxes(
         StackPanel host,
         List<(int Relay, CheckBox Box)> list,
-        IReadOnlyList<int> openable,
+        IReadOnlyList<int> displayRelays,
+        HashSet<int> openableSet,
         IReadOnlyDictionary<string, string>? labels,
         string fieldKey,
         string automationPrefix,
@@ -416,12 +423,16 @@ public sealed partial class BoardSettingsControl
         host.Children.Clear();
         list.Clear();
 
-        foreach (var relay in openable)
+        foreach (var relay in displayRelays)
         {
             var r = relay;
+            var isOpenable = openableSet.Contains(r);
+            var label = RelayHelper.GetRelayLabel(r, labels);
             var box = new CheckBox
             {
-                Content = $"{RelayHelper.GetRelayLabel(r, labels)} (Relay {r})",
+                Content = isOpenable
+                    ? $"{label} (Relay {r})"
+                    : $"{label} (stored, not openable)",
             };
             AutomationProperties.SetAutomationId(box, $"{automationPrefix}_{r}");
 
@@ -432,12 +443,39 @@ public sealed partial class BoardSettingsControl
                     return;
                 }
 
-                var current = list
-                    .Where(x => x.Box.IsChecked == true)
-                    .Select(x => x.Relay)
-                    .Take(BoardFieldCodec.MaxApbRelays)
-                    .ToList();
+                var current = BoardFieldCodec.ParseRelayList(_vm.GetEffectiveValue(fieldKey));
+                if (box.IsChecked == true)
+                {
+                    if (!isOpenable || (current.Count >= BoardFieldCodec.MaxApbRelays && !current.Contains(r)))
+                    {
+                        _isSyncingUi = true;
+                        try
+                        {
+                            box.IsChecked = false;
+                        }
+                        finally
+                        {
+                            _isSyncingUi = false;
+                        }
+
+                        return;
+                    }
+
+                    current.Add(r);
+                }
+                else
+                {
+                    current.Remove(r);
+                }
+
                 UpdateDraft(fieldKey, BoardFieldCodec.FormatRelayList(current));
+                if (box.IsChecked != true && !isOpenable)
+                {
+                    list.RemoveAll(item => item.Relay == r);
+                    host.Children.Remove(box);
+                    _apbRelaysSignature = string.Empty;
+                }
+
                 RefreshApbCapAndSummary(list, fieldKey, countText, modBadge);
             }
 
@@ -470,11 +508,11 @@ public sealed partial class BoardSettingsControl
         TextBlock countText,
         Border modBadge)
     {
-        var checkedCount = list.Count(x => x.Box.IsChecked == true);
-        countText.Text = $"{checkedCount} / {BoardFieldCodec.MaxApbRelays}";
+        var selectedCount = BoardFieldCodec.ParseRelayList(_vm.GetEffectiveValue(fieldKey)).Count;
+        countText.Text = $"{selectedCount} / {BoardFieldCodec.MaxApbRelays}";
         modBadge.Visibility = IsFieldModified(fieldKey) ? Visibility.Visible : Visibility.Collapsed;
 
-        var atCap = checkedCount >= BoardFieldCodec.MaxApbRelays;
+        var atCap = selectedCount >= BoardFieldCodec.MaxApbRelays;
         foreach (var (_, cb) in list)
         {
             cb.IsEnabled = cb.IsChecked == true || !atCap;
@@ -559,28 +597,6 @@ public sealed partial class BoardSettingsControl
 
         var isOn = ApbResyncAllToggle.IsOn;
         UpdateDraft("apbResyncAll", isOn ? "Yes" : "No");
-
-        if (!isOn)
-        {
-            _isSyncingUi = true;
-            try
-            {
-                foreach (var box in _apbResyncSlotBoxes)
-                {
-                    if (box is not null)
-                    {
-                        box.Value = double.NaN;
-                    }
-                }
-            }
-            finally
-            {
-                _isSyncingUi = false;
-            }
-
-            UpdateDraft("apbResyncList", string.Empty);
-        }
-
         ApbResyncSlotsContainer.Visibility = _vm.ShowDependent("apbResyncAll", BoardSettingsViewModel.ApbResyncDependentKeys) ? Visibility.Visible : Visibility.Collapsed;
         UpdateApbResyncBadge();
     }

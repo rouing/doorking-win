@@ -78,6 +78,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     private readonly GateResourceRegistry _resources;
     private GateResources _activeResources;
+    private Action<ResourceSnapshot<CameraResourceData>>? _camerasBaselineHandler;
+    private Action<ResourceSnapshot<GateEmailSettingsReply>>? _gateEmailBaselineHandler;
 
     public GateResources Resources => _activeResources;
     public VersionedResource<GatePrefsDto> PrefsResource => _activeResources.Prefs;
@@ -154,6 +156,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     private bool _resourcesAttached;
     private string? _displayedPrefsRevision;
     private string? _displayedLoginRevision;
+    private GateEmailSettingsReply? _displayedGateEmail;
     private (Guid Id, GateLoginUpdateRequest Request)? _pendingLoginSubmission;
 
     /// <summary>Subscribes to the shared gate resource registry and reconciles drafts against the current snapshots.</summary>
@@ -162,7 +165,16 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         _resources.Cleared -= OnResourcesCleared;
         _resources.Cleared += OnResourcesCleared;
         _resourcesAttached = true;
-        AttachResources(_resources.ForGate(GatePhone));
+        var next = _resources.ForGate(GatePhone);
+        if (ReferenceEquals(_activeResources, next))
+        {
+            AttachResources(next);
+        }
+        else
+        {
+            // The registry was cleared while detached.
+            ApplyResourcesCleared();
+        }
 
         if (_activeResources.Prefs.Snapshot is { } currentPrefs)
         {
@@ -173,6 +185,24 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         {
             ApplyLoginSnapshot(currentLogin);
         }
+
+        if (_activeResources.Cameras.Snapshot is { } currentCameras)
+        {
+            ApplyCamerasSnapshot(currentCameras);
+        }
+        else
+        {
+            NotifyCamerasStatusChanged();
+        }
+
+        if (_activeResources.GateEmail.Snapshot is { } currentEmail)
+        {
+            ApplyGateEmailSnapshot(currentEmail);
+        }
+        else
+        {
+            NotifyGateEmailStatusChanged();
+        }
     }
 
     /// <summary>Unsubscribes from the shared gate resource registry and active gate resources so a closed page can be collected.</summary>
@@ -182,47 +212,91 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         _resources.Cleared -= OnResourcesCleared;
         _activeResources.Prefs.BaselineChanged -= OnPrefsBaselineChanged;
         _activeResources.Login.BaselineChanged -= OnLoginBaselineChanged;
+        DetachCameraAndEmailHandlers();
+    }
+
+    private void DetachCameraAndEmailHandlers()
+    {
+        if (_camerasBaselineHandler is not null)
+        {
+            _activeResources.Cameras.BaselineChanged -= _camerasBaselineHandler;
+            _camerasBaselineHandler = null;
+        }
+
+        if (_gateEmailBaselineHandler is not null)
+        {
+            _activeResources.GateEmail.BaselineChanged -= _gateEmailBaselineHandler;
+            _gateEmailBaselineHandler = null;
+        }
     }
 
     private void OnResourcesCleared(object? sender, EventArgs e) =>
-        ViewModelSyncHelper.PostToContext(_syncContext, () =>
-        {
-            _loadScope.CancelActive();
-            IsLoading = false;
-            _displayedPrefsRevision = null;
-            _displayedLoginRevision = null;
-            ClearDkCloudDiscovery();
-            ResetSelectedConnTypeCapabilities();
-            LoginDraft.Reset(null);
-            GateConfigDraft.Clear();
-            PortalDraft.Clear();
-            AlertsDraft.Clear();
-            DeviceAssociationRows.Clear();
-            AlertRecipientRows.Clear();
-            ClearBridgeClaimAssignSilently();
-            PortalDroppedEditsNotice = null;
-            AlertsDroppedEditsNotice = null;
-            DeviceAssociationDroppedEditsNotice = null;
-            LoginDroppedEditsNotice = null;
-            AttachResources(_resources.ForGate(GatePhone));
-            GateLogin = null;
-            Prefs = null;
-            OnPropertyChanged(nameof(LoginBaselineError));
-            OnPropertyChanged(nameof(PrefsLoadError));
-            OnPropertyChanged(nameof(HasPrefsLoadError));
-            OnPropertyChanged(nameof(HasPrefsBaseline));
-            NotifyRowVersionsChanged();
-        });
+        ViewModelSyncHelper.PostToContext(_syncContext, ApplyResourcesCleared);
+
+    private void ApplyResourcesCleared()
+    {
+        _loadScope.CancelActive();
+        IsLoading = false;
+        _loadedGatePhone = null;
+        _loadedSession = default;
+        _displayedPrefsRevision = null;
+        _displayedLoginRevision = null;
+        ClearDkCloudDiscovery();
+        ResetSelectedConnTypeCapabilities();
+        LoginDraft.Reset(null);
+        GateConfigDraft.Clear();
+        PortalDraft.Clear();
+        AlertsDraft.Clear();
+        DeviceAssociationRows.Clear();
+        AlertRecipientRows.Clear();
+        ClearBridgeClaimAssignSilently();
+        PortalDroppedEditsNotice = null;
+        AlertsDroppedEditsNotice = null;
+        DeviceAssociationDroppedEditsNotice = null;
+        LoginDroppedEditsNotice = null;
+        AttachResources(_resources.ForGate(GatePhone));
+        GateLogin = null;
+        Prefs = null;
+        Cameras = null;
+        LastCameraTest = null;
+        ResetGateEmailLocalState();
+        OnPropertyChanged(nameof(LoginBaselineError));
+        OnPropertyChanged(nameof(PrefsLoadError));
+        OnPropertyChanged(nameof(HasPrefsLoadError));
+        OnPropertyChanged(nameof(HasPrefsBaseline));
+        NotifyCamerasStatusChanged();
+        NotifyGateEmailStatusChanged();
+        NotifyRowVersionsChanged();
+    }
 
     private void AttachResources(GateResources next)
     {
         _activeResources.Prefs.BaselineChanged -= OnPrefsBaselineChanged;
         _activeResources.Login.BaselineChanged -= OnLoginBaselineChanged;
+        DetachCameraAndEmailHandlers();
         _activeResources = next;
         if (_resourcesAttached)
         {
             _activeResources.Prefs.BaselineChanged += OnPrefsBaselineChanged;
             _activeResources.Login.BaselineChanged += OnLoginBaselineChanged;
+            _camerasBaselineHandler = snapshot =>
+                ViewModelSyncHelper.PostToContext(_syncContext, () =>
+                {
+                    if (ReferenceEquals(_activeResources, next))
+                    {
+                        ApplyCamerasSnapshot(snapshot);
+                    }
+                });
+            _gateEmailBaselineHandler = snapshot =>
+                ViewModelSyncHelper.PostToContext(_syncContext, () =>
+                {
+                    if (ReferenceEquals(_activeResources, next))
+                    {
+                        ApplyGateEmailSnapshot(snapshot);
+                    }
+                });
+            _activeResources.Cameras.BaselineChanged += _camerasBaselineHandler;
+            _activeResources.GateEmail.BaselineChanged += _gateEmailBaselineHandler;
         }
     }
 
@@ -477,14 +551,14 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         return IntersectWithOpenableIfUnstored(set);
     }
 
-    private bool IsPortalFieldEditable(string key, GatePrefsDto? prefsOverride)
+    private bool IsPortalFieldEditable(string key)
     {
         if (key == "enabled")
         {
             return true;
         }
 
-        var portal = (prefsOverride ?? Prefs)?.ResidentPortal;
+        var portal = Prefs?.ResidentPortal;
         var enabled = PortalDraft.TryGetEdit("enabled", out var enDraft)
             ? bool.TryParse(enDraft, out var enParsed) && enParsed
             : portal?.Enabled == true;
@@ -524,8 +598,6 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         return true;
     }
 
-    private bool IsPortalFieldEditable(string key) => IsPortalFieldEditable(key, null);
-
     private static readonly HashSet<string> BuzzRelaysKeySet = new(StringComparer.Ordinal) { "buzzRelays" };
 
     public void SetPortalField(string key, string value)
@@ -537,19 +609,14 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         var keepWhenEqual = key == "buzzRelays" && Prefs?.ResidentPortal?.BuzzRelays is null;
         PortalDraft.SetEdit(key, value ?? string.Empty, GetSavedPortalField(key, Prefs?.ResidentPortal), keepWhenEqual);
-        PortalDraft.PruneLocked(IsPortalFieldEditable);
     }
 
     private int ReconcilePortalDraft(GatePrefsDto prefs)
     {
-        // Reconcile saved changes first so the effective enabled/buzzEnabled values reflect the
-        // reloaded snapshot before pruning fields that became locked/hidden.
         var preserve = prefs.ResidentPortal?.BuzzRelays is null ? BuzzRelaysKeySet : null;
-        var dropped = PortalDraft.ReconcileWithSaved(
+        return PortalDraft.ReconcileWithSaved(
             key => GetSavedPortalField(key, prefs.ResidentPortal),
             preserveKeys: preserve);
-        dropped += PortalDraft.PruneLocked(key => IsPortalFieldEditable(key, prefs));
-        return dropped;
     }
 
     /// <summary>Saves only edited, currently editable Resident Portal fields.</summary>
@@ -560,8 +627,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        PortalDraft.PruneLocked(IsPortalFieldEditable);
-        var submitted = PortalDraft.BeginSubmit();
+        var submitted = PortalDraft.BeginSubmit(IsPortalFieldEditable);
         var resultingEnabled = GetEffectivePortalBool("enabled");
         var resultingBuzz = GetEffectivePortalBool("buzzEnabled");
         var mustPersistBuzzRelays = Prefs?.ResidentPortal?.BuzzRelays is null
@@ -667,11 +733,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     public IReadOnlyList<AlertRecipientRow> GetVisibleAlertRecipientRows() =>
         [.. AlertRecipientRows.Where(r => !r.IsRemoved)];
 
-    private bool IsAlertFieldEditable(string key, GatePrefsDto? prefsOverride)
+    private bool IsAlertFieldEditable(string key)
     {
         if (key is "repeatedDenied.threshold" or "repeatedDenied.windowMinutes")
         {
-            var alerts = (prefsOverride ?? Prefs)?.Alerts;
+            var alerts = Prefs?.Alerts;
             return AlertsDraft.TryGetEdit("repeatedDenied.enabled", out var enDraft)
                 ? bool.TryParse(enDraft, out var enParsed) && enParsed
                 : alerts?.RepeatedDenied.Enabled == true;
@@ -679,8 +745,6 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         return true;
     }
-
-    private bool IsAlertFieldEditable(string key) => IsAlertFieldEditable(key, null);
 
     public void SetAlertRuleField(string key, string value)
     {
@@ -690,7 +754,6 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
 
         AlertsDraft.SetEdit(key, value ?? string.Empty, GetSavedAlertField(key, Prefs?.Alerts));
-        AlertsDraft.PruneLocked(IsAlertFieldEditable);
     }
 
     /// <summary>
@@ -951,12 +1014,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         return dropped;
     }
 
-    private int ReconcileAlertsDraft(GatePrefsDto prefs)
-    {
-        var dropped = AlertsDraft.ReconcileWithSaved(key => GetSavedAlertField(key, prefs.Alerts));
-        dropped += AlertsDraft.PruneLocked(key => IsAlertFieldEditable(key, prefs));
-        return dropped;
-    }
+    private int ReconcileAlertsDraft(GatePrefsDto prefs) =>
+        AlertsDraft.ReconcileWithSaved(key => GetSavedAlertField(key, prefs.Alerts));
 
     /// <summary>Saves edited alert rule fields and email-keyed recipient changes merged over the current baseline.</summary>
     public async Task SaveAlertEditsAsync(CancellationToken ct = default)
@@ -966,8 +1025,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        AlertsDraft.PruneLocked(IsAlertFieldEditable);
-        var submitted = AlertsDraft.BeginSubmit();
+        var submitted = AlertsDraft.BeginSubmit(IsAlertFieldEditable);
         var hasDirtyRecipients = AlertRecipientRows.Any(r => r.IsDirty);
         if (submitted.Count == 0 && !hasDirtyRecipients)
         {
@@ -1586,7 +1644,22 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
     }
 
-    public bool CanSaveGateEmail => IsAdmin && !EmailBusy && !EmailTestBusy;
+    public string? GateEmailLoadError => _activeResources.GateEmail.LoadError;
+
+    public bool HasLoadedGateEmail => _activeResources.GateEmail.HasBaseline;
+
+    public bool HasGateEmailLoadError => !string.IsNullOrWhiteSpace(_activeResources.GateEmail.LoadError);
+
+    public bool CanSaveGateEmail =>
+        IsAdmin && !EmailBusy && !EmailTestBusy && HasLoadedGateEmail && !HasGateEmailLoadError;
+
+    public string? CamerasLoadError => _activeResources.Cameras.LoadError;
+
+    public bool HasLoadedCameras => _activeResources.Cameras.HasBaseline;
+
+    public bool HasCamerasLoadError => !string.IsNullOrWhiteSpace(_activeResources.Cameras.LoadError);
+
+    public bool CanSaveCameras => !IsBusy && HasLoadedCameras && !HasCamerasLoadError;
 
     public bool CanTestGateEmail =>
         IsAdmin
@@ -1702,9 +1775,33 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             GateLogin = null;
         }
 
+        if (_activeResources.Cameras.Snapshot is { } currentCameras)
+        {
+            LastCameraTest = null;
+            ApplyCamerasSnapshot(currentCameras);
+        }
+        else
+        {
+            Cameras = null;
+            LastCameraTest = null;
+        }
+
+        if (_activeResources.GateEmail.Snapshot is { } currentEmail)
+        {
+            EmailStatusMessage = null;
+            EmailStatusIsError = false;
+            ApplyGateEmailSnapshot(currentEmail);
+        }
+        else
+        {
+            ResetGateEmailLocalState();
+        }
+
         OnPropertyChanged(nameof(LoginBaselineError));
         OnPropertyChanged(nameof(PrefsLoadError));
         OnPropertyChanged(nameof(HasPrefsLoadError));
+        NotifyCamerasStatusChanged();
+        NotifyGateEmailStatusChanged();
     }
 
     public GateLoginDraftState LoginDraft { get; } = new();
@@ -1766,12 +1863,6 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         {
             LoginDraft.SetSupportsMemPlus(SupportsMemPlus);
             SurfaceDroppedLoginEditsNotice();
-        }
-
-        var portalDropped = PortalDraft.PruneLocked(IsPortalFieldEditable);
-        if (portalDropped > 0)
-        {
-            PortalDroppedEditsNotice = "Some unsaved settings edits were cleared because they can no longer be edited.";
         }
 
         GateConfigDraft.PruneLocked(IsGateConfigFieldEditable);
@@ -2233,12 +2324,6 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         var listChanged = !OpenableRelays.SequenceEqual(nextRelays);
         HasLoadedOpenableRelays = nextLoaded;
         OpenableRelays = nextRelays;
-        var portalDropped = PortalDraft.PruneLocked(IsPortalFieldEditable);
-        if (portalDropped > 0)
-        {
-            PortalDroppedEditsNotice = "Some unsaved settings edits were cleared because they can no longer be edited.";
-        }
-
         if (loadedChanged)
         {
             OnPropertyChanged(nameof(HasLoadedOpenableRelays));
@@ -2600,6 +2685,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         _loadedGatePhone = null;
         _loadedSession = default;
         _loadScope.CancelActive();
+        _activeResources.Cameras.Reset(GatePhone);
+        _activeResources.GateEmail.Reset(GatePhone);
         IsLoading = false;
         ClearDkCloudDiscovery();
         ResetSelectedConnTypeCapabilities();
@@ -2615,10 +2702,15 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         DeviceAssociationDroppedEditsNotice = null;
         LoginDroppedEditsNotice = null;
         Prefs = _activeResources.Prefs.Data;
+        Cameras = null;
+        LastCameraTest = null;
+        ResetGateEmailLocalState();
         NotifyRowVersionsChanged();
         OnPropertyChanged(nameof(LoginBaselineError));
         OnPropertyChanged(nameof(PrefsLoadError));
         OnPropertyChanged(nameof(HasPrefsLoadError));
+        NotifyCamerasStatusChanged();
+        NotifyGateEmailStatusChanged();
     }
 
     /// <summary>Refreshes only <c>GET /api/gates/{phone}/prefs</c> through <see cref="PrefsResource"/>.</summary>
@@ -2656,6 +2748,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             expectedRevision: basedOn);
         return SaveGateLoginAsync(req, ct);
     }
+
+    /// <summary>Returns true when <paramref name="gatePhone"/> has already completed a load for the active session.</summary>
+    public bool IsLoadedForGate(string gatePhone) =>
+        string.Equals(_loadedGatePhone, gatePhone, StringComparison.Ordinal)
+        && _loadedSession == _api.CurrentSessionIdentity;
 
     [RelayCommand]
     public Task LoadAsync(string? phone = null, CancellationToken ct = default) =>
@@ -2701,7 +2798,33 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             DomainInput = string.Empty;
             DomainError = null;
             DomainStatusMessage = null;
-            ResetGateEmailLocalState();
+            if (_loadedSession != default && _loadedSession != session)
+            {
+                _activeResources.Cameras.Reset(targetPhone);
+                _activeResources.GateEmail.Reset(targetPhone);
+            }
+
+            if (_activeResources.Cameras.Snapshot is { } cachedCameras)
+            {
+                ApplyCamerasSnapshot(cachedCameras);
+            }
+            else
+            {
+                Cameras = null;
+            }
+
+            LastCameraTest = null;
+            if (_activeResources.GateEmail.Snapshot is { } cachedEmail)
+            {
+                ApplyGateEmailSnapshot(cachedEmail);
+            }
+            else
+            {
+                ResetGateEmailLocalState();
+            }
+
+            NotifyCamerasStatusChanged();
+            NotifyGateEmailStatusChanged();
             ClearDkCloudDiscovery();
             ResetSelectedConnTypeCapabilities();
             GateLogin = null;
@@ -2731,7 +2854,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 ? TryApiCallAsync(() => _api.ListGateShareInvitesAsync(targetPhone, loadToken), loadToken)
                 : Task.FromResult<ShareInvitesResponse?>(null);
             var prefsTask = _activeResources.Prefs.LoadWithStatusAsync(loadToken);
-            var camerasTask = TryApiCallAsync(() => _api.GetCamerasAsync(targetPhone, loadToken), loadToken);
+            var camerasTask = _activeResources.Cameras.LoadWithStatusAsync(loadToken);
             var apiKeysTask = TryApiCallAsync(() => _api.GetApiKeysAsync(targetPhone, loadToken), loadToken);
             var versionTask = TryApiCallAsync(() => _api.GetVersionAsync(loadToken), loadToken);
             var webhooksTask = TryApiCallAsync(() => _api.GetWebhooksAsync(targetPhone, loadToken), loadToken);
@@ -2746,8 +2869,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 ? TryApiCallAsync(() => _api.GetGateDomainAsync(targetPhone, loadToken), loadToken)
                 : Task.FromResult<GateDomainReply?>(null);
             var emailTask = IsAdmin
-                ? TryApiCallAsync(() => _api.GetGateEmailAsync(targetPhone, loadToken), loadToken)
-                : Task.FromResult<GateEmailSettingsReply?>(null);
+                ? _activeResources.GateEmail.LoadWithStatusAsync(loadToken)
+                : Task.FromResult(ResourceLoadStatus.Superseded);
 
             await Task.WhenAll(
                 loginTask,
@@ -2792,7 +2915,14 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             OnPropertyChanged(nameof(PrefsLoadError));
             OnPropertyChanged(nameof(HasPrefsLoadError));
 
-            Cameras = camerasTask.Result?.Settings;
+            if (camerasTask.Result == ResourceLoadStatus.Loaded
+                && !_resourcesAttached
+                && _activeResources.Cameras.Snapshot is { } cs)
+            {
+                ApplyCamerasSnapshot(cs);
+            }
+
+            NotifyCamerasStatusChanged();
             if (residentsTask.Result is { DirDigits: > 0 } resReply)
             {
                 DirDigits = resReply.DirDigits;
@@ -2819,14 +2949,26 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 ApplyGateSsoList(ssoTask.Result);
                 GateDomain = domainTask.Result;
                 DomainInput = GateDomain?.Domain?.Domain ?? string.Empty;
-                ApplyGateEmailSettings(emailTask.Result);
+                if (emailTask.Result == ResourceLoadStatus.Loaded
+                    && !_resourcesAttached
+                    && _activeResources.GateEmail.Snapshot is { } es)
+                {
+                    ApplyGateEmailSnapshot(es);
+                }
+
+                NotifyGateEmailStatusChanged();
             }
             else
             {
                 ApplyGateSsoList(null);
                 GateDomain = null;
                 DomainInput = string.Empty;
-                ApplyGateEmailSettings(null);
+                if (IsCurrentGateSession(targetPhone, session))
+                {
+                    _activeResources.GateEmail.Reset(targetPhone);
+                    ApplyGateEmailSettings(null);
+                    NotifyGateEmailStatusChanged();
+                }
             }
 
             _loadedGatePhone = targetPhone;
@@ -3377,6 +3519,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
+        var targetPhone = GatePhone;
+        var session = _api.CurrentSessionIdentity;
         IsBusy = true;
         ErrorMessage = null;
         BannerMessage = null;
@@ -3384,13 +3528,18 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         try
         {
             var reply = await _api.ShareGateAsync(
-                GatePhone,
+                targetPhone,
                 new ShareGateRequest(username.Trim(), role.Trim()),
                 ct);
+            if (!IsCurrentGateSession(targetPhone, session))
+            {
+                return;
+            }
+
             ReplaceUsers(reply.Users);
             if (reply.Invited)
             {
-                await HandlePendingShareInviteAsync(reply.ShareInvite, ct);
+                await HandlePendingShareInviteAsync(targetPhone, session, reply.ShareInvite, ct);
             }
             else
             {
@@ -3399,7 +3548,10 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorMessage = FormatUserMutationError(ex);
+            if (IsCurrentGateSession(targetPhone, session))
+            {
+                ErrorMessage = FormatUserMutationError(ex);
+            }
         }
         finally
         {
@@ -3479,6 +3631,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             };
         }
 
+        var targetPhone = GatePhone;
+        var session = _api.CurrentSessionIdentity;
         IsBusy = true;
         ErrorMessage = null;
         BannerMessage = null;
@@ -3486,11 +3640,34 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            var reply = await _api.UpdateGateUserAsync(GatePhone, trimmed, payload, ct);
+            var reply = await _api.UpdateGateUserAsync(targetPhone, trimmed, payload, ct);
+            if (!IsCurrentGateSession(targetPhone, session))
+            {
+                return null;
+            }
+
             ReplaceUsers(reply.Users);
+            if (IsAdmin)
+            {
+                var refreshedSso = await TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(targetPhone, ct), ct);
+                if (!IsCurrentGateSession(targetPhone, session))
+                {
+                    return null;
+                }
+
+                if (refreshedSso is not null)
+                {
+                    ApplyGateSsoList(refreshedSso);
+                }
+            }
+
             if (reply.Invited)
             {
-                await HandlePendingShareInviteAsync(reply.ShareInvite, ct);
+                await HandlePendingShareInviteAsync(targetPhone, session, reply.ShareInvite, ct);
+                if (!IsCurrentGateSession(targetPhone, session))
+                {
+                    return null;
+                }
             }
             else
             {
@@ -3506,7 +3683,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorMessage = FormatUserMutationError(ex);
+            if (IsCurrentGateSession(targetPhone, session))
+            {
+                ErrorMessage = FormatUserMutationError(ex);
+            }
+
             return null;
         }
         finally
@@ -3996,22 +4177,63 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return null;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
+        var owner = _activeResources;
+        var targetPhone = GatePhone;
+        var session = _api.CurrentSessionIdentity;
+
+        if (!owner.Cameras.HasBaseline || !string.IsNullOrWhiteSpace(owner.Cameras.LoadError))
+        {
+            ErrorMessage = "Cannot save camera settings until the current configuration is loaded. Retry loading first.";
+            return null;
+        }
 
         try
         {
-            var reply = await _api.SaveCamerasAsync(GatePhone, request, ct);
-            Cameras = reply.Settings ?? (await _api.GetCamerasAsync(GatePhone, ct)).Settings;
+            IsBusy = true;
+            ErrorMessage = null;
+            BannerMessage = null;
+
+            var result = await owner.SaveCamerasAsync(request, ct: ct);
+            if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
+            {
+                return null;
+            }
+
+            if (!result.Succeeded)
+            {
+                ErrorMessage = result.ErrorMessage;
+                NotifyCamerasStatusChanged();
+                return null;
+            }
+
+            if (result.Reply?.Settings is null)
+            {
+                var reloadStatus = await owner.Cameras.LoadAfterOwnSaveAsync(ct: ct);
+                if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
+                {
+                    return null;
+                }
+
+                if (reloadStatus != ResourceLoadStatus.Loaded)
+                {
+                    NotifyCamerasStatusChanged();
+                    var detail = owner.Cameras.LoadError;
+                    ErrorMessage = string.IsNullOrWhiteSpace(detail)
+                        ? "Camera settings were saved, but the latest values could not be loaded."
+                        : $"Camera settings were saved, but the latest values could not be loaded. {detail}";
+                    return null;
+                }
+            }
+
+            if (!_resourcesAttached && owner.Cameras.Snapshot is { } saved)
+            {
+                ApplyCamerasSnapshot(saved);
+            }
+
+            NotifyCamerasStatusChanged();
             BannerMessage = "Camera settings saved. Use Test to verify channels.";
             CameraDataChanged?.Invoke(this, EventArgs.Empty);
             return Cameras;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            return null;
         }
         finally
         {
@@ -4026,13 +4248,20 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return null;
         }
 
+        var targetPhone = GatePhone;
+        var session = _api.CurrentSessionIdentity;
         IsBusy = true;
         ErrorMessage = null;
         BannerMessage = null;
 
         try
         {
-            var reply = await _api.TestCamerasAsync(GatePhone, null, ct);
+            var reply = await _api.TestCamerasAsync(targetPhone, null, ct);
+            if (!IsCurrentGateSession(targetPhone, session))
+            {
+                return null;
+            }
+
             LastCameraTest = reply;
             var results = reply.Results ?? reply.Channels ?? [];
             var okCount = results.Count(r => r.Ok);
@@ -4053,7 +4282,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (IsCurrentGateSession(targetPhone, session))
+            {
+                ErrorMessage = ex.Message;
+            }
+
             return null;
         }
         finally
@@ -4069,23 +4302,39 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return false;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
+        var owner = _activeResources;
+        var targetPhone = GatePhone;
+        var session = _api.CurrentSessionIdentity;
 
         try
         {
-            await _api.DeleteCamerasAsync(GatePhone, ct);
-            Cameras = null;
+            IsBusy = true;
+            ErrorMessage = null;
+            BannerMessage = null;
+
+            var result = await owner.DeleteCamerasAsync(ct: ct);
+            if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
+            {
+                return false;
+            }
+
+            if (!result.Succeeded)
+            {
+                ErrorMessage = result.ErrorMessage;
+                NotifyCamerasStatusChanged();
+                return false;
+            }
+
+            if (!_resourcesAttached && owner.Cameras.Snapshot is { } deleted)
+            {
+                ApplyCamerasSnapshot(deleted);
+            }
+
+            NotifyCamerasStatusChanged();
             LastCameraTest = null;
             BannerMessage = "Camera settings removed. Saved snapshots were kept.";
             GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
             return true;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            return false;
         }
         finally
         {
@@ -4758,10 +5007,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             }
 
             var claim = string.IsNullOrWhiteSpace(req.RoleMap.Claim) ? null : req.RoleMap.Claim.Trim();
-            if (claim is not null || cleanMap.Count > 0)
-            {
-                normalizedRoleMap = new GateSsoRoleMapDto(claim, cleanMap);
-            }
+            normalizedRoleMap = new GateSsoRoleMapDto(claim, cleanMap);
         }
 
         var normalizedReq = new GateSsoWriteRequest(
@@ -4772,7 +5018,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             allowedDomains: domains,
             autoCreate: req.AutoCreate,
             roleMap: normalizedRoleMap,
-            strongAcrs: strongAcrs is { Count: > 0 } ? strongAcrs : null,
+            strongAcrs: strongAcrs,
             maxAgeHours: Math.Clamp(req.MaxAgeHours, 0, 720),
             passwords: req.Passwords,
             defaultForNew: req.DefaultForNew,
@@ -5174,6 +5420,110 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         return dotIndex > 0 && dotIndex < domain.Length - 1 && !trimmed.Any(char.IsWhiteSpace);
     }
 
+    private bool IsCurrentGateSession(string gatePhone, (string? ServerUrl, string? Token) session) =>
+        string.Equals(GatePhone, gatePhone, StringComparison.Ordinal)
+        && _api.CurrentSessionIdentity == session;
+
+    private void ApplyCamerasSnapshot(ResourceSnapshot<CameraResourceData> snapshot)
+    {
+        Cameras = snapshot.Data.Settings;
+        NotifyCamerasStatusChanged();
+    }
+
+    private void ApplyGateEmailSnapshot(ResourceSnapshot<GateEmailSettingsReply> snapshot)
+    {
+        if (!ReferenceEquals(_displayedGateEmail, snapshot.Data))
+        {
+            ApplyGateEmailSettings(snapshot.Data);
+        }
+
+        NotifyGateEmailStatusChanged();
+    }
+
+    private void NotifyCamerasStatusChanged()
+    {
+        OnPropertyChanged(nameof(HasLoadedCameras));
+        OnPropertyChanged(nameof(CamerasLoadError));
+        OnPropertyChanged(nameof(HasCamerasLoadError));
+        OnPropertyChanged(nameof(CanSaveCameras));
+    }
+
+    private void NotifyGateEmailStatusChanged()
+    {
+        OnPropertyChanged(nameof(HasLoadedGateEmail));
+        OnPropertyChanged(nameof(GateEmailLoadError));
+        OnPropertyChanged(nameof(HasGateEmailLoadError));
+        OnPropertyChanged(nameof(CanSaveGateEmail));
+    }
+
+    /// <summary>Refreshes only <c>GET /api/gates/{phone}/email</c> so Retry clears load errors without discarding other tabs.</summary>
+    public async Task<bool> RefreshGateEmailAsync(CancellationToken ct = default)
+    {
+        if (!IsAdmin || string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return false;
+        }
+
+        var owner = _activeResources;
+        var targetPhone = GatePhone;
+        var session = _api.CurrentSessionIdentity;
+        var status = await owner.GateEmail.LoadWithStatusAsync(ct);
+        if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
+        {
+            return false;
+        }
+
+        if (status == ResourceLoadStatus.Loaded)
+        {
+            await ViewModelSyncHelper.InvokeOnContextAsync(_syncContext, () =>
+            {
+                if (ReferenceEquals(_activeResources, owner)
+                    && IsCurrentGateSession(targetPhone, session)
+                    && owner.GateEmail.Snapshot is { } current)
+                {
+                    ApplyGateEmailSnapshot(current);
+                }
+            });
+        }
+
+        NotifyGateEmailStatusChanged();
+        return status == ResourceLoadStatus.Loaded;
+    }
+
+    /// <summary>Refreshes only <c>GET /api/gates/{phone}/cameras</c> so Retry clears load errors without discarding other tabs.</summary>
+    public async Task<bool> RefreshCamerasAsync(CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(GatePhone))
+        {
+            return false;
+        }
+
+        var owner = _activeResources;
+        var targetPhone = GatePhone;
+        var session = _api.CurrentSessionIdentity;
+        var status = await owner.Cameras.LoadWithStatusAsync(ct);
+        if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
+        {
+            return false;
+        }
+
+        if (status == ResourceLoadStatus.Loaded)
+        {
+            await ViewModelSyncHelper.InvokeOnContextAsync(_syncContext, () =>
+            {
+                if (ReferenceEquals(_activeResources, owner)
+                    && IsCurrentGateSession(targetPhone, session)
+                    && owner.Cameras.Snapshot is { } current)
+                {
+                    ApplyCamerasSnapshot(current);
+                }
+            });
+        }
+
+        NotifyCamerasStatusChanged();
+        return status == ResourceLoadStatus.Loaded;
+    }
+
     private void ResetGateEmailLocalState()
     {
         EmailStatusMessage = null;
@@ -5183,6 +5533,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     private void ApplyGateEmailSettings(GateEmailSettingsReply? reply)
     {
+        _displayedGateEmail = reply;
         _suppressEmailPortAutoAdjust = true;
         try
         {
@@ -5212,6 +5563,13 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     {
         if (!IsAdmin || EmailBusy || EmailTestBusy || string.IsNullOrWhiteSpace(GatePhone))
         {
+            return null;
+        }
+
+        if (!HasLoadedGateEmail || HasGateEmailLoadError)
+        {
+            EmailStatusIsError = true;
+            EmailStatusMessage = "Cannot save outbound email settings until the current configuration is loaded. Retry loading first.";
             return null;
         }
 
@@ -5284,25 +5642,41 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         var request = new UpdateGateEmailRequest(mode, fromName, replyTo, smtpRequest);
 
-        EmailBusy = true;
-        EmailStatusMessage = null;
-        EmailStatusIsError = false;
+        var owner = _activeResources;
+        var targetPhone = GatePhone;
+        var session = _api.CurrentSessionIdentity;
 
         try
         {
-            var reply = await _api.UpdateGateEmailAsync(GatePhone, request, ct);
-            ApplyGateEmailSettings(reply);
+            EmailBusy = true;
+            EmailStatusMessage = null;
+            EmailStatusIsError = false;
+
+            var result = await owner.SaveGateEmailAsync(request, ct: ct);
+            if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
+            {
+                return null;
+            }
+
+            if (!result.Succeeded || result.Reply is not { } reply)
+            {
+                EmailStatusIsError = true;
+                EmailStatusMessage = result.ErrorMessage;
+                NotifyGateEmailStatusChanged();
+                return null;
+            }
+
+            if (!_resourcesAttached && owner.GateEmail.Snapshot is { } saved)
+            {
+                ApplyGateEmailSnapshot(saved);
+            }
+
+            NotifyGateEmailStatusChanged();
             EmailStatusIsError = false;
             EmailStatusMessage = string.Equals(reply.Mode, "smtp", StringComparison.OrdinalIgnoreCase)
                 ? "Custom SMTP settings saved."
                 : "Outbound email settings saved.";
             return reply;
-        }
-        catch (Exception ex)
-        {
-            EmailStatusIsError = true;
-            EmailStatusMessage = ex.Message;
-            return null;
         }
         finally
         {
@@ -5332,13 +5706,20 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return null;
         }
 
+        var targetPhone = GatePhone;
+        var session = _api.CurrentSessionIdentity;
         EmailTestBusy = true;
         EmailStatusMessage = null;
         EmailStatusIsError = false;
 
         try
         {
-            var reply = await _api.TestGateEmailAsync(GatePhone, ct);
+            var reply = await _api.TestGateEmailAsync(targetPhone, ct);
+            if (!IsCurrentGateSession(targetPhone, session))
+            {
+                return null;
+            }
+
             if (reply.Ok)
             {
                 if (!string.IsNullOrWhiteSpace(reply.TestedAt))
@@ -5367,8 +5748,12 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            EmailStatusIsError = true;
-            EmailStatusMessage = ex.Message;
+            if (IsCurrentGateSession(targetPhone, session))
+            {
+                EmailStatusIsError = true;
+                EmailStatusMessage = ex.Message;
+            }
+
             return null;
         }
         finally
@@ -5385,38 +5770,59 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return false;
         }
 
-        EmailBusy = true;
-        EmailStatusMessage = null;
-        EmailStatusIsError = false;
+        var owner = _activeResources;
+        var targetPhone = GatePhone;
+        var session = _api.CurrentSessionIdentity;
 
         try
         {
-            var reply = await _api.DeleteGateEmailAsync(GatePhone, ct);
-            if (reply.Email is not null)
+            EmailBusy = true;
+            EmailStatusMessage = null;
+            EmailStatusIsError = false;
+
+            var result = await owner.ResetGateEmailAsync(ct: ct);
+            if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
             {
-                ApplyGateEmailSettings(reply.Email);
-            }
-            else
-            {
-                var refreshed = await TryApiCallAsync(() => _api.GetGateEmailAsync(GatePhone, ct), ct);
-                ApplyGateEmailSettings(
-                    refreshed ?? new GateEmailSettingsReply
-                    {
-                        Mode = "default",
-                        PlatformEmailEnabled = EmailPlatformEnabled,
-                        PlatformFromAddress = EmailPlatformFromAddress,
-                    });
+                return false;
             }
 
+            if (!result.Succeeded || result.Reply is not { } reply)
+            {
+                EmailStatusIsError = true;
+                EmailStatusMessage = result.ErrorMessage;
+                NotifyGateEmailStatusChanged();
+                return false;
+            }
+
+            if (reply.Email is null)
+            {
+                var reloadStatus = await owner.GateEmail.LoadAfterOwnSaveAsync(ct: ct);
+                if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
+                {
+                    return false;
+                }
+
+                if (reloadStatus != ResourceLoadStatus.Loaded)
+                {
+                    NotifyGateEmailStatusChanged();
+                    EmailStatusIsError = true;
+                    var detail = owner.GateEmail.LoadError;
+                    EmailStatusMessage = string.IsNullOrWhiteSpace(detail)
+                        ? "Outbound email was reset, but the latest values could not be loaded."
+                        : $"Outbound email was reset, but the latest values could not be loaded. {detail}";
+                    return false;
+                }
+            }
+
+            if (!_resourcesAttached && owner.GateEmail.Snapshot is { } saved)
+            {
+                ApplyGateEmailSnapshot(saved);
+            }
+
+            NotifyGateEmailStatusChanged();
             EmailStatusIsError = false;
             EmailStatusMessage = "Outbound email reset to platform default.";
             return reply.Ok;
-        }
-        catch (Exception ex)
-        {
-            EmailStatusIsError = true;
-            EmailStatusMessage = ex.Message;
-            return false;
         }
         finally
         {
@@ -5449,21 +5855,42 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return false;
         }
 
+        var owner = _activeResources;
+        var targetPhone = GatePhone;
+        var session = _api.CurrentSessionIdentity;
         IsBusy = true;
         ErrorMessage = null;
         BannerMessage = null;
 
         try
         {
-            await _api.DeleteGateDataAsync(GatePhone, ct);
+            await _api.DeleteGateDataAsync(targetPhone, ct);
+            owner.Cameras.Reset(targetPhone);
+            owner.GateEmail.Reset(targetPhone);
+            if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
+            {
+                return true;
+            }
+
+            _loadScope.CancelActive();
+            IsLoading = false;
             _loadedGatePhone = null;
             _loadedSession = default;
+            Cameras = null;
+            LastCameraTest = null;
+            ResetGateEmailLocalState();
+            NotifyCamerasStatusChanged();
+            NotifyGateEmailStatusChanged();
             BannerMessage = "Local gate data deleted.";
             return true;
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (ReferenceEquals(_activeResources, owner) && IsCurrentGateSession(targetPhone, session))
+            {
+                ErrorMessage = ex.Message;
+            }
+
             return false;
         }
         finally
@@ -5475,9 +5902,18 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     private void ReplaceUsers(IReadOnlyList<GateUserDto> users) =>
         ViewModelSyncHelper.SafeReplace(_syncLock, GateUsers, users);
 
-    private async Task HandlePendingShareInviteAsync(GateShareInvite? createdInvite, CancellationToken ct)
+    private async Task HandlePendingShareInviteAsync(
+        string targetPhone,
+        (string? ServerUrl, string? Token) session,
+        GateShareInvite? createdInvite,
+        CancellationToken ct)
     {
-        var invitesReply = await TryApiCallAsync(() => _api.ListGateShareInvitesAsync(GatePhone, ct), ct);
+        var invitesReply = await TryApiCallAsync(() => _api.ListGateShareInvitesAsync(targetPhone, ct), ct);
+        if (!IsCurrentGateSession(targetPhone, session))
+        {
+            return;
+        }
+
         if (invitesReply is not null)
         {
             ReplacePendingShareInvites(invitesReply.Invites);

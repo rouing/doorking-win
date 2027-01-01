@@ -340,7 +340,6 @@ public sealed partial class GatePickerViewModel : ObservableObject
         OnPropertyChanged(nameof(AvailableSerialBauds));
         OnPropertyChanged(nameof(SupportsMemPlus));
         OnPropertyChanged(nameof(CanUseAddGateDkCloud));
-        ClearAddGateDkCloudDiscovery();
 
         GateCapabilitiesReply reply;
         try
@@ -439,7 +438,10 @@ public sealed partial class GatePickerViewModel : ObservableObject
     /// Returns the request with the fields that do not apply to its connection type removed and blanks turned
     /// into nulls (a blank phone number lets the server allocate the gate key).
     /// </summary>
-    public static AddGateRequest NormalizeAddGateRequest(AddGateRequest request, bool supportsMemPlus = true)
+    public static AddGateRequest NormalizeAddGateRequest(
+        AddGateRequest request,
+        bool supportsMemPlus = true,
+        bool supportsDkCloud = true)
     {
         ArgumentNullException.ThrowIfNull(request);
         static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
@@ -447,6 +449,7 @@ public sealed partial class GatePickerViewModel : ObservableObject
         var systemFamily = SystemFamilies.Normalize(request.SystemFamily);
         var connType = ConnTypeHelper.Normalize(request.ConnType);
         var boardModel = Blank(request.BoardModel);
+        var dkCloudEnabled = supportsDkCloud && request.DkCloudEnabled == true;
         var normalized = request with
         {
             SystemFamily = systemFamily,
@@ -456,6 +459,8 @@ public sealed partial class GatePickerViewModel : ObservableObject
             BoardModel = boardModel,
             BoardRevision = boardModel is null ? null : Blank(request.BoardRevision),
             MemPlus = supportsMemPlus ? Blank(request.MemPlus) : null,
+            DkCloudEnabled = dkCloudEnabled ? true : null,
+            DkCloudEntrySystemId = dkCloudEnabled ? Blank(request.DkCloudEntrySystemId) : null,
             BridgeDevice = null,
             BridgeClaimCode = null,
             BridgeName = null,
@@ -505,8 +510,6 @@ public sealed partial class GatePickerViewModel : ObservableObject
                 NetPort = null,
                 SerialDevice = null,
                 SerialBaud = null,
-                DkCloudEnabled = request.DkCloudEnabled == true ? true : null,
-                DkCloudEntrySystemId = request.DkCloudEnabled == true ? Blank(request.DkCloudEntrySystemId) : null,
             },
         };
     }
@@ -515,7 +518,7 @@ public sealed partial class GatePickerViewModel : ObservableObject
     public string? GetAddGateValidationError(AddGateRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var normalized = NormalizeAddGateRequest(request, SupportsMemPlus);
+        var normalized = NormalizeAddGateRequest(request, SupportsMemPlus, CanUseAddGateDkCloud);
         var connType = normalized.ConnType;
         var allowedConnTypes = HasAddGateCapabilities ? AddGateCapabilities.AllowedConnTypes : null;
         if (allowedConnTypes is not null && !allowedConnTypes.Contains(connType))
@@ -631,7 +634,7 @@ public sealed partial class GatePickerViewModel : ObservableObject
             return false;
         }
 
-        request = NormalizeAddGateRequest(request, SupportsMemPlus);
+        request = NormalizeAddGateRequest(request, SupportsMemPlus, CanUseAddGateDkCloud);
         IsAddingGate = true;
         ErrorMessage = null;
         BannerMessage = null;

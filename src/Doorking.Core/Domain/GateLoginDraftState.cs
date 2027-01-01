@@ -427,6 +427,26 @@ public sealed class GateLoginDraftState
             Saved?.DkCloudEntrySystemId);
     }
 
+    private bool HasSerialRateTriggerEdit =>
+        _serialBaudEdit is not null
+        || _connTypeEdit is not null
+        || _boardModelEdit is not null
+        || _boardRevisionEdit is not null
+        || _memPlusEdit is not null;
+
+    /// <summary>
+    /// Returns the resolved baud rate when the target or baud was edited for RS-232/local_serial
+    /// and allowed rates exist; otherwise returns <see cref="SerialBaud"/>.
+    /// </summary>
+    public int? GetEffectiveSerialBaud(IReadOnlyList<int>? allowedSerialBauds)
+    {
+        var effectiveConnType = ConnType;
+        var isSerialLink = effectiveConnType == ConnTypes.Rs232 || ConnTypeHelper.IsClient(effectiveConnType);
+        return isSerialLink && HasSerialRateTriggerEdit && allowedSerialBauds is { Count: > 0 }
+            ? ConnTypeHelper.ResolveSerialBaud(allowedSerialBauds, SerialBaud)
+            : SerialBaud;
+    }
+
     /// <summary>Builds a connection-type-scoped patch containing only user edits plus <c>expectedRevision</c>.</summary>
     public GateLoginUpdateRequest BuildUpdateRequest(
         bool selectedConnTypeSupportsDkCloud,
@@ -439,27 +459,10 @@ public sealed class GateLoginDraftState
         var isTcp = effectiveConnType == ConnTypes.NetworkTcp;
         var isRs232 = effectiveConnType == ConnTypes.Rs232;
 
-        int? effectiveSerialBaud = null;
-        if (isRs232 || isClient)
-        {
-            if (allowedSerialBauds is { Count: > 0 })
-            {
-                var resolved = ConnTypeHelper.ResolveSerialBaud(allowedSerialBauds, SerialBaud);
-                var savedBaud = Saved?.SerialBaud;
-                var rateChanged = _serialBaudEdit is not null
-                    || _connTypeEdit is not null
-                    || _boardModelEdit is not null
-                    || _boardRevisionEdit is not null
-                    || _memPlusEdit is not null
-                    || savedBaud is null
-                    || !allowedSerialBauds.Contains(savedBaud.Value);
-                effectiveSerialBaud = rateChanged ? resolved : _serialBaudEdit?.Value;
-            }
-            else
-            {
-                effectiveSerialBaud = _serialBaudEdit?.Value;
-            }
-        }
+        int? effectiveSerialBaud = (isRs232 || isClient)
+            && (_serialBaudEdit is not null || (HasSerialRateTriggerEdit && allowedSerialBauds is { Count: > 0 }))
+            ? GetEffectiveSerialBaud(allowedSerialBauds)
+            : null;
 
         var savedCloudEnabled = Saved?.DkCloudEnabled == true;
         bool? dkCloudEnabledPatch = null;

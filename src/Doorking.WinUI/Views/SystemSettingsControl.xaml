@@ -2228,6 +2228,23 @@
 
                                     <StackPanel Spacing="12">
                                         <InfoBar
+                                            x:Name="EmailLoadErrorInfoBar"
+                                            AutomationProperties.AutomationId="SysEmailLoadErrorInfoBar"
+                                            Severity="Error"
+                                            IsClosable="False"
+                                            IsOpen="{x:Bind HasGateEmailLoadError, Mode=OneWay}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasGateEmailLoadError), Mode=OneWay}"
+                                            Title="Could not load outbound email settings"
+                                            Message="{x:Bind GateEmailLoadErrorText, Mode=OneWay}">
+                                            <InfoBar.ActionButton>
+                                                <Button
+                                                    AutomationProperties.AutomationId="SysRetryGateEmailLoadButton"
+                                                    Content="Retry"
+                                                    Click="OnRetryGateEmailLoadClick" />
+                                            </InfoBar.ActionButton>
+                                        </InfoBar>
+
+                                        <InfoBar
                                             x:Name="EmailPlatformDisabledInfoBar"
                                             AutomationProperties.AutomationId="SysEmailPlatformDisabledInfoBar"
                                             Severity="Warning"
@@ -3172,6 +3189,22 @@
                     HorizontalAlignment="Stretch"
                     Padding="0,0,0,24">
                     <TextBlock Text="Cameras (Dahua / Amcrest P2P)" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <InfoBar
+                        x:Name="CamerasLoadErrorInfoBar"
+                        AutomationProperties.AutomationId="SysCamerasLoadErrorInfoBar"
+                        Severity="Error"
+                        IsClosable="False"
+                        IsOpen="{x:Bind HasCamerasLoadError, Mode=OneWay}"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasCamerasLoadError), Mode=OneWay}"
+                        Title="Could not load camera settings"
+                        Message="{x:Bind CamerasLoadErrorText, Mode=OneWay}">
+                        <InfoBar.ActionButton>
+                            <Button
+                                AutomationProperties.AutomationId="SysRetryCamerasLoadButton"
+                                Content="Retry"
+                                Click="OnRetryCamerasLoadClick" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
                     <Border Style="{StaticResource DoorkingCardBorderStyle}">
                         <StackPanel Spacing="14">
                             <TextBlock
@@ -3262,6 +3295,7 @@
                                     <ComboBoxItem Content="2" Tag="2" />
                                     <ComboBoxItem Content="3" Tag="3" />
                                     <ComboBoxItem Content="4" Tag="4" />
+                                    <ComboBoxItem Content="5" Tag="5" />
                                     <ComboBoxItem Content="6" Tag="6" />
                                 </ComboBox>
 
@@ -3277,6 +3311,7 @@
                                     <ComboBoxItem Content="2" Tag="2" />
                                     <ComboBoxItem Content="3" Tag="3" />
                                     <ComboBoxItem Content="4" Tag="4" />
+                                    <ComboBoxItem Content="5" Tag="5" />
                                     <ComboBoxItem Content="6" Tag="6" />
                                 </ComboBox>
 
@@ -3330,7 +3365,7 @@
                                     IsOn="True" />
                             </Grid>
 
-                            <!--  Channels (1-8) + Relay filter checkboxes  -->
+                            <!--  Channels (1-64, up to 8 rows) + Relay filter checkboxes  -->
                             <StackPanel Spacing="8">
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
@@ -3339,7 +3374,7 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock
                                         Grid.Column="0"
-                                        Text="Camera Channels (1–8)"
+                                        Text="Camera Channels (1–64, up to 8)"
                                         Style="{StaticResource BodyStrongTextBlockStyle}"
                                         VerticalAlignment="Center" />
                                     <Button
@@ -3361,7 +3396,7 @@
                                     AutomationProperties.AutomationId="SysSaveCamerasButton"
                                     Content="Save Camera Settings"
                                     Style="{StaticResource AccentButtonStyle}"
-                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    IsEnabled="{x:Bind CanSaveCameras, Mode=OneWay}"
                                     Click="OnSaveCamerasClick" />
                                 <Button
                                     x:Name="TestCamerasButton"

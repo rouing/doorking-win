@@ -2629,15 +2629,13 @@ public sealed record ResidentImportRequest
     }
 
     [JsonConstructor]
-    public ResidentImportRequest(List<ResidentEditRequest> rows, string mode = "merge", bool? dryRun = null)
+    public ResidentImportRequest(List<ResidentEditRequest> rows, bool? dryRun = null)
     {
         Rows = rows ?? [];
-        Mode = mode;
         DryRun = dryRun;
     }
 
     public List<ResidentEditRequest> Rows { get; set; } = [];
-    public string Mode { get; set; } = "merge";
     public bool? DryRun { get; set; }
 }
 
@@ -2652,7 +2650,6 @@ public sealed record ResidentImportReply
 {
     public int Added { get; set; }
     public int Updated { get; set; }
-    public int Skipped { get; set; }
     public bool DryRun { get; set; }
     public IReadOnlyList<ResidentImportErrorDto> Errors { get; set; } = [];
     public IReadOnlyList<SendChangeDto> Changes { get; set; } = [];

@@ -462,37 +462,7 @@ public sealed partial class HistoryControl : UserControl, INotifyPropertyChanged
             {
                 foreach (var change in diff.Changes)
                 {
-                    var itemStack = new StackPanel { Spacing = 4 };
-                    var titleBlock = new TextBlock
-                    {
-                        Text = XamlHelpers.FormatSendChangeSummary(change.Label, change.Change),
-                        TextWrapping = TextWrapping.Wrap,
-                    };
-                    if (Application.Current.Resources.TryGetValue("BodyStrongTextBlockStyle", out var strongStyleObj)
-                        && strongStyleObj is Style strongStyle)
-                    {
-                        titleBlock.Style = strongStyle;
-                    }
-
-                    itemStack.Children.Add(titleBlock);
-
-                    foreach (var field in change.Fields)
-                    {
-                        var fieldBlock = new TextBlock
-                        {
-                            Text = XamlHelpers.FormatFieldDiff(field.Field, field.From, field.To),
-                            TextWrapping = TextWrapping.Wrap,
-                        };
-                        if (Application.Current.Resources.TryGetValue("CaptionTextBlockStyle", out var captionStyleObj)
-                            && captionStyleObj is Style captionStyle)
-                        {
-                            fieldBlock.Style = captionStyle;
-                        }
-
-                        itemStack.Children.Add(fieldBlock);
-                    }
-
-                    var border = new Border { Padding = new Thickness(10, 8, 10, 8), Child = itemStack };
+                    var border = new Border { Padding = new Thickness(10, 8, 10, 8), Child = XamlHelpers.BuildChangeBlock(change) };
                     if (Application.Current.Resources.TryGetValue("DoorkingCardBorderStyle", out var cardStyleObj)
                         && cardStyleObj is Style cardStyle)
                     {
