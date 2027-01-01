@@ -367,10 +367,19 @@
                     IsClosable="False"
                     IsOpen="{x:Bind HasCloudRecoveryBanner, Mode=OneWay}"
                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasCloudRecoveryBanner), Mode=OneWay}"
-                    Title="DK Cloud send needs attention"
+                    Title="{x:Bind CloudRecoveryBannerTitle, Mode=OneWay}"
                     Message="{x:Bind CloudRecoveryErrorMessage, Mode=OneWay}">
                     <InfoBar.Content>
-                        <StackPanel Spacing="8" Margin="0,0,0,12">
+                        <StackPanel
+                            Spacing="8"
+                            Margin="0,0,0,12"
+                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasCloudRecoveryContent), Mode=OneWay}">
+                            <TextBlock
+                                AutomationProperties.AutomationId="CloudRecoveryInstructionText"
+                                Text="{x:Bind CloudRecoveryInstruction, Mode=OneWay}"
+                                Style="{StaticResource BodyTextBlockStyle}"
+                                TextWrapping="Wrap"
+                                Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(CloudRecoveryInstruction), Mode=OneWay}" />
                             <ScrollViewer
                                 MaxHeight="160"
                                 VerticalScrollBarVisibility="Auto"
@@ -393,7 +402,7 @@
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Button
                                     AutomationProperties.AutomationId="CloudRetrySendButton"
-                                    Content="Send Again"
+                                    Content="Send again"
                                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanCloudRetry), Mode=OneWay}"
                                     IsEnabled="{x:Bind CanRetryCloudSendNow, Mode=OneWay}"
                                     Click="OnCloudRetrySendClick" />
@@ -404,9 +413,9 @@
                                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanCloudRepairInPortal), Mode=OneWay}" />
                                 <Button
                                     AutomationProperties.AutomationId="CloudCheckPullButton"
-                                    Content="Pull"
+                                    Content="Pull residents"
                                     Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(CanCloudCheckPull), Mode=OneWay}"
-                                    IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
+                                    IsEnabled="{x:Bind CanCheckPullCloudNow, Mode=OneWay}"
                                     Click="OnPullResidentsClick" />
                                 <Button
                                     AutomationProperties.AutomationId="CloudOverwriteButton"
@@ -1454,7 +1463,7 @@
                                         x:Name="PullResidentsButton"
                                         AutomationProperties.AutomationId="PullResidentsButton"
                                         Content="Pull Residents"
-                                        IsEnabled="{x:Bind SupportsServerInitiated, Mode=OneWay}"
+                                        IsEnabled="{x:Bind CanPullResidents, Mode=OneWay}"
                                         Click="OnPullResidentsClick" />
                                     <Button
                                         x:Name="PullTransactionsButton"
@@ -1542,6 +1551,22 @@
                                         </InfoBar>
 
                                         <InfoBar
+                                            AutomationProperties.AutomationId="SendPreviewFenceInfoBar"
+                                            Severity="Warning"
+                                            IsClosable="False"
+                                            IsOpen="{x:Bind HasPreviewFenceNotice, Mode=OneWay}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasPreviewFenceNotice), Mode=OneWay}"
+                                            Message="{x:Bind PreviewFenceNotice, Mode=OneWay}" />
+
+                                        <InfoBar
+                                            AutomationProperties.AutomationId="SendPreviewCheckGateFirstInfoBar"
+                                            Severity="Informational"
+                                            IsClosable="False"
+                                            IsOpen="{x:Bind HasCheckGateFirstNotice, Mode=OneWay}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasCheckGateFirstNotice), Mode=OneWay}"
+                                            Message="{x:Bind CheckGateFirstNotice, Mode=OneWay}" />
+
+                                        <InfoBar
                                             AutomationProperties.AutomationId="SendPreviewClockWarningInfoBar"
                                             Severity="Warning"
                                             IsClosable="False"
@@ -1604,6 +1629,13 @@
                                         <TextBlock Text="{x:Bind JobStateBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
                                     </Border>
                                 </Grid>
+
+                                <TextBlock
+                                    AutomationProperties.AutomationId="JobTitleText"
+                                    Text="{x:Bind JobTitle, Mode=OneWay}"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    TextWrapping="Wrap"
+                                    Visibility="{x:Bind helpers:XamlHelpers.NonEmptyToVisibility(JobTitle), Mode=OneWay}" />
 
                                 <InfoBar
                                     AutomationProperties.AutomationId="JobLinkOfflineInfoBar"

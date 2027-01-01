@@ -215,6 +215,7 @@ public sealed partial class StaffShellPage
             {
                 OnPropertyChanged(nameof(CanAdminForceOverwrite));
                 OnPropertyChanged(nameof(CanRetryCloudSendNow));
+                OnPropertyChanged(nameof(CanCheckPullCloudNow));
             }
         }
     }
@@ -310,6 +311,34 @@ public sealed partial class StaffShellPage
 
     public bool HasClockWarning => _clockWarningNote.Length > 0;
 
+    public string PreviewFenceNotice
+    {
+        get => _previewFenceNotice;
+        private set
+        {
+            if (SetField(ref _previewFenceNotice, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasPreviewFenceNotice));
+            }
+        }
+    }
+
+    public bool HasPreviewFenceNotice => _previewFenceNotice.Length > 0;
+
+    public string CheckGateFirstNotice
+    {
+        get => _checkGateFirstNotice;
+        private set
+        {
+            if (SetField(ref _checkGateFirstNotice, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasCheckGateFirstNotice));
+            }
+        }
+    }
+
+    public bool HasCheckGateFirstNotice => _checkGateFirstNotice.Length > 0;
+
     public bool CanConfirmSend
     {
         get => _canConfirmSend;
@@ -348,16 +377,40 @@ public sealed partial class StaffShellPage
         private set => SetField(ref _hasCloudRecoveryBanner, value);
     }
 
+    public string CloudRecoveryBannerTitle
+    {
+        get => _cloudRecoveryBannerTitle;
+        private set => SetField(ref _cloudRecoveryBannerTitle, value ?? string.Empty);
+    }
+
     public string CloudRecoveryErrorMessage
     {
         get => _cloudRecoveryErrorMessage;
         private set => SetField(ref _cloudRecoveryErrorMessage, value ?? string.Empty);
     }
 
+    public string CloudRecoveryInstruction
+    {
+        get => _cloudRecoveryInstruction;
+        private set => SetField(ref _cloudRecoveryInstruction, value ?? string.Empty);
+    }
+
     public bool CanCloudRetry
     {
         get => _canCloudRetry;
         private set => SetField(ref _canCloudRetry, value);
+    }
+
+    public bool IsCloudRetryDisabled
+    {
+        get => _isCloudRetryDisabled;
+        private set
+        {
+            if (SetField(ref _isCloudRetryDisabled, value))
+            {
+                OnPropertyChanged(nameof(CanRetryCloudSendNow));
+            }
+        }
     }
 
     public bool CanCloudRepairInPortal
@@ -370,6 +423,19 @@ public sealed partial class StaffShellPage
     {
         get => _canCloudCheckPull;
         private set => SetField(ref _canCloudCheckPull, value);
+    }
+
+    public bool IsCloudCheckPullDisabled
+    {
+        get => _isCloudCheckPullDisabled;
+        private set
+        {
+            if (SetField(ref _isCloudCheckPullDisabled, value))
+            {
+                OnPropertyChanged(nameof(CanCheckPullCloudNow));
+                OnPropertyChanged(nameof(CanPullResidents));
+            }
+        }
     }
 
     public bool CanCloudOverwrite
@@ -409,6 +475,8 @@ public sealed partial class StaffShellPage
                 OnPropertyChanged(nameof(CanPreviewSend));
                 OnPropertyChanged(nameof(CanConfirmSendNow));
                 OnPropertyChanged(nameof(CanRetryCloudSendNow));
+                OnPropertyChanged(nameof(CanCheckPullCloudNow));
+                OnPropertyChanged(nameof(CanPullResidents));
             }
         }
     }
@@ -494,6 +562,12 @@ public sealed partial class StaffShellPage
     {
         get => _jobStateBadge;
         private set => SetField(ref _jobStateBadge, value ?? string.Empty);
+    }
+
+    public string JobTitle
+    {
+        get => _jobTitle;
+        private set => SetField(ref _jobTitle, value ?? string.Empty);
     }
 
     public string JobErrorText

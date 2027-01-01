@@ -101,7 +101,7 @@ public sealed class DkCloudTests
             DoorkingJsonContext.Default.JobDto)!;
         Assert.Equal(JobErrorCodes.CloudStateConflict, job.ErrorCode);
         Assert.Equal("future_action", job.Recovery);
-        Assert.Equal(CloudRecoveryKind.None, DkCloudHelper.GetRecoveryKind(job, isAdmin: true));
+        Assert.Null(DkCloudHelper.ResolveJobRecovery(job, isAdmin: true));
         Assert.Equal("101", Assert.Single(job.Conflicts).DirectoryCode);
         Assert.Equal(["phone"], job.Conflicts[0].Fields);
 
@@ -160,32 +160,6 @@ public sealed class DkCloudTests
         Assert.True(DkCloudHelper.CanOfferReset(exists: true, edited: true, undecidedConflictCount: 0));
         Assert.True(DkCloudHelper.CanOfferReset(exists: true, edited: false, undecidedConflictCount: 1));
         Assert.False(DkCloudHelper.CanOfferReset(exists: false, edited: true, undecidedConflictCount: 1));
-    }
-
-    [Fact]
-    public void GetRecoveryKind_BranchesOnRecoveryAndHidesOverwriteFromNonAdmins()
-    {
-        Assert.Equal(
-            CloudRecoveryKind.Overwrite,
-            DkCloudHelper.GetRecoveryKind(new JobDto { State = "failed", ErrorCode = JobErrorCodes.CloudStateConflict, Recovery = "overwrite" }, isAdmin: true));
-        Assert.Equal(
-            CloudRecoveryKind.None,
-            DkCloudHelper.GetRecoveryKind(new JobDto { State = "failed", ErrorCode = JobErrorCodes.CloudStateConflict, Recovery = "overwrite" }, isAdmin: false));
-        Assert.Equal(
-            CloudRecoveryKind.None,
-            DkCloudHelper.GetRecoveryKind(new JobDto { State = "failed", ErrorCode = "ANY_CODE", Recovery = "retry" }, isAdmin: false));
-        Assert.Equal(
-            CloudRecoveryKind.Retry,
-            DkCloudHelper.GetRecoveryKind(new JobDto { State = "failed", ErrorCode = "ANY_CODE", Recovery = "retry" }, isAdmin: true));
-        Assert.Equal(
-            CloudRecoveryKind.RepairInPortal,
-            DkCloudHelper.GetRecoveryKind(new JobDto { State = "failed", ErrorCode = JobErrorCodes.CloudPartialApply, Recovery = "repair_in_portal" }, isAdmin: false));
-        Assert.Equal(
-            CloudRecoveryKind.CheckPull,
-            DkCloudHelper.GetRecoveryKind(new JobDto { State = "failed", ErrorCode = JobErrorCodes.CloudTransmitUnknown, Recovery = "check_pull" }, isAdmin: false));
-        Assert.Equal(
-            CloudRecoveryKind.BoardChangedOutOfBand,
-            DkCloudHelper.GetRecoveryKind(new JobDto { State = "failed", ErrorCode = JobErrorCodes.BoardChangedOutOfBand }, isAdmin: false));
     }
 
     [Fact]
@@ -5950,5 +5924,490 @@ public sealed class DkCloudTests
         gate.SetResult(JsonReply("""{"transactions":{"rows":[{"ts":3,"user":"p1"}],"next":200}}"""));
         await refreshTask;
         Assert.True(vm.CanLoadOlderTransactions);
+    }
+
+    [Fact]
+    public void JsonDecoding_DecodesSendResultCheckGateFirstAndAccountFence()
+    {
+        var job = JsonSerializer.Deserialize(
+            """{"state":"failed","what":"send","errorCode":"CLOUD_TRANSMIT_UNKNOWN","recovery":"check_pull","sendResult":"earlierSendArrivedChangesLeft","accountFenceUntil":"2027-01-01T23:32:00Z"}""",
+            DoorkingJsonContext.Default.JobDto)!;
+        Assert.Equal(JobSendResults.EarlierSendArrivedChangesLeft, job.SendResult);
+        Assert.Equal("2027-01-01T23:32:00Z", job.AccountFenceUntil);
+
+        var preview = JsonSerializer.Deserialize(
+            """{"checkGateFirst":true,"accountFenceUntil":"2027-01-01T23:32:00Z","sendBlockers":[{"source":"dk_cloud","code":"CLOUD_OPERATION_FENCED","message":"Fenced"}]}""",
+            DoorkingJsonContext.Default.SendPreviewDto)!;
+        Assert.True(preview.CheckGateFirst);
+        Assert.Equal("2027-01-01T23:32:00Z", preview.AccountFenceUntil);
+        Assert.Equal(JobErrorCodes.CloudOperationFenced, Assert.Single(preview.SendBlockers).Code);
+    }
+
+    [Theory]
+    [InlineData("send", "done", "earlierSendArrived", "The last send had arrived. Nothing more to send.")]
+    [InlineData("send", "done", "sent", "Sent to gate")]
+    [InlineData("send", "done", null, "Sent to gate")]
+    [InlineData("send", "failed", "earlierSendArrivedChangesLeft", "The last send had arrived. Changes are still waiting.")]
+    [InlineData("send", "failed", "stoppedBeforeSend", "Nothing was sent")]
+    [InlineData("residents", "done", null, "Residents pulled")]
+    [InlineData("transactions", "done", null, "Transactions pulled")]
+    [InlineData("send", "running", null, "Sending to gate")]
+    [InlineData(null, "idle", null, "Gate connection")]
+    public void FormatJobTitle_ReturnsExactTexts(string? what, string? state, string? sendResult, string expected) =>
+        Assert.Equal(expected, DkCloudHelper.FormatJobTitle(what, state, sendResult));
+
+    [Fact]
+    public void ActiveAccountFenceLabel_RejectsExpiredMissingInvalidAndDateOnly()
+    {
+        var now = new DateTimeOffset(2027, 1, 1, 23, 30, 0, TimeSpan.Zero);
+        var active = DkCloudHelper.ActiveAccountFenceLabel("2027-01-01T23:32:00Z", now);
+        Assert.NotNull(active);
+        Assert.Equal(
+            $"The last send may still be running. You can send again or pull residents at {active}.",
+            DkCloudHelper.AccountFenceMessage(active!));
+
+        Assert.Null(DkCloudHelper.ActiveAccountFenceLabel("2027-01-01T23:30:00Z", now));
+        Assert.Null(DkCloudHelper.ActiveAccountFenceLabel("2027-01-01T23:29:00Z", now));
+        Assert.Null(DkCloudHelper.ActiveAccountFenceLabel("2027-01-01T23:32Z", now));
+        Assert.Null(DkCloudHelper.ActiveAccountFenceLabel("2027-01-01T23:32+00:00", now));
+        Assert.Null(DkCloudHelper.ActiveAccountFenceLabel("2027-01-02", now));
+        Assert.Null(DkCloudHelper.ActiveAccountFenceLabel("not-a-timestamp", now));
+        Assert.Null(DkCloudHelper.ActiveAccountFenceLabel(null, now));
+        Assert.Null(DkCloudHelper.ActiveAccountFenceLabel(string.Empty, now));
+    }
+
+    [Fact]
+    public void SendSummaryCopy_MatchesConditionalContractVerbatim()
+    {
+        var normal = DkCloudHelper.SendSummaryCopy(checkGateFirst: false);
+        Assert.Equal("This send is a full transfer and will also set the gate's clock.", normal.ClockWarning);
+        Assert.Equal("This changes the physical gate.", normal.PhysicalGate);
+        Assert.Equal("A residents pull runs afterwards to verify the gate holds these changes.", normal.PostSendCheck);
+        Assert.Equal("This override is recorded in History.", normal.OverrideHistory);
+        Assert.Equal("Overwriting replaces those changes with this app's copy.", normal.CloudOverwrite);
+
+        var checkFirst = DkCloudHelper.SendSummaryCopy(checkGateFirst: true);
+        Assert.Equal("If the changes are sent, this is a full transfer and will also set the gate's clock.", checkFirst.ClockWarning);
+        Assert.Equal("If the changes are sent, this changes the physical gate.", checkFirst.PhysicalGate);
+        Assert.Equal("If the changes are sent, a residents pull runs afterwards to verify the gate holds these changes.", checkFirst.PostSendCheck);
+        Assert.Equal("If the changes are sent, this override is recorded in History.", checkFirst.OverrideHistory);
+        Assert.Equal("If the changes are sent, overwriting replaces those changes with this app's copy.", checkFirst.CloudOverwrite);
+    }
+
+    [Fact]
+    public void ResolveSendDialogFence_StripsFenceBlockerOnlyWhenTimestampValid()
+    {
+        var now = new DateTimeOffset(2027, 1, 1, 23, 30, 0, TimeSpan.Zero);
+        var fencedBlocker = new SendBlockerDto { Source = SendBlockerSources.DkCloud, Code = JobErrorCodes.CloudOperationFenced, Message = "Fenced" };
+        var otherBlocker = new SendBlockerDto { Source = SendBlockerSources.BoardProfile, Code = "RELAY0", Message = "Other" };
+
+        // Valid future timestamp strips CLOUD_OPERATION_FENCED, keeps other blockers, disables via timed notice.
+        var activeState = DkCloudHelper.ResolveSendDialogFence(
+            new SendPreviewDto
+            {
+                AccountFenceUntil = "2027-01-01T23:32:00Z",
+                SendBlockers = [fencedBlocker, otherBlocker],
+            },
+            now);
+        Assert.NotNull(activeState.FenceLabel);
+        Assert.NotNull(activeState.ActiveFenceUntil);
+        Assert.Equal("RELAY0", Assert.Single(activeState.SendBlockers).Code);
+        Assert.True(activeState.ActionDisabled);
+
+        // Valid expired timestamp strips CLOUD_OPERATION_FENCED and unlocks when no other blockers exist.
+        var expiredState = DkCloudHelper.ResolveSendDialogFence(
+            new SendPreviewDto
+            {
+                AccountFenceUntil = "2027-01-01T23:29:00Z",
+                SendBlockers = [fencedBlocker],
+            },
+            now);
+        Assert.Null(expiredState.FenceLabel);
+        Assert.Null(expiredState.ActiveFenceUntil);
+        Assert.Empty(expiredState.SendBlockers);
+        Assert.False(expiredState.ActionDisabled);
+
+        // BridgeUnsafeSection still disables even after fence expiry.
+        var bridgeState = DkCloudHelper.ResolveSendDialogFence(
+            new SendPreviewDto
+            {
+                AccountFenceUntil = "2027-01-01T23:29:00Z",
+                BridgeUnsafeSection = "directory",
+                SendBlockers = [fencedBlocker],
+            },
+            now);
+        Assert.True(bridgeState.ActionDisabled);
+
+        // Missing, invalid, offsetless, or malformed-but-parseable past timestamps fail closed and keep CLOUD_OPERATION_FENCED.
+        foreach (var badFence in new string?[]
+        {
+            null,
+            "",
+            "not-iso",
+            "2027-01-02",
+            "2020-01-01 01:00 PM",
+            "2020-01-01T01:00 PM",
+            "2020-01-01 13:00:00Z",
+            "2020-01-01T13:00:00",
+            "2020-01-01T13:00:00.Z",
+            "2020-01-01T13:00Z",
+            "2027-01-01T23:32Z",
+            "2027-01-01T23:32+00:00",
+        })
+        {
+            var failClosed = DkCloudHelper.ResolveSendDialogFence(
+                new SendPreviewDto
+                {
+                    AccountFenceUntil = badFence,
+                    SendBlockers = [fencedBlocker],
+                },
+                now);
+            Assert.Null(failClosed.FenceLabel);
+            Assert.Null(failClosed.ActiveFenceUntil);
+            Assert.Equal(JobErrorCodes.CloudOperationFenced, Assert.Single(failClosed.SendBlockers).Code);
+            Assert.True(failClosed.ActionDisabled);
+        }
+    }
+
+    [Fact]
+    public void ResolveJobRecovery_CoversAllSendResultsAndFenceTransitions()
+    {
+        var now = new DateTimeOffset(2027, 1, 1, 23, 30, 0, TimeSpan.Zero);
+        var conflict = new CloudConflictItemDto { Kind = "resident", DirectoryCode = "101", Fields = ["phone"] };
+
+        // Done and out-of-band return null.
+        Assert.Null(DkCloudHelper.ResolveJobRecovery(new JobDto { State = "done", What = "send", SendResult = "earlierSendArrived" }, isAdmin: true, now));
+        Assert.Null(DkCloudHelper.ResolveJobRecovery(new JobDto { State = "failed", ErrorCode = JobErrorCodes.BoardChangedOutOfBand }, isAdmin: true, now));
+
+        // stoppedBeforeSend without recovery returns null (no spurious buttons).
+        Assert.Null(DkCloudHelper.ResolveJobRecovery(new JobDto { State = "failed", What = "send", SendResult = "stoppedBeforeSend", Error = "Stopped" }, isAdmin: true, now));
+
+        // earlierSendArrivedChangesLeft: admin gets Send again only; non-admin gets instruction only.
+        var arrivedLeftJob = new JobDto
+        {
+            State = "failed",
+            What = "send",
+            SendResult = JobSendResults.EarlierSendArrivedChangesLeft,
+            Recovery = CloudRecoveryActions.CheckPull,
+            Conflicts = [conflict],
+        };
+        var arrivedAdmin = DkCloudHelper.ResolveJobRecovery(arrivedLeftJob, isAdmin: true, now)!;
+        Assert.True(arrivedAdmin.ShowRetry);
+        Assert.False(arrivedAdmin.RetryDisabled);
+        Assert.False(arrivedAdmin.ShowPull);
+        Assert.False(arrivedAdmin.ShowOverwrite);
+        Assert.False(arrivedAdmin.ShowPortalLink);
+        Assert.Empty(arrivedAdmin.Conflicts);
+        Assert.Equal(string.Empty, arrivedAdmin.Instruction);
+
+        var arrivedNonAdmin = DkCloudHelper.ResolveJobRecovery(arrivedLeftJob, isAdmin: false, now)!;
+        Assert.False(arrivedNonAdmin.ShowRetry);
+        Assert.False(arrivedNonAdmin.ShowPull);
+        Assert.False(arrivedNonAdmin.ShowOverwrite);
+        Assert.False(arrivedNonAdmin.ShowPortalLink);
+        Assert.Empty(arrivedNonAdmin.Conflicts);
+        Assert.Equal("Ask a gate admin to check the remaining changes and send again.", arrivedNonAdmin.Instruction);
+
+        // overwrite, retry, repair_in_portal.
+        var overwriteAdmin = DkCloudHelper.ResolveJobRecovery(new JobDto { State = "failed", Recovery = CloudRecoveryActions.Overwrite, Conflicts = [conflict] }, isAdmin: true, now)!;
+        Assert.True(overwriteAdmin.ShowOverwrite);
+        Assert.Single(overwriteAdmin.Conflicts);
+        Assert.False(DkCloudHelper.ResolveJobRecovery(new JobDto { State = "failed", Recovery = CloudRecoveryActions.Overwrite }, isAdmin: false, now)!.ShowOverwrite);
+        Assert.True(DkCloudHelper.ResolveJobRecovery(new JobDto { State = "failed", Recovery = CloudRecoveryActions.Retry }, isAdmin: true, now)!.ShowRetry);
+        Assert.False(DkCloudHelper.ResolveJobRecovery(new JobDto { State = "failed", Recovery = CloudRecoveryActions.Retry }, isAdmin: false, now)!.ShowRetry);
+        Assert.True(DkCloudHelper.ResolveJobRecovery(new JobDto { State = "failed", Recovery = CloudRecoveryActions.RepairInPortal }, isAdmin: false, now)!.ShowPortalLink);
+
+        // check_pull + CLOUD_PARTIAL_APPLY: pull enabled, no retry, ignores fence.
+        var partialApply = DkCloudHelper.ResolveJobRecovery(
+            new JobDto
+            {
+                State = "failed",
+                ErrorCode = JobErrorCodes.CloudPartialApply,
+                Recovery = CloudRecoveryActions.CheckPull,
+                AccountFenceUntil = "2027-01-01T23:35:00Z",
+            },
+            isAdmin: true,
+            now)!;
+        Assert.True(partialApply.ShowPull);
+        Assert.False(partialApply.PullDisabled);
+        Assert.False(partialApply.ShowRetry);
+        Assert.Null(partialApply.ActiveFenceUntil);
+        Assert.Equal("Pull residents to check what the gate holds before sending.", partialApply.Instruction);
+
+        // check_pull with active fence: BOTH pull and retry (for admin) shown and DISABLED.
+        var fencedJob = new JobDto
+        {
+            State = "failed",
+            ErrorCode = JobErrorCodes.CloudTransmitUnknown,
+            Recovery = CloudRecoveryActions.CheckPull,
+            AccountFenceUntil = "2027-01-01T23:32:00Z",
+        };
+        var fencedAdmin = DkCloudHelper.ResolveJobRecovery(fencedJob, isAdmin: true, now)!;
+        Assert.True(fencedAdmin.ShowPull);
+        Assert.True(fencedAdmin.PullDisabled);
+        Assert.True(fencedAdmin.ShowRetry);
+        Assert.True(fencedAdmin.RetryDisabled);
+        Assert.NotNull(fencedAdmin.ActiveFenceUntil);
+        Assert.StartsWith("The last send may still be running. You can send again or pull residents at ", fencedAdmin.Instruction, StringComparison.Ordinal);
+
+        var fencedNonAdmin = DkCloudHelper.ResolveJobRecovery(fencedJob, isAdmin: false, now)!;
+        Assert.True(fencedNonAdmin.ShowPull);
+        Assert.True(fencedNonAdmin.PullDisabled);
+        Assert.False(fencedNonAdmin.ShowRetry);
+
+        // check_pull with expired fence: BOTH pull and retry (for admin) ENABLED.
+        var expiredNow = now.AddMinutes(3);
+        var expiredAdmin = DkCloudHelper.ResolveJobRecovery(fencedJob, isAdmin: true, expiredNow)!;
+        Assert.True(expiredAdmin.ShowPull);
+        Assert.False(expiredAdmin.PullDisabled);
+        Assert.True(expiredAdmin.ShowRetry);
+        Assert.False(expiredAdmin.RetryDisabled);
+        Assert.Null(expiredAdmin.ActiveFenceUntil);
+        Assert.Equal(
+            "It is not known whether the gate received the change. Send again reads the gate first, or pull residents to check what the gate holds.",
+            expiredAdmin.Instruction);
+
+        var expiredNonAdmin = DkCloudHelper.ResolveJobRecovery(fencedJob, isAdmin: false, expiredNow)!;
+        Assert.True(expiredNonAdmin.ShowPull);
+        Assert.False(expiredNonAdmin.PullDisabled);
+        Assert.False(expiredNonAdmin.ShowRetry);
+        Assert.Equal(
+            "It is not known whether the gate received the change. Pull residents to check what the gate holds.",
+            expiredNonAdmin.Instruction);
+
+        // check_pull with no valid fence: pull enabled, no retry even for admin.
+        var noFenceAdmin = DkCloudHelper.ResolveJobRecovery(
+            new JobDto { State = "failed", ErrorCode = JobErrorCodes.CloudTransmitUnknown, Recovery = CloudRecoveryActions.CheckPull },
+            isAdmin: true,
+            now)!;
+        Assert.True(noFenceAdmin.ShowPull);
+        Assert.False(noFenceAdmin.PullDisabled);
+        Assert.False(noFenceAdmin.ShowRetry);
+        Assert.Equal(
+            "It is not known whether the gate received the change. Pull residents to check what the gate holds.",
+            noFenceAdmin.Instruction);
+    }
+
+    [Fact]
+    public async Task StaffGateViewModel_RefreshFenceStateAndSendGuardWorkEndToEnd()
+    {
+        var sendPosts = 0;
+        var store = CreateStore();
+        using var http = new HttpClient(new FuncHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath.EndsWith("/send", StringComparison.Ordinal))
+            {
+                sendPosts++;
+                return Task.FromResult(JsonReply("""{"ok":true}"""));
+            }
+
+            return Task.FromResult(JsonReply("""{"state":"running","what":"send","log":[]}"""));
+        }))
+        {
+            BaseAddress = new Uri("https://example.test/"),
+        };
+
+        using var vm = new StaffGateViewModel(new DoorkingApiClient(http, store), new GateSseClient(http, store))
+        {
+            GatePhone = "5550100",
+        };
+        vm.ApplyGateConnection(new GateInfoDto
+        {
+            PhoneNumber = "5550100",
+            Role = "admin",
+            ConnType = ConnTypes.DksCellular,
+            Capabilities = new GateCapabilities(serverInitiated: true, writesEnabled: true),
+        });
+
+        var futureFence = DateTimeOffset.UtcNow.AddMinutes(5);
+        var fenceIso = futureFence.ToString("O");
+
+        // Job fence disables both Pull and Send again until RefreshFenceState past expiry.
+        vm.CurrentJob = new JobDto
+        {
+            State = "failed",
+            What = "send",
+            ErrorCode = JobErrorCodes.CloudTransmitUnknown,
+            Recovery = CloudRecoveryActions.CheckPull,
+            AccountFenceUntil = fenceIso,
+        };
+        Assert.True(vm.HasCloudRecoveryBanner);
+        Assert.True(vm.CanCloudCheckPull);
+        Assert.True(vm.IsCloudCheckPullDisabled);
+        Assert.True(vm.CanCloudRetry);
+        Assert.True(vm.IsCloudRetryDisabled);
+        Assert.NotNull(vm.ActiveJobFenceUntil);
+
+        var notified = new List<string?>();
+        vm.PropertyChanged += (_, e) => notified.Add(e.PropertyName);
+
+        vm.RefreshFenceState(futureFence.AddSeconds(1));
+        Assert.True(vm.CanCloudCheckPull);
+        Assert.False(vm.IsCloudCheckPullDisabled);
+        Assert.True(vm.CanCloudRetry);
+        Assert.False(vm.IsCloudRetryDisabled);
+        Assert.Null(vm.ActiveJobFenceUntil);
+        Assert.Contains(nameof(StaffGateViewModel.IsCloudCheckPullDisabled), notified);
+        Assert.Contains(nameof(StaffGateViewModel.IsCloudRetryDisabled), notified);
+
+        // stoppedBeforeSend exposes exact title + job.Error with no recovery buttons.
+        vm.CurrentJob = new JobDto
+        {
+            State = "failed",
+            What = "send",
+            SendResult = JobSendResults.StoppedBeforeSend,
+            Error = "Board busy before send",
+        };
+        Assert.True(vm.IsStoppedBeforeSend);
+        Assert.True(vm.HasCloudRecoveryBanner);
+        Assert.Equal("Nothing was sent", vm.JobTitle);
+        Assert.Equal("Board busy before send", vm.CloudRecoveryErrorMessage);
+        Assert.False(vm.CanCloudRetry);
+        Assert.False(vm.CanCloudCheckPull);
+        Assert.False(vm.CanCloudOverwrite);
+        Assert.False(vm.CanCloudRepairInPortal);
+
+        // SendPreview with valid future fence strips CLOUD_OPERATION_FENCED, exposes conditional copy, and fails closed on ConfirmSendAsync.
+        vm.SendPreview = new SendPreviewDto
+        {
+            CheckGateFirst = true,
+            ClockWarning = true,
+            AccountFenceUntil = fenceIso,
+            DiffHash = new string('b', 64),
+            SendBlockers = [new SendBlockerDto { Source = SendBlockerSources.DkCloud, Code = JobErrorCodes.CloudOperationFenced, Message = "Fenced" }],
+        };
+        Assert.Empty(vm.SendBlockers);
+        Assert.False(vm.HasSendBlockers);
+        Assert.False(vm.CanConfirmSend);
+        Assert.NotEmpty(vm.PreviewFenceNotice);
+        Assert.NotNull(vm.ActivePreviewFenceUntil);
+        Assert.Equal(DkCloudHelper.CheckGateFirstBannerText, vm.CheckGateFirstNotice);
+        Assert.Equal(
+            "If the changes are sent, this is a full transfer and will also set the gate's clock.",
+            vm.ClockWarningNote);
+
+        await vm.ConfirmSendAsync(vm.SendPreview.DiffHash, vm.GatePhone, vm.SendPreviewGateEventVersion);
+        Assert.Equal(0, sendPosts);
+        Assert.Equal(vm.PreviewFenceNotice, vm.ErrorMessage);
+
+        vm.RefreshFenceState(futureFence.AddSeconds(1));
+        Assert.Empty(vm.PreviewFenceNotice);
+        Assert.Null(vm.ActivePreviewFenceUntil);
+        Assert.True(vm.CanConfirmSend);
+    }
+
+    [Fact]
+    public async Task StaffGateViewModel_BannerTitleAndStoppedBeforeSendWithRecoveryAndPullFenceGuard()
+    {
+        var pullRequests = new List<string>();
+        var store = CreateStore();
+        using var http = new HttpClient(new FuncHandler(async (req, ct) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath.EndsWith("/pull", StringComparison.Ordinal))
+            {
+                pullRequests.Add(await req.Content!.ReadAsStringAsync(ct));
+                return JsonReply("""{"ok":true}""");
+            }
+
+            return JsonReply("""{"state":"running","what":"pull","log":[]}""");
+        }))
+        {
+            BaseAddress = new Uri("https://example.test/"),
+        };
+
+        using var vm = new StaffGateViewModel(new DoorkingApiClient(http, store), new GateSseClient(http, store))
+        {
+            GatePhone = "5550100",
+        };
+        vm.ApplyGateConnection(new GateInfoDto
+        {
+            PhoneNumber = "5550100",
+            Role = "admin",
+            ConnType = ConnTypes.DksCellular,
+            Capabilities = new GateCapabilities(serverInitiated: true, writesEnabled: true),
+        });
+
+        // stoppedBeforeSend paired with recovery="overwrite" keeps recovery button and uses "Nothing was sent" title.
+        vm.CurrentJob = new JobDto
+        {
+            State = "failed",
+            What = "send",
+            SendResult = JobSendResults.StoppedBeforeSend,
+            ErrorCode = JobErrorCodes.CloudStateConflict,
+            Recovery = CloudRecoveryActions.Overwrite,
+            Error = "Conflict before send",
+        };
+        Assert.True(vm.HasCloudRecoveryBanner);
+        Assert.False(vm.IsStoppedBeforeSend);
+        Assert.Equal("Nothing was sent", vm.CloudRecoveryBannerTitle);
+        Assert.Equal("Conflict before send", vm.CloudRecoveryErrorMessage);
+        Assert.True(vm.CanCloudOverwrite);
+
+        // stoppedBeforeSend paired with recovery="check_pull" keeps pull recovery and uses "Nothing was sent" title.
+        vm.CurrentJob = new JobDto
+        {
+            State = "failed",
+            What = "send",
+            SendResult = JobSendResults.StoppedBeforeSend,
+            ErrorCode = JobErrorCodes.CloudTransmitUnknown,
+            Recovery = CloudRecoveryActions.CheckPull,
+            Error = "Unknown before send",
+        };
+        Assert.True(vm.HasCloudRecoveryBanner);
+        Assert.False(vm.IsStoppedBeforeSend);
+        Assert.Equal("Nothing was sent", vm.CloudRecoveryBannerTitle);
+        Assert.Equal("Unknown before send", vm.CloudRecoveryErrorMessage);
+        Assert.True(vm.CanCloudCheckPull);
+
+        // check_pull with SendResult == null never shows "Sending to gate" as the banner title.
+        var futureFence = DateTimeOffset.UtcNow.AddMinutes(5);
+        vm.CurrentJob = new JobDto
+        {
+            State = "failed",
+            What = "send",
+            ErrorCode = JobErrorCodes.CloudTransmitUnknown,
+            Recovery = CloudRecoveryActions.CheckPull,
+            SendResult = null,
+            AccountFenceUntil = futureFence.ToString("O"),
+        };
+        Assert.Equal("Sending to gate", vm.JobTitle);
+        Assert.Equal("DK Cloud send needs attention", vm.CloudRecoveryBannerTitle);
+
+        // Active check_pull fence blocks StartPullAsync("residents") without calling API, but allows "transactions".
+        await vm.StartPullAsync("residents");
+        Assert.Empty(pullRequests);
+        Assert.StartsWith("The last send may still be running. You can send again or pull residents at ", vm.ErrorMessage, StringComparison.Ordinal);
+
+        await vm.StartPullAsync("transactions");
+        Assert.Single(pullRequests);
+        Assert.Contains("transactions", pullRequests[0], StringComparison.Ordinal);
+
+        // CLOUD_PARTIAL_APPLY with omitted sendResult also uses neutral banner title and allows "residents" pull even with future fence.
+        vm.CurrentJob = new JobDto
+        {
+            State = "failed",
+            What = "send",
+            ErrorCode = JobErrorCodes.CloudPartialApply,
+            Recovery = CloudRecoveryActions.CheckPull,
+            SendResult = null,
+            AccountFenceUntil = futureFence.ToString("O"),
+        };
+        Assert.Equal("DK Cloud send needs attention", vm.CloudRecoveryBannerTitle);
+        await vm.StartPullAsync("residents");
+        Assert.Equal(2, pullRequests.Count);
+        Assert.Contains("residents", pullRequests[1], StringComparison.Ordinal);
+
+        // After fence expiry, StartPullAsync("residents") is allowed for check_pull.
+        vm.CurrentJob = new JobDto
+        {
+            State = "failed",
+            What = "send",
+            ErrorCode = JobErrorCodes.CloudTransmitUnknown,
+            Recovery = CloudRecoveryActions.CheckPull,
+            AccountFenceUntil = futureFence.ToString("O"),
+        };
+        vm.RefreshFenceState(futureFence.AddSeconds(1));
+        await vm.StartPullAsync("residents");
+        Assert.Equal(3, pullRequests.Count);
     }
 }

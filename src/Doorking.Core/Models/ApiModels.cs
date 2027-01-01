@@ -490,6 +490,15 @@ public static class JobErrorCodes
     public const string CloudStateConflict = "CLOUD_STATE_CONFLICT";
     public const string CloudPartialApply = "CLOUD_PARTIAL_APPLY";
     public const string CloudTransmitUnknown = "CLOUD_TRANSMIT_UNKNOWN";
+    public const string CloudOperationFenced = "CLOUD_OPERATION_FENCED";
+}
+
+public static class JobSendResults
+{
+    public const string Sent = "sent";
+    public const string EarlierSendArrived = "earlierSendArrived";
+    public const string EarlierSendArrivedChangesLeft = "earlierSendArrivedChangesLeft";
+    public const string StoppedBeforeSend = "stoppedBeforeSend";
 }
 
 public static class CloudRecoveryActions
@@ -1794,6 +1803,12 @@ public sealed record JobDto
     [JsonPropertyName("recovery")]
     public string? Recovery { get; set; }
 
+    [JsonPropertyName("sendResult")]
+    public string? SendResult { get; set; }
+
+    [JsonPropertyName("accountFenceUntil")]
+    public string? AccountFenceUntil { get; set; }
+
     [JsonPropertyName("conflicts")]
     [AllowNull]
     public IReadOnlyList<CloudConflictItemDto> Conflicts
@@ -1929,6 +1944,12 @@ public sealed record SendPreviewDto
 
     [JsonPropertyName("clockWarning")]
     public bool ClockWarning { get; set; }
+
+    [JsonPropertyName("checkGateFirst")]
+    public bool CheckGateFirst { get; set; }
+
+    [JsonPropertyName("accountFenceUntil")]
+    public string? AccountFenceUntil { get; set; }
 
     [JsonPropertyName("diffHash")]
     public string? DiffHash { get; set; }

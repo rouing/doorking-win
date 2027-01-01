@@ -577,12 +577,24 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         GateInfoRefreshRequested?.Invoke(this, EventArgs.Empty);
     }
 
+    private JobRecoveryView? _jobRecoveryView;
+    private SendDialogFenceState? _sendFenceState;
+
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CloudRecovery))]
+    [NotifyPropertyChangedFor(nameof(CloudRecoveryBannerTitle))]
+    [NotifyPropertyChangedFor(nameof(CloudRecoveryInstruction))]
     [NotifyPropertyChangedFor(nameof(CanCloudRetry))]
+    [NotifyPropertyChangedFor(nameof(IsCloudRetryDisabled))]
+    [NotifyPropertyChangedFor(nameof(CanCloudCheckPull))]
+    [NotifyPropertyChangedFor(nameof(IsCloudCheckPullDisabled))]
     [NotifyPropertyChangedFor(nameof(CanCloudOverwrite))]
     [NotifyPropertyChangedFor(nameof(CloudOverwriteConflict))]
+    [NotifyPropertyChangedFor(nameof(HasCloudRecoveryBanner))]
+    [NotifyPropertyChangedFor(nameof(ActiveJobFenceUntil))]
     public partial bool IsAdmin { get; set; }
+
+    partial void OnIsAdminChanged(bool value) =>
+        _jobRecoveryView = DkCloudHelper.ResolveJobRecovery(CurrentJob, value);
 
     private void InvalidateSendPreview()
     {
@@ -594,19 +606,25 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsLinkOffline))]
     [NotifyPropertyChangedFor(nameof(LinkOfflineNote))]
+    [NotifyPropertyChangedFor(nameof(JobTitle))]
+    [NotifyPropertyChangedFor(nameof(CloudRecoveryBannerTitle))]
+    [NotifyPropertyChangedFor(nameof(IsStoppedBeforeSend))]
     [NotifyPropertyChangedFor(nameof(IsOutOfBandConflict))]
     [NotifyPropertyChangedFor(nameof(OutOfBandConflict))]
     [NotifyPropertyChangedFor(nameof(OutOfBandErrorMessage))]
-    [NotifyPropertyChangedFor(nameof(CloudRecovery))]
     [NotifyPropertyChangedFor(nameof(CloudConflicts))]
     [NotifyPropertyChangedFor(nameof(HasCloudConflicts))]
     [NotifyPropertyChangedFor(nameof(HasCloudRecoveryBanner))]
     [NotifyPropertyChangedFor(nameof(CanCloudRetry))]
+    [NotifyPropertyChangedFor(nameof(IsCloudRetryDisabled))]
     [NotifyPropertyChangedFor(nameof(CanCloudRepairInPortal))]
     [NotifyPropertyChangedFor(nameof(CanCloudCheckPull))]
+    [NotifyPropertyChangedFor(nameof(IsCloudCheckPullDisabled))]
     [NotifyPropertyChangedFor(nameof(CanCloudOverwrite))]
     [NotifyPropertyChangedFor(nameof(CloudOverwriteConflict))]
     [NotifyPropertyChangedFor(nameof(CloudRecoveryErrorMessage))]
+    [NotifyPropertyChangedFor(nameof(CloudRecoveryInstruction))]
+    [NotifyPropertyChangedFor(nameof(ActiveJobFenceUntil))]
     public partial JobDto? CurrentJob { get; set; }
 
     private static bool IsValidDiffHash(string? value)
@@ -633,7 +651,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         && !string.Equals(job.State, "idle", StringComparison.OrdinalIgnoreCase);
 
     private static string TerminalJobKey(string phone, JobDto job) =>
-        $"{phone}|{job.State}|{job.StartedAt}|{job.FinishedAt}|{job.ErrorCode}";
+        $"{phone}|{job.State}|{job.StartedAt}|{job.FinishedAt}|{job.ErrorCode}|{job.SendResult}|{job.AccountFenceUntil}";
 
     public void ApplyJobEvent(JobDto job)
     {
@@ -641,8 +659,41 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         CurrentJob = job;
     }
 
+    /// <summary>Re-evaluates job and send-preview account fences against <paramref name="now"/> without re-fetching.</summary>
+    public void RefreshFenceState(DateTimeOffset? now = null)
+    {
+        var effectiveNow = now ?? DateTimeOffset.UtcNow;
+        _jobRecoveryView = DkCloudHelper.ResolveJobRecovery(CurrentJob, IsAdmin, effectiveNow);
+        _sendFenceState = SendPreview is null ? null : DkCloudHelper.ResolveSendDialogFence(SendPreview, effectiveNow);
+
+        OnPropertyChanged(nameof(JobTitle));
+        OnPropertyChanged(nameof(CloudRecoveryBannerTitle));
+        OnPropertyChanged(nameof(IsStoppedBeforeSend));
+        OnPropertyChanged(nameof(CloudConflicts));
+        OnPropertyChanged(nameof(HasCloudConflicts));
+        OnPropertyChanged(nameof(HasCloudRecoveryBanner));
+        OnPropertyChanged(nameof(CloudRecoveryErrorMessage));
+        OnPropertyChanged(nameof(CloudRecoveryInstruction));
+        OnPropertyChanged(nameof(CanCloudRetry));
+        OnPropertyChanged(nameof(IsCloudRetryDisabled));
+        OnPropertyChanged(nameof(CanCloudRepairInPortal));
+        OnPropertyChanged(nameof(CanCloudCheckPull));
+        OnPropertyChanged(nameof(IsCloudCheckPullDisabled));
+        OnPropertyChanged(nameof(CanCloudOverwrite));
+        OnPropertyChanged(nameof(CloudOverwriteConflict));
+        OnPropertyChanged(nameof(ActiveJobFenceUntil));
+        OnPropertyChanged(nameof(ActivePreviewFenceUntil));
+        OnPropertyChanged(nameof(PreviewFenceNotice));
+        OnPropertyChanged(nameof(CheckGateFirstNotice));
+        OnPropertyChanged(nameof(SendBlockers));
+        OnPropertyChanged(nameof(HasSendBlockers));
+        OnPropertyChanged(nameof(CanConfirmSend));
+    }
+
     partial void OnCurrentJobChanged(JobDto? oldValue, JobDto? newValue)
     {
+        _jobRecoveryView = DkCloudHelper.ResolveJobRecovery(newValue, IsAdmin);
+
         if (!IsTerminalJob(newValue) || string.IsNullOrWhiteSpace(GatePhone))
         {
             return;
@@ -680,31 +731,45 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 : CurrentJob!.Error)
             : null;
 
-    private string? NormalizedCloudRecovery =>
+    public string JobTitle =>
+        CurrentJob is null
+            ? string.Empty
+            : DkCloudHelper.FormatJobTitle(CurrentJob.What, CurrentJob.State, CurrentJob.SendResult);
+
+    public string CloudRecoveryBannerTitle =>
+        CurrentJob?.SendResult is JobSendResults.EarlierSendArrivedChangesLeft or JobSendResults.StoppedBeforeSend
+            ? JobTitle
+            : "DK Cloud send needs attention";
+
+    public bool IsStoppedBeforeSend =>
         CurrentJob is not null
         && string.Equals(CurrentJob.State, "failed", StringComparison.OrdinalIgnoreCase)
         && !IsOutOfBandConflict
-            ? CloudRecoveryActions.Normalize(CurrentJob.Recovery)
-            : null;
-
-    public CloudRecoveryKind CloudRecovery => DkCloudHelper.GetRecoveryKind(CurrentJob, IsAdmin);
+        && _jobRecoveryView is null
+        && CurrentJob.SendResult == JobSendResults.StoppedBeforeSend;
 
     public IReadOnlyList<CloudConflictItemDto> CloudConflicts =>
-        NormalizedCloudRecovery is not null
-            ? (CurrentJob?.Conflicts ?? [])
-            : [];
+        _jobRecoveryView?.Conflicts ?? [];
 
     public bool HasCloudConflicts => CloudConflicts.Count > 0;
 
-    public bool HasCloudRecoveryBanner => NormalizedCloudRecovery is not null;
+    public bool HasCloudRecoveryBanner => _jobRecoveryView is not null || IsStoppedBeforeSend;
 
-    public bool CanCloudRetry => CloudRecovery == CloudRecoveryKind.Retry;
+    public string CloudRecoveryInstruction => _jobRecoveryView?.Instruction ?? string.Empty;
 
-    public bool CanCloudRepairInPortal => NormalizedCloudRecovery == CloudRecoveryActions.RepairInPortal;
+    public bool CanCloudRetry => _jobRecoveryView?.ShowRetry == true;
 
-    public bool CanCloudCheckPull => NormalizedCloudRecovery == CloudRecoveryActions.CheckPull;
+    public bool IsCloudRetryDisabled => _jobRecoveryView?.RetryDisabled == true;
 
-    public bool CanCloudOverwrite => CloudRecovery == CloudRecoveryKind.Overwrite;
+    public bool CanCloudRepairInPortal => _jobRecoveryView?.ShowPortalLink == true;
+
+    public bool CanCloudCheckPull => _jobRecoveryView?.ShowPull == true;
+
+    public bool IsCloudCheckPullDisabled => _jobRecoveryView?.PullDisabled == true;
+
+    public bool CanCloudOverwrite => _jobRecoveryView?.ShowOverwrite == true;
+
+    public DateTimeOffset? ActiveJobFenceUntil => _jobRecoveryView?.ActiveFenceUntil;
 
     public OutOfBandConflictKey? CloudOverwriteConflict =>
         CanCloudOverwrite && !string.IsNullOrWhiteSpace(GatePhone)
@@ -712,10 +777,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             : null;
 
     public string CloudRecoveryErrorMessage =>
-        HasCloudRecoveryBanner
-            ? (string.IsNullOrWhiteSpace(CurrentJob?.Error)
-                ? "The DK Cloud send needs attention."
-                : CurrentJob!.Error)
+        _jobRecoveryView is not null || IsStoppedBeforeSend
+            ? (CurrentJob?.Error ?? string.Empty)
             : string.Empty;
 
     [ObservableProperty]
@@ -724,16 +787,33 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(HasSendBlockers))]
     [NotifyPropertyChangedFor(nameof(HasClockWarning))]
     [NotifyPropertyChangedFor(nameof(ClockWarningNote))]
+    [NotifyPropertyChangedFor(nameof(CheckGateFirstNotice))]
+    [NotifyPropertyChangedFor(nameof(ActivePreviewFenceUntil))]
+    [NotifyPropertyChangedFor(nameof(PreviewFenceNotice))]
     [NotifyPropertyChangedFor(nameof(CanConfirmSend))]
     public partial SendPreviewDto? SendPreview { get; set; }
 
-    public IReadOnlyList<SendBlockerDto> SendBlockers => SendPreview?.SendBlockers ?? [];
+    partial void OnSendPreviewChanged(SendPreviewDto? value) =>
+        _sendFenceState = value is null ? null : DkCloudHelper.ResolveSendDialogFence(value);
+
+    public DateTimeOffset? ActivePreviewFenceUntil => _sendFenceState?.ActiveFenceUntil;
+
+    public string PreviewFenceNotice =>
+        _sendFenceState?.FenceLabel is { } label
+            ? DkCloudHelper.AccountFenceMessage(label)
+            : string.Empty;
+
+    public string CheckGateFirstNotice =>
+        SendPreview?.CheckGateFirst == true ? DkCloudHelper.CheckGateFirstBannerText : string.Empty;
+
+    public IReadOnlyList<SendBlockerDto> SendBlockers => _sendFenceState?.SendBlockers ?? [];
 
     public bool HasSendBlockers => SendBlockers.Count > 0;
 
     public bool HasClockWarning => SendPreview?.ClockWarning == true;
 
-    public string ClockWarningNote => HasClockWarning ? DkCloudHelper.ClockWarningNote : string.Empty;
+    public string ClockWarningNote =>
+        HasClockWarning ? DkCloudHelper.SendSummaryCopy(SendPreview?.CheckGateFirst == true).ClockWarning : string.Empty;
 
     /// <summary>Warning shown in the Send preview when a Serial Bridge cannot send a board section safely; empty otherwise.</summary>
     public string BridgeUnsafeWarning =>
@@ -741,12 +821,11 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             ? string.Empty
             : $"The bridge cannot safely send the \"{SendPreview!.BridgeUnsafeSection!.Trim()}\" section of the board image, so this send is blocked.";
 
-    /// <summary>False when the Send preview is blocked by a Serial Bridge unsafe section, send blockers, or disabled writes.</summary>
+    /// <summary>False when the Send preview is blocked by a Serial Bridge unsafe section, send blockers, an active account fence, or disabled writes.</summary>
     public bool CanConfirmSend =>
         WritesEnabled
         && SendPreview is not null
-        && string.IsNullOrWhiteSpace(SendPreview.BridgeUnsafeSection)
-        && !HasSendBlockers;
+        && _sendFenceState is { ActionDisabled: false };
 
     /// <summary>True when the current job could not reach the gate because its Serial Bridge is offline.</summary>
     public bool IsLinkOffline => CurrentJob?.LinkOffline == true;
@@ -1173,6 +1252,15 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (string.Equals(what, "residents", StringComparison.OrdinalIgnoreCase)
+            && ActiveJobFenceUntil is { } activeFence
+            && activeFence > DateTimeOffset.UtcNow)
+        {
+            BannerMessage = null;
+            ErrorMessage = _jobRecoveryView!.Instruction;
+            return;
+        }
+
         ErrorMessage = null;
         BannerMessage = null;
 
@@ -1293,7 +1381,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     {
         if (!IsAdmin
             || acknowledged is null
-            || CloudRecovery != CloudRecoveryKind.Overwrite
+            || !CanCloudOverwrite
             || CloudOverwriteConflict != acknowledged)
         {
             BannerMessage = null;
@@ -1365,6 +1453,14 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         {
             BannerMessage = null;
             ErrorMessage = $"Send blocked: {SendBlockers.Count} issue(s) must be resolved before sending.";
+            return;
+        }
+
+        var activeFenceLabel = DkCloudHelper.ActiveAccountFenceLabel(SendPreview.AccountFenceUntil);
+        if (activeFenceLabel is not null)
+        {
+            BannerMessage = null;
+            ErrorMessage = DkCloudHelper.AccountFenceMessage(activeFenceLabel);
             return;
         }
 

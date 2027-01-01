@@ -53,6 +53,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private readonly UiCoalescer _vmCoalescer = new();
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _directorySearchDebounceTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _transactionSearchDebounceTimer;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _fenceExpiryTimer;
 
     private int _dirtyVmFlags;
     private string _activePane = "residents";
@@ -82,6 +83,8 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private bool _hasSendPreview;
     private string _bridgeUnsafeWarning = string.Empty;
     private string _clockWarningNote = string.Empty;
+    private string _previewFenceNotice = string.Empty;
+    private string _checkGateFirstNotice = string.Empty;
     private bool _canConfirmSend;
     private string _linkOfflineText = string.Empty;
     private bool _supportsServerInitiated;
@@ -99,18 +102,24 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private string _relaysStatusText = "Click Refresh State to view live relay state.";
     private string _sendPreviewSummary = string.Empty;
     private string _jobStateBadge = "idle";
+    private string _jobTitle = string.Empty;
     private string _jobErrorText = string.Empty;
     private bool _isOutOfBandConflict;
     private string _outOfBandErrorMessage = string.Empty;
     private bool _hasCloudRecoveryBanner;
+    private string _cloudRecoveryBannerTitle = string.Empty;
     private string _cloudRecoveryErrorMessage = string.Empty;
+    private string _cloudRecoveryInstruction = string.Empty;
     private bool _canCloudRetry;
+    private bool _isCloudRetryDisabled;
     private bool _canCloudRepairInPortal;
     private bool _canCloudCheckPull;
+    private bool _isCloudCheckPullDisabled;
     private bool _canCloudOverwrite;
     private string _errorText = string.Empty;
     private string _bannerText = string.Empty;
     private ContentDialog? _activeSendDialog;
+    private InfoBar? _activeSendDialogFenceBar;
     private bool _activeSendDialogInvalidated;
     private string? _activeSendDialogJobIdentity;
     private string? _sendDialogNotice;
@@ -118,7 +127,7 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     private static string JobIdentity(JobDto? job) =>
         job is null
             ? "none"
-            : $"{job.Id}|{job.State}|{job.StartedAt}|{job.FinishedAt}|{job.ErrorCode}|{job.Recovery}";
+            : $"{job.Id}|{job.State}|{job.StartedAt}|{job.FinishedAt}|{job.ErrorCode}|{job.Recovery}|{job.SendResult}|{job.AccountFenceUntil}";
 
     private void InvalidateActiveSendDialog(string notice)
     {
@@ -162,7 +171,12 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         _transactionSearchDebounceTimer.IsRepeating = false;
         _transactionSearchDebounceTimer.Tick += OnTransactionSearchDebounceTick;
 
+        _fenceExpiryTimer = DispatcherQueue.CreateTimer();
+        _fenceExpiryTimer.IsRepeating = false;
+        _fenceExpiryTimer.Tick += OnFenceExpiryTick;
+
         Loaded += OnPageLoaded;
+        Unloaded += OnPageUnloaded;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -238,7 +252,16 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
 
     public bool IsAdmin => string.Equals(_shellVm.ActiveGate?.Role, "admin", StringComparison.OrdinalIgnoreCase);
     public bool CanAdminForceOverwrite => IsAdmin && IsOutOfBandConflict;
-    public bool CanRetryCloudSendNow => SupportsServerInitiated && !IsBusy && !IsSendPreviewBusy;
+    public bool CanRetryCloudSendNow => SupportsServerInitiated && !IsBusy && !IsSendPreviewBusy && !IsCloudRetryDisabled;
+    public bool CanCheckPullCloudNow => SupportsServerInitiated && !IsBusy && !IsCloudCheckPullDisabled;
+    public bool CanPullResidents => SupportsServerInitiated && !IsCloudCheckPullDisabled;
+    public bool HasCloudRecoveryContent =>
+        CloudRecoveryInstruction.Length > 0
+        || HasCloudConflicts
+        || CanCloudRetry
+        || CanCloudRepairInPortal
+        || CanCloudCheckPull
+        || CanCloudOverwrite;
     public bool HasSendBlockers => SendBlockerItems.Count > 0;
     public bool HasCloudConflicts => CloudConflictItems.Count > 0;
     public bool CanSwitchPortalMode => _shellVm.CanSwitchPortalMode;
@@ -351,6 +374,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     {
         _directorySearchDebounceTimer.Stop();
         _transactionSearchDebounceTimer.Stop();
+        _fenceExpiryTimer.Stop();
+        _fenceExpiryTimer.Tick -= OnFenceExpiryTick;
+        Unloaded -= OnPageUnloaded;
         _vm.StopLiveUpdates();
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _vm.GateInfoRefreshRequested -= OnGateDataRefreshRequested;
@@ -365,6 +391,64 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
     {
         SyncGateBranding();
         SyncFromVm();
+    }
+
+    private void OnPageUnloaded(object sender, RoutedEventArgs e) =>
+        _fenceExpiryTimer.Stop();
+
+    private void ScheduleFenceExpiryTimer()
+    {
+        var earliest = _vm.ActiveJobFenceUntil;
+        if (_vm.ActivePreviewFenceUntil is { } previewFence
+            && (earliest is null || previewFence < earliest.Value))
+        {
+            earliest = previewFence;
+        }
+
+        if (earliest is null)
+        {
+            _fenceExpiryTimer.Stop();
+            return;
+        }
+
+        var wait = earliest.Value - DateTimeOffset.UtcNow + TimeSpan.FromMilliseconds(50);
+        if (wait <= TimeSpan.Zero)
+        {
+            wait = TimeSpan.FromMilliseconds(50);
+        }
+
+        var maxDelay = TimeSpan.FromMilliseconds(int.MaxValue);
+        _fenceExpiryTimer.Interval = wait > maxDelay ? maxDelay : wait;
+        _fenceExpiryTimer.Start();
+    }
+
+    private void OnFenceExpiryTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        _vm.RefreshFenceState();
+        SyncFromVm(VmDirtyFlags.Job | VmDirtyFlags.SendPreview);
+    }
+
+    private void UpdateOpenSendDialogFenceState()
+    {
+        if (_activeSendDialog is not { } dialog)
+        {
+            return;
+        }
+
+        dialog.IsPrimaryButtonEnabled = _vm.CanConfirmSend;
+        if (_activeSendDialogFenceBar is { } fenceBar)
+        {
+            var notice = _vm.PreviewFenceNotice;
+            fenceBar.Message = notice;
+            var hasNotice = notice.Length > 0;
+            fenceBar.IsOpen = hasNotice;
+            fenceBar.Visibility = XamlHelpers.BoolToVisibility(hasNotice);
+        }
     }
 
     private void OnActualThemeChanged(FrameworkElement sender, object args) =>

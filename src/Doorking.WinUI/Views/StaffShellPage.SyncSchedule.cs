@@ -124,6 +124,9 @@ public sealed partial class StaffShellPage
             or nameof(StaffGateViewModel.HasSendBlockers)
             or nameof(StaffGateViewModel.HasClockWarning)
             or nameof(StaffGateViewModel.ClockWarningNote)
+            or nameof(StaffGateViewModel.CheckGateFirstNotice)
+            or nameof(StaffGateViewModel.ActivePreviewFenceUntil)
+            or nameof(StaffGateViewModel.PreviewFenceNotice)
             or nameof(StaffGateViewModel.BridgeUnsafeWarning)
             or nameof(StaffGateViewModel.CanConfirmSend)
             or nameof(StaffGateViewModel.UsesFullImageSync)
@@ -131,12 +134,23 @@ public sealed partial class StaffShellPage
                 VmDirtyFlags.SendPreview,
 
             nameof(StaffGateViewModel.CurrentJob)
+            or nameof(StaffGateViewModel.JobTitle)
+            or nameof(StaffGateViewModel.CloudRecoveryBannerTitle)
+            or nameof(StaffGateViewModel.IsStoppedBeforeSend)
             or nameof(StaffGateViewModel.IsOutOfBandConflict)
             or nameof(StaffGateViewModel.OutOfBandErrorMessage)
-            or nameof(StaffGateViewModel.CloudRecovery)
             or nameof(StaffGateViewModel.CloudConflicts)
+            or nameof(StaffGateViewModel.HasCloudConflicts)
             or nameof(StaffGateViewModel.HasCloudRecoveryBanner)
             or nameof(StaffGateViewModel.CloudRecoveryErrorMessage)
+            or nameof(StaffGateViewModel.CloudRecoveryInstruction)
+            or nameof(StaffGateViewModel.CanCloudRetry)
+            or nameof(StaffGateViewModel.IsCloudRetryDisabled)
+            or nameof(StaffGateViewModel.CanCloudRepairInPortal)
+            or nameof(StaffGateViewModel.CanCloudCheckPull)
+            or nameof(StaffGateViewModel.IsCloudCheckPullDisabled)
+            or nameof(StaffGateViewModel.CanCloudOverwrite)
+            or nameof(StaffGateViewModel.ActiveJobFenceUntil)
             or nameof(StaffGateViewModel.LinkOfflineNote) =>
                 VmDirtyFlags.Job,
 
@@ -353,10 +367,13 @@ public sealed partial class StaffShellPage
             FullImageSyncNote = _vm.FullImageSyncNote;
             BridgeUnsafeWarning = _vm.BridgeUnsafeWarning;
             ClockWarningNote = _vm.ClockWarningNote;
+            PreviewFenceNotice = _vm.PreviewFenceNotice;
+            CheckGateFirstNotice = _vm.CheckGateFirstNotice;
             UiDispatcherHelper.SyncCollection(SendBlockerItems, _vm.SendBlockers);
             OnPropertyChanged(nameof(HasSendBlockers));
             CanConfirmSend = _vm.CanConfirmSend;
             OnPropertyChanged(nameof(CanConfirmSendNow));
+            UpdateOpenSendDialogFenceState();
             if (preview is not null)
             {
                 SendPreviewSummary = preview.Changes.Count == 0 && preview.PortalReconcilePending
@@ -376,31 +393,47 @@ public sealed partial class StaffShellPage
         if ((flags & VmDirtyFlags.Job) != 0)
         {
             var job = _vm.CurrentJob;
+            var currentIdentity = JobIdentity(job);
+
             JobStateBadge = job is null
                 ? "idle"
                 : string.IsNullOrWhiteSpace(job.What)
                     ? job.State
                     : $"{job.State} · {job.What}";
+            JobTitle = _vm.JobTitle;
             JobErrorText = job?.Error ?? string.Empty;
+
             IsOutOfBandConflict = _vm.IsOutOfBandConflict;
             OutOfBandErrorMessage = _vm.OutOfBandErrorMessage ?? string.Empty;
             OnPropertyChanged(nameof(CanAdminForceOverwrite));
             HasCloudRecoveryBanner = _vm.HasCloudRecoveryBanner;
+            CloudRecoveryBannerTitle = _vm.CloudRecoveryBannerTitle;
             CloudRecoveryErrorMessage = _vm.CloudRecoveryErrorMessage;
+            CloudRecoveryInstruction = _vm.CloudRecoveryInstruction;
             CanCloudRetry = _vm.CanCloudRetry;
+            IsCloudRetryDisabled = _vm.IsCloudRetryDisabled;
             CanCloudRepairInPortal = _vm.CanCloudRepairInPortal;
             CanCloudCheckPull = _vm.CanCloudCheckPull;
+            IsCloudCheckPullDisabled = _vm.IsCloudCheckPullDisabled;
             CanCloudOverwrite = _vm.CanCloudOverwrite;
             OnPropertyChanged(nameof(CanRetryCloudSendNow));
+            OnPropertyChanged(nameof(CanCheckPullCloudNow));
+            OnPropertyChanged(nameof(CanPullResidents));
             UiDispatcherHelper.SyncCollection(CloudConflictItems, _vm.CloudConflicts);
             OnPropertyChanged(nameof(HasCloudConflicts));
+            OnPropertyChanged(nameof(HasCloudRecoveryContent));
             LinkOfflineText = _vm.LinkOfflineNote;
             UiDispatcherHelper.SyncCollection(JobLogLines, job?.Log ?? []);
             if (_activeSendDialog is not null
-                && !string.Equals(JobIdentity(job), _activeSendDialogJobIdentity, StringComparison.Ordinal))
+                && !string.Equals(currentIdentity, _activeSendDialogJobIdentity, StringComparison.Ordinal))
             {
                 InvalidateActiveSendDialog("The gate job changed. Please review the changes again.");
             }
+        }
+
+        if ((flags & (VmDirtyFlags.Job | VmDirtyFlags.SendPreview)) != 0)
+        {
+            ScheduleFenceExpiryTimer();
         }
 
         if ((flags & VmDirtyFlags.Details) != 0)
@@ -646,7 +679,7 @@ public sealed partial class StaffShellPage
 
     private async void OnCloudRetrySendClick(object sender, RoutedEventArgs e)
     {
-        if (!CanCloudRetry)
+        if (!CanCloudRetry || IsCloudRetryDisabled)
         {
             return;
         }
@@ -659,25 +692,71 @@ public sealed partial class StaffShellPage
         }, msg => ErrorText = msg, "StaffShellPage.OnCloudRetrySendClick");
     }
 
+    private static InfoBar CreateDialogFenceInfoBar(string fenceNotice)
+    {
+        var hasNotice = fenceNotice.Length > 0;
+        var fenceBar = new InfoBar
+        {
+            Severity = InfoBarSeverity.Warning,
+            IsClosable = false,
+            Message = fenceNotice,
+            IsOpen = hasNotice,
+            Visibility = XamlHelpers.BoolToVisibility(hasNotice),
+        };
+        AutomationProperties.SetAutomationId(fenceBar, "SendDialogFenceInfoBar");
+        return fenceBar;
+    }
+
+    private static InfoBar CreateCheckGateFirstInfoBar()
+    {
+        var infoBar = new InfoBar
+        {
+            Severity = InfoBarSeverity.Informational,
+            IsClosable = false,
+            IsOpen = true,
+            Message = DkCloudHelper.CheckGateFirstBannerText,
+        };
+        AutomationProperties.SetAutomationId(infoBar, "SendDialogCheckGateFirstInfoBar");
+        return infoBar;
+    }
+
     private static StackPanel BuildOverwriteDialogBody(
         SendPreviewDto preview,
+        IReadOnlyList<SendBlockerDto> sendBlockers,
         string bridgeUnsafeWarning,
+        string fenceNotice,
+        out InfoBar fenceBar,
         params string[] introLines)
     {
         var body = new StackPanel { Spacing = 8 };
+        fenceBar = CreateDialogFenceInfoBar(fenceNotice);
+        body.Children.Add(fenceBar);
+
+        if (preview.CheckGateFirst)
+        {
+            body.Children.Add(CreateCheckGateFirstInfoBar());
+        }
+
         foreach (var line in introLines)
         {
-            body.Children.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap });
+            if (!string.IsNullOrWhiteSpace(line))
+            {
+                body.Children.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap });
+            }
         }
+
+        var copy = DkCloudHelper.SendSummaryCopy(preview.CheckGateFirst);
+        body.Children.Add(new TextBlock { Text = copy.PhysicalGate, TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(new TextBlock { Text = copy.PostSendCheck, TextWrapping = TextWrapping.Wrap });
 
         if (!string.IsNullOrWhiteSpace(bridgeUnsafeWarning))
         {
             body.Children.Add(new TextBlock { Text = bridgeUnsafeWarning, TextWrapping = TextWrapping.Wrap });
         }
 
-        if (preview.SendBlockers.Count > 0)
+        if (sendBlockers.Count > 0)
         {
-            foreach (var blocker in preview.SendBlockers)
+            foreach (var blocker in sendBlockers)
             {
                 body.Children.Add(new TextBlock
                 {
@@ -730,12 +809,16 @@ public sealed partial class StaffShellPage
 
             var shownHash = shownPreview.DiffHash;
             var shownGateVersion = _vm.SendPreviewGateEventVersion;
+            var copy = DkCloudHelper.SendSummaryCopy(shownPreview.CheckGateFirst);
             var body = BuildOverwriteDialogBody(
                 shownPreview,
+                _vm.SendBlockers,
                 _vm.BridgeUnsafeWarning,
+                _vm.PreviewFenceNotice,
+                out var fenceBar,
                 "This system was programmed from another PC since the last pull.",
                 "Overwriting sends this app's copy over what is currently on the board.",
-                "This override is recorded in History.",
+                copy.OverrideHistory,
                 "Pull is the way to keep those changes from the board.");
 
             _activeSendDialogInvalidated = false;
@@ -760,12 +843,14 @@ public sealed partial class StaffShellPage
                         };
                         AutomationProperties.SetAutomationId(dialog, "OutOfBandOverwriteConfirmDialog");
                         _activeSendDialog = dialog;
+                        _activeSendDialogFenceBar = fenceBar;
                         return dialog;
                     });
             }
             finally
             {
                 _activeSendDialog = null;
+                _activeSendDialogFenceBar = null;
                 _activeSendDialogJobIdentity = null;
             }
 
@@ -798,12 +883,17 @@ public sealed partial class StaffShellPage
 
             var shownHash = shownPreview.DiffHash;
             var shownGateVersion = _vm.SendPreviewGateEventVersion;
+            var copy = DkCloudHelper.SendSummaryCopy(shownPreview.CheckGateFirst);
             var body = BuildOverwriteDialogBody(
                 shownPreview,
+                _vm.SendBlockers,
                 _vm.BridgeUnsafeWarning,
+                _vm.PreviewFenceNotice,
+                out var fenceBar,
                 "Values in DK Cloud changed since the last pull.",
-                "Overwriting replaces those DK Cloud values with this app's copy and sets the gate's clock.",
-                "This override is recorded in History.");
+                copy.CloudOverwrite,
+                shownPreview.ClockWarning ? copy.ClockWarning : string.Empty,
+                copy.OverrideHistory);
 
             _activeSendDialogInvalidated = false;
             _sendDialogNotice = null;
@@ -827,12 +917,14 @@ public sealed partial class StaffShellPage
                         };
                         AutomationProperties.SetAutomationId(dialog, "CloudOverwriteConfirmDialog");
                         _activeSendDialog = dialog;
+                        _activeSendDialogFenceBar = fenceBar;
                         return dialog;
                     });
             }
             finally
             {
                 _activeSendDialog = null;
+                _activeSendDialogFenceBar = null;
                 _activeSendDialogJobIdentity = null;
             }
 
@@ -860,22 +952,38 @@ public sealed partial class StaffShellPage
             var shownGateVersion = _vm.SendPreviewGateEventVersion;
             var targetPhone = _vm.GatePhone;
             var count = shownPreview.Changes.Count;
+            var copy = DkCloudHelper.SendSummaryCopy(shownPreview.CheckGateFirst);
             var confirmText = count == 0 && shownPreview.PortalReconcilePending
                 ? DkCloudHelper.PortalReconcileConfirmText
                 : string.Format(
                     CultureInfo.CurrentCulture,
-                    "Write {0} pending change(s) to the DoorKing controller now?",
+                    shownPreview.CheckGateFirst
+                        ? "Send {0} pending change(s) to the gate?"
+                        : "Write {0} pending change(s) to the DoorKing controller now?",
                     count);
+
+            var body = new StackPanel { Spacing = 8 };
+            var fenceBar = CreateDialogFenceInfoBar(_vm.PreviewFenceNotice);
+            body.Children.Add(fenceBar);
+
+            if (shownPreview.CheckGateFirst)
+            {
+                body.Children.Add(CreateCheckGateFirstInfoBar());
+            }
+
+            body.Children.Add(new TextBlock { Text = confirmText, TextWrapping = TextWrapping.Wrap });
+            body.Children.Add(new TextBlock { Text = copy.PhysicalGate, TextWrapping = TextWrapping.Wrap });
+            body.Children.Add(new TextBlock { Text = copy.PostSendCheck, TextWrapping = TextWrapping.Wrap });
+
             var fullImageSyncNote = _vm.FullImageSyncNote;
             if (!string.IsNullOrEmpty(fullImageSyncNote))
             {
-                confirmText += Environment.NewLine + Environment.NewLine + fullImageSyncNote;
+                body.Children.Add(new TextBlock { Text = fullImageSyncNote, TextWrapping = TextWrapping.Wrap });
             }
 
-            var clockWarningNote = _vm.ClockWarningNote;
-            if (!string.IsNullOrEmpty(clockWarningNote))
+            if (_vm.HasClockWarning)
             {
-                confirmText += Environment.NewLine + Environment.NewLine + clockWarningNote;
+                body.Children.Add(new TextBlock { Text = copy.ClockWarning, TextWrapping = TextWrapping.Wrap });
             }
 
             _activeSendDialogInvalidated = false;
@@ -892,23 +1000,22 @@ public sealed partial class StaffShellPage
                         {
                             XamlRoot = root,
                             Title = "Send Changes to Gate",
-                            Content = new TextBlock
-                            {
-                                Text = confirmText,
-                                TextWrapping = TextWrapping.Wrap,
-                            },
+                            Content = body,
                             PrimaryButtonText = "Send to Gate",
                             CloseButtonText = "Cancel",
+                            IsPrimaryButtonEnabled = _vm.CanConfirmSend,
                             DefaultButton = ContentDialogButton.Close,
                         };
                         AutomationProperties.SetAutomationId(dialog, "ConfirmSendToGateDialog");
                         _activeSendDialog = dialog;
+                        _activeSendDialogFenceBar = fenceBar;
                         return dialog;
                     });
             }
             finally
             {
                 _activeSendDialog = null;
+                _activeSendDialogFenceBar = null;
                 _activeSendDialogJobIdentity = null;
             }
 
