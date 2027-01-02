@@ -109,12 +109,20 @@ public static class BoardFieldCodec
     }
 
     /// <summary>
+    /// True when a stored bitmask is not plain <c>'0'</c>/<c>'1'</c> text, such as the API's raw <c>? (hex)</c> form
+    /// for bytes it cannot decode. Its characters must never be read as bit positions.
+    /// </summary>
+    public static bool IsUnrecognizedMask(string? value) =>
+        !string.IsNullOrEmpty(value) && value.AsSpan().ContainsAnyExcept('0', '1');
+
+    /// <summary>
     /// Parses a 19-character relay bitmask (<c>'0'</c>/<c>'1'</c>) into a set of active relay indices (<c>0..18</c>).
+    /// Unrecognized masks yield no relays.
     /// </summary>
     public static HashSet<int> ParseRelayMask(string? value)
     {
         var relays = new HashSet<int>();
-        if (string.IsNullOrEmpty(value))
+        if (string.IsNullOrEmpty(value) || IsUnrecognizedMask(value))
         {
             return relays;
         }
@@ -147,6 +155,30 @@ public static class BoardFieldCodec
                 {
                     chars[relay] = '1';
                 }
+            }
+        }
+
+        return new string(chars);
+    }
+
+    /// <summary>
+    /// Clears only the given relay positions in a stored <c>'0'</c>/<c>'1'</c> relay bitmask and keeps every other bit.
+    /// Blank or unrecognized (non-binary) values are returned unchanged.
+    /// </summary>
+    public static string ClearRelayMaskBits(string? value, IEnumerable<int> relays)
+    {
+        ArgumentNullException.ThrowIfNull(relays);
+        if (string.IsNullOrEmpty(value) || IsUnrecognizedMask(value))
+        {
+            return value ?? string.Empty;
+        }
+
+        var chars = value.ToCharArray();
+        foreach (var relay in relays)
+        {
+            if (relay >= 0 && relay < chars.Length)
+            {
+                chars[relay] = '0';
             }
         }
 

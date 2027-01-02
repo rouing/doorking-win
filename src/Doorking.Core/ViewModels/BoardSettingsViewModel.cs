@@ -795,14 +795,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         ArgumentException.ThrowIfNullOrWhiteSpace(controllingKey);
         ArgumentNullException.ThrowIfNull(dependentKeys);
 
-        var controlling = GetEffectiveValue(controllingKey);
-        var isOn = !string.IsNullOrWhiteSpace(controlling)
-            && !string.Equals(controlling, "No", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(controlling, "Off", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(controlling, SettingDormancyEvaluator.RawZeroApb, StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(controlling, "false", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(controlling, "0", StringComparison.Ordinal);
-        if (isOn)
+        if (IsControllingSwitchOn(controllingKey))
         {
             return true;
         }
@@ -816,6 +809,17 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         }
 
         return false;
+    }
+
+    private bool IsControllingSwitchOn(string controllingKey)
+    {
+        var controlling = GetEffectiveValue(controllingKey);
+        return !string.IsNullOrWhiteSpace(controlling)
+            && !string.Equals(controlling, "No", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(controlling, "Off", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(controlling, SettingDormancyEvaluator.RawZeroApb, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(controlling, "false", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(controlling, "0", StringComparison.Ordinal);
     }
 
     /// <summary>Matches the web client rule: locks any setting key belonging to a Tracker-controlled relay.</summary>
@@ -911,8 +915,13 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         return null;
     }
 
+    /// <summary>
+    /// Turns Facility Codes off and blanks the codes. If the switch is already off, stored codes are kept,
+    /// even when an unsaved edit keeps them visible. Matches the web client.
+    /// </summary>
     public void ClearFacilityCodes()
     {
+        var wasEnabled = IsControllingSwitchOn("facilityEnabled");
         foreach (var field in Snapshot(AllFields))
         {
             if (!field.Editable || !IsSettingVisible(field) || !string.Equals(field.Group, "Facility Codes", StringComparison.Ordinal))
@@ -920,11 +929,50 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
                 continue;
             }
 
-            var cleared = string.Equals(field.Key, "facilityEnabled", StringComparison.Ordinal)
-                ? "No"
-                : string.Empty;
-            SetDraftValue(field.Key, cleared);
+            if (string.Equals(field.Key, "facilityEnabled", StringComparison.Ordinal))
+            {
+                SetDraftValue(field.Key, "No");
+            }
+            else if (wasEnabled)
+            {
+                SetDraftValue(field.Key, string.Empty);
+            }
         }
+    }
+
+    /// <summary>
+    /// Counts the time zones (1-4) of a security level that have a begin or end time. Days or relays without a
+    /// schedule do not make a time zone active. Matches the web client.
+    /// </summary>
+    public int CountActiveSecurityTimeZones(int level)
+    {
+        var count = 0;
+        for (var timeZone = 1; timeZone <= 4; timeZone++)
+        {
+            var prefix = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"sec{level}tz{timeZone}");
+            if (!string.IsNullOrWhiteSpace(GetEffectiveValue($"{prefix}Begin"))
+                || !string.IsNullOrWhiteSpace(GetEffectiveValue($"{prefix}End")))
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// Clears one security time zone's schedule and its openable relays. Relays the page does not show and
+    /// stored floors keep their values.
+    /// </summary>
+    public void ClearSecurityTimeZone(int level, int timeZone)
+    {
+        var prefix = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"sec{level}tz{timeZone}");
+        SetDraftValue($"{prefix}Begin", string.Empty);
+        SetDraftValue($"{prefix}End", string.Empty);
+        SetDraftValue($"{prefix}Days", string.Empty);
+
+        var relaysKey = $"{prefix}Relays";
+        SetDraftValue(relaysKey, BoardFieldCodec.ClearRelayMaskBits(GetEffectiveValue(relaysKey), OpenableRelays));
     }
 
     public void FillUsHolidays(int year)
@@ -961,8 +1009,13 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Clears every hold-open schedule row and the row selections of openable relays. Relays the page does not
+    /// show, such as Tracker expansion relays while Tracker is off, keep their stored selections.
+    /// </summary>
     public void ClearHoldOpen()
     {
+        const string relayPrefix = "holdOpenRelay";
         foreach (var field in Snapshot(AllFields))
         {
             if (!field.Editable || !string.Equals(field.Group, "Hold Open", StringComparison.Ordinal))
@@ -976,7 +1029,13 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             {
                 SetDraftValue(field.Key, string.Empty);
             }
-            else if (field.Key.StartsWith("holdOpenRelay", StringComparison.Ordinal))
+            else if (field.Key.StartsWith(relayPrefix, StringComparison.Ordinal)
+                && int.TryParse(
+                    field.Key.AsSpan(relayPrefix.Length),
+                    System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var relay)
+                && OpenableRelays.Contains(relay))
             {
                 SetDraftValue(field.Key, "00000000");
             }

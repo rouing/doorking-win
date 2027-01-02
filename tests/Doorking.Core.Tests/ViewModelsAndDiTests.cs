@@ -1094,7 +1094,8 @@ public sealed class ViewModelsAndDiTests
         Assert.Equal(string.Empty, vm.GetEffectiveValue("holiday1"));
         Assert.Equal(string.Empty, vm.GetEffectiveValue("holiday11"));
 
-        // ClearHoldOpen clears times/days to "" and holdOpenRelay* to "00000000"
+        // ClearHoldOpen clears times/days to "" and openable holdOpenRelay* to "00000000"
+        vm.OpenableRelays = [0];
         vm.ClearHoldOpen();
         Assert.Equal(string.Empty, vm.GetEffectiveValue("holdOpen1Begin"));
         Assert.Equal(string.Empty, vm.GetEffectiveValue("holdOpen1End"));

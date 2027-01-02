@@ -746,6 +746,182 @@ public sealed class Stage3DormancyTests
             formatted);
     }
 
+    [Fact]
+    public async Task BoardSettingsViewModel_ClearThenSaveKeepsHiddenTrackerRelays()
+    {
+        const string phone = "5550178";
+        const string allRelays = "1111111111111111111";
+        var fields = new List<GateSettingRowDto>
+        {
+            Row("holdOpen1Begin", "Hold Open", "08:00"),
+            Row("holdOpen1End", "Hold Open", "17:00"),
+            Row("holdOpen1Days", "Hold Open", "0111110"),
+            Row("sec2tz1Begin", "Security", "08:00"),
+            Row("sec2tz1End", "Security", "17:00"),
+            Row("sec2tz1Days", "Security", "0111110"),
+            Row("sec2tz1Relays", "Security", allRelays),
+            Row("sec2tz1Floors", "Security", "1,2"),
+            Row("sec2tz2Relays", "Security", allRelays),
+        };
+        for (var relay = 0; relay < 19; relay++)
+        {
+            fields.Add(Row($"holdOpenRelay{relay}", "Hold Open", "10000001"));
+            fields.Add(Row($"relay{relay}Elevators", "Relay Elevator", "11000000"));
+        }
+
+        var savedBodies = new List<string>();
+        var vm = new BoardSettingsViewModel(CreateBoardApi(fields, savedBodies));
+        vm.ApplyGateCapabilities(
+            new GateCapabilities
+            {
+                SystemFamily = SystemFamilies.Series30,
+                SupportsSecurityLevels = true,
+                SupportsElevators = true,
+                SupportsTracker = true,
+                SupportsRelay0 = true,
+            },
+            openableRelays: [0, 1, 2],
+            gatePhone: phone);
+        await vm.LoadAsync(phone);
+
+        Assert.Equal(1, vm.CountActiveSecurityTimeZones(2));
+
+        vm.ClearHoldOpen();
+        vm.ClearSecurityTimeZone(2, 1);
+        vm.ClearRelayElevator();
+        Assert.Equal(0, vm.CountActiveSecurityTimeZones(2));
+        await vm.SaveDraftsAsync();
+
+        Assert.Null(vm.ErrorMessage);
+        var body = Assert.Single(savedBodies);
+        for (var relay = 0; relay < 19; relay++)
+        {
+            var isShown = relay <= 2;
+            Assert.Equal(isShown, body.Contains($"\"holdOpenRelay{relay}\":\"00000000\"", StringComparison.Ordinal));
+            Assert.Equal(isShown, body.Contains($"\"holdOpenRelay{relay}\"", StringComparison.Ordinal));
+            Assert.Equal(isShown, body.Contains($"\"relay{relay}Elevators\"", StringComparison.Ordinal));
+        }
+
+        Assert.Contains("\"holdOpen1Begin\":\"\"", body, StringComparison.Ordinal);
+        Assert.Contains("\"sec2tz1Begin\":\"\"", body, StringComparison.Ordinal);
+        Assert.Contains("\"sec2tz1Relays\":\"0001111111111111111\"", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("sec2tz1Floors", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("sec2tz2", body, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("No", false)]
+    [InlineData("Yes", true)]
+    public async Task BoardSettingsViewModel_ClearFacilityCodesKeepsCodesStoredWhileOff(string enabled, bool clearsCode)
+    {
+        const string phone = "5550179";
+        var savedBodies = new List<string>();
+        var vm = new BoardSettingsViewModel(CreateBoardApi(
+            [
+                Row("facilityEnabled", "Facility Codes", enabled),
+                Row("facilityCode1", "Facility Codes", "123"),
+            ],
+            savedBodies));
+        vm.ApplyGateCapabilities(new GateCapabilities { SystemFamily = SystemFamilies.Series30 }, gatePhone: phone);
+        await vm.LoadAsync(phone);
+
+        vm.ClearFacilityCodes();
+        await vm.SaveDraftsAsync();
+
+        if (!clearsCode)
+        {
+            Assert.Empty(savedBodies);
+            Assert.Equal("123", vm.GetEffectiveValue("facilityCode1"));
+            return;
+        }
+
+        var body = Assert.Single(savedBodies);
+        Assert.Contains("\"facilityEnabled\":\"No\"", body, StringComparison.Ordinal);
+        Assert.Contains("\"facilityCode1\":\"\"", body, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("111", "001")]
+    [InlineData("1", "0")]
+    [InlineData("", "")]
+    [InlineData(null, "")]
+    [InlineData("? (010001)", "? (010001)")]
+    public void ClearRelayMaskBits_ClearsOnlyGivenRelaysAndKeepsUnrecognizedValues(string? value, string expected) =>
+        Assert.Equal(expected, BoardFieldCodec.ClearRelayMaskBits(value, [0, 1, 4, 8]));
+
+    [Fact]
+    public async Task BoardSettingsViewModel_ClearSecurityTimeZoneKeepsUnrecognizedRelayMask()
+    {
+        const string phone = "5550180";
+        const string rawRelays = "? (010001)";
+        var savedBodies = new List<string>();
+        var vm = new BoardSettingsViewModel(CreateBoardApi(
+            [
+                Row("sec2tz1Begin", "Security", "08:00"),
+                Row("sec2tz1End", "Security", "17:00"),
+                Row("sec2tz1Days", "Security", "0111110"),
+                Row("sec2tz1Relays", "Security", rawRelays),
+            ],
+            savedBodies));
+        vm.ApplyGateCapabilities(
+            new GateCapabilities { SystemFamily = SystemFamilies.Series30, SupportsSecurityLevels = true },
+            openableRelays: [0, 1, 2, 4, 8],
+            gatePhone: phone);
+        await vm.LoadAsync(phone);
+        Assert.Empty(BoardFieldCodec.ParseRelayMask(vm.GetEffectiveValue("sec2tz1Relays")));
+
+        vm.ClearSecurityTimeZone(2, 1);
+        Assert.Equal(rawRelays, vm.GetEffectiveValue("sec2tz1Relays"));
+        await vm.SaveDraftsAsync();
+
+        var body = Assert.Single(savedBodies);
+        Assert.Contains("\"sec2tz1Begin\":\"\"", body, StringComparison.Ordinal);
+        Assert.Contains("\"sec2tz1End\":\"\"", body, StringComparison.Ordinal);
+        Assert.Contains("\"sec2tz1Days\":\"\"", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("sec2tz1Relays", body, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Begin", "08:00", 1)]
+    [InlineData("End", "17:00", 1)]
+    [InlineData("Days", "0111110", 0)]
+    [InlineData("Relays", "1110000000000000000", 0)]
+    public async Task BoardSettingsViewModel_CountsSecurityTimeZonesBySchedule(string suffix, string value, int expected)
+    {
+        const string phone = "5550181";
+        var vm = new BoardSettingsViewModel(CreateBoardApi([Row($"sec3tz2{suffix}", "Security", value)], []));
+        vm.ApplyGateCapabilities(
+            new GateCapabilities { SystemFamily = SystemFamilies.Series30, SupportsSecurityLevels = true },
+            gatePhone: phone);
+        await vm.LoadAsync(phone);
+
+        Assert.Equal(expected, vm.CountActiveSecurityTimeZones(3));
+    }
+
+    private static GateSettingRowDto Row(string key, string group, string value) =>
+        new() { Key = key, Group = group, Name = key, Value = value, Gate = value, Editable = true };
+
+    private static DoorkingApiClient CreateBoardApi(List<GateSettingRowDto> fields, List<string> savedBodies) =>
+        CreateStubApi(req =>
+        {
+            var path = req.RequestUri?.AbsolutePath ?? string.Empty;
+            if (path.EndsWith("/prefs", StringComparison.Ordinal))
+            {
+                var prefs = new GatePrefsDto { Revision = "p-1", Tracker = new GateTrackerDto { Enabled = false } };
+                return JsonResponse(JsonSerializer.Serialize(prefs, DoorkingJsonContext.Default.GatePrefsDto));
+            }
+
+            if (req.Method == HttpMethod.Put && req.Content is { } content)
+            {
+                using var reader = new StreamReader(content.ReadAsStream());
+                savedBodies.Add(reader.ReadToEnd());
+                return JsonResponse("""{"revision":"s-2"}""");
+            }
+
+            var reply = new SettingsReply { Revision = "s-1", SystemFamily = SystemFamilies.Series30, Fields = fields };
+            return JsonResponse(JsonSerializer.Serialize(reply, DoorkingJsonContext.Default.SettingsReply));
+        });
+
     private static DoorkingApiClient CreateStubApi(Func<HttpRequestMessage, HttpResponseMessage> responder)
     {
         var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "test-token"));
