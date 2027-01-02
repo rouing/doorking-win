@@ -19,11 +19,18 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     private const string NoLongerEditableNotice =
         "Some unsaved board settings edits were cleared because they can no longer be edited.";
 
-    private sealed record OwnSettingsReloadTag(Guid SubmissionId, string? ExpectedRevision);
-
     private string? _displayedSettingsRevision;
     private string? _displayedPrefsRevision;
-    private Guid? _pendingSettingsReloadId;
+
+    // Revision the unsaved edits were last compared with. After a save it is the saved revision, although the displayed
+    // one is empty until settings are read again.
+    private string? _editBasisRevision;
+
+    // The running settings save and how to end the edits it sent. Null once its result reached this page.
+    private (Guid Id, Action EndSentEdits)? _pendingSubmission;
+    private Action<ResourceSnapshot<GatePrefsDto>>? _prefsBaselineHandler;
+    private Action<ResourceSnapshot<SettingsReply>>? _settingsBaselineHandler;
+    private int _editSession;
 
     public GateResources Resources => _activeResources;
     public VersionedResource<GatePrefsDto> PrefsResource => _activeResources.Prefs;
@@ -101,7 +108,11 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         _resources.Cleared += OnResourcesCleared;
         _resourcesAttached = true;
         AttachResources(_resources.ForGate(GatePhone));
+        ApplyCurrentSnapshots();
+    }
 
+    private void ApplyCurrentSnapshots()
+    {
         if (_activeResources.Prefs.Snapshot is { } currentPrefs)
         {
             ApplyPrefsSnapshot(currentPrefs);
@@ -118,8 +129,13 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     {
         _resourcesAttached = false;
         _resources.Cleared -= OnResourcesCleared;
-        _activeResources.Prefs.BaselineChanged -= OnPrefsBaselineChanged;
-        _activeResources.Settings.BaselineChanged -= OnSettingsBaselineChanged;
+        UnsubscribeBaselines();
+    }
+
+    private void UnsubscribeBaselines()
+    {
+        _activeResources.Prefs.BaselineChanged -= _prefsBaselineHandler;
+        _activeResources.Settings.BaselineChanged -= _settingsBaselineHandler;
     }
 
     private void OnResourcesCleared(object? sender, EventArgs e) =>
@@ -127,37 +143,37 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         {
             _loadScope.CancelActive();
             IsLoading = false;
-            _draftValues.Clear();
-            _relayNameDrafts.Clear();
-            _hiddenRelayEdits.Clear();
-            DroppedEditsNotice = null;
-            _displayedSettingsRevision = null;
-            _displayedPrefsRevision = null;
+            BeginEditSession();
             _loadedGatePhone = null;
             AttachResources(_resources.ForGate(GatePhone));
             Prefs = null;
-            PendingDraftCount = 0;
-            RecomputeRelayEntryCodeRangeErrors();
-            OnPropertyChanged(nameof(DraftValues));
-            NotifyDraftProjectionChanged();
             OnPropertyChanged(nameof(PrefsLoadError));
             OnPropertyChanged(nameof(HasPrefsLoadError));
         });
 
     private void AttachResources(GateResources next)
     {
-        _activeResources.Prefs.BaselineChanged -= OnPrefsBaselineChanged;
-        _activeResources.Settings.BaselineChanged -= OnSettingsBaselineChanged;
+        UnsubscribeBaselines();
         _activeResources = next;
         if (_resourcesAttached)
         {
-            _activeResources.Prefs.BaselineChanged += OnPrefsBaselineChanged;
-            _activeResources.Settings.BaselineChanged += OnSettingsBaselineChanged;
+            var session = _editSession;
+            _prefsBaselineHandler = snapshot => PostForSession(session, () => ApplyPrefsSnapshot(snapshot));
+            _settingsBaselineHandler = snapshot => PostForSession(session, () => ApplySettingsUpdate(snapshot));
+            _activeResources.Prefs.BaselineChanged += _prefsBaselineHandler;
+            _activeResources.Settings.BaselineChanged += _settingsBaselineHandler;
         }
     }
 
-    private void OnPrefsBaselineChanged(ResourceSnapshot<GatePrefsDto> snapshot) =>
-        ViewModelSyncHelper.PostToContext(_syncContext, () => ApplyPrefsSnapshot(snapshot));
+    // Unsubscribing cannot take back an update that is already queued, so one from an earlier gate is dropped here.
+    private void PostForSession(int session, Action apply) =>
+        ViewModelSyncHelper.PostToContext(_syncContext, () =>
+        {
+            if (session == _editSession)
+            {
+                apply();
+            }
+        });
 
     private void ApplyPrefsSnapshot(ResourceSnapshot<GatePrefsDto> snapshot)
     {
@@ -186,61 +202,77 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             DroppedEditsNotice = "Some unsaved relay name edits were cleared because another change was saved.";
         }
 
+        UpdateReloadRequired();
         OnPropertyChanged(nameof(PrefsLoadError));
         OnPropertyChanged(nameof(HasPrefsLoadError));
     }
 
-    private void OnSettingsBaselineChanged(ResourceSnapshot<SettingsReply> snapshot) =>
-        ViewModelSyncHelper.PostToContext(_syncContext, () => ApplySettingsSnapshot(snapshot));
+    // Preferences and settings fail and recover separately, and another page may reload either one.
+    private void UpdateReloadRequired() =>
+        ReloadRequired = HasPrefsLoadError
+            || !string.IsNullOrWhiteSpace(_activeResources.Settings.LoadError)
+            || _activeResources.Settings.Snapshot is { SubmittedTag: SettingsSaveTag { ReloadFailed: true } };
+
+    /// <summary>Ends the edits a successful save sent and bases the remaining ones on the saved revision.</summary>
+    private void AcknowledgeSubmission(Guid submissionId, string? committedRevision)
+    {
+        if (_pendingSubmission is { } pending && pending.Id == submissionId)
+        {
+            _pendingSubmission = null;
+            pending.EndSentEdits();
+            _editBasisRevision = committedRevision;
+        }
+    }
+
+    // A queued update may be older than what the gate holds by now. Take only the save result from it, so older settings
+    // are never compared with edits made since.
+    private void ApplySettingsUpdate(ResourceSnapshot<SettingsReply> update)
+    {
+        if (update.SubmittedTag is SettingsSaveTag tag)
+        {
+            AcknowledgeSubmission(tag.SubmissionId, tag.CommittedRevision);
+        }
+
+        ApplySettingsSnapshot(_activeResources.Settings.Snapshot ?? update);
+    }
 
     private void ApplySettingsSnapshot(ResourceSnapshot<SettingsReply> snapshot)
     {
         var reply = snapshot.Data;
-        var prevRevision = _displayedSettingsRevision;
-        var revisionChanged = !string.IsNullOrWhiteSpace(prevRevision)
-            && !string.Equals(prevRevision, snapshot.Revision, StringComparison.Ordinal);
-
-        var isOwnSaveReload = false;
-        if (snapshot.Origin == ResourceChangeOrigin.Save)
+        var saveTag = snapshot.SubmittedTag as SettingsSaveTag;
+        if (saveTag is not null)
         {
-            if (snapshot.SubmittedTag is Dictionary<string, string> submittedDrafts)
-            {
-                _draftValues.AcknowledgeSubmitted(submittedDrafts);
-            }
-            else if (snapshot.SubmittedTag is Dictionary<int, string> submittedRelays)
-            {
-                _relayNameDrafts.AcknowledgeSubmitted(submittedRelays);
-            }
-            else if (snapshot.SubmittedTag is OwnSettingsReloadTag reloadTag
-                && _pendingSettingsReloadId == reloadTag.SubmissionId)
-            {
-                isOwnSaveReload = string.IsNullOrWhiteSpace(reloadTag.ExpectedRevision)
-                    || string.Equals(snapshot.Revision, reloadTag.ExpectedRevision, StringComparison.Ordinal);
-                _pendingSettingsReloadId = null;
-            }
+            AcknowledgeSubmission(saveTag.SubmissionId, saveTag.CommittedRevision);
         }
 
+        // At an unchanged revision a value can only differ because the server stored our saved text in another form.
+        var revision = saveTag is null ? snapshot.Revision : saveTag.CommittedRevision;
+        var hasBasis = !string.IsNullOrWhiteSpace(_editBasisRevision);
+        var sameRevision = hasBasis && string.Equals(_editBasisRevision, revision, StringComparison.Ordinal);
+        var revisionChanged = hasBasis && !sameRevision;
+        _editBasisRevision = revision;
         _displayedSettingsRevision = snapshot.Revision;
         if (!string.IsNullOrWhiteSpace(reply.SystemFamily))
         {
             SystemFamily = SystemFamilies.Normalize(reply.SystemFamily);
         }
 
+        UpdateReloadRequired();
         BoardInfo = reply.BoardInfo;
         PulledAt = reply.Pulled;
         SavedAt = reply.Saved;
 
         var fieldByKey = reply.Fields.ToDictionary(f => f.Key, StringComparer.Ordinal);
         var secretKeys = reply.Fields.Where(f => f.Secret).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
-        var effectiveRevisionChanged = revisionChanged && !isOwnSaveReload;
-        var hadSecretDraft = effectiveRevisionChanged && _draftValues.Keys.Any(secretKeys.Contains);
+        var hadSecretDraft = revisionChanged && _draftValues.Keys.Any(secretKeys.Contains);
         bool IsStillEditable(string key) => fieldByKey.TryGetValue(key, out var f) && IsSettingEditable(f);
         var hadLockedDraft = _draftValues.Keys.Any(key => !IsStillEditable(key));
         var dropped = _draftValues.ReconcileWithSaved(
             key => fieldByKey.TryGetValue(key, out var f) ? f.Value : string.Empty,
             IsStillEditable,
             secretKeys: secretKeys,
-            revisionChanged: effectiveRevisionChanged);
+            revisionChanged: revisionChanged,
+            rebaseOnDifference: sameRevision);
         var secretDroppedByRevision = hadSecretDraft && _draftValues.Keys.All(k => !secretKeys.Contains(k));
 
         if (IsSeries1812)
@@ -256,7 +288,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
                     var key = Series1812Helper.RelayNameSettingKey(relay);
                     return fieldByKey.TryGetValue(key, out var f) && f.Editable;
                 },
-                revisionChanged: revisionChanged);
+                rebaseOnDifference: sameRevision);
         }
 
         if (secretDroppedByRevision)
@@ -307,28 +339,80 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(HasSchemaFields));
         OnPropertyChanged(nameof(BoardFirmwareNotices));
         OnPropertyChanged(nameof(SettingsRevision));
+        OnPropertyChanged(nameof(PrefsLoadError));
+        OnPropertyChanged(nameof(HasPrefsLoadError));
+    }
+
+    /// <summary>
+    /// Drops all unsaved edits and starts over for a new gate or session. A save still running from before no longer
+    /// belongs to this page: when it ends, it must not change edits, messages or the saving state.
+    /// </summary>
+    private void BeginEditSession()
+    {
+        _editSession++;
+        _draftValues.Clear();
+        _relayNameDrafts.Clear();
+        _hiddenRelayEdits.Clear();
+        _pendingSubmission = null;
+        _editBasisRevision = null;
+        _displayedSettingsRevision = null;
+        _displayedPrefsRevision = null;
+        DroppedEditsNotice = null;
+        ReloadRequired = false;
+        PendingDraftCount = 0;
+        RecomputeRelayEntryCodeRangeErrors();
+        IsSaving = false;
+        OnPropertyChanged(nameof(DraftValues));
+        NotifyDraftProjectionChanged();
+    }
+
+    /// <summary>
+    /// Saves settings and ends the sent edits if that worked. Returns null when the gate or session changed meanwhile,
+    /// so the caller must leave the page alone. <see cref="GateResources"/> has then still updated the saved gate.
+    /// </summary>
+    private async Task<VersionedSaveResult<SettingsSaveReply>?> SubmitSettingsAsync(
+        Dictionary<string, string> changes,
+        Action endSentEdits,
+        CancellationToken ct)
+    {
+        var session = _editSession;
+        var owner = _activeResources;
+        var submissionId = Guid.NewGuid();
+        _pendingSubmission = (submissionId, endSentEdits);
+        var save = await owner.SaveSettingsAsync(
+            changes,
+            _displayedSettingsRevision,
+            submissionId,
+            reloadPrefs: IsSeries1812,
+            ct);
+        if (session != _editSession)
+        {
+            // The user may be back on the saved gate, but not after sign-out, which replaces its resources.
+            if (save.Succeeded && ReferenceEquals(owner, _activeResources))
+            {
+                WorkingCopyChanged?.Invoke(this, EventArgs.Empty);
+            }
+
+            return null;
+        }
+
+        if (save.Succeeded && _pendingSubmission is not null)
+        {
+            // The gate's updates have not reached this page: it is detached or they are still queued.
+            AcknowledgeSubmission(submissionId, save.Reply?.Revision);
+            ApplyCurrentSnapshots();
+        }
+
+        _pendingSubmission = null;
+        return save;
     }
 
     partial void OnGatePhoneChanged(string value)
     {
-        _hiddenRelayEdits.Clear();
-        _displayedSettingsRevision = null;
-        _displayedPrefsRevision = null;
+        BeginEditSession();
         AttachResources(_resources.ForGate(value));
-        if (_activeResources.Prefs.Snapshot is { } currentPrefs)
-        {
-            ApplyPrefsSnapshot(currentPrefs);
-        }
-        else
-        {
-            Prefs = null;
-        }
-
-        if (_activeResources.Settings.Snapshot is { } currentSettings)
-        {
-            ApplySettingsSnapshot(currentSettings);
-        }
-
+        Prefs = _activeResources.Prefs.Data;
+        ApplyCurrentSnapshots();
         OnPropertyChanged(nameof(HiddenSectionDormantNotes));
         OnPropertyChanged(nameof(PrefsLoadError));
         OnPropertyChanged(nameof(HasPrefsLoadError));
@@ -563,7 +647,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         _ => false,
     };
 
-    /// <summary>Openable relays plus the Tracker command relays, which are shown read-only.</summary>
+    /// <summary>Openable relays plus the Tracker command relays, whose own settings are shown read-only.</summary>
     public IReadOnlyList<int> VisibleRelayIndices
     {
         get
@@ -685,23 +769,6 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
         var (loadCts, version) = _loadScope.Begin(ct);
         var loadToken = loadCts.Token;
-        var sameGatePrecheck = force
-            && string.Equals(_loadedGatePhone, targetPhone, StringComparison.Ordinal)
-            && _loadedSession == session;
-        if (!sameGatePrecheck)
-        {
-            Prefs = _activeResources.Prefs.Data;
-        }
-
-        if (!sameGatePrecheck)
-        {
-            _draftValues.Clear();
-            _relayNameDrafts.Clear();
-            _hiddenRelayEdits.Clear();
-            DroppedEditsNotice = null;
-            _displayedPrefsRevision = null;
-        }
-
         IsLoading = true;
         ErrorMessage = null;
 
@@ -715,7 +782,6 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
                 return;
             }
 
-            var prefsFailed = false;
             if (prefsStatus == ResourceLoadStatus.Loaded)
             {
                 if (!_resourcesAttached && _activeResources.Prefs.Snapshot is { } prefsSnapshot)
@@ -725,7 +791,6 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             }
             else if (prefsStatus == ResourceLoadStatus.Failed)
             {
-                prefsFailed = true;
                 ErrorMessage = "Could not refresh gate preferences. Retry loading.";
             }
 
@@ -755,7 +820,6 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
                 ApplySettingsSnapshot(settingsSnapshot);
             }
 
-            ReloadRequired = prefsFailed;
             _loadedGatePhone = targetPhone;
             _loadedSession = session;
         }
@@ -841,10 +905,14 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             && !string.Equals(controlling, "0", StringComparison.Ordinal);
     }
 
-    /// <summary>Matches the web client rule: locks any setting key belonging to a Tracker-controlled relay.</summary>
+    /// <summary>
+    /// Matches the web client rule: locks the settings of a relay that commands a Tracker, except its elevators.
+    /// </summary>
     public static bool IsRelayKeyLocked(string key, IReadOnlySet<int> lockedRelays)
     {
-        if (string.IsNullOrEmpty(key) || lockedRelays.Count == 0)
+        if (string.IsNullOrEmpty(key)
+            || lockedRelays.Count == 0
+            || BoardFieldCodec.TryParseElevatorMaskRelay(key, out _))
         {
             return false;
         }
@@ -1259,7 +1327,9 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         var changed = false;
         foreach (var (key, relays) in _hiddenRelayEdits)
         {
-            if (!_draftValues.TryGetEntry(key, out var entry))
+            // A relay that now commands a Tracker is no longer openable, but its elevators stay shown and editable.
+            if (!_draftValues.TryGetEntry(key, out var entry)
+                || (BoardFieldCodec.TryParseElevatorMaskRelay(key, out var relay) && VisibleRelayIndices.Contains(relay)))
             {
                 continue;
             }
@@ -1328,14 +1398,18 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             DroppedEditsNotice = null;
             BannerMessage = null;
 
+            var session1812 = _editSession;
             var submitted1812 = _relayNameDrafts.BeginSubmit();
             try
             {
-                var save = await _activeResources.SaveSettingsAsync(
+                if (await SubmitSettingsAsync(
                     new Dictionary<string, string>(patch),
-                    _displayedSettingsRevision,
-                    submitted1812,
-                    ct);
+                    () => _relayNameDrafts.AcknowledgeSubmitted(submitted1812),
+                    ct) is not { } save)
+                {
+                    return;
+                }
+
                 if (!save.Succeeded)
                 {
                     _relayNameDrafts.EndSubmitFailed();
@@ -1343,36 +1417,23 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
                     return;
                 }
 
-                _relayNameDrafts.AcknowledgeSubmitted(submitted1812);
-                var reloadId = Guid.NewGuid();
-                _pendingSettingsReloadId = reloadId;
-                var settingsReload = await _activeResources.Settings.LoadAfterOwnSaveAsync(
-                    new OwnSettingsReloadTag(reloadId, save.Reply?.Revision),
-                    ct);
-                if (settingsReload == ResourceLoadStatus.Loaded && !_resourcesAttached && _activeResources.Settings.Snapshot is { } s)
-                {
-                    ApplySettingsSnapshot(s);
-                }
-
-                var prefsReload = await _activeResources.Prefs.LoadWithStatusAsync(ct);
-                if (prefsReload == ResourceLoadStatus.Loaded && !_resourcesAttached && _activeResources.Prefs.Snapshot is { } ps)
-                {
-                    ApplyPrefsSnapshot(ps);
-                }
-
-                OnPropertyChanged(nameof(PrefsLoadError));
-                OnPropertyChanged(nameof(HasPrefsLoadError));
                 WorkingCopyChanged?.Invoke(this, EventArgs.Empty);
                 BannerMessage = "Relay names saved.";
             }
             catch (Exception ex)
             {
-                _relayNameDrafts.EndSubmitFailed();
-                ErrorMessage = ex.Message;
+                if (session1812 == _editSession)
+                {
+                    _relayNameDrafts.EndSubmitFailed();
+                    ErrorMessage = ex.Message;
+                }
             }
             finally
             {
-                IsSaving = false;
+                if (session1812 == _editSession)
+                {
+                    IsSaving = false;
+                }
             }
 
             return;
@@ -1382,6 +1443,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         ErrorMessage = null;
         DroppedEditsNotice = null;
         BannerMessage = null;
+        var session = _editSession;
 
         try
         {
@@ -1417,6 +1479,11 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
                 _displayedPrefsRevision,
                 submitted,
                 ct);
+            if (session != _editSession)
+            {
+                return;
+            }
+
             if (save.Succeeded && Prefs is not null)
             {
                 BannerMessage = "Relay names saved.";
@@ -1433,12 +1500,18 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _relayNameDrafts.EndSubmitFailed();
-            ErrorMessage = ex.Message;
+            if (session == _editSession)
+            {
+                _relayNameDrafts.EndSubmitFailed();
+                ErrorMessage = ex.Message;
+            }
         }
         finally
         {
-            IsSaving = false;
+            if (session == _editSession)
+            {
+                IsSaving = false;
+            }
         }
     }
 
@@ -1617,39 +1690,23 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         IsSaving = true;
         ErrorMessage = null;
         BannerMessage = null;
+        var session = _editSession;
 
         try
         {
-            var save = await _activeResources.SaveSettingsAsync(changes, _displayedSettingsRevision, submitted, ct);
+            if (await SubmitSettingsAsync(
+                changes,
+                () => _draftValues.AcknowledgeSubmitted(submitted),
+                ct) is not { } save)
+            {
+                return null;
+            }
+
             if (!save.Succeeded || save.Reply is not { } reply)
             {
                 _draftValues.EndSubmitFailed();
                 ErrorMessage = save.ErrorMessage;
                 return null;
-            }
-
-            _draftValues.AcknowledgeSubmitted(submitted);
-            PendingDraftCount = _draftValues.Count;
-            RecomputeRelayEntryCodeRangeErrors();
-            OnPropertyChanged(nameof(DraftValues));
-
-            var reloadId = Guid.NewGuid();
-            _pendingSettingsReloadId = reloadId;
-            var reloadStatus = await _activeResources.Settings.LoadAfterOwnSaveAsync(
-                new OwnSettingsReloadTag(reloadId, reply.Revision),
-                ct);
-            if (reloadStatus == ResourceLoadStatus.Loaded && !_resourcesAttached && _activeResources.Settings.Snapshot is { } s)
-            {
-                ApplySettingsSnapshot(s);
-            }
-
-            if (IsSeries1812)
-            {
-                var prefsReload = await _activeResources.Prefs.LoadWithStatusAsync(ct);
-                if (prefsReload == ResourceLoadStatus.Loaded && !_resourcesAttached && _activeResources.Prefs.Snapshot is { } ps)
-                {
-                    ApplyPrefsSnapshot(ps);
-                }
             }
 
             BannerMessage = $"Saved changes to {reply.ChangedBlocks.Count} block(s) in working copy.";
@@ -1658,13 +1715,20 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _draftValues.EndSubmitFailed();
-            ErrorMessage = ex.Message;
+            if (session == _editSession)
+            {
+                _draftValues.EndSubmitFailed();
+                ErrorMessage = ex.Message;
+            }
+
             return null;
         }
         finally
         {
-            IsSaving = false;
+            if (session == _editSession)
+            {
+                IsSaving = false;
+            }
         }
     }
 

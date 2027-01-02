@@ -4739,11 +4739,12 @@ public sealed class DkCloudTests
         Assert.True(vm.DraftValues.ContainsKey("relay1Time"));
         Assert.True(vm.DraftValues.ContainsKey("relay1Elevators"));
 
-        // Relay 1 leaves the openable relays because it now commands Tracker 1 -> drafts pruned + notice.
+        // Relay 1 leaves the openable relays because it now commands Tracker 1 -> its own settings are pruned with a
+        // notice, but its elevators stay editable.
         vm.ApplyGateCapabilities(vm.Capabilities, openableRelays: [0, 2, .. Enumerable.Range(11, 8)]);
 
         Assert.False(vm.DraftValues.ContainsKey("relay1Time"));
-        Assert.False(vm.DraftValues.ContainsKey("relay1Elevators"));
+        Assert.Equal("10000000", vm.GetEffectiveValue("relay1Elevators"));
         Assert.NotNull(vm.DroppedEditsNotice);
 
         // Unavailable relay 5 elevator mask is rejected once the openable relays are loaded.

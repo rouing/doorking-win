@@ -38,12 +38,11 @@ public sealed partial class BoardSettingsControl
 
     private sealed class RelayElevatorRowWidgets
     {
-        public RelayElevatorRowWidgets(int relay, string key, TextBlock labelBlock, TextBlock lockNote, CheckBox[] elevBoxes, Border modBadge)
+        public RelayElevatorRowWidgets(int relay, string key, TextBlock labelBlock, CheckBox[] elevBoxes, Border modBadge)
         {
             Relay = relay;
             Key = key;
             LabelBlock = labelBlock;
-            LockNote = lockNote;
             ElevBoxes = elevBoxes;
             ModBadge = modBadge;
         }
@@ -51,7 +50,6 @@ public sealed partial class BoardSettingsControl
         public int Relay { get; }
         public string Key { get; }
         public TextBlock LabelBlock { get; }
-        public TextBlock LockNote { get; }
         public CheckBox[] ElevBoxes { get; }
         public Border ModBadge { get; }
     }
@@ -280,9 +278,6 @@ public sealed partial class BoardSettingsControl
 
             var field = _vm.GetField(row.Key);
             var isEditable = field is null || _vm.IsSettingEditable(field);
-            var isCommand = _vm.LockedRelays.Contains(row.Relay);
-            row.LockNote.Visibility = !isEditable && isCommand ? Visibility.Visible : Visibility.Collapsed;
-
             var mask = _vm.GetEffectiveValue(row.Key);
             for (var e = 0; e < 8; e++)
             {
@@ -341,15 +336,11 @@ public sealed partial class BoardSettingsControl
 
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var labelStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             var labelBlock = CreateStyledTextBlock($"Relay {r}", "BodyStrongTextBlockStyle");
             labelBlock.TextTrimming = TextTrimming.CharacterEllipsis;
-            labelStack.Children.Add(labelBlock);
-            var lockNote = CreateStyledTextBlock("Tracker command relay (locked)", "CaptionTextBlockStyle", subtle: true);
-            lockNote.Visibility = Visibility.Collapsed;
-            labelStack.Children.Add(lockNote);
-            Grid.SetColumn(labelStack, 0);
-            rowGrid.Children.Add(labelStack);
+            labelBlock.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(labelBlock, 0);
+            rowGrid.Children.Add(labelBlock);
 
             var modBadge = CreateModifiedBadge();
             modBadge.VerticalAlignment = VerticalAlignment.Center;
@@ -388,7 +379,7 @@ public sealed partial class BoardSettingsControl
             Grid.SetColumn(modBadge, 9);
             rowGrid.Children.Add(modBadge);
 
-            _relayElevatorRows.Add(new RelayElevatorRowWidgets(r, key, labelBlock, lockNote, elevBoxes, modBadge));
+            _relayElevatorRows.Add(new RelayElevatorRowWidgets(r, key, labelBlock, elevBoxes, modBadge));
             RelayElevatorPanel.Children.Add(rowGrid);
         }
     }

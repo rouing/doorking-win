@@ -144,6 +144,20 @@ public sealed class VersionedResource<T>
         BaselineChanged?.Invoke(snapshot);
     }
 
+    /// <summary>
+    /// Replaces the tag of the current snapshot and notifies listeners. Its data stays the same, so reads already
+    /// running are still accepted when they end.
+    /// </summary>
+    public void Retag(object submittedTag)
+    {
+        if (_snapshot is { } current)
+        {
+            var snapshot = current with { SubmittedTag = submittedTag };
+            _snapshot = snapshot;
+            BaselineChanged?.Invoke(snapshot);
+        }
+    }
+
     /// <summary>Loads the resource with version ordering, returning true only when the new snapshot was adopted.</summary>
     public async Task<bool> LoadAsync(CancellationToken ct = default) =>
         await LoadWithStatusAsync(ct) == ResourceLoadStatus.Loaded;
@@ -462,7 +476,7 @@ public sealed class VersionedResource<T>
             }
             else
             {
-                // Reply omitted full data (e.g. PUT /settings, POST /bridges, or empty PUT /cameras):
+                // Reply omitted full data (e.g. POST /bridges, or empty PUT /cameras):
                 // void older reads without pairing a new revision with stale data.
                 // Unversioned resources have no revision guard, so drop the obsolete baseline until reloaded.
                 Interlocked.Increment(ref _version);

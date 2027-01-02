@@ -236,6 +236,8 @@ public sealed class KeyedDraftMap<TKey, TValue>
     /// Reconciles edits against a reloaded baseline. Secret keys end whenever
     /// <paramref name="revisionChanged"/> is true (unless <paramref name="isOwn202Answer"/>).
     /// Returns the number of edits ended because another admin changed the saved value under them.
+    /// With <paramref name="rebaseOnDifference"/>, a changed saved value is the server's form of our own save, so
+    /// edits move onto it instead of ending.
     /// </summary>
     public int ReconcileWithSaved(
         Func<TKey, TValue> savedSelector,
@@ -244,7 +246,8 @@ public sealed class KeyedDraftMap<TKey, TValue>
         bool revisionChanged = false,
         bool isOwn202Answer = false,
         Func<TKey, TValue, TValue>? normalize = null,
-        IReadOnlySet<TKey>? preserveKeys = null)
+        IReadOnlySet<TKey>? preserveKeys = null,
+        bool rebaseOnDifference = false)
     {
         ArgumentNullException.ThrowIfNull(savedSelector);
         if (_edits.Count == 0)
@@ -296,6 +299,12 @@ public sealed class KeyedDraftMap<TKey, TValue>
 
             if (!_valueComparer.Equals(nextSaved, startVal))
             {
+                if (rebaseOnDifference)
+                {
+                    _edits[key] = new DraftEntry(rawSaved, entry.Value);
+                    continue;
+                }
+
                 _edits.Remove(key);
                 _inFlightKeys.Remove(key);
                 droppedByOtherAdmin++;

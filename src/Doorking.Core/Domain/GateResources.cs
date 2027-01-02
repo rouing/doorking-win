@@ -6,6 +6,13 @@ namespace Doorking.Core.Domain;
 /// <summary>Opaque submission tag carried on <see cref="GateResources.Login"/> save snapshots (never holds secrets).</summary>
 public sealed record LoginSubmittedTag(Guid SubmissionId, bool IsPartial202);
 
+/// <summary>
+/// Tag on the <see cref="GateResources.Settings"/> snapshot that holds just-saved values until settings are read again
+/// (never holds secrets). <paramref name="CommittedRevision"/> is the server's revision after the save.
+/// <paramref name="ReloadFailed"/> is set when that read failed, so every page asks for a reload.
+/// </summary>
+public sealed record SettingsSaveTag(Guid SubmissionId, string? CommittedRevision, bool ReloadFailed = false);
+
 /// <summary>Opaque submission tag for a register-and-assign bridge claim.</summary>
 public sealed record ClaimAssignSubmittedTag(Guid SubmissionId);
 
@@ -89,23 +96,60 @@ public sealed class GateResources
     }
 
     /// <summary>
-    /// Saves board settings built from <paramref name="basedOn"/>.
-    /// Because <c>PUT /settings</c> omits full field data, the old snapshot is kept until reloaded.
+    /// Saves board settings built from <paramref name="basedOn"/>, then reads them again.
+    /// <c>PUT /settings</c> returns the changed values and the new revision, not the full settings. Until the read ends,
+    /// the snapshot therefore holds those values without a revision, tagged with <see cref="SettingsSaveTag"/>,
+    /// and nothing can be saved from it. The gate does this rather than a page, so every page sharing the gate, or
+    /// opened later, shows the saved values. A failed read does not fail the save. <paramref name="reloadPrefs"/> also
+    /// reads preferences again, for boards that keep relay names in the settings.
     /// </summary>
-    public Task<VersionedSaveResult<SettingsSaveReply>> SaveSettingsAsync(
+    public async Task<VersionedSaveResult<SettingsSaveReply>> SaveSettingsAsync(
         Dictionary<string, string> changes,
         string? basedOn,
-        object? submittedTag = null,
+        Guid submissionId,
+        bool reloadPrefs,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(changes);
-        return Settings.SaveAsync(
+        var save = await Settings.SaveAsync(
             basedOn,
             (expectedRev, token) => _api.SaveSettingsAsync(GatePhone, changes, expectedRev, token),
-            _ => null,
-            submittedTag,
+            reply => Settings.Data is { } current ? WithSavedValues(current, reply.Changed) : null,
+            reply => new SettingsSaveTag(submissionId, reply.Revision),
             ct);
+
+        // The tag is gone once sign-out cleared the gate or another read already brought newer settings.
+        // Preferences come first because pages check their load error when the settings arrive.
+        if (reloadPrefs && HoldsSave(submissionId))
+        {
+            await Prefs.LoadWithStatusAsync(ct);
+        }
+
+        if (HoldsSave(submissionId)
+            && await Settings.LoadWithStatusAsync(ct) != ResourceLoadStatus.Loaded
+            && HoldsSave(submissionId))
+        {
+            Settings.Retag(new SettingsSaveTag(submissionId, save.Reply?.Revision, ReloadFailed: true));
+        }
+
+        return save;
     }
+
+    private bool HoldsSave(Guid submissionId) =>
+        Settings.Snapshot is { SubmittedTag: SettingsSaveTag tag } && tag.SubmissionId == submissionId;
+
+    private static SettingsReply WithSavedValues(SettingsReply settings, IReadOnlyList<SavedSettingDto> changed) =>
+        settings with
+        {
+            Revision = string.Empty,
+            Fields =
+            [
+                .. settings.Fields.Select(row =>
+                    !row.Secret && changed.LastOrDefault(change => change.Key == row.Key) is { } saved
+                        ? row with { Value = saved.To }
+                        : row),
+            ],
+        };
 
     /// <summary>
     /// Saves gate login settings built from <paramref name="basedOn"/> through the single owner.

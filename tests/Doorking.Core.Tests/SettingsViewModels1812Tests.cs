@@ -191,11 +191,11 @@ public sealed class SettingsViewModels1812Tests
         Assert.Equal(string.Empty, values.GetProperty("relay1Name").GetString());
         Assert.False(values.TryGetProperty("relay2Name", out _));
 
-        // Follow-up calls reload GET /settings (so Settings.Revision advances) then GET /prefs, never PUT /prefs.
+        // Follow-up calls reload GET /prefs then GET /settings (so Settings.Revision advances), never PUT /prefs.
         Assert.Equal(HttpMethod.Get, calls[1].Method);
-        Assert.Equal("/api/gates/5550100/settings", calls[1].Path);
+        Assert.Equal("/api/gates/5550100/prefs", calls[1].Path);
         Assert.Equal(HttpMethod.Get, calls[2].Method);
-        Assert.Equal("/api/gates/5550100/prefs", calls[2].Path);
+        Assert.Equal("/api/gates/5550100/settings", calls[2].Path);
         Assert.DoesNotContain(calls, c => c.Method == HttpMethod.Put && c.Path.EndsWith("/prefs", StringComparison.Ordinal));
     }
 
@@ -405,9 +405,9 @@ public sealed class SettingsViewModels1812Tests
         Assert.Equal(HttpMethod.Put, calls[0].Method);
         Assert.Equal("/api/gates/5550100/settings", calls[0].Path);
         Assert.Equal(HttpMethod.Get, calls[1].Method);
-        Assert.Equal("/api/gates/5550100/settings", calls[1].Path);
+        Assert.Equal("/api/gates/5550100/prefs", calls[1].Path);
         Assert.Equal(HttpMethod.Get, calls[2].Method);
-        Assert.Equal("/api/gates/5550100/prefs", calls[2].Path);
+        Assert.Equal("/api/gates/5550100/settings", calls[2].Path);
     }
 
     [Fact]

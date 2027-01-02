@@ -3454,10 +3454,20 @@ public sealed record SettingsReply
     public IReadOnlyList<DormantNoteDto>? Notes { get; set; }
 }
 
+/// <summary>A setting changed by a save. <see cref="To"/> is masked for secrets.</summary>
+public sealed record SavedSettingDto
+{
+    public string Key { get; set; } = string.Empty;
+    public string To { get; set; } = string.Empty;
+}
+
 public sealed record SettingsSaveReply
 {
     [JsonPropertyName("revision")]
     public string? Revision { get; set; }
+
+    /// <summary>Settings whose stored value changed. A sent value the board already held is not listed.</summary>
+    public IReadOnlyList<SavedSettingDto> Changed { get; set; } = [];
 
     public IReadOnlyList<int> ChangedBlocks { get; set; } = [];
 }
