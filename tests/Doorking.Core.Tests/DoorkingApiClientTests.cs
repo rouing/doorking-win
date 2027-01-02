@@ -41,7 +41,7 @@ public sealed class DoorkingApiClientTests
         using var httpClient = new HttpClient(authHandler);
         var api = new DoorkingApiClient(httpClient, store);
 
-        var login = await api.SignInAsync("alice", "super-secret-password");
+        var login = await api.SignInAsync(store.Current.ServerUrl, "alice", "super-secret-password");
         Assert.Equal("dks_new", login.SessionToken);
         Assert.Equal(2, login.Gates);
 
@@ -302,7 +302,7 @@ public sealed class DoorkingApiClientTests
         Assert.Equal("Oakwood Estates", session.Branding!.SiteName);
         Assert.Equal("replace_name", session.Branding.LogoMode);
 
-        var lookup = await api.LookupAuthAsync("alice@example.com");
+        var lookup = await api.LookupAuthAsync(store.Current.ServerUrl, "alice@example.com");
         Assert.False(stub.Requests[1].Headers.ContainsKey("Authorization"));
         Assert.Contains("\"identifier\":\"alice@example.com\"", stub.Requests[1].Body);
         Assert.Equal("Maple Ridge", lookup.Branding?.SiteName);
@@ -342,14 +342,6 @@ public sealed class DoorkingApiClientTests
             ("POST", "/api/auth/lookup") => StubHttpMessageHandler.JsonResponse("""
                 {
                   "branding": { "siteName": "Acme HQ", "logoMode": "with_name" },
-                  "providers": [
-                    { "id": "gate-okta", "name": "Acme Okta" }
-                  ],
-                  "ssoRequired": true
-                }
-                """),
-            ("POST", "/api/sso/discover") => StubHttpMessageHandler.JsonResponse("""
-                {
                   "providers": [
                     { "id": "gate-okta", "name": "Acme Okta" }
                   ],
@@ -453,19 +445,14 @@ public sealed class DoorkingApiClientTests
         using var httpClient = new HttpClient(authHandler);
         var api = new DoorkingApiClient(httpClient, store);
 
-        var lookup = await api.LookupAuthAsync("alice@acme.com");
+        var lookup = await api.LookupAuthAsync(store.Current.ServerUrl, "alice@acme.com");
         Assert.False(stub.Requests[0].Headers.ContainsKey("Authorization"));
         Assert.True(lookup.SsoRequired);
         Assert.Single(lookup.Providers);
         Assert.Equal("gate-okta", lookup.Providers[0].Id);
 
-        var discovered = await api.DiscoverSsoAsync("alice@acme.com");
-        Assert.False(stub.Requests[1].Headers.ContainsKey("Authorization"));
-        Assert.True(discovered.SsoRequired);
-        Assert.Single(discovered.Providers);
-
         var list = await api.GetGateSsoProvidersAsync("5550100");
-        Assert.True(stub.Requests[2].Headers.ContainsKey("Authorization"));
+        Assert.True(stub.Requests[1].Headers.ContainsKey("Authorization"));
         Assert.Equal("https://gate.example.com/api/sso", list.CallbackBaseUrl);
         Assert.Single(list.Providers);
         Assert.Equal(2, list.Providers[0].RedirectUris.Count);
@@ -492,8 +479,8 @@ public sealed class DoorkingApiClientTests
             enabled: true);
         var created = await api.CreateGateSsoProviderAsync("5550100", createReq);
         Assert.Equal("gate-okta", created.Provider.Id);
-        Assert.Contains("\"clientSecret\":\"top-secret-value\"", stub.Requests[3].Body);
-        Assert.Contains("\"showOnLogin\":false", stub.Requests[3].Body);
+        Assert.Contains("\"clientSecret\":\"top-secret-value\"", stub.Requests[2].Body);
+        Assert.Contains("\"showOnLogin\":false", stub.Requests[2].Body);
 
         var updateReq = new GateSsoWriteRequest(
             name: "Acme Okta Updated",
@@ -503,7 +490,7 @@ public sealed class DoorkingApiClientTests
             allowedDomains: ["acme.com"]);
         var updated = await api.UpdateGateSsoProviderAsync("5550100", "gate-okta", updateReq);
         Assert.Equal("Acme Okta Updated", updated.Provider.Name);
-        Assert.DoesNotContain("\"clientSecret\"", stub.Requests[4].Body);
+        Assert.DoesNotContain("\"clientSecret\"", stub.Requests[3].Body);
 
         var test = await api.TestGateSsoProviderAsync("5550100", "gate-okta");
         Assert.True(test.Ok);
@@ -518,11 +505,11 @@ public sealed class DoorkingApiClientTests
         Assert.Equal("required", applied.Users[0].SsoMode);
         Assert.Equal("gate-okta", applied.Users[0].SsoProviderId);
         Assert.Equal("off", applied.Users[1].SsoMode);
-        Assert.Contains("\"ssoMode\":\"required\"", stub.Requests[6].Body);
+        Assert.Contains("\"ssoMode\":\"required\"", stub.Requests[5].Body);
 
         var deleted = await api.DeleteGateSsoProviderAsync("5550100", "gate-okta");
         Assert.True(deleted.Ok);
-        Assert.Equal(HttpMethod.Delete, stub.Requests[7].Method);
+        Assert.Equal(HttpMethod.Delete, stub.Requests[6].Method);
 
         var userUpdated = await api.UpdateGateUserAsync(
             "5550100",
@@ -530,8 +517,8 @@ public sealed class DoorkingApiClientTests
             new UpdateGateUserRequest(ssoMode: "optional", ssoProviderId: "gate-okta"));
         Assert.Equal("optional", userUpdated.Users[0].SsoMode);
         Assert.Equal("gate-okta", userUpdated.Users[0].SsoProviderId);
-        Assert.Contains("\"ssoMode\":\"optional\"", stub.Requests[8].Body);
-        Assert.Contains("\"ssoProviderId\":\"gate-okta\"", stub.Requests[8].Body);
+        Assert.Contains("\"ssoMode\":\"optional\"", stub.Requests[7].Body);
+        Assert.Contains("\"ssoProviderId\":\"gate-okta\"", stub.Requests[7].Body);
     }
 
     [Fact]
@@ -871,7 +858,7 @@ public sealed class DoorkingApiClientTests
         using var httpClient = new HttpClient(authHandler);
         var api = new DoorkingApiClient(httpClient, store);
 
-        var start = await api.StartSocialAsync("google", invite: "inv_1234567890", native: true, gateSlug: "oakwood");
+        var start = await api.StartSocialAsync(store.Current.ServerUrl, "google", invite: "inv_1234567890", native: true, gateSlug: "oakwood");
         Assert.Equal("https://hub.example.com/api/social/begin?t=ticket-1", start.Url);
         Assert.Equal("verifier-abc", start.NativeVerifier);
         Assert.False(stub.Requests[0].Headers.ContainsKey("Authorization"));
@@ -880,7 +867,7 @@ public sealed class DoorkingApiClientTests
         Assert.Contains("\"native\":true", stub.Requests[0].Body);
         Assert.Contains("\"gateSlug\":\"oakwood\"", stub.Requests[0].Body);
 
-        var exchange = await api.ExchangeSocialNativeAsync("SocialCode_123456", "verifier-abc");
+        var exchange = await api.ExchangeSocialNativeAsync(new BrowserSignIn(store.Current.ServerUrl, "verifier-abc"), "SocialCode_123456");
         Assert.True(exchange.Ok);
         Assert.Equal("dks_social_123", exchange.SessionToken);
         Assert.Equal("social_resident", exchange.AuthClass);

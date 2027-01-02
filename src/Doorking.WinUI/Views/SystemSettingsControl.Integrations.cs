@@ -411,7 +411,8 @@ public sealed partial class SystemSettingsControl
                 };
                 AutomationProperties.SetAutomationId(dialog, dialogId);
                 return dialog;
-            });
+            },
+            closeWhenSignInChanges: false);
     }
 
     private async Task<bool> ConfirmActionAsync(string title, string message, string primaryButtonText)

@@ -32,7 +32,7 @@ public sealed class DkCloudTests
     }
 
     private static InMemorySessionStore CreateStore() =>
-        new(new SessionState { ServerUrl = "https://example.test/" });
+        new(new SessionState("https://example.test/"));
 
     private static HttpResponseMessage JsonReply(string json, HttpStatusCode status = HttpStatusCode.OK) =>
         new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
@@ -2385,7 +2385,7 @@ public sealed class DkCloudTests
         serverAResources.Prefs.AdoptRead(new GatePrefsDto { Revision = "prefs-a" });
 
         // Changing server URL in session store clears cached resources for the same phone number.
-        await store.SaveAsync(store.Current with { ServerUrl = "https://server-b.example.test/" });
+        await store.SaveAsync(store.Current.WithServer("https://server-b.example.test/"));
 
         var serverBResources = registry.ForGate("5550100");
         Assert.NotSame(serverAResources, serverBResources);

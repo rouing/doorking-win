@@ -9,6 +9,17 @@ public enum AppThemePreference
     Dark,
 }
 
+/// <summary>A sign-in that continues in the browser. Its result belongs only to the server that started it.</summary>
+public sealed record BrowserSignIn(string ServerUrl, string Verifier)
+{
+    public static BrowserSignIn? Start(string serverUrl, string? verifier) =>
+        string.IsNullOrWhiteSpace(verifier) ? null : new BrowserSignIn(serverUrl, verifier);
+}
+
+/// <summary>
+/// The saved settings and sign-in. A token belongs to the server that issued it, so the two can only be changed
+/// through <see cref="WithServer"/>, <see cref="WithSignIn"/> and <see cref="WithoutAuth"/>.
+/// </summary>
 public sealed record SessionState(
     string ServerUrl = "",
     string? Token = null,
@@ -25,7 +36,23 @@ public sealed record SessionState(
     string? CachedGateRole = null,
     bool? CachedGatePortalOnly = null)
 {
+    public string ServerUrl { get; private init; } = ServerUrl;
+
+    public string? Token { get; private init; } = Token;
+
     public bool HasToken => !string.IsNullOrWhiteSpace(Token);
+
+    /// <summary>The same settings on <paramref name="serverUrl"/>. Moving to another server drops the sign-in.</summary>
+    public SessionState WithServer(string serverUrl) =>
+        (ServerUrlHelper.OriginsMatch(ServerUrl, serverUrl) ? this : WithoutAuth()) with { ServerUrl = serverUrl };
+
+    /// <summary>Signed in with a token from <paramref name="issuer"/>, or unchanged if that is no longer the server.</summary>
+    public SessionState WithSignIn(string issuer, string token) =>
+        ServerUrlHelper.OriginsMatch(ServerUrl, issuer) ? this with { Token = token } : this;
+
+    /// <summary>True while <paramref name="token"/> from <paramref name="issuer"/> is still the saved sign-in.</summary>
+    public bool IsSignIn(string issuer, string token) =>
+        Token == token && ServerUrlHelper.OriginsMatch(ServerUrl, issuer);
 
     /// <summary>The same settings after sign-out.</summary>
     public SessionState WithoutAuth() => WithoutCachedSummary() with
@@ -59,7 +86,9 @@ public interface ISessionStore
     Task ClearAuthAsync(CancellationToken ct = default);
 }
 
+/// <summary>A request on <paramref name="ServerUrl"/> needs the user to confirm their identity there.</summary>
 public sealed record StepUpChallenge(
+    string ServerUrl,
     string Message,
     bool HasPasskey,
     bool CanUsePassword);

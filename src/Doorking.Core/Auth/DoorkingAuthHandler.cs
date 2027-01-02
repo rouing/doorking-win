@@ -32,7 +32,6 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
         "/api/invite",
         "/api/password-reset/request",
         "/api/server-info",
-        "/api/sso/discover",
         "/api/sso/start",
         "/api/sso/native-exchange",
         "/api/sso/google-nonce",
@@ -193,25 +192,22 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
             }
 
             var coordinator = StepUpCoordinator;
-            if (errorBody?.StepUp == true && canRetryStepUp && coordinator is not null)
+            if (errorBody?.StepUp == true
+                && canRetryStepUp
+                && coordinator is not null
+                && request.Headers.Authorization?.Parameter is { } token)
             {
                 var challenge = new StepUpChallenge(
+                    state.ServerUrl,
                     errorBody.Error,
                     errorBody.HasPasskey,
                     errorBody.CanUsePassword);
 
-                var confirmed = await coordinator.RequestStepUpAsync(challenge, cancellationToken).ConfigureAwait(false);
-                if (confirmed)
+                // The copy keeps the original token. Another sign-in since then must not send this user's request.
+                if (await ConfirmIdentityAsync(coordinator, challenge, token, cancellationToken).ConfigureAwait(false)
+                    && _sessionStore.Current.IsSignIn(challenge.ServerUrl, token))
                 {
-                    var retryState = _sessionStore.Current;
-                    var retryOriginMatches = ServerUrlHelper.OriginsMatch(request.RequestUri, retryState.ServerUrl);
-                    if (!retryOriginMatches || !retryState.HasToken)
-                    {
-                        return response;
-                    }
-
                     using var retryRequest = CloneRequest(request, bufferedContent, contentHeaders);
-                    retryRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", retryState.Token);
 
                     response.Dispose();
                     return await SendWithDeadlineAsync(
@@ -221,6 +217,41 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
         }
 
         return response;
+    }
+
+    /// <summary>Asks the user to confirm their identity. The question is cancelled if their sign-in ends meanwhile.</summary>
+    private async Task<bool> ConfirmIdentityAsync(
+        IStepUpCoordinator coordinator,
+        StepUpChallenge challenge,
+        string token,
+        CancellationToken cancellationToken)
+    {
+        // Not disposed, because the store can still report a change on another thread while this ends.
+        var ended = new CancellationTokenSource();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, ended.Token);
+
+        void OnStateChanged(object? sender, SessionState state)
+        {
+            if (!state.IsSignIn(challenge.ServerUrl, token))
+            {
+                ended.Cancel();
+            }
+        }
+
+        _sessionStore.StateChanged += OnStateChanged;
+        try
+        {
+            return _sessionStore.Current.IsSignIn(challenge.ServerUrl, token)
+                && await coordinator.RequestStepUpAsync(challenge, linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ended.IsCancellationRequested)
+        {
+            return false;
+        }
+        finally
+        {
+            _sessionStore.StateChanged -= OnStateChanged;
+        }
     }
 
     // Ends only the sign-in that sent the request. A late reply must not sign out the next user.

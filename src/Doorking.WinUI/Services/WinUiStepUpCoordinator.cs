@@ -62,11 +62,10 @@ public sealed class WinUiStepUpCoordinator : IStepUpCoordinator, IDisposable
         }
 
         var api = _serviceProvider.GetRequiredService<DoorkingApiClient>();
-        var sessionStore = _serviceProvider.GetRequiredService<ISessionStore>();
 
         if (challenge.HasPasskey && WebAuthnService.IsAvailable())
         {
-            var passkeyResult = await TryPasskeyStepUpAsync(api, sessionStore, challenge, ct);
+            var passkeyResult = await TryPasskeyStepUpAsync(api, challenge, ct);
             if (passkeyResult == PasskeyStepUpOutcome.Confirmed)
             {
                 return true;
@@ -173,7 +172,7 @@ public sealed class WinUiStepUpCoordinator : IStepUpCoordinator, IDisposable
                             dialog.IsPrimaryButtonEnabled = false;
                             errorText.Visibility = Visibility.Collapsed;
 
-                            await api.ConfirmStepUpWithPasswordAsync(enteredPassword, ct);
+                            await api.ConfirmStepUpWithPasswordAsync(challenge.ServerUrl, enteredPassword, ct);
                             confirmed = true;
                         }
                         catch (Exception ex)
@@ -208,11 +207,10 @@ public sealed class WinUiStepUpCoordinator : IStepUpCoordinator, IDisposable
 
     private async Task<PasskeyStepUpOutcome> TryPasskeyStepUpAsync(
         DoorkingApiClient api,
-        ISessionStore sessionStore,
         StepUpChallenge challenge,
         CancellationToken ct)
     {
-        var serverUrl = sessionStore.Current.ServerUrl;
+        var serverUrl = challenge.ServerUrl;
         if (!ServerUrlHelper.TryParseServerUri(serverUrl, out _))
         {
             return PasskeyStepUpOutcome.Failed;
@@ -224,10 +222,10 @@ public sealed class WinUiStepUpCoordinator : IStepUpCoordinator, IDisposable
         {
             try
             {
-                var options = await api.GetStepUpPasskeyOptionsAsync(ct);
+                var options = await api.GetStepUpPasskeyOptionsAsync(serverUrl, ct);
                 var hwnd = WebAuthnService.GetMainWindowHandle();
                 var assertion = await WebAuthnService.GetAssertionAsync(hwnd, origin, options, ct);
-                await api.VerifyStepUpPasskeyAsync(assertion, ct);
+                await api.VerifyStepUpPasskeyAsync(serverUrl, assertion, ct);
                 return PasskeyStepUpOutcome.Confirmed;
             }
             catch (OperationCanceledException)

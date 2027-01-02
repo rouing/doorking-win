@@ -327,12 +327,6 @@ public sealed record AuthLookupResponse
     public bool SsoRequired { get; set; }
 }
 
-public sealed record SsoDiscoverReply
-{
-    public IReadOnlyList<SsoProviderInfo> Providers { get; set; } = [];
-    public bool SsoRequired { get; set; }
-}
-
 public sealed record LogoUploadRequest
 {
     public LogoUploadRequest()

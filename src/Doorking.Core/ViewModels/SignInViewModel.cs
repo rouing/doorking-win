@@ -19,6 +19,7 @@ public sealed partial class SignInViewModel : ObservableObject
     private IReadOnlyList<SsoProviderInfo> _sessionSsoProviders = [];
     private IReadOnlyList<SsoProviderInfo> _lookupSsoProviders = [];
     private bool _lookupSsoRequired;
+    private BrowserSignIn? _pendingSso;
 
     public SignInViewModel(DoorkingApiClient api, ISessionStore sessionStore, AppShellViewModel? shell = null)
     {
@@ -88,6 +89,12 @@ public sealed partial class SignInViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ShowPasswordForm))]
     public partial bool IsSsoRequired { get; set; }
 
+    [ObservableProperty]
+    public partial bool ServerRequiresSetup { get; set; }
+
+    [ObservableProperty]
+    public partial bool EmailEnabled { get; set; }
+
     public bool ShowPasswordForm => PasswordAllowed && !IsSsoRequired;
 
     [ObservableProperty]
@@ -95,18 +102,6 @@ public sealed partial class SignInViewModel : ObservableObject
 
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
-
-    [ObservableProperty]
-    public partial string? PendingSsoVerifier { get; set; }
-
-    [ObservableProperty]
-    public partial string? PendingSsoUrl { get; set; }
-
-    [ObservableProperty]
-    public partial string? PendingSocialVerifier { get; set; }
-
-    [ObservableProperty]
-    public partial string? PendingSocialUrl { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(BrandingLogoUri))]
@@ -177,6 +172,8 @@ public sealed partial class SignInViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(session);
         _lookupScope.CancelActive();
         PasswordAllowed = session.PasswordAllowed;
+        ServerRequiresSetup = session.Setup;
+        EmailEnabled = session.EmailEnabled;
         HubOrigin = session.HubOrigin;
         VerifiedGateCount = session.VerifiedGateCount;
         _sessionSsoProviders = session.Sso ?? [];
@@ -204,6 +201,7 @@ public sealed partial class SignInViewModel : ObservableObject
         InviteToken = string.Empty;
         InviteUsername = string.Empty;
         InviteEmail = string.Empty;
+        Password = string.Empty;
         ErrorMessage = null;
         ServerUrl = normalized;
     }
@@ -236,6 +234,9 @@ public sealed partial class SignInViewModel : ObservableObject
             _sessionSsoProviders = [];
             _lookupSsoProviders = [];
             _lookupSsoRequired = false;
+            PasswordAllowed = true;
+            ServerRequiresSetup = false;
+            EmailEnabled = false;
             RebuildEffectiveSsoState();
             ReplaceSocialProviders(null);
         }
@@ -268,14 +269,20 @@ public sealed partial class SignInViewModel : ObservableObject
         try
         {
             ServerUrl = normalized;
-            await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
+            await _sessionStore.UpdateAsync(current => current.WithServer(normalized), ct);
 
-            var session = await _api.GetSessionAsync(gateSlug, ct);
-            ApplyServerProbe(session);
+            var session = await _api.GetSessionAsync(normalized, gateSlug, ct);
+            if (ServerUrlHelper.OriginsMatch(ServerUrl, normalized))
+            {
+                ApplyServerProbe(session);
+            }
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (ServerUrlHelper.OriginsMatch(ServerUrl, normalized))
+            {
+                ErrorMessage = ex.Message;
+            }
         }
         finally
         {
@@ -325,7 +332,7 @@ public sealed partial class SignInViewModel : ObservableObject
 
         try
         {
-            var reply = await _api.LookupAuthAsync(trimmed, lookupToken).ConfigureAwait(false);
+            var reply = await _api.LookupAuthAsync(normalized, trimmed, lookupToken).ConfigureAwait(false);
             if (lookupToken.IsCancellationRequested
                 || !_lookupScope.IsCurrent(version)
                 || (skipWhenSessionBranding && _sessionBranding is not null))
@@ -410,27 +417,25 @@ public sealed partial class SignInViewModel : ObservableObject
             return;
         }
 
+        // A link can change the form while this waits.
+        var (username, password) = (Username.Trim(), Password);
         IsBusy = true;
         ErrorMessage = null;
 
         try
         {
             ServerUrl = normalized;
-            await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
+            await _sessionStore.UpdateAsync(current => current.WithServer(normalized), ct);
 
-            var login = await _api.SignInAsync(Username.Trim(), Password, ct);
+            var login = await _api.SignInAsync(normalized, username, password, ct);
             if (string.IsNullOrWhiteSpace(login.SessionToken))
             {
                 ErrorMessage = "Server did not issue a bearer session token.";
                 return;
             }
 
-            await _sessionStore.UpdateAsync(
-                current => current with { ServerUrl = normalized, Token = login.SessionToken },
-                ct);
-
             Password = string.Empty;
-            var session = await _api.GetSessionAsync(ct);
+            var session = await _api.CompleteSignInAsync(normalized, login.SessionToken, ct);
             SignedIn?.Invoke(this, session);
         }
         catch (Exception ex)
@@ -464,11 +469,10 @@ public sealed partial class SignInViewModel : ObservableObject
         try
         {
             ServerUrl = normalized;
-            await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
+            await _sessionStore.UpdateAsync(current => current.WithServer(normalized), ct);
 
-            var start = await _api.StartSsoAsync(providerId, native: true, ct);
-            PendingSsoVerifier = start.NativeVerifier;
-            PendingSsoUrl = start.Url;
+            var start = await _api.StartSsoAsync(normalized, providerId, native: true, ct);
+            _pendingSso = BrowserSignIn.Start(normalized, start.NativeVerifier);
             SsoLaunchRequested?.Invoke(this, start.Url);
         }
         catch (Exception ex)
@@ -483,32 +487,27 @@ public sealed partial class SignInViewModel : ObservableObject
 
     public async Task CompleteSsoCallbackAsync(string code, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(PendingSsoVerifier))
+        var signIn = _pendingSso;
+        if (string.IsNullOrWhiteSpace(code) || signIn is null)
         {
             ErrorMessage = "No active SSO sign-in flow to complete.";
             return;
         }
 
+        _pendingSso = null;
         IsBusy = true;
         ErrorMessage = null;
 
         try
         {
-            var login = await _api.ExchangeNativeSsoAsync(code, PendingSsoVerifier, ct);
-            PendingSsoVerifier = null;
-            PendingSsoUrl = null;
-
+            var login = await _api.ExchangeNativeSsoAsync(signIn, code, ct);
             if (string.IsNullOrWhiteSpace(login.SessionToken))
             {
                 ErrorMessage = "SSO sign-in did not return a session token.";
                 return;
             }
 
-            await _sessionStore.UpdateAsync(
-                current => current with { Token = login.SessionToken },
-                ct);
-
-            var session = await _api.GetSessionAsync(ct);
+            var session = await _api.CompleteSignInAsync(signIn.ServerUrl, login.SessionToken, ct);
             SignedIn?.Invoke(this, session);
         }
         catch (Exception ex)
@@ -554,28 +553,24 @@ public sealed partial class SignInViewModel : ObservableObject
             return null;
         }
 
+        var gateSlug = _shell?.PendingGateSlug;
         IsBusy = true;
         ErrorMessage = null;
 
         try
         {
             ServerUrl = normalized;
-            await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
+            await _sessionStore.UpdateAsync(current => current.WithServer(normalized), ct);
 
             var start = await _api.StartSocialAsync(
+                normalized,
                 providerId.Trim(),
                 invite: inviteToken,
                 native: true,
-                gateSlug: _shell?.PendingGateSlug,
+                gateSlug: gateSlug,
                 ct: ct);
 
-            PendingSocialVerifier = start.NativeVerifier;
-            PendingSocialUrl = start.Url;
-            if (_shell is not null)
-            {
-                _shell.PendingSocialVerifier = start.NativeVerifier;
-                _shell.PendingSocialUrl = start.Url;
-            }
+            _shell?.PendingSocialSignIn = BrowserSignIn.Start(normalized, start.NativeVerifier);
 
             SocialLaunchRequested?.Invoke(this, start.Url);
             return start.Url;
@@ -591,69 +586,34 @@ public sealed partial class SignInViewModel : ObservableObject
         }
     }
 
-    public async Task CompleteSocialCallbackAsync(string code, CancellationToken ct = default)
+    /// <summary>
+    /// Moves the form and the saved server to the invite's server, then shows the invite unless the form has moved on
+    /// meanwhile. If the invite is refused, the form shows that server's normal sign-in.
+    /// </summary>
+    public async Task LoadInviteAsync(string serverUrl, string token, CancellationToken ct = default)
     {
-        var verifier = PendingSocialVerifier ?? _shell?.PendingSocialVerifier;
-        if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(verifier))
+        var normalized = ServerUrlHelper.NormalizeServerUrl(serverUrl);
+        if (!ServerUrlHelper.TryParseServerUri(normalized, out _))
         {
-            ErrorMessage = "No active social sign-in flow to complete.";
+            ErrorMessage = "Enter a valid server URL.";
             return;
         }
 
+        ApplyConfiguredServer(normalized);
+        InviteToken = token;
         IsBusy = true;
-        ErrorMessage = null;
+
+        bool IsCurrent() => InviteToken == token && ServerUrlHelper.OriginsMatch(ServerUrl, normalized);
 
         try
         {
-            var exchange = await _api.ExchangeSocialNativeAsync(code, verifier, ct);
-            PendingSocialVerifier = null;
-            PendingSocialUrl = null;
-            if (_shell is not null)
+            await _sessionStore.UpdateAsync(current => current.WithServer(normalized), ct);
+            var info = await _api.CheckInviteAsync(normalized, token, ct);
+            if (!IsCurrent())
             {
-                _shell.PendingSocialVerifier = null;
-                _shell.PendingSocialUrl = null;
-            }
-
-            if (!exchange.Ok || string.IsNullOrWhiteSpace(exchange.SessionToken))
-            {
-                ErrorMessage = string.IsNullOrWhiteSpace(exchange.Error)
-                    ? "Social sign-in did not return a session token."
-                    : exchange.Error;
                 return;
             }
 
-            await _sessionStore.UpdateAsync(
-                current => current with { Token = exchange.SessionToken },
-                ct);
-
-            InviteToken = string.Empty;
-            IsInviteMode = false;
-            AllowSocialLogin = false;
-
-            var session = await _api.GetSessionAsync(ct);
-            SignedIn?.Invoke(this, session);
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
-
-    public async Task LoadInviteAsync(string serverUrl, string token, CancellationToken ct = default)
-    {
-        IsBusy = true;
-        ErrorMessage = null;
-
-        try
-        {
-            var normalized = ServerUrlHelper.NormalizeServerUrl(serverUrl);
-            var info = await _api.CheckInviteAsync(normalized, token, ct);
-            ServerUrl = normalized;
-            InviteToken = token;
             InviteUsername = info.Username;
             InviteEmail = info.Email;
             AllowSocialLogin = info.AllowSocialLogin;
@@ -663,9 +623,11 @@ public sealed partial class SignInViewModel : ObservableObject
             {
                 try
                 {
-                    await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
-                    var probe = await _api.GetSessionAsync(_shell?.PendingGateSlug, ct);
-                    ReplaceSocialProviders(probe.Social);
+                    var probe = await _api.GetSessionAsync(normalized, _shell?.PendingGateSlug, ct);
+                    if (IsCurrent())
+                    {
+                        ReplaceSocialProviders(probe.Social);
+                    }
                 }
                 catch
                 {
@@ -675,9 +637,15 @@ public sealed partial class SignInViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
-            IsInviteMode = false;
-            AllowSocialLogin = false;
+            if (IsCurrent())
+            {
+                InviteToken = string.Empty;
+                await LoadServerInfoAsync(gateSlug: null, ct);
+                if (InviteToken.Length == 0 && ServerUrlHelper.OriginsMatch(ServerUrl, normalized))
+                {
+                    ErrorMessage = ex.Message;
+                }
+            }
         }
         finally
         {
@@ -701,29 +669,26 @@ public sealed partial class SignInViewModel : ObservableObject
             return;
         }
 
+        // A link can change the form while this waits.
+        var (inviteToken, password) = (InviteToken, Password);
         IsBusy = true;
         ErrorMessage = null;
 
         try
         {
-            await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
+            await _sessionStore.UpdateAsync(current => current.WithServer(normalized), ct);
 
-            var login = await _api.AcceptInviteAsync(InviteToken, Password, ct);
+            var login = await _api.AcceptInviteAsync(normalized, inviteToken, password, ct);
             if (string.IsNullOrWhiteSpace(login.SessionToken))
             {
                 ErrorMessage = "Invite acceptance did not return a session token.";
                 return;
             }
 
-            await _sessionStore.UpdateAsync(
-                current => current with { ServerUrl = normalized, Token = login.SessionToken },
-                ct);
-
+            var session = await _api.CompleteSignInAsync(normalized, login.SessionToken, ct);
             Password = string.Empty;
             InviteToken = string.Empty;
             IsInviteMode = false;
-
-            var session = await _api.GetSessionAsync(ct);
             SignedIn?.Invoke(this, session);
         }
         catch (Exception ex)

@@ -383,7 +383,7 @@ public sealed class MjpegAndWebAuthnTests
         }
 
         // Passkey login options & verify
-        var loginOpts = await api.GetPasskeyLoginOptionsAsync();
+        var loginOpts = await api.GetPasskeyLoginOptionsAsync(store.Current.ServerUrl);
         Assert.Equal("c1", loginOpts.GetProperty("challenge").GetString());
 
         var dummyAssertion = WebAuthnPayloadHelper.BuildAuthenticationResponseJson(
@@ -391,12 +391,12 @@ public sealed class MjpegAndWebAuthnTests
             WebAuthnPayloadHelper.BuildClientDataJsonBytes("webauthn.get", "c1", "https://gate.example.com"),
             [4, 5],
             [6, 7]);
-        var login = await api.VerifyPasskeyLoginAsync(dummyAssertion);
+        var login = await api.VerifyPasskeyLoginAsync(store.Current.ServerUrl, dummyAssertion);
         Assert.Equal("dks_passkey_tok", login.SessionToken);
         Assert.Equal("bearer", stub.Requests[3].Headers["X-Client-Auth"]);
 
         // Passkey register options & verify
-        var regOpts = await api.GetPasskeyRegisterOptionsAsync(password: null, approval: "1234-5678");
+        var regOpts = await api.GetPasskeyRegisterOptionsAsync(store.Current.ServerUrl, password: null, approval: "1234-5678");
         Assert.Equal("c2", regOpts.GetProperty("challenge").GetString());
         Assert.Contains("\"approval\":\"1234-5678\"", stub.Requests[4].Body);
         Assert.DoesNotContain("\"password\"", stub.Requests[4].Body);
@@ -405,14 +405,14 @@ public sealed class MjpegAndWebAuthnTests
             [1, 2, 3],
             WebAuthnPayloadHelper.BuildClientDataJsonBytes("webauthn.create", "c2", "https://gate.example.com"),
             [8, 9]);
-        var registered = await api.RegisterPasskeyAsync("Work PC", dummyAttestation);
+        var registered = await api.RegisterPasskeyAsync(store.Current.ServerUrl, "Work PC", dummyAttestation);
         var savedKey = Assert.Single(registered.Passkeys);
         Assert.Equal("Work PC", savedKey.Name);
 
         // Step-up passkey options & verify
-        var stepUpOpts = await api.GetStepUpPasskeyOptionsAsync();
+        var stepUpOpts = await api.GetStepUpPasskeyOptionsAsync(store.Current.ServerUrl);
         Assert.Equal("c3", stepUpOpts.GetProperty("challenge").GetString());
-        var stepUpOk = await api.VerifyStepUpPasskeyAsync(dummyAssertion);
+        var stepUpOk = await api.VerifyStepUpPasskeyAsync(store.Current.ServerUrl, dummyAssertion);
         Assert.True(stepUpOk.Ok);
     }
 

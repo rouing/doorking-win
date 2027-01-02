@@ -68,7 +68,7 @@ public sealed class SessionEndTests
     {
         using var app = new TestApp();
         Task request = fromLiveUpdates ? app.ReadLiveUpdatesAsync() : app.Api.ListGatesAsync();
-        await app.Store.SaveAsync(app.Store.Current with { Token = "next-user" });
+        await app.Store.SaveAsync(app.Store.Current.WithSignIn(app.Store.Current.ServerUrl, "next-user"));
 
         (fromLiveUpdates ? app.LiveReply : app.RequestReply).SetResult(Json(reply, code));
         await EndAsync(request);

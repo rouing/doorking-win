@@ -16,6 +16,8 @@ namespace Doorking.Core.Network;
 /// </summary>
 public sealed class DoorkingApiClient
 {
+    public const string ServerChangedMessage = "The server changed before this was finished. Please sign in again.";
+
     private readonly HttpClient _httpClient;
     private readonly ISessionStore _sessionStore;
 
@@ -44,7 +46,12 @@ public sealed class DoorkingApiClient
             return absolute;
         }
 
-        var normalizedBase = ServerUrlHelper.NormalizeServerUrl(_sessionStore.Current.ServerUrl);
+        return ResolveUrl(_sessionStore.Current.ServerUrl, relativePath);
+    }
+
+    private static Uri ResolveUrl(string serverUrl, string relativePath)
+    {
+        var normalizedBase = ServerUrlHelper.NormalizeServerUrl(serverUrl);
         if (string.IsNullOrEmpty(normalizedBase) || !Uri.TryCreate(normalizedBase + "/", UriKind.Absolute, out var baseUri))
         {
             throw new InvalidOperationException("Server URL is not configured.");
@@ -52,6 +59,24 @@ public sealed class DoorkingApiClient
 
         var trimmedPath = relativePath.TrimStart('/');
         return new Uri(baseUri, trimmedPath);
+    }
+
+    // Requests with sign-in secrets name their server, because a link can change the current one at any await.
+    private static string OnServer(string serverUrl, string path) => ResolveUrl(serverUrl, path).AbsoluteUri;
+
+    /// <summary>For the later steps of something that started on <paramref name="serverUrl"/>.</summary>
+    private string OnCurrentServer(string serverUrl, string path)
+    {
+        RequireCurrentServer(serverUrl);
+        return OnServer(serverUrl, path);
+    }
+
+    private void RequireCurrentServer(string serverUrl)
+    {
+        if (!ServerUrlHelper.OriginsMatch(_sessionStore.Current.ServerUrl, serverUrl))
+        {
+            throw new InvalidOperationException(ServerChangedMessage);
+        }
     }
 
     // --- Session & Auth ---
@@ -62,37 +87,53 @@ public sealed class DoorkingApiClient
     public Task<SessionResponse> GetSessionAsync(CancellationToken ct = default) =>
         GetSessionAsync(gateSlug: null, ct);
 
-    public Task<SessionResponse> GetSessionAsync(string? gateSlug, CancellationToken ct = default)
+    public Task<SessionResponse> GetSessionAsync(string? gateSlug, CancellationToken ct = default) =>
+        GetSessionAsync(_sessionStore.Current.ServerUrl, gateSlug, ct);
+
+    public Task<SessionResponse> GetSessionAsync(string serverUrl, string? gateSlug, CancellationToken ct = default)
     {
         var trimmed = gateSlug?.Trim();
         var path = string.IsNullOrEmpty(trimmed)
             ? "api/session"
             : $"api/session?gate={Uri.EscapeDataString(trimmed)}";
-        return SendJsonAsync(HttpMethod.Get, path, DoorkingJsonContext.Default.SessionResponse, ct);
+        return SendJsonAsync(HttpMethod.Get, OnServer(serverUrl, path), DoorkingJsonContext.Default.SessionResponse, ct);
     }
 
-    public Task<AuthLookupResponse> LookupAuthAsync(string identifier, CancellationToken ct = default) =>
+    /// <summary>
+    /// Ends every kind of sign-in: saves the token for the server that issued it and loads the session.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The app has moved to another server. The token is dropped.</exception>
+    public async Task<SessionResponse> CompleteSignInAsync(string serverUrl, string token, CancellationToken ct = default)
+    {
+        // Stays on the caller's context, so that no link can come between the last check and the caller.
+        await _sessionStore.UpdateAsync(current => current.WithSignIn(serverUrl, token), ct);
+        RequireSignIn();
+        var session = await GetSessionAsync(serverUrl, gateSlug: null, ct);
+        RequireSignIn();
+        return session;
+
+        void RequireSignIn()
+        {
+            if (!_sessionStore.Current.IsSignIn(serverUrl, token))
+            {
+                throw new InvalidOperationException(ServerChangedMessage);
+            }
+        }
+    }
+
+    public Task<AuthLookupResponse> LookupAuthAsync(string serverUrl, string identifier, CancellationToken ct = default) =>
         SendJsonAsync(
             HttpMethod.Post,
-            "api/auth/lookup",
+            OnServer(serverUrl, "api/auth/lookup"),
             new AuthLookupRequest(identifier),
             DoorkingJsonContext.Default.AuthLookupRequest,
             DoorkingJsonContext.Default.AuthLookupResponse,
             ct);
 
-    public Task<SsoDiscoverReply> DiscoverSsoAsync(string identifier, CancellationToken ct = default) =>
+    public Task<LoginResponse> SignInAsync(string serverUrl, string user, string password, CancellationToken ct = default) =>
         SendJsonAsync(
             HttpMethod.Post,
-            "api/sso/discover",
-            new AuthLookupRequest(identifier),
-            DoorkingJsonContext.Default.AuthLookupRequest,
-            DoorkingJsonContext.Default.SsoDiscoverReply,
-            ct);
-
-    public Task<LoginResponse> SignInAsync(string user, string password, CancellationToken ct = default) =>
-        SendJsonAsync(
-            HttpMethod.Post,
-            "api/session",
+            OnServer(serverUrl, "api/session"),
             new LoginRequest(user, password),
             DoorkingJsonContext.Default.LoginRequest,
             DoorkingJsonContext.Default.LoginResponse,
@@ -101,54 +142,70 @@ public sealed class DoorkingApiClient
     public Task<OkResponse> SignOutAsync(CancellationToken ct = default) =>
         SendJsonAsync(HttpMethod.Delete, "api/session", DoorkingJsonContext.Default.OkResponse, ct);
 
-    public Task<LoginResponse> FirstSetupAsync(FirstSetupRequest body, CancellationToken ct = default)
+    public Task<LoginResponse> FirstSetupAsync(string serverUrl, FirstSetupRequest body, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(body);
         return SendJsonAsync(
             HttpMethod.Post,
-            "api/setup",
+            OnServer(serverUrl, "api/setup"),
             body,
             DoorkingJsonContext.Default.FirstSetupRequest,
             DoorkingJsonContext.Default.LoginResponse,
             ct);
     }
 
-    public Task<OkResponse> RequestPasswordResetAsync(string identifier, CancellationToken ct = default) =>
+    public Task<OkResponse> RequestPasswordResetAsync(string serverUrl, string identifier, CancellationToken ct = default) =>
         SendJsonAsync(
             HttpMethod.Post,
-            "api/password-reset/request",
+            OnServer(serverUrl, "api/password-reset/request"),
             new PasswordResetRequestBody(identifier),
             DoorkingJsonContext.Default.PasswordResetRequestBody,
             DoorkingJsonContext.Default.OkResponse,
             ct);
 
-    public Task<SsoStartResponse> StartSsoAsync(string provider, bool native = true, CancellationToken ct = default) =>
-        SendJsonAsync(
+    public async Task<SsoStartResponse> StartSsoAsync(
+        string serverUrl,
+        string provider,
+        bool native = true,
+        CancellationToken ct = default)
+    {
+        var start = await SendJsonAsync(
             HttpMethod.Post,
-            "api/sso/start",
+            OnServer(serverUrl, "api/sso/start"),
             new SsoStartRequest(provider, native),
             DoorkingJsonContext.Default.SsoStartRequest,
             DoorkingJsonContext.Default.SsoStartResponse,
             ct);
+        RequireCurrentServer(serverUrl);
+        return start;
+    }
 
-    public Task<LoginResponse> ExchangeNativeSsoAsync(string code, string verifier, CancellationToken ct = default) =>
-        SendJsonAsync(
+    public Task<LoginResponse> ExchangeNativeSsoAsync(
+        BrowserSignIn signIn,
+        string code,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(signIn);
+        return SendJsonAsync(
             HttpMethod.Post,
-            "api/sso/native-exchange",
-            new NativeSsoExchangeRequest(code, verifier),
+            OnCurrentServer(signIn.ServerUrl, "api/sso/native-exchange"),
+            new NativeSsoExchangeRequest(code, signIn.Verifier),
             DoorkingJsonContext.Default.NativeSsoExchangeRequest,
             DoorkingJsonContext.Default.LoginResponse,
             ct);
+    }
 
-    public Task<SocialStartResponse> StartSocialAsync(
+    public async Task<SocialStartResponse> StartSocialAsync(
+        string serverUrl,
         string provider,
         string? invite = null,
         bool native = true,
         string? gateSlug = null,
-        CancellationToken ct = default) =>
-        SendJsonAsync(
+        CancellationToken ct = default)
+    {
+        var start = await SendJsonAsync(
             HttpMethod.Post,
-            "api/social/start",
+            OnServer(serverUrl, "api/social/start"),
             new SocialStartRequest(
                 provider,
                 invite: string.IsNullOrWhiteSpace(invite) ? null : invite.Trim(),
@@ -157,36 +214,24 @@ public sealed class DoorkingApiClient
             DoorkingJsonContext.Default.SocialStartRequest,
             DoorkingJsonContext.Default.SocialStartResponse,
             ct);
-
-    public async Task<SocialNativeExchangeResponse> ExchangeSocialNativeAsync(
-        string code,
-        string verifier,
-        CancellationToken ct = default)
-    {
-        using var request = CreateJsonRequest(
-            HttpMethod.Post,
-            ResolveUrl("api/social/native-exchange"),
-            new SocialNativeExchangeRequest(code, verifier),
-            DoorkingJsonContext.Default.SocialNativeExchangeRequest);
-        if (!request.Headers.Contains("X-Client-Auth"))
-        {
-            request.Headers.TryAddWithoutValidation("X-Client-Auth", "bearer");
-        }
-
-        return await SendAndDeserializeAsync(
-            request,
-            DoorkingJsonContext.Default.SocialNativeExchangeResponse,
-            ct).ConfigureAwait(false);
+        RequireCurrentServer(serverUrl);
+        return start;
     }
 
-    public Task<InviteCheckResponse> CheckInviteAsync(string token, CancellationToken ct = default) =>
-        SendJsonAsync(
+    public Task<SocialNativeExchangeResponse> ExchangeSocialNativeAsync(
+        BrowserSignIn signIn,
+        string code,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(signIn);
+        return SendJsonAsync(
             HttpMethod.Post,
-            "api/invite/check",
-            new InviteCheckRequest(token),
-            DoorkingJsonContext.Default.InviteCheckRequest,
-            DoorkingJsonContext.Default.InviteCheckResponse,
+            OnCurrentServer(signIn.ServerUrl, "api/social/native-exchange"),
+            new SocialNativeExchangeRequest(code, signIn.Verifier),
+            DoorkingJsonContext.Default.SocialNativeExchangeRequest,
+            DoorkingJsonContext.Default.SocialNativeExchangeResponse,
             ct);
+    }
 
     public async Task<InviteCheckResponse> CheckInviteAsync(
         string serverUrl,
@@ -208,10 +253,14 @@ public sealed class DoorkingApiClient
             .ConfigureAwait(false);
     }
 
-    public Task<LoginResponse> AcceptInviteAsync(string token, string password, CancellationToken ct = default) =>
+    public Task<LoginResponse> AcceptInviteAsync(
+        string serverUrl,
+        string token,
+        string password,
+        CancellationToken ct = default) =>
         SendJsonAsync(
             HttpMethod.Post,
-            "api/invite",
+            OnServer(serverUrl, "api/invite"),
             new AcceptInviteRequest(token, password),
             DoorkingJsonContext.Default.AcceptInviteRequest,
             DoorkingJsonContext.Default.LoginResponse,
@@ -229,39 +278,39 @@ public sealed class DoorkingApiClient
             DoorkingJsonContext.Default.OkResponse,
             ct);
 
-    public Task<StepUpResponse> ConfirmStepUpWithPasswordAsync(string password, CancellationToken ct = default) =>
+    public Task<StepUpResponse> ConfirmStepUpWithPasswordAsync(
+        string serverUrl,
+        string password,
+        CancellationToken ct = default) =>
         SendJsonAsync(
             HttpMethod.Post,
-            "api/me/step-up",
+            OnCurrentServer(serverUrl, "api/me/step-up"),
             new StepUpPasswordRequest(password),
             DoorkingJsonContext.Default.StepUpPasswordRequest,
             DoorkingJsonContext.Default.StepUpResponse,
             ct);
 
-    public Task<JsonElement> GetPasskeyLoginOptionsAsync(CancellationToken ct = default) =>
+    public Task<JsonElement> GetPasskeyLoginOptionsAsync(string serverUrl, CancellationToken ct = default) =>
         SendEmptyJsonObjectAsync(
             HttpMethod.Post,
-            "api/passkey/options",
+            OnServer(serverUrl, "api/passkey/options"),
             DoorkingJsonContext.Default.JsonElement,
             ct);
 
-    public async Task<LoginResponse> VerifyPasskeyLoginAsync(JsonElement response, CancellationToken ct = default)
-    {
-        using var request = CreateJsonRequest(
+    public Task<LoginResponse> VerifyPasskeyLoginAsync(
+        string serverUrl,
+        JsonElement response,
+        CancellationToken ct = default) =>
+        SendJsonAsync(
             HttpMethod.Post,
-            ResolveUrl("api/passkey/session"),
+            OnCurrentServer(serverUrl, "api/passkey/session"),
             new PasskeyAssertionRequest(response),
-            DoorkingJsonContext.Default.PasskeyAssertionRequest);
-        if (!request.Headers.Contains("X-Client-Auth"))
-        {
-            request.Headers.TryAddWithoutValidation("X-Client-Auth", "bearer");
-        }
-
-        return await SendAndDeserializeAsync(request, DoorkingJsonContext.Default.LoginResponse, ct)
-            .ConfigureAwait(false);
-    }
+            DoorkingJsonContext.Default.PasskeyAssertionRequest,
+            DoorkingJsonContext.Default.LoginResponse,
+            ct);
 
     public Task<JsonElement> GetPasskeyRegisterOptionsAsync(
+        string serverUrl,
         string? password = null,
         string? approval = null,
         CancellationToken ct = default)
@@ -271,7 +320,7 @@ public sealed class DoorkingApiClient
             approval: string.IsNullOrWhiteSpace(approval) ? null : approval.Trim());
         return SendJsonAsync(
             HttpMethod.Post,
-            "api/me/passkeys/options",
+            OnCurrentServer(serverUrl, "api/me/passkeys/options"),
             body,
             DoorkingJsonContext.Default.PasskeyRegisterOptionsRequest,
             DoorkingJsonContext.Default.JsonElement,
@@ -279,28 +328,32 @@ public sealed class DoorkingApiClient
     }
 
     public Task<PasskeysReply> RegisterPasskeyAsync(
+        string serverUrl,
         string name,
         JsonElement response,
         CancellationToken ct = default) =>
         SendJsonAsync(
             HttpMethod.Post,
-            "api/me/passkeys",
+            OnCurrentServer(serverUrl, "api/me/passkeys"),
             new PasskeyRegisterRequest(name, response),
             DoorkingJsonContext.Default.PasskeyRegisterRequest,
             DoorkingJsonContext.Default.PasskeysReply,
             ct);
 
-    public Task<JsonElement> GetStepUpPasskeyOptionsAsync(CancellationToken ct = default) =>
+    public Task<JsonElement> GetStepUpPasskeyOptionsAsync(string serverUrl, CancellationToken ct = default) =>
         SendEmptyJsonObjectAsync(
             HttpMethod.Post,
-            "api/me/step-up/options",
+            OnCurrentServer(serverUrl, "api/me/step-up/options"),
             DoorkingJsonContext.Default.JsonElement,
             ct);
 
-    public Task<OkResponse> VerifyStepUpPasskeyAsync(JsonElement response, CancellationToken ct = default) =>
+    public Task<OkResponse> VerifyStepUpPasskeyAsync(
+        string serverUrl,
+        JsonElement response,
+        CancellationToken ct = default) =>
         SendAndExpectOkAsync(
             HttpMethod.Post,
-            "api/me/step-up",
+            OnCurrentServer(serverUrl, "api/me/step-up"),
             new PasskeyAssertionRequest(response),
             DoorkingJsonContext.Default.PasskeyAssertionRequest,
             ct);

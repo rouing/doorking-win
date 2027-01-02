@@ -17,7 +17,6 @@ namespace Doorking.Core.Models;
 [JsonSerializable(typeof(GateBranding))]
 [JsonSerializable(typeof(AuthLookupRequest))]
 [JsonSerializable(typeof(AuthLookupResponse))]
-[JsonSerializable(typeof(SsoDiscoverReply))]
 [JsonSerializable(typeof(GateSsoRoleMapDto))]
 [JsonSerializable(typeof(GateSsoProviderDto))]
 [JsonSerializable(typeof(GateSsoListReply))]

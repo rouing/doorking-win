@@ -193,15 +193,16 @@ public sealed partial class AccountSettingsViewModel : ObservableObject
             return false;
         }
 
+        var serverUrl = _sessionStore.Current.ServerUrl;
         IsBusy = true;
         ErrorMessage = null;
         BannerMessage = null;
 
         try
         {
-            var options = await _api.GetPasskeyRegisterOptionsAsync(password, approvalCode, ct);
+            var options = await _api.GetPasskeyRegisterOptionsAsync(serverUrl, password, approvalCode, ct);
             var response = await createCredentialAsync(origin, options, ct);
-            var reply = await _api.RegisterPasskeyAsync(displayName, response, ct);
+            var reply = await _api.RegisterPasskeyAsync(serverUrl, displayName, response, ct);
             ViewModelSyncHelper.SafeReplace(_syncLock, Passkeys, reply.Passkeys);
             _loaded = false;
             BannerMessage = $"Passkey \"{displayName}\" added.";

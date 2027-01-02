@@ -27,6 +27,8 @@ public static class ServiceCollectionExtensions
             var stepUp = sp.GetService<IStepUpCoordinator>();
             var sockets = new SocketsHttpHandler
             {
+                // A redirect could carry a password or sign-in code to another server.
+                AllowAutoRedirect = false,
                 PooledConnectionLifetime = TimeSpan.FromMinutes(2),
                 AutomaticDecompression = System.Net.DecompressionMethods.All,
             };

@@ -4192,13 +4192,13 @@ public sealed class ViewModelsAndDiTests
         var returnedUrl = await signIn.StartSocialSignInAsync("google");
         Assert.Equal("https://hub.example.com/api/social/begin?t=social-ticket-1", returnedUrl);
         Assert.Equal(returnedUrl, launchedUrl);
-        Assert.Equal("social-verifier-xyz", shell.PendingSocialVerifier);
+        Assert.Equal(new BrowserSignIn("https://gate.example.com", "social-verifier-xyz"), shell.PendingSocialSignIn);
 
         await shell.HandleDeepLinkAsync(new Uri("doorking://social/callback?code=SocialCode_987654"));
 
         Assert.Equal("SocialCode_987654", exchangedCode);
         Assert.Equal("social-verifier-xyz", exchangedVerifier);
-        Assert.Null(shell.PendingSocialVerifier);
+        Assert.Null(shell.PendingSocialSignIn);
         Assert.Equal("dks_social_resident_tok", store.Current.Token);
         Assert.NotNull(shell.Session);
         Assert.Equal("social_resident", shell.Session!.AuthClass);
@@ -4273,7 +4273,7 @@ public sealed class ViewModelsAndDiTests
 
         var url = await signIn.StartSocialInviteAsync("microsoft", "InviteToken_0123456789");
         Assert.Equal("https://hub.example.com/api/social/begin?t=inv-ticket", url);
-        Assert.Equal("inv-verifier-123", shell.PendingSocialVerifier);
+        Assert.Equal("inv-verifier-123", shell.PendingSocialSignIn?.Verifier);
         Assert.NotNull(capturedBody);
         Assert.Contains("\"provider\":\"microsoft\"", capturedBody);
         Assert.Contains("\"invite\":\"InviteToken_0123456789\"", capturedBody);
@@ -4401,21 +4401,18 @@ public sealed class ViewModelsAndDiTests
 
         string? receivedLinked = null;
         string? receivedError = null;
-        var signInCallbackFired = false;
         var deepLinkFailedFired = false;
         shell.SocialLinkCompleted += (linked, err) =>
         {
             receivedLinked = linked;
             receivedError = err;
         };
-        shell.SocialCallbackReceived += (_, _) => signInCallbackFired = true;
         shell.DeepLinkFailed += (_, _) => deepLinkFailedFired = true;
 
         await shell.HandleDeepLinkAsync(new Uri("doorking://social/callback?linked=google"));
 
         Assert.Equal("google", receivedLinked);
         Assert.Null(receivedError);
-        Assert.False(signInCallbackFired);
         Assert.False(deepLinkFailedFired);
 
         var vm = new AccountSettingsViewModel(api, store, shell);
@@ -4427,7 +4424,7 @@ public sealed class ViewModelsAndDiTests
         Assert.Equal("Google was linked to your account.", vm.BannerMessage);
         Assert.Null(vm.ErrorMessage);
 
-        // Signed-in error callback while PendingSocialVerifier is null routes to SocialLinkCompleted
+        // Signed-in error callback while PendingSocialSignIn is null routes to SocialLinkCompleted
         receivedLinked = "sentinel";
         receivedError = null;
         await shell.HandleDeepLinkAsync(new Uri(
@@ -4455,7 +4452,7 @@ public sealed class ViewModelsAndDiTests
         var api = new DoorkingApiClient(httpClient, store);
         using var shell = new AppShellViewModel(api, store, authHandler)
         {
-            PendingSocialVerifier = "active-signin-verifier",
+            PendingSocialSignIn = new BrowserSignIn("https://gate.example.com", "active-signin-verifier"),
         };
 
         var linkCompletedFired = false;
@@ -4467,7 +4464,7 @@ public sealed class ViewModelsAndDiTests
             "doorking://social/callback?error=This+email+also+manages+gates+as+staff."));
 
         Assert.False(linkCompletedFired);
-        Assert.Null(shell.PendingSocialVerifier);
+        Assert.Null(shell.PendingSocialSignIn);
         Assert.NotNull(failedReason);
         Assert.Contains("manages gates as staff", failedReason, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(failedReason, shell.ErrorMessage);

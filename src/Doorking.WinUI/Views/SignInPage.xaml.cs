@@ -317,9 +317,9 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
 
             if (!IsForcedPasswordChangeMode)
             {
-                await TryLoadPendingInviteAsync();
+                var openedInvite = await TryLoadPendingInviteAsync();
                 var appliedConfigure = await TryApplyPendingConfiguredServerAsync();
-                if (!IsInviteMode && !appliedConfigure && !string.IsNullOrWhiteSpace(_vm.ServerUrl))
+                if (!openedInvite && !appliedConfigure && !string.IsNullOrWhiteSpace(_vm.ServerUrl))
                 {
                     await ProbeServerAndSyncAsync();
                 }
@@ -346,18 +346,24 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         base.OnNavigatedFrom(e);
     }
 
-    private async Task TryLoadPendingInviteAsync()
+    private async Task<bool> TryLoadPendingInviteAsync()
     {
         var server = _shellVm.PendingInviteServerUrl;
         var token = _shellVm.PendingInviteToken;
         if (string.IsNullOrWhiteSpace(server) || string.IsNullOrWhiteSpace(token))
         {
-            return;
+            return false;
         }
 
         _shellVm.PendingInviteServerUrl = null;
         _shellVm.PendingInviteToken = null;
+
+        // A lookup or probe for the earlier server must not run for this one.
+        CancelBrandingLookupDebounce();
+        _probeVersion++;
+        ClearSecrets();
         await _vm.LoadInviteAsync(server, token);
+        return true;
     }
 
     private async Task<bool> TryApplyPendingConfiguredServerAsync()
@@ -369,11 +375,22 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         }
 
         _shellVm.PendingServerUrl = null;
+        ClearSecrets();
         _vm.ApplyConfiguredServer(configuredServer);
         BannerText = $"Server configured: {ServerUrlHelper.GetDisplayHost(configuredServer)}.";
         SyncFromVm();
         await ProbeServerAndSyncAsync();
         return true;
+    }
+
+    private void ClearSecrets()
+    {
+        SetupCode = string.Empty;
+        SignInPasswordBox.Password = string.Empty;
+        InvitePasswordBox.Password = string.Empty;
+        InviteConfirmPasswordBox.Password = string.Empty;
+        SetupPasswordBox.Password = string.Empty;
+        SetupConfirmPasswordBox.Password = string.Empty;
     }
 
     private void OnPageLoaded(object sender, RoutedEventArgs e)
@@ -412,7 +429,10 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         {
             UiDispatcherHelper.RunOnUi(DispatcherQueue, () =>
             {
-                _ = UiErrorGuard.RunAsync(TryLoadPendingInviteAsync, msg => ErrorText = msg, "SignInPage.OnShellPropertyChanged");
+                _ = UiErrorGuard.RunAsync(
+                    async () => { _ = await TryLoadPendingInviteAsync(); },
+                    msg => ErrorText = msg,
+                    "SignInPage.OnShellPropertyChanged");
             });
         }
         else if (e.PropertyName == nameof(AppShellViewModel.CurrentScreen))
@@ -459,9 +479,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         {
             _ = UiErrorGuard.RunAsync(async () =>
             {
-                SignInPasswordBox.Password = string.Empty;
-                InvitePasswordBox.Password = string.Empty;
-                InviteConfirmPasswordBox.Password = string.Empty;
+                ClearSecrets();
                 await _shellVm.ApplySessionAsync(session);
             }, msg => ErrorText = msg, "SignInPage.OnSignedIn");
         });
@@ -516,6 +534,8 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         }
 
         PasswordAllowed = _vm.PasswordAllowed;
+        ServerRequiresSetup = _vm.ServerRequiresSetup;
+        EmailEnabled = _vm.EmailEnabled;
         IsSsoRequired = _vm.IsSsoRequired;
         ShowPasswordForm = _vm.ShowPasswordForm;
         IsInviteMode = _vm.IsInviteMode;
@@ -665,8 +685,6 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         }
 
         _lastProbedServerUrl = _vm.ServerUrl;
-        ServerRequiresSetup = probe.Setup;
-        EmailEnabled = probe.EmailEnabled;
         _vm.ApplyServerProbe(probe);
         SyncFromVm();
     }
@@ -737,10 +755,8 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
                     password: password,
                     email: string.IsNullOrWhiteSpace(email) ? null : email);
                 await _shellVm.CompleteFirstSetupAsync(ServerUrl, request);
-                SetupPasswordBox.Password = string.Empty;
-                SetupConfirmPasswordBox.Password = string.Empty;
-                SetupCode = string.Empty;
-                ServerRequiresSetup = false;
+                ClearSecrets();
+                _vm.ServerRequiresSetup = false;
             }
             finally
             {
@@ -757,6 +773,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
             BannerText = string.Empty;
             ErrorText = string.Empty;
 
+            var serverUrl = ServerUrl;
             var identifierBox = new TextBox
             {
                 Header = "Username or confirmed email",
@@ -806,7 +823,7 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
             IsBusy = true;
             try
             {
-                var reply = await _shellVm.RequestPasswordResetAsync(ServerUrl, identifier);
+                var reply = await _shellVm.RequestPasswordResetAsync(serverUrl, identifier);
                 BannerText = !string.IsNullOrWhiteSpace(reply.Message)
                     ? reply.Message
                     : "If that account exists and has a confirmed email, a reset link is on its way.";
@@ -964,14 +981,19 @@ public sealed partial class SignInPage : Page, INotifyPropertyChanged
         }, msg => ErrorText = msg, "SignInPage.OnAcceptInviteClick");
     }
 
-    private void OnCancelInviteClick(object sender, RoutedEventArgs e)
+    private async void OnCancelInviteClick(object sender, RoutedEventArgs e)
     {
-        _vm.IsInviteMode = false;
-        _vm.InviteToken = string.Empty;
-        _vm.ErrorMessage = null;
-        InvitePasswordBox.Password = string.Empty;
-        InviteConfirmPasswordBox.Password = string.Empty;
-        SyncFromVm();
+        await UiErrorGuard.RunAsync(async () =>
+        {
+            _vm.IsInviteMode = false;
+            _vm.InviteToken = string.Empty;
+            _vm.ErrorMessage = null;
+            ClearSecrets();
+            SyncFromVm();
+
+            // The invite did not ask what else this server supports.
+            await ProbeServerAndSyncAsync();
+        }, msg => ErrorText = msg, "SignInPage.OnCancelInviteClick");
     }
 
     private async void OnForcedUpdatePasswordClick(object sender, RoutedEventArgs e)

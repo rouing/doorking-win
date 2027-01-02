@@ -439,10 +439,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     public partial string? PendingInviteToken { get; set; }
 
     [ObservableProperty]
-    public partial string? PendingSocialVerifier { get; set; }
-
-    [ObservableProperty]
-    public partial string? PendingSocialUrl { get; set; }
+    public partial BrowserSignIn? PendingSocialSignIn { get; set; }
 
     [ObservableProperty]
     public partial string? PendingConsoleApproveCode { get; set; }
@@ -455,7 +452,6 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     public Func<string, string, Task<bool>>? ConfirmServerSwitchAsync { get; set; }
 
     public event EventHandler<string>? SsoCallbackReceived;
-    public event EventHandler<string>? SocialCallbackReceived;
     public event Action<string?, string?>? SocialLinkCompleted;
     public event EventHandler<string>? DeepLinkFailed;
     public event EventHandler<string>? ServerConfigured;
@@ -517,13 +513,9 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             if (!hadSavedServerUrl && !_sessionStore.LastLoadFailed)
             {
                 state = await _sessionStore.UpdateAsync(
-                    static current => current.WithoutCachedSummary() with
-                    {
-                        ServerUrl = DoorkingDefaults.DefaultServerUrl,
-                        Token = null,
-                        LastGatePhone = null,
-                        BiometricKeyId = null,
-                    },
+                    static current => string.IsNullOrWhiteSpace(current.ServerUrl)
+                        ? current.WithoutAuth().WithServer(DoorkingDefaults.DefaultServerUrl)
+                        : current,
                     ct);
                 if (!IsCurrentVersion(version))
                 {
@@ -724,6 +716,11 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         }
 
         await ClearCachedGateSummaryAsync(ct);
+        if (!IsCurrentVersion(version))
+        {
+            return;
+        }
+
         ActiveGate = null;
         CurrentScreen = AppScreen.GatePicker;
     }
@@ -903,8 +900,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             await ClearCachedSummaryAsync(ct);
             PendingServerUrl = null;
             PendingGateSlug = null;
-            PendingSocialVerifier = null;
-            PendingSocialUrl = null;
+            PendingSocialSignIn = null;
 
             Func<Task>? prepared = null;
             while (_signOutDestination is { } next)
@@ -914,6 +910,8 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                 prepared = next;
             }
 
+            // A sign-in that finished during the sign-out may still be loading its gates.
+            Interlocked.Increment(ref _navigationVersion);
             Session = null;
             ActiveGate = null;
             CurrentScreen = AppScreen.SignIn;
@@ -948,8 +946,8 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             PendingServerUrl = null;
         }
 
-        await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
-        var probe = await _api.GetSessionAsync(PendingGateSlug, ct);
+        await _sessionStore.UpdateAsync(current => current.WithServer(normalized), ct);
+        var probe = await _api.GetSessionAsync(normalized, PendingGateSlug, ct);
         ServerProbe = probe;
         return probe;
     }
@@ -975,19 +973,15 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             throw new ArgumentException("Enter a valid server URL.", nameof(serverUrl));
         }
 
-        await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
-        var login = await _api.FirstSetupAsync(request, ct);
+        await _sessionStore.UpdateAsync(current => current.WithServer(normalized), ct);
+        var login = await _api.FirstSetupAsync(normalized, request, ct);
         if (string.IsNullOrWhiteSpace(login.SessionToken))
         {
             throw new InvalidOperationException("Server did not issue a bearer session token.");
         }
 
-        await _sessionStore.UpdateAsync(
-            current => current with { ServerUrl = normalized, Token = login.SessionToken },
-            ct);
-
+        var session = await _api.CompleteSignInAsync(normalized, login.SessionToken, ct);
         ServerProbe = null;
-        var session = await _api.GetSessionAsync(ct);
         await ApplySessionAsync(session, ct);
         return session;
     }
@@ -1003,8 +997,8 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             throw new ArgumentException("Enter a valid server URL.", nameof(serverUrl));
         }
 
-        await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
-        return await _api.RequestPasswordResetAsync(identifier.Trim(), ct);
+        await _sessionStore.UpdateAsync(current => current.WithServer(normalized), ct);
+        return await _api.RequestPasswordResetAsync(normalized, identifier.Trim(), ct);
     }
 
     public async Task<JsonElement> GetPasskeyLoginOptionsAsync(string serverUrl, CancellationToken ct = default)
@@ -1015,8 +1009,8 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             throw new ArgumentException("Enter a valid server URL.", nameof(serverUrl));
         }
 
-        await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
-        return await _api.GetPasskeyLoginOptionsAsync(ct);
+        await _sessionStore.UpdateAsync(current => current.WithServer(normalized), ct);
+        return await _api.GetPasskeyLoginOptionsAsync(normalized, ct);
     }
 
     public async Task<SessionResponse> CompletePasskeySignInAsync(
@@ -1030,19 +1024,14 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             throw new ArgumentException("Enter a valid server URL.", nameof(serverUrl));
         }
 
-        await _sessionStore.UpdateAsync(current => current with { ServerUrl = normalized }, ct);
-        var login = await _api.VerifyPasskeyLoginAsync(assertionResponse, ct);
+        var login = await _api.VerifyPasskeyLoginAsync(normalized, assertionResponse, ct);
         if (string.IsNullOrWhiteSpace(login.SessionToken))
         {
             throw new InvalidOperationException("Server did not issue a bearer session token.");
         }
 
-        await _sessionStore.UpdateAsync(
-            current => current with { ServerUrl = normalized, Token = login.SessionToken },
-            ct);
-
+        var session = await _api.CompleteSignInAsync(normalized, login.SessionToken, ct);
         ServerProbe = null;
-        var session = await _api.GetSessionAsync(ct);
         await ApplySessionAsync(session, ct);
         return session;
     }
@@ -1068,11 +1057,20 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     private bool SwitchesServer(string serverUrl) =>
         IsSignedIn && !ServerUrlHelper.OriginsMatch(_sessionStore.Current.ServerUrl, serverUrl);
 
-    private async Task<bool> ConfirmSwitchToAsync(string serverUrl) =>
-        ConfirmServerSwitchAsync is not null
-        && await ConfirmServerSwitchAsync(
+    private async Task<bool> ConfirmSwitchToAsync(string serverUrl)
+    {
+        if (ConfirmServerSwitchAsync is null)
+        {
+            return false;
+        }
+
+        var confirmed = await ConfirmServerSwitchAsync(
             ServerUrlHelper.GetDisplayHost(_sessionStore.Current.ServerUrl),
             ServerUrlHelper.GetDisplayHost(serverUrl));
+
+        // If the session ended meanwhile, the question closed by itself and there is nothing left to lose.
+        return confirmed || !_sessionStore.Current.HasToken;
+    }
 
     public async Task HandleDeepLinkAsync(Uri? uri, CancellationToken ct = default)
     {
@@ -1101,7 +1099,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                     var switched = await SignOutCoreAsync(
                         async () =>
                         {
-                            await _sessionStore.UpdateAsync(current => current with { ServerUrl = configure.ServerUrl }, ct);
+                            await _sessionStore.UpdateAsync(current => current.WithServer(configure.ServerUrl), ct);
                             PendingInviteServerUrl = null;
                             PendingInviteToken = null;
                             PendingServerUrl = configure.ServerUrl;
@@ -1115,12 +1113,11 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                StopRunningNavigation();
                 ErrorMessage = null;
                 StatusNotice = null;
                 PendingInviteServerUrl = null;
                 PendingInviteToken = null;
-                await _sessionStore.UpdateAsync(current => current with { ServerUrl = configure.ServerUrl }, ct);
+                await MoveToServerAsync(configure.ServerUrl, ct);
                 PendingServerUrl = configure.ServerUrl;
                 PendingGateSlug = configure.GateSlug;
                 CurrentScreen = AppScreen.SignIn;
@@ -1139,7 +1136,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                     await SignOutCoreAsync(
                         async () =>
                         {
-                            await _sessionStore.UpdateAsync(current => current with { ServerUrl = invite.ServerUrl }, ct);
+                            await _sessionStore.UpdateAsync(current => current.WithServer(invite.ServerUrl), ct);
                             PendingServerUrl = null;
                             PendingGateSlug = null;
                             PendingInviteServerUrl = invite.ServerUrl;
@@ -1149,13 +1146,13 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                StopRunningNavigation();
+                ErrorMessage = null;
+                StatusNotice = null;
+                await MoveToServerAsync(invite.ServerUrl, ct);
                 PendingServerUrl = null;
                 PendingGateSlug = null;
                 PendingInviteServerUrl = invite.ServerUrl;
                 PendingInviteToken = invite.Token;
-                ErrorMessage = null;
-                StatusNotice = null;
                 CurrentScreen = AppScreen.SignIn;
                 break;
 
@@ -1184,7 +1181,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                 if (!string.IsNullOrWhiteSpace(callback.Error))
                 {
                     var mappedError = DeepLinkParser.MapSocialError(callback.Error);
-                    if (IsSignedIn && string.IsNullOrWhiteSpace(PendingSocialVerifier))
+                    if (IsSignedIn && PendingSocialSignIn is null)
                     {
                         StatusNotice = null;
                         if (SocialLinkCompleted is not null)
@@ -1199,8 +1196,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                     }
                     else
                     {
-                        PendingSocialVerifier = null;
-                        PendingSocialUrl = null;
+                        PendingSocialSignIn = null;
                         StatusNotice = null;
                         ErrorMessage = mappedError;
                         DeepLinkFailed?.Invoke(this, mappedError);
@@ -1211,14 +1207,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                 ErrorMessage = null;
                 if (!string.IsNullOrWhiteSpace(callback.Code))
                 {
-                    if (!string.IsNullOrWhiteSpace(PendingSocialVerifier))
-                    {
-                        await CompleteSocialCallbackAsync(callback.Code, ct);
-                    }
-                    else
-                    {
-                        SocialCallbackReceived?.Invoke(this, callback.Code);
-                    }
+                    await CompleteSocialCallbackAsync(callback.Code, ct);
                 }
                 break;
 
@@ -1255,15 +1244,14 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
     public async Task<bool> CompleteSocialCallbackAsync(string code, CancellationToken ct = default)
     {
-        var verifier = PendingSocialVerifier;
-        if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(verifier))
+        var signIn = PendingSocialSignIn;
+        if (string.IsNullOrWhiteSpace(code) || signIn is null)
         {
             ErrorMessage = "No active social sign-in flow to complete.";
             return false;
         }
 
-        PendingSocialVerifier = null;
-        PendingSocialUrl = null;
+        PendingSocialSignIn = null;
         IsBusy = true;
         ErrorMessage = null;
         StatusNotice = null;
@@ -1271,7 +1259,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
         try
         {
-            var exchange = await _api.ExchangeSocialNativeAsync(code, verifier, ct);
+            var exchange = await _api.ExchangeSocialNativeAsync(signIn, code, ct);
             if (!exchange.Ok || string.IsNullOrWhiteSpace(exchange.SessionToken))
             {
                 ErrorMessage = string.IsNullOrWhiteSpace(exchange.Error)
@@ -1280,15 +1268,10 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                 return false;
             }
 
-            await _sessionStore.UpdateAsync(
-                current => current with { Token = exchange.SessionToken },
-                ct);
-
+            var session = await _api.CompleteSignInAsync(signIn.ServerUrl, exchange.SessionToken, ct);
             PendingInviteToken = null;
             PendingInviteServerUrl = null;
             ServerProbe = null;
-
-            var session = await _api.GetSessionAsync(ct);
             await ApplySessionAsync(session, ct);
             return true;
         }
@@ -1303,11 +1286,22 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         }
     }
 
-    // A replaced navigation no longer clears the busy flag itself.
-    private void StopRunningNavigation()
+    /// <summary>
+    /// Changes the server without a sign-out and stops what is running. A sign-in can finish while this waits to save,
+    /// so the change may still drop one.
+    /// </summary>
+    private async Task MoveToServerAsync(string serverUrl, CancellationToken ct)
     {
+        await _sessionStore.UpdateAsync(current => current.WithServer(serverUrl), ct);
+
+        // A replaced navigation no longer clears the busy flag itself.
         Interlocked.Increment(ref _navigationVersion);
         IsBusy = false;
+        if (!_sessionStore.Current.HasToken)
+        {
+            Session = null;
+            ActiveGate = null;
+        }
     }
 
     private bool IsCurrentVersion(int version) =>
@@ -1478,7 +1472,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         GateInfoDto? gate,
         CancellationToken ct) =>
         _sessionStore.UpdateAsync(
-            current => current with
+            current => !current.HasToken ? current : current with
             {
                 LastGatePhone = gate is not null ? gate.PhoneNumber : current.LastGatePhone,
                 CachedUserEmail = session is not null ? session.Email : current.CachedUserEmail,

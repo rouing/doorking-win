@@ -759,7 +759,7 @@ public sealed class GatePageSessionTests
             return change;
         }
 
-        public Task SignInAsAsync(string token) => _store.SaveAsync(_store.Current with { Token = token });
+        public Task SignInAsAsync(string token) => _store.SaveAsync(_store.Current.WithSignIn(_store.Current.ServerUrl, token));
 
         public TaskCompletionSource<HttpResponseMessage> TakeChange()
         {

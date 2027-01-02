@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Doorking.Core.Auth;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -8,15 +9,18 @@ namespace Doorking.WinUI.Services;
 /// <summary>
 /// Serializes all <see cref="ContentDialog"/> presentations across the application so WinUI 3 never
 /// throws <c>0x80000019</c> / <c>0xc000027b</c> from concurrent dialogs or detached <see cref="XamlRoot"/>s.
+/// An open dialog closes when the sign-in or server changes, so that nothing typed for one server is sent to another.
+/// Only a dialog that shows something once and sends nothing may stay open.
 /// </summary>
-public sealed class DialogService : IDisposable
+public sealed class DialogService(ISessionStore sessionStore) : IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     public async Task<ContentDialogResult> ShowAsync(
         Func<XamlRoot?> getXamlRoot,
         Func<XamlRoot, ContentDialog> buildDialog,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool closeWhenSignInChanges = true)
     {
         ArgumentNullException.ThrowIfNull(getXamlRoot);
         ArgumentNullException.ThrowIfNull(buildDialog);
@@ -32,6 +36,7 @@ public sealed class DialogService : IDisposable
 
         try
         {
+            ct.ThrowIfCancellationRequested();
             var xamlRoot = getXamlRoot();
             if (xamlRoot is null)
             {
@@ -45,7 +50,35 @@ public sealed class DialogService : IDisposable
             }
 
             dialog.XamlRoot = xamlRoot;
-            return await dialog.ShowAsync();
+            var opened = sessionStore.Current;
+            var isOpen = true;
+            void Close() => _ = dialog.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (isOpen)
+                {
+                    dialog.Hide();
+                }
+            });
+
+            void OnStateChanged(object? sender, SessionState state)
+            {
+                if (closeWhenSignInChanges && (state.ServerUrl != opened.ServerUrl || state.Token != opened.Token))
+                {
+                    Close();
+                }
+            }
+
+            sessionStore.StateChanged += OnStateChanged;
+            using var cancellation = ct.Register(Close);
+            try
+            {
+                return await dialog.ShowAsync();
+            }
+            finally
+            {
+                isOpen = false;
+                sessionStore.StateChanged -= OnStateChanged;
+            }
         }
         catch (OperationCanceledException)
         {
