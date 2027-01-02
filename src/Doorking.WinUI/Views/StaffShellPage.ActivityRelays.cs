@@ -556,11 +556,6 @@ public sealed partial class StaffShellPage
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.ToggleTrackerExpansionAsync(1, Tracker1Switch.IsOn);
-            if (LiveRelaysSettingsControl is { } liveRelaysControl)
-            {
-                await liveRelaysControl.EnsureLoadedAsync(_vm.GatePhone, forceReload: true);
-            }
-
             SyncFromVm(VmDirtyFlags.Status | VmDirtyFlags.PrefsAndMeta | VmDirtyFlags.Relays);
         }, msg => ErrorText = msg, "StaffShellPage.OnTracker1Toggled");
     }
@@ -575,11 +570,6 @@ public sealed partial class StaffShellPage
         await UiErrorGuard.RunAsync(async () =>
         {
             await _vm.ToggleTrackerExpansionAsync(2, Tracker2Switch.IsOn);
-            if (LiveRelaysSettingsControl is { } liveRelaysControl)
-            {
-                await liveRelaysControl.EnsureLoadedAsync(_vm.GatePhone, forceReload: true);
-            }
-
             SyncFromVm(VmDirtyFlags.Status | VmDirtyFlags.PrefsAndMeta | VmDirtyFlags.Relays);
         }, msg => ErrorText = msg, "StaffShellPage.OnTracker2Toggled");
     }

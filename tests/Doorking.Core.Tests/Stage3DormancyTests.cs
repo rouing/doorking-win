@@ -793,6 +793,7 @@ public sealed class Stage3DormancyTests
         await vm.SaveDraftsAsync();
 
         Assert.Null(vm.ErrorMessage);
+        Assert.Null(vm.DroppedEditsNotice);
         var body = Assert.Single(savedBodies);
         for (var relay = 0; relay < 19; relay++)
         {
@@ -898,6 +899,507 @@ public sealed class Stage3DormancyTests
         Assert.Equal(expected, vm.CountActiveSecurityTimeZones(3));
     }
 
+    private static readonly GateCapabilities TrackerCapabilities = new()
+    {
+        SystemFamily = SystemFamilies.Series30,
+        SupportsSecurityLevels = true,
+        SupportsApb = true,
+        SupportsTracker = true,
+        SupportsRelay0 = true,
+        MaxRelays = 19,
+    };
+
+    [Fact]
+    public async Task BoardSettingsViewModel_TurningTrackerOffRestoresHiddenRelayEditsBeforeSave()
+    {
+        const string phone = "5550182";
+        var savedBodies = new List<string>();
+        var vm = new BoardSettingsViewModel(CreateBoardApi(
+            [
+                Row("holdOpenRelay0", "Hold Open", "00000000"),
+                Row("holdOpenRelay11", "Hold Open", "10000000"),
+                Row("sec2tz1Relays", "Security", "0000000000010000000"),
+                Row("sec2tz2Relays", "Security", "0000000000000000000"),
+                Row("apbRelaysIn", "APB", "0,11"),
+                Row("relayPostalSwitch", "Relays", "00000000"),
+            ],
+            savedBodies));
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, .. Enumerable.Range(3, 16)], gatePhone: phone);
+        await vm.LoadAsync(phone);
+
+        vm.SetDraftValue("holdOpenRelay0", "01000000");
+        vm.SetDraftValue("holdOpenRelay11", "00000000");
+        vm.SetDraftValue("sec2tz1Relays", "1000000000001000000");
+        vm.SetDraftValue("sec2tz2Relays", "0000100000000000000");
+        vm.SetDraftValue("apbRelaysIn", "0,5");
+        vm.SetDraftValue("relayPostalSwitch", "10001000");
+
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 1, 2], gatePhone: phone);
+
+        Assert.NotNull(vm.DroppedEditsNotice);
+        Assert.Equal(3, vm.PendingDraftCount);
+        await vm.SaveDraftsAsync();
+
+        var body = Assert.Single(savedBodies);
+        Assert.Contains("\"holdOpenRelay0\":\"01000000\"", body, StringComparison.Ordinal);
+        Assert.Contains("\"sec2tz1Relays\":\"1000000000010000000\"", body, StringComparison.Ordinal);
+        Assert.Contains("\"relayPostalSwitch\":\"10000000\"", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("holdOpenRelay11", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("sec2tz2Relays", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("apbRelaysIn", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_TrackerTurnedOffDuringFailedSaveRestoresHiddenRelaysAfterwards()
+    {
+        const string phone = "5550183";
+        BoardSettingsViewModel? vm = null;
+        var draftDuringSave = string.Empty;
+        var fields = new List<GateSettingRowDto>
+        {
+            Row("holdOpenRelay0", "Hold Open", "00000000"),
+            Row("holdOpenRelay11", "Hold Open", "10000000"),
+        };
+        var api = CreateStubApi(req =>
+        {
+            if (req.Method == HttpMethod.Put)
+            {
+                vm!.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 1, 2], gatePhone: phone);
+                draftDuringSave = vm.GetEffectiveValue("holdOpenRelay11");
+                return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+            }
+
+            return req.RequestUri!.AbsolutePath.EndsWith("/settings", StringComparison.Ordinal)
+                ? JsonResponse(JsonSerializer.Serialize(
+                    new SettingsReply { Revision = "s-1", SystemFamily = SystemFamilies.Series30, Fields = fields },
+                    DoorkingJsonContext.Default.SettingsReply))
+                : JsonResponse("""{"revision":"p-1"}""");
+        });
+        vm = new BoardSettingsViewModel(api);
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 1, 11], gatePhone: phone);
+        await vm.LoadAsync(phone);
+        vm.SetDraftValue("holdOpenRelay0", "01000000");
+        vm.SetDraftValue("holdOpenRelay11", "00000000");
+
+        await vm.SaveDraftsAsync();
+
+        Assert.Equal("00000000", draftDuringSave);
+        Assert.Equal("10000000", vm.GetEffectiveValue("holdOpenRelay11"));
+        Assert.Equal("01000000", vm.GetEffectiveValue("holdOpenRelay0"));
+        Assert.Equal(1, vm.PendingDraftCount);
+    }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_KeepsRemovalOfStoredUnopenableApbRelay()
+    {
+        const string phone = "5550184";
+        var vm = new BoardSettingsViewModel(CreateBoardApi([Row("apbRelaysIn", "APB", "0,11")], []));
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 1, 2], gatePhone: phone);
+        await vm.LoadAsync(phone);
+
+        vm.SetDraftValue("apbRelaysIn", "0");
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 1, 2], gatePhone: phone);
+
+        Assert.Equal("0", vm.GetEffectiveValue("apbRelaysIn"));
+        Assert.Equal(1, vm.PendingDraftCount);
+    }
+
+    [Theory]
+    [InlineData("sec2tz1Relays", "0001", "? (010001)", "? (010001)")]
+    [InlineData("sec2tz1Relays", "1001", "? (010001)", "1000")]
+    [InlineData("apbRelaysOut", "3", "? (0201ffffffffffffffff)", "? (0201ffffffffffffffff)")]
+    [InlineData("apbRelaysOut", "0,3", "? (0201ffffffffffffffff)", "0")]
+    [InlineData("apbRelaysOut", "0,1,2,5,6,7,8,9,10,11", "0,3", "0,3")]
+    [InlineData("apbRelaysOut", "0,1", "0", "0,1")]
+    [InlineData("sec2tz1Floors", "3", "", "3")]
+    [InlineData("relay3Elevators", "10000000", "01000000", "01000000")]
+    [InlineData("relay4Elevators", "10000000", "01000000", "10000000")]
+    public void RestoreRelays_RestoresOnlyGivenRelays(string key, string draft, string saved, string expected) =>
+        Assert.Equal(expected, BoardFieldCodec.RestoreRelays(key, draft, saved, new HashSet<int> { 3 }));
+
+    [Fact]
+    public void ParseDayMask_ReadsNoDaysFromRawValue() =>
+        Assert.DoesNotContain(true, BoardFieldCodec.ParseDayMask("? (0x11)"));
+
+    private const string ScopePhone = "5550185";
+
+    [Fact]
+    public async Task RelayScope_ConflictReloadWithNarrowerRelaysRestoresHiddenEditsBeforeNextSave()
+    {
+        var bodies = new List<string>();
+        var rows = new[] { Row("holdOpenRelay0", "Hold Open", "00000000"), Row("holdOpenRelay11", "Hold Open", "10000000") };
+        var current = ScopedSettings("s-1", [0, 11], rows);
+        var vm = CreateScopedVm(_ => current, body =>
+        {
+            bodies.Add(body);
+            if (bodies.Count > 1)
+            {
+                return Task.FromResult(JsonResponse("""{"revision":"s-3"}"""));
+            }
+
+            current = ScopedSettings("s-2", [0, 1, 2], rows);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict)
+            {
+                Content = new StringContent(
+                    """{"error":"Settings changed.","code":"SETTINGS_CHANGED"}""", Encoding.UTF8, "application/json"),
+            });
+        });
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 11], gatePhone: ScopePhone);
+        await vm.LoadAsync(ScopePhone);
+        vm.SetDraftValue("holdOpenRelay0", "01000000");
+        vm.SetDraftValue("holdOpenRelay11", "00000000");
+
+        await vm.SaveDraftsAsync();
+
+        Assert.NotNull(vm.ErrorMessage);
+        Assert.NotNull(vm.DroppedEditsNotice);
+        Assert.Equal("10000000", vm.GetEffectiveValue("holdOpenRelay11"));
+        Assert.Equal("01000000", vm.GetEffectiveValue("holdOpenRelay0"));
+
+        // A gate list read before the settings reload must not widen the scope again.
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 11], gatePhone: ScopePhone);
+        Assert.Equal([0, 1, 2], vm.OpenableRelays);
+
+        await vm.SaveDraftsAsync();
+
+        Assert.Equal(2, bodies.Count);
+        Assert.Contains("\"expectedRevision\":\"s-2\"", bodies[1], StringComparison.Ordinal);
+        Assert.Contains("\"holdOpenRelay0\":\"01000000\"", bodies[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("holdOpenRelay11", bodies[1], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RelayScope_NewGateListAppliesUntilItsSettingsSupplyOne(bool settingsHaveList)
+    {
+        const string otherPhone = "5550186";
+        var vm = CreateScopedVm(
+            path => path.Contains(otherPhone, StringComparison.Ordinal)
+                ? ScopedSettings("b-1", settingsHaveList ? [0, 2] : null)
+                : ScopedSettings("a-1", [0, 1]),
+            _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
+        await vm.LoadAsync(ScopePhone);
+        Assert.Equal([0, 1], vm.OpenableRelays);
+
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 1, 11], gatePhone: otherPhone);
+        Assert.Equal([0, 1, 11], vm.OpenableRelays);
+
+        await vm.LoadAsync(otherPhone);
+        Assert.Equal(settingsHaveList ? [0, 2] : [0, 1, 11], vm.OpenableRelays);
+    }
+
+    [Fact]
+    public async Task RelayScope_GateChangeDuringFailedSaveLeavesNewGateEditsAlone()
+    {
+        const string otherPhone = "5550186";
+        var put = new TaskCompletionSource<HttpResponseMessage>();
+        var vm = CreateScopedVm(
+            _ => ScopedSettings("s-1", null, Row("holdOpenRelay11", "Hold Open", "10000000")),
+            _ => put.Task);
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 11], gatePhone: ScopePhone);
+        await vm.LoadAsync(ScopePhone);
+        vm.SetDraftValue("holdOpenRelay11", "00000000");
+        var save = vm.SaveDraftsAsync();
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0], gatePhone: ScopePhone);
+
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 11], gatePhone: otherPhone);
+        await vm.LoadAsync(otherPhone);
+        vm.SetDraftValue("holdOpenRelay11", "01000000");
+        put.SetResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        await save;
+
+        Assert.Equal("01000000", vm.GetEffectiveValue("holdOpenRelay11"));
+        Assert.Null(vm.DroppedEditsNotice);
+    }
+
+    [Fact]
+    public async Task RelayScope_SameGateReturningAfterNoGateResetRestoresHiddenEdits()
+    {
+        var vm = CreateScopedVm(
+            _ => ScopedSettings("s-1", null, Row("holdOpenRelay11", "Hold Open", "10000000")),
+            _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 11], gatePhone: ScopePhone);
+        await vm.LoadAsync(ScopePhone);
+        vm.SetDraftValue("holdOpenRelay11", "00000000");
+
+        vm.ApplyGateCapabilities(GateCapabilities.EmptyRestricted);
+        Assert.Empty(vm.OpenableRelays);
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0], gatePhone: ScopePhone);
+
+        Assert.Equal("10000000", vm.GetEffectiveValue("holdOpenRelay11"));
+        Assert.Equal(0, vm.PendingDraftCount);
+    }
+
+    [Fact]
+    public async Task RelayScope_FailedReloadAfterSaveKeepsJustSavedHiddenRelay()
+    {
+        var saved = BoardFieldCodec.FormatRelayMask([]);
+        var relay11 = BoardFieldCodec.FormatRelayMask([11]);
+        var relay0And11 = BoardFieldCodec.FormatRelayMask([0, 11]);
+        var bodies = new List<string>();
+        var put = new TaskCompletionSource<HttpResponseMessage>();
+        SettingsReply? current = ScopedSettings("s-1", null, Row("sec2tz1Relays", "Security", saved));
+        var vm = CreateScopedVm(_ => current, body =>
+        {
+            bodies.Add(body);
+            return bodies.Count == 1 ? put.Task : Task.FromResult(JsonResponse("""{"revision":"s-3"}"""));
+        });
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 11], gatePhone: ScopePhone);
+        await vm.LoadAsync(ScopePhone);
+        vm.SetDraftValue("sec2tz1Relays", relay11);
+        var save = vm.SaveDraftsAsync();
+        vm.SetDraftValue("sec2tz1Relays", relay0And11);
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0], gatePhone: ScopePhone);
+        current = null;
+        put.SetResult(JsonResponse("""{"revision":"s-2"}"""));
+        await save;
+        Assert.Equal(relay0And11, vm.GetEffectiveValue("sec2tz1Relays"));
+
+        current = ScopedSettings("s-2", null, Row("sec2tz1Relays", "Security", relay11));
+        await vm.RefreshAsync();
+        await vm.SaveDraftsAsync();
+
+        Assert.Equal(2, bodies.Count);
+        Assert.Contains($"\"sec2tz1Relays\":\"{relay0And11}\"", bodies[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RelayScope_RetickDuringSaveLeavesNoHiddenPendingEdit()
+    {
+        var put = new TaskCompletionSource<HttpResponseMessage>();
+        var current = ScopedSettings("s-1", null, Row("holdOpenRelay11", "Hold Open", "10000000"));
+        var vm = CreateScopedVm(_ => current, _ => put.Task);
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 11], gatePhone: ScopePhone);
+        await vm.LoadAsync(ScopePhone);
+        vm.SetDraftValue("holdOpenRelay11", "00000000");
+        var save = vm.SaveDraftsAsync();
+        vm.SetDraftValue("holdOpenRelay11", "10000000");
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0], gatePhone: ScopePhone);
+        current = ScopedSettings("s-2", null, Row("holdOpenRelay11", "Hold Open", "00000000"));
+        put.SetResult(JsonResponse("""{"revision":"s-2"}"""));
+        await save;
+
+        Assert.Equal(0, vm.PendingDraftCount);
+        Assert.Equal("00000000", vm.GetEffectiveValue("holdOpenRelay11"));
+    }
+
+    [Theory]
+    [InlineData(false, true, "0")]
+    [InlineData(false, false, "0")]
+    [InlineData(true, true, "0,5")]
+    [InlineData(true, false, "0")]
+    public async Task RelayScope_KeepsApbRemovalMadeAfterRelaysWereHidden(bool hadApbDraft, bool saveSucceeds, string expected)
+    {
+        var put = new TaskCompletionSource<HttpResponseMessage>();
+        var current = ScopedSettings("s-1", null, Row("apbRelaysIn", "APB", "0,11"), Row("holdOpenRelay0", "Hold Open", "00000000"));
+        var vm = CreateScopedVm(_ => current, _ => put.Task);
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 5, 11], gatePhone: ScopePhone);
+        await vm.LoadAsync(ScopePhone);
+        vm.SetDraftValue("holdOpenRelay0", "01000000");
+        if (hadApbDraft)
+        {
+            vm.SetDraftValue("apbRelaysIn", "0,5,11");
+        }
+
+        var save = vm.SaveDraftsAsync();
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0], gatePhone: ScopePhone);
+        vm.SetDraftValue("apbRelaysIn", hadApbDraft ? "0,5" : "0");
+        if (saveSucceeds)
+        {
+            current = ScopedSettings(
+                "s-2",
+                null,
+                Row("apbRelaysIn", "APB", hadApbDraft ? "0,5,11" : "0,11"),
+                Row("holdOpenRelay0", "Hold Open", "01000000"));
+        }
+
+        put.SetResult(saveSucceeds
+            ? JsonResponse("""{"revision":"s-2"}""")
+            : new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        await save;
+
+        Assert.Equal(expected, vm.GetEffectiveValue("apbRelaysIn"));
+    }
+
+    [Fact]
+    public async Task DroppedEditsNotice_SurvivesRefreshAndEndsOnDiscardSaveOrNewGate()
+    {
+        var vm = CreateScopedVm(
+            _ => ScopedSettings("s-1", null, Row("holdOpenRelay0", "Hold Open", "00000000"), Row("holdOpenRelay11", "Hold Open", "10000000")),
+            _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 11], gatePhone: ScopePhone);
+        await vm.LoadAsync(ScopePhone);
+
+        HideRelay11();
+        await vm.RefreshAsync();
+        Assert.NotNull(vm.DroppedEditsNotice);
+        vm.DiscardDrafts();
+        Assert.Null(vm.DroppedEditsNotice);
+
+        HideRelay11();
+        vm.SetDraftValue("holdOpenRelay0", "01000000");
+        await vm.SaveDraftsAsync();
+        Assert.NotNull(vm.ErrorMessage);
+        Assert.Null(vm.DroppedEditsNotice);
+
+        HideRelay11();
+        await vm.LoadAsync("5550186");
+        Assert.Null(vm.DroppedEditsNotice);
+
+        void HideRelay11()
+        {
+            vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 11], gatePhone: ScopePhone);
+            vm.SetDraftValue("holdOpenRelay11", "00000000");
+            vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0], gatePhone: ScopePhone);
+            Assert.NotNull(vm.DroppedEditsNotice);
+        }
+    }
+
+    [Fact]
+    public async Task RelayScope_RestoresHiddenElevatorEditWhenPrefsFailedToLoad()
+    {
+        var vm = CreateScopedVm(
+            _ => ScopedSettings("s-1", null, Row("relay11Elevators", "Relay Elevator", "10000000")),
+            _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)),
+            prefsFail: true);
+        vm.ApplyGateCapabilities(TrackerCapabilities with { SupportsElevators = true }, openableRelays: [0, 11], gatePhone: ScopePhone);
+        await vm.LoadAsync(ScopePhone);
+        Assert.Null(vm.Prefs);
+        vm.SetDraftValue("relay11Elevators", "01000000");
+        Assert.Equal(1, vm.PendingDraftCount);
+
+        vm.ApplyGateCapabilities(TrackerCapabilities with { SupportsElevators = true }, openableRelays: [0], gatePhone: ScopePhone);
+
+        Assert.Equal("10000000", vm.GetEffectiveValue("relay11Elevators"));
+        Assert.Equal(0, vm.PendingDraftCount);
+    }
+
+    [Fact]
+    public async Task RelayScope_TrackerTurnedOnElsewhereLocksCommandRelayEditsBeforePrefsRefresh()
+    {
+        var bodies = new List<string>();
+        var rows = new[]
+        {
+            Row("relay2ToneHold", "Relays", "5"),
+            Row("relay2EntryCodeRangeFrom", "Relays", ""),
+            Row("relay0ToneHold", "Relays", "7"),
+        };
+        var current = ScopedSettings("s-1", [0, 1, 2], rows);
+        var vm = CreateScopedVm(_ => current, body =>
+        {
+            bodies.Add(body);
+            if (bodies.Count > 1)
+            {
+                return Task.FromResult(JsonResponse("""{"revision":"s-3"}"""));
+            }
+
+            current = ScopedSettings("s-2", [0, 1, .. Enumerable.Range(3, 8)], rows);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict)
+            {
+                Content = new StringContent(
+                    """{"error":"Settings changed.","code":"SETTINGS_CHANGED"}""", Encoding.UTF8, "application/json"),
+            });
+        });
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 1, 2], gatePhone: ScopePhone);
+        await vm.LoadAsync(ScopePhone);
+        vm.SetDraftValue("relay2ToneHold", "6");
+        vm.SetDraftValue("relay0ToneHold", "8");
+
+        await vm.SaveDraftsAsync();
+
+        // Preferences still say Tracker is off; the lock comes from the relay list read with the settings.
+        Assert.NotEqual(true, vm.Prefs?.Tracker?.Enabled);
+        Assert.Equal([2], vm.LockedRelays);
+        Assert.Contains(2, vm.VisibleRelayIndices);
+        Assert.Equal("5", vm.GetEffectiveValue("relay2ToneHold"));
+        Assert.NotNull(vm.DroppedEditsNotice);
+        vm.SetDraftValue("relay2EntryCodeRangeFrom", "0100");
+        Assert.Equal(1, vm.PendingDraftCount);
+
+        await vm.SaveDraftsAsync();
+
+        Assert.Equal(2, bodies.Count);
+        Assert.Contains("\"expectedRevision\":\"s-2\"", bodies[1], StringComparison.Ordinal);
+        Assert.Contains("\"relay0ToneHold\":\"8\"", bodies[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("relay2", bodies[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RelayScope_LockingRelayClearsItsEntryRangeErrorSoOtherEditsCanSave()
+    {
+        var rows = new[]
+        {
+            Row("relay2EntryCodeRangeFrom", "Relays", ""),
+            Row("relay2EntryCodeRangeTo", "Relays", ""),
+            Row("relay0ToneHold", "Relays", "7"),
+        };
+        var current = ScopedSettings("s-1", [0, 1, 2], rows);
+        var vm = CreateScopedVm(_ => current, _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 1, 2], gatePhone: ScopePhone);
+        await vm.LoadAsync(ScopePhone);
+        vm.SetDraftValue("relay2EntryCodeRangeFrom", "0100");
+        vm.SetDraftValue("relay0ToneHold", "8");
+        Assert.True(vm.HasRelayEntryCodeRangeErrors);
+
+        current = ScopedSettings("s-2", [0, 1, .. Enumerable.Range(3, 8)], rows);
+        await vm.RefreshAsync();
+
+        Assert.False(vm.HasRelayEntryCodeRangeErrors);
+        Assert.Equal(1, vm.PendingDraftCount);
+        Assert.Equal("8", vm.GetEffectiveValue("relay0ToneHold"));
+    }
+
+    [Fact]
+    public async Task RelayScope_StrikeTimeEditLockedByTrackerShowsNotice()
+    {
+        var current = ScopedSettings("s-1", [0, 1, 2], Row("relay2Time", "Relays", "5"));
+        var vm = CreateScopedVm(_ => current, _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
+        vm.ApplyGateCapabilities(TrackerCapabilities, openableRelays: [0, 1, 2], gatePhone: ScopePhone);
+        await vm.LoadAsync(ScopePhone);
+        vm.SetDraftValue("relay2Time", "6");
+
+        current = ScopedSettings(
+            "s-2",
+            [0, 1, .. Enumerable.Range(3, 8)],
+            Row("relay2Time", "Relays", "5") with { Editable = false });
+        await vm.RefreshAsync();
+
+        Assert.Equal(0, vm.PendingDraftCount);
+        Assert.NotNull(vm.DroppedEditsNotice);
+    }
+
+    private static SettingsReply ScopedSettings(string revision, IReadOnlyList<int>? openableRelays, params GateSettingRowDto[] rows) =>
+        new() { Revision = revision, SystemFamily = SystemFamilies.Series30, OpenableRelays = openableRelays, Fields = rows };
+
+    private static BoardSettingsViewModel CreateScopedVm(
+        Func<string, SettingsReply?> settings,
+        Func<string, Task<HttpResponseMessage>> onPut,
+        bool prefsFail = false)
+    {
+        var vm = new BoardSettingsViewModel(CreateStubApi(async req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (req.Method == HttpMethod.Put)
+            {
+                return await onPut(await req.Content!.ReadAsStringAsync());
+            }
+
+            if (path.EndsWith("/prefs", StringComparison.Ordinal))
+            {
+                return prefsFail
+                    ? new HttpResponseMessage(HttpStatusCode.InternalServerError)
+                    : JsonResponse("""{"revision":"p-1"}""");
+            }
+
+            return settings(path) is { } reply
+                ? JsonResponse(JsonSerializer.Serialize(reply, DoorkingJsonContext.Default.SettingsReply))
+                : new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        }));
+        vm.AttachResourceEvents();
+        return vm;
+    }
+
     private static GateSettingRowDto Row(string key, string group, string value) =>
         new() { Key = key, Group = group, Name = key, Value = value, Gate = value, Editable = true };
 
@@ -922,7 +1424,10 @@ public sealed class Stage3DormancyTests
             return JsonResponse(JsonSerializer.Serialize(reply, DoorkingJsonContext.Default.SettingsReply));
         });
 
-    private static DoorkingApiClient CreateStubApi(Func<HttpRequestMessage, HttpResponseMessage> responder)
+    private static DoorkingApiClient CreateStubApi(Func<HttpRequestMessage, HttpResponseMessage> responder) =>
+        CreateStubApi(req => Task.FromResult(responder(req)));
+
+    private static DoorkingApiClient CreateStubApi(Func<HttpRequestMessage, Task<HttpResponseMessage>> responder)
     {
         var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "test-token"));
         var handler = new DelegateHandler(responder);
@@ -936,9 +1441,9 @@ public sealed class Stage3DormancyTests
             Content = new StringContent(json, Encoding.UTF8, "application/json"),
         };
 
-    private sealed class DelegateHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    private sealed class DelegateHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(responder(request));
+            responder(request);
     }
 }

@@ -73,7 +73,7 @@ public static class BoardFieldCodec
     public static bool[] ParseDayMask(string? value)
     {
         var days = new bool[DayCount];
-        if (string.IsNullOrEmpty(value))
+        if (string.IsNullOrEmpty(value) || IsUnrecognizedMask(value))
         {
             return days;
         }
@@ -107,6 +107,10 @@ public static class BoardFieldCodec
 
         return new string(chars);
     }
+
+    /// <summary>True for the API's raw <c>? (hex)</c> form, used for stored bytes it cannot decode.</summary>
+    public static bool IsRawValue(string? value) =>
+        value is not null && value.StartsWith("? (", StringComparison.Ordinal);
 
     /// <summary>
     /// True when a stored bitmask is not plain <c>'0'</c>/<c>'1'</c> text, such as the API's raw <c>? (hex)</c> form
@@ -183,6 +187,96 @@ public static class BoardFieldCodec
         }
 
         return new string(chars);
+    }
+
+    /// <summary>Reads the relay number from a <c>relayNElevators</c> key.</summary>
+    public static bool TryParseElevatorMaskRelay(string key, out int relay) =>
+        TryParseRelayKey(key, "relay", "Elevators", out relay);
+
+    private static bool TryParseRelayKey(string key, string prefix, string suffix, out int relay)
+    {
+        relay = -1;
+        return key.Length > prefix.Length + suffix.Length
+            && key.StartsWith(prefix, StringComparison.Ordinal)
+            && key.EndsWith(suffix, StringComparison.Ordinal)
+            && int.TryParse(
+                key.AsSpan(prefix.Length, key.Length - prefix.Length - suffix.Length),
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out relay);
+    }
+
+    /// <summary>
+    /// Puts the saved selection of <paramref name="relays"/> back into an edited relay setting and keeps the rest of
+    /// the edit. Returns <paramref name="draft"/> for keys that do not select relays 0-18. Returns
+    /// <paramref name="saved"/> when nothing selected is left to replace a raw saved value, or when a restored APB
+    /// list would exceed <see cref="MaxApbRelays"/>.
+    /// </summary>
+    public static string RestoreRelays(string key, string draft, string saved, IReadOnlySet<int> relays)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(draft);
+        ArgumentNullException.ThrowIfNull(saved);
+        ArgumentNullException.ThrowIfNull(relays);
+
+        if (TryParseRelayKey(key, "holdOpenRelay", string.Empty, out var relay) || TryParseElevatorMaskRelay(key, out relay))
+        {
+            return relays.Contains(relay) ? saved : draft;
+        }
+
+        if (key is "apbRelaysIn" or "apbRelaysOut")
+        {
+            return RestoreRelayList(draft, saved, relays);
+        }
+
+        var isRelayMask = key is "relayPostalSwitch" or "relayRotaryDial9"
+            || (key.StartsWith("sec", StringComparison.Ordinal) && key.EndsWith("Relays", StringComparison.Ordinal));
+        return isRelayMask ? RestoreRelayMask(draft, saved, relays) : draft;
+    }
+
+    private static string RestoreRelayMask(string draft, string saved, IReadOnlySet<int> relays)
+    {
+        if (IsUnrecognizedMask(draft))
+        {
+            return draft;
+        }
+
+        var savedIsRaw = IsUnrecognizedMask(saved);
+        var chars = draft.ToCharArray();
+        foreach (var relay in relays)
+        {
+            if (relay >= 0 && relay < chars.Length)
+            {
+                chars[relay] = !savedIsRaw && relay < saved.Length ? saved[relay] : '0';
+            }
+        }
+
+        var restored = new string(chars);
+        return savedIsRaw
+            && !restored.Contains('1', StringComparison.Ordinal)
+            && !string.Equals(restored, draft, StringComparison.Ordinal)
+                ? saved
+                : restored;
+    }
+
+    private static string RestoreRelayList(string draft, string saved, IReadOnlySet<int> relays)
+    {
+        var picked = ParseRelayList(draft);
+        var savedRelays = ParseRelayList(saved);
+        var changed = false;
+        foreach (var relay in relays)
+        {
+            changed |= savedRelays.Contains(relay) ? picked.Add(relay) : picked.Remove(relay);
+        }
+
+        if (!changed)
+        {
+            return draft;
+        }
+
+        return picked.Count > MaxApbRelays || (picked.Count == 0 && IsRawValue(saved))
+            ? saved
+            : FormatRelayList(picked);
     }
 
     /// <summary>

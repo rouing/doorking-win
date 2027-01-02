@@ -16,6 +16,9 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     private GateResources _activeResources;
     private readonly KeyedDraftMap<string, string> _draftValues = new(StringComparer.Ordinal, StringComparer.Ordinal);
     private readonly KeyedDraftMap<int, string> _relayNameDrafts = new(null, StringComparer.Ordinal);
+    private const string NoLongerEditableNotice =
+        "Some unsaved board settings edits were cleared because they can no longer be edited.";
+
     private sealed record OwnSettingsReloadTag(Guid SubmissionId, string? ExpectedRevision);
 
     private string? _displayedSettingsRevision;
@@ -126,6 +129,8 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             IsLoading = false;
             _draftValues.Clear();
             _relayNameDrafts.Clear();
+            _hiddenRelayEdits.Clear();
+            DroppedEditsNotice = null;
             _displayedSettingsRevision = null;
             _displayedPrefsRevision = null;
             _loadedGatePhone = null;
@@ -174,12 +179,11 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
         _displayedPrefsRevision = snapshot.Revision;
         Prefs = prefs;
-        PruneHiddenDrafts();
         OnPropertyChanged(nameof(HiddenSectionDormantNotes));
         RecomputeRelayEntryCodeRangeErrors();
         if (dropped > 0)
         {
-            ErrorMessage = "Some unsaved relay name edits were cleared because another change was saved.";
+            DroppedEditsNotice = "Some unsaved relay name edits were cleared because another change was saved.";
         }
 
         OnPropertyChanged(nameof(PrefsLoadError));
@@ -230,9 +234,11 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         var secretKeys = reply.Fields.Where(f => f.Secret).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
         var effectiveRevisionChanged = revisionChanged && !isOwnSaveReload;
         var hadSecretDraft = effectiveRevisionChanged && _draftValues.Keys.Any(secretKeys.Contains);
+        bool IsStillEditable(string key) => fieldByKey.TryGetValue(key, out var f) && IsSettingEditable(f);
+        var hadLockedDraft = _draftValues.Keys.Any(key => !IsStillEditable(key));
         var dropped = _draftValues.ReconcileWithSaved(
             key => fieldByKey.TryGetValue(key, out var f) ? f.Value : string.Empty,
-            key => fieldByKey.TryGetValue(key, out var f) && IsSettingEditable(f),
+            IsStillEditable,
             secretKeys: secretKeys,
             revisionChanged: effectiveRevisionChanged);
         var secretDroppedByRevision = hadSecretDraft && _draftValues.Keys.All(k => !secretKeys.Contains(k));
@@ -255,15 +261,18 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
         if (secretDroppedByRevision)
         {
-            ErrorMessage = "Settings changed elsewhere. Enter the password again.";
+            DroppedEditsNotice = "Settings changed elsewhere. Enter the password again.";
         }
         else if (dropped > 0)
         {
-            ErrorMessage = "Some unsaved edits were cleared because another change was saved.";
+            DroppedEditsNotice = "Some unsaved edits were cleared because another change was saved.";
+        }
+        else if (hadLockedDraft)
+        {
+            DroppedEditsNotice = NoLongerEditableNotice;
         }
 
         PendingDraftCount = _draftValues.Count;
-        RecomputeRelayEntryCodeRangeErrors();
         OnPropertyChanged(nameof(DraftValues));
         NotifyDraftProjectionChanged();
 
@@ -278,6 +287,13 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         }
 
         ViewModelSyncHelper.SafeReplace(_syncLock, AllFields, reply.Fields);
+        if (reply.OpenableRelays is { } openableRelays)
+        {
+            ApplyOpenableRelays(GatePhone, openableRelays);
+            PruneHiddenDrafts();
+        }
+
+        RecomputeRelayEntryCodeRangeErrors();
         ViewModelSyncHelper.SafeReplace(_syncLock, Groups, orderedGroups);
 
         if (string.IsNullOrWhiteSpace(SelectedGroup) || !seenGroups.Contains(SelectedGroup))
@@ -295,6 +311,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     partial void OnGatePhoneChanged(string value)
     {
+        _hiddenRelayEdits.Clear();
         _displayedSettingsRevision = null;
         _displayedPrefsRevision = null;
         AttachResources(_resources.ForGate(value));
@@ -546,19 +563,13 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         _ => false,
     };
 
+    /// <summary>Openable relays plus the Tracker command relays, which are shown read-only.</summary>
     public IReadOnlyList<int> VisibleRelayIndices
     {
         get
         {
-            var tracker = Prefs?.Tracker;
-            if (!SupportsTracker || tracker is not { Enabled: true })
-            {
-                return OpenableRelays;
-            }
-
-            return Enumerable.Range(0, MaxRelays)
-                .Where(relay => OpenableRelays.Contains(relay) || RelayHelper.IsTrackerCommandRelay(relay, tracker, SupportsTracker))
-                .ToArray();
+            var locked = LockedRelays;
+            return locked.Count == 0 ? OpenableRelays : [.. OpenableRelays.Concat(locked).Order()];
         }
     }
 
@@ -585,7 +596,6 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     public partial IReadOnlyList<int> OpenableRelays { get; set; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(VisibleRelayIndices))]
     public partial GatePrefsDto? Prefs { get; set; }
 
     [ObservableProperty]
@@ -621,6 +631,13 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
+
+    /// <summary>
+    /// Says that unsaved edits were cleared. Kept apart from <see cref="ErrorMessage"/> so a reload of the same gate,
+    /// which often follows, does not erase it. Ends on discard, the next save, a gate or session change, or dismissal.
+    /// </summary>
+    [ObservableProperty]
+    public partial string? DroppedEditsNotice { get; set; }
 
     partial void OnSelectedGroupChanged(string value) => RebuildVisibleFields();
 
@@ -680,6 +697,8 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         {
             _draftValues.Clear();
             _relayNameDrafts.Clear();
+            _hiddenRelayEdits.Clear();
+            DroppedEditsNotice = null;
             _displayedPrefsRevision = null;
         }
 
@@ -843,22 +862,23 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         return false;
     }
 
+    /// <summary>
+    /// Relays 1 and 2 while they command a Tracker: on a Tracker board they are missing from the openable relays.
+    /// Read from that list, not from preferences, so the locks match the settings revision. Empty until it is loaded.
+    /// </summary>
     public IReadOnlySet<int> LockedRelays
     {
         get
         {
-            var tracker = Prefs?.Tracker;
-            if (!SupportsTracker || tracker is not { Enabled: true })
-            {
-                return new HashSet<int>();
-            }
-
             var locked = new HashSet<int>();
-            for (var relay = 0; relay < MaxRelays; relay++)
+            if (SupportsTracker && OpenableRelays.Count > 0)
             {
-                if (RelayHelper.IsTrackerCommandRelay(relay, tracker, SupportsTracker))
+                for (var relay = 1; relay <= 2 && relay < MaxRelays; relay++)
                 {
-                    locked.Add(relay);
+                    if (!OpenableRelays.Contains(relay))
+                    {
+                        locked.Add(relay);
+                    }
                 }
             }
 
@@ -868,24 +888,56 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
     public bool HasLoadedOpenableRelays { get; private set; }
 
-    private static bool TryParseElevatorMaskRelay(string key, out int relay)
+    // Last relay list applied and the gate it belongs to. Survives a no-gate reset, which empties OpenableRelays.
+    private (string GatePhone, IReadOnlyList<int> Relays) _relayScope = (string.Empty, []);
+
+    // Relays that stopped being openable, per unsaved edit made before that. Restored once no save is running.
+    private readonly Dictionary<string, HashSet<int>> _hiddenRelayEdits = new(StringComparer.Ordinal);
+
+    partial void OnIsSavingChanged(bool value)
     {
-        relay = -1;
-        if (string.IsNullOrEmpty(key)
-            || !key.StartsWith("relay", StringComparison.Ordinal)
-            || !key.EndsWith("Elevators", StringComparison.Ordinal))
+        if (!value && _hiddenRelayEdits.Count > 0)
         {
-            return false;
+            PruneHiddenDrafts();
+        }
+    }
+
+    /// <summary>
+    /// Applies the relays a gate offers to open and records which unsaved edits may select relays that just became
+    /// hidden. Call <see cref="PruneHiddenDrafts"/> afterwards to restore them.
+    /// </summary>
+    private void ApplyOpenableRelays(string gatePhone, IReadOnlyList<int> relays)
+    {
+        if (string.Equals(_relayScope.GatePhone, gatePhone, StringComparison.Ordinal))
+        {
+            foreach (var pending in _hiddenRelayEdits.Values)
+            {
+                pending.ExceptWith(relays);
+            }
+
+            var hidden = _relayScope.Relays.Except(relays).ToArray();
+            if (hidden.Length > 0)
+            {
+                foreach (var key in _draftValues.Keys)
+                {
+                    if (!_hiddenRelayEdits.TryGetValue(key, out var pending))
+                    {
+                        _hiddenRelayEdits[key] = pending = [];
+                    }
+
+                    pending.UnionWith(hidden);
+                }
+            }
         }
 
-        var numPart = key.AsSpan(5, key.Length - 5 - 9);
-        return int.TryParse(numPart, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out relay);
+        _relayScope = (gatePhone, relays);
+        OpenableRelays = relays;
+        HasLoadedOpenableRelays = true;
     }
 
     private bool IsUnavailableElevatorMask(string key) =>
         HasLoadedOpenableRelays
-        && Prefs is not null
-        && TryParseElevatorMaskRelay(key, out var elevRelay)
+        && BoardFieldCodec.TryParseElevatorMaskRelay(key, out var elevRelay)
         && !VisibleRelayIndices.Contains(elevRelay);
 
     public bool IsSettingEditable(GateSettingRowDto row) =>
@@ -1171,10 +1223,14 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             BoardInfo = null;
         }
 
-        if (openableRelays is not null)
+        // The list read with the settings revision wins over the gate's own list, which may be older.
+        var relayGate = gatePhone ?? GatePhone;
+        var settingsRelays = string.Equals(relayGate, GatePhone, StringComparison.Ordinal)
+            ? _activeResources.Settings.Data?.OpenableRelays
+            : null;
+        if ((settingsRelays ?? openableRelays) is { } relays)
         {
-            OpenableRelays = openableRelays;
-            HasLoadedOpenableRelays = true;
+            ApplyOpenableRelays(relayGate, relays);
         }
         else if (isGateSwitch)
         {
@@ -1187,9 +1243,42 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(HiddenSectionDormantNotes));
     }
 
+    /// <summary>
+    /// Puts back the saved selection for relays that stopped being openable, for example after Tracker is turned off,
+    /// so Save cannot write relays the page no longer shows. Edits to relays still shown are kept. Waits while a save
+    /// is running, because changing a submitted edit would leave it pending after the save. Uses the saved value each
+    /// edit is based on, which stays correct when the reload after a save fails.
+    /// </summary>
+    private bool RestoreHiddenRelayDrafts()
+    {
+        if (IsSaving)
+        {
+            return false;
+        }
+
+        var changed = false;
+        foreach (var (key, relays) in _hiddenRelayEdits)
+        {
+            if (!_draftValues.TryGetEntry(key, out var entry))
+            {
+                continue;
+            }
+
+            var restored = BoardFieldCodec.RestoreRelays(key, entry.Value, entry.StartSaved, relays);
+            if (!string.Equals(restored, entry.Value, StringComparison.Ordinal))
+            {
+                _draftValues.SetEdit(key, restored, entry.StartSaved);
+                changed = true;
+            }
+        }
+
+        _hiddenRelayEdits.Clear();
+        return changed;
+    }
+
     private void PruneHiddenDrafts()
     {
-        var removed = false;
+        var removed = RestoreHiddenRelayDrafts();
         foreach (var key in _draftValues.Keys.ToArray())
         {
             var field = GetField(key);
@@ -1205,7 +1294,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         if (removed)
         {
             PendingDraftCount = _draftValues.Count;
-            ErrorMessage = "Some unsaved board settings edits were cleared because they can no longer be edited.";
+            DroppedEditsNotice = NoLongerEditableNotice;
             OnPropertyChanged(nameof(DraftValues));
             NotifyDraftProjectionChanged();
         }
@@ -1236,6 +1325,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
             IsSaving = true;
             ErrorMessage = null;
+            DroppedEditsNotice = null;
             BannerMessage = null;
 
             var submitted1812 = _relayNameDrafts.BeginSubmit();
@@ -1290,6 +1380,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
         IsSaving = true;
         ErrorMessage = null;
+        DroppedEditsNotice = null;
         BannerMessage = null;
 
         try
@@ -1374,6 +1465,14 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             return;
         }
 
+        // Stored APB relays that are not openable can still be unticked, so a choice made after hiding must stay.
+        if (key is "apbRelaysIn" or "apbRelaysOut" && _hiddenRelayEdits.TryGetValue(key, out var hiddenRelays))
+        {
+            var chosen = BoardFieldCodec.ParseRelayList(GetEffectiveValue(key));
+            chosen.SymmetricExceptWith(BoardFieldCodec.ParseRelayList(value));
+            hiddenRelays.ExceptWith(chosen);
+        }
+
         _draftValues.SetEdit(key, value, original?.Value ?? string.Empty);
 
         PendingDraftCount = _draftValues.Count;
@@ -1455,6 +1554,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         PendingDraftCount = 0;
         RecomputeRelayEntryCodeRangeErrors();
         ErrorMessage = null;
+        DroppedEditsNotice = null;
         OnPropertyChanged(nameof(DraftValues));
         NotifyDraftProjectionChanged();
     }
@@ -1473,9 +1573,8 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             return null;
         }
 
-        var prevError = ErrorMessage;
+        DroppedEditsNotice = null;
         PruneHiddenDrafts();
-        var pruneNotice = !string.Equals(ErrorMessage, prevError, StringComparison.Ordinal) ? ErrorMessage : null;
         var submitted = _draftValues.BeginSubmit();
         var fields = Snapshot(AllFields);
         var changes = SettingValue1812.StripMaskedSecretEdits(fields, submitted);
@@ -1516,7 +1615,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         }
 
         IsSaving = true;
-        ErrorMessage = pruneNotice;
+        ErrorMessage = null;
         BannerMessage = null;
 
         try

@@ -29,6 +29,7 @@ public sealed partial class BoardSettingsControl
             TimePicker endPicker,
             ToggleButton[] dayButtons,
             List<(int Relay, CheckBox Box)> relayBoxes,
+            TextBlock rawDaysText,
             TextBlock rawRelaysText)
         {
             TzNum = tzNum;
@@ -38,6 +39,7 @@ public sealed partial class BoardSettingsControl
             EndPicker = endPicker;
             DayButtons = dayButtons;
             RelayBoxes = relayBoxes;
+            RawDaysText = rawDaysText;
             RawRelaysText = rawRelaysText;
         }
 
@@ -48,6 +50,7 @@ public sealed partial class BoardSettingsControl
         public TimePicker EndPicker { get; }
         public ToggleButton[] DayButtons { get; }
         public List<(int Relay, CheckBox Box)> RelayBoxes { get; }
+        public TextBlock RawDaysText { get; }
         public TextBlock RawRelaysText { get; }
     }
 
@@ -62,8 +65,10 @@ public sealed partial class BoardSettingsControl
             TimePicker startPicker,
             TimePicker endPicker,
             ToggleButton[] dayButtons,
-            List<(int Relay, CheckBox Box)> relayBoxes)
+            List<(int Relay, CheckBox Box)> relayBoxes,
+            TextBlock rawDaysText)
         {
+            RawDaysText = rawDaysText;
             RowIdx = rowIdx;
             BeginKey = beginKey;
             EndKey = endKey;
@@ -75,6 +80,7 @@ public sealed partial class BoardSettingsControl
             RelayBoxes = relayBoxes;
         }
 
+        public TextBlock RawDaysText { get; }
         public int RowIdx { get; }
         public string BeginKey { get; }
         public string EndKey { get; }
@@ -204,18 +210,21 @@ public sealed partial class BoardSettingsControl
             box.IsChecked = activeRelays.Contains(relay);
         }
 
-        UpdateSecurityRawRelaysText(card, level);
+        UpdateSecurityRawValueTexts(card, level);
         UpdateSecurityTzBadge(card, level);
     }
 
-    private void UpdateSecurityRawRelaysText(SecurityTzWidgets card, int level)
+    private void UpdateSecurityRawValueTexts(SecurityTzWidgets card, int level)
     {
-        var relays = _vm.GetEffectiveValue($"sec{level}tz{card.TzNum}Relays");
-        var isRaw = BoardFieldCodec.IsUnrecognizedMask(relays);
-        card.RawRelaysText.Text = isRaw
-            ? $"Stored raw value: {relays}. Changing a relay replaces it; Clear TZ keeps it."
-            : string.Empty;
-        card.RawRelaysText.Visibility = isRaw ? Visibility.Visible : Visibility.Collapsed;
+        var prefix = $"sec{level}tz{card.TzNum}";
+        var days = _vm.GetEffectiveValue($"{prefix}Days");
+        SetRawValueText(card.RawDaysText, days, BoardFieldCodec.IsUnrecognizedMask(days), "Changing a day replaces it.");
+        var relays = _vm.GetEffectiveValue($"{prefix}Relays");
+        SetRawValueText(
+            card.RawRelaysText,
+            relays,
+            BoardFieldCodec.IsUnrecognizedMask(relays),
+            "Changing a relay replaces it; Clear TZ keeps it.");
     }
 
     private void BuildSecurityTzCards(IReadOnlyList<int> openableRelays, IReadOnlyDictionary<string, string>? relayLabels)
@@ -277,12 +286,11 @@ public sealed partial class BoardSettingsControl
             var daysRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
             var relayBoxes = new List<(int Relay, CheckBox Box)>(openableRelays.Count);
 
-            var rawRelaysText = CreateStyledTextBlock(string.Empty, "CaptionTextBlockStyle", subtle: true);
-            rawRelaysText.TextWrapping = TextWrapping.Wrap;
-            rawRelaysText.Visibility = Visibility.Collapsed;
-            AutomationProperties.SetAutomationId(rawRelaysText, $"BoardSecTz{tzNum}RawRelays");
+            var rawDaysText = CreateRawValueText($"BoardSecTz{tzNum}RawDays");
+            var rawRelaysText = CreateRawValueText($"BoardSecTz{tzNum}RawRelays");
 
-            var card = new SecurityTzWidgets(tzNum, titleText, modBadge, startPicker, endPicker, dayButtons, relayBoxes, rawRelaysText);
+            var card = new SecurityTzWidgets(
+                tzNum, titleText, modBadge, startPicker, endPicker, dayButtons, relayBoxes, rawDaysText, rawRelaysText);
 
             for (var d = 0; d < BoardFieldCodec.DayCount; d++)
             {
@@ -308,6 +316,7 @@ public sealed partial class BoardSettingsControl
                     }
 
                     UpdateDraft($"sec{level}tz{tzNum}Days", BoardFieldCodec.FormatDayMask(mask));
+                    UpdateSecurityRawValueTexts(card, level);
                     UpdateSecurityTzBadge(card, level);
                     RefreshSecurityLevelComboLabel(level);
                 };
@@ -341,7 +350,7 @@ public sealed partial class BoardSettingsControl
                     }
 
                     UpdateDraft(relaysKey, BoardFieldCodec.FormatRelayMask(mask));
-                    UpdateSecurityRawRelaysText(card, level);
+                    UpdateSecurityRawValueTexts(card, level);
                     UpdateSecurityTzBadge(card, level);
                     RefreshSecurityLevelComboLabel(level);
                 },
@@ -395,6 +404,7 @@ public sealed partial class BoardSettingsControl
             cardBody.Children.Add(headerGrid);
             cardBody.Children.Add(timeRow);
             cardBody.Children.Add(CreateStyledTextBlock("Days of Week", "CaptionTextBlockStyle", subtle: true));
+            cardBody.Children.Add(rawDaysText);
             cardBody.Children.Add(daysRow);
             cardBody.Children.Add(CreateStyledTextBlock("Permitted Relays", "CaptionTextBlockStyle", subtle: true));
             cardBody.Children.Add(rawRelaysText);
@@ -478,6 +488,8 @@ public sealed partial class BoardSettingsControl
                 row.DayButtons[d].IsChecked = currentDays[d];
             }
 
+            UpdateHoldOpenRawDaysText(row);
+
             foreach (var (relay, box) in row.RelayBoxes)
             {
                 var bits = BoardFieldCodec.ParseHoldOpenRelayMask(_vm.GetEffectiveValue($"holdOpenRelay{relay}"));
@@ -551,7 +563,10 @@ public sealed partial class BoardSettingsControl
             var daysRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
             var relayBoxes = new List<(int Relay, CheckBox Box)>(openableRelays.Count);
 
-            var row = new HoldOpenRowWidgets(rowIdx, beginKey, endKey, daysKey, modBadge, startPicker, endPicker, dayButtons, relayBoxes);
+            var rawDaysText = CreateRawValueText($"BoardHoldOpenRow{rowIdx}RawDays");
+
+            var row = new HoldOpenRowWidgets(
+                rowIdx, beginKey, endKey, daysKey, modBadge, startPicker, endPicker, dayButtons, relayBoxes, rawDaysText);
 
             for (var d = 0; d < BoardFieldCodec.DayCount; d++)
             {
@@ -576,6 +591,7 @@ public sealed partial class BoardSettingsControl
                     }
 
                     UpdateDraft(daysKey, BoardFieldCodec.FormatDayMask(mask));
+                    UpdateHoldOpenRawDaysText(row);
                     UpdateHoldOpenRowBadge(row);
                 };
 
@@ -650,6 +666,7 @@ public sealed partial class BoardSettingsControl
                 UpdateDraft(beginKey, string.Empty);
                 UpdateDraft(endKey, string.Empty);
                 UpdateDraft(daysKey, string.Empty);
+                UpdateHoldOpenRawDaysText(row);
                 foreach (var (r, _) in row.RelayBoxes)
                 {
                     var relayKey = $"holdOpenRelay{r}";
@@ -668,6 +685,7 @@ public sealed partial class BoardSettingsControl
             cardBody.Children.Add(headerGrid);
             cardBody.Children.Add(timeRow);
             cardBody.Children.Add(CreateStyledTextBlock("Days of Week", "CaptionTextBlockStyle", subtle: true));
+            cardBody.Children.Add(rawDaysText);
             cardBody.Children.Add(daysRow);
             cardBody.Children.Add(CreateStyledTextBlock("Relays Held Open", "CaptionTextBlockStyle", subtle: true));
             cardBody.Children.Add(relaysGrid);
@@ -675,6 +693,12 @@ public sealed partial class BoardSettingsControl
             _holdOpenRows.Add(row);
             HoldOpenPanel.Children.Add(CreateCardBorder(cardBody));
         }
+    }
+
+    private void UpdateHoldOpenRawDaysText(HoldOpenRowWidgets row)
+    {
+        var days = _vm.GetEffectiveValue(row.DaysKey);
+        SetRawValueText(row.RawDaysText, days, BoardFieldCodec.IsUnrecognizedMask(days), "Changing a day replaces it.");
     }
 
     private void UpdateHoldOpenRowBadge(HoldOpenRowWidgets row)

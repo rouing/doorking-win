@@ -272,6 +272,10 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
 
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
 
+    public string DroppedEditsNotice => _vm.DroppedEditsNotice ?? string.Empty;
+
+    public bool HasDroppedEditsNotice => !string.IsNullOrWhiteSpace(_vm.DroppedEditsNotice);
+
     public string BannerText
     {
         get => _bannerText;
@@ -658,6 +662,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
             or nameof(BoardSettingsViewModel.SettingsRevision)
             or nameof(BoardSettingsViewModel.IsEightLineDisplayPreferred)
             or nameof(BoardSettingsViewModel.Capabilities)
+            or nameof(BoardSettingsViewModel.OpenableRelays)
             or nameof(BoardSettingsViewModel.DraftProjectionVersion))
         {
             Interlocked.Exchange(ref _pendingDataDirty, 1);
@@ -772,6 +777,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         PendingDraftCount = _vm.PendingDraftCount;
         OnPropertyChanged(nameof(ReloadRequired));
         ErrorText = _vm.ErrorMessage ?? string.Empty;
+        NotifyDroppedEditsNotice();
         BannerText = _vm.BannerMessage ?? string.Empty;
         DormantNoteHelper.BindNotes(
             HiddenSectionsDormantInfoBar,
@@ -980,6 +986,18 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
     {
         _vm.ErrorMessage = null;
         ErrorText = string.Empty;
+    }
+
+    private void OnDroppedEditsClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _vm.DroppedEditsNotice = null;
+        NotifyDroppedEditsNotice();
+    }
+
+    private void NotifyDroppedEditsNotice()
+    {
+        OnPropertyChanged(nameof(DroppedEditsNotice));
+        OnPropertyChanged(nameof(HasDroppedEditsNotice));
     }
 
     private void OnBannerClosed(InfoBar sender, InfoBarClosedEventArgs args)

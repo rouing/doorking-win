@@ -96,7 +96,7 @@ public sealed class StaffViewModels1812Tests
     }
 
     [Fact]
-    public async Task StaffGateViewModel_ToggleTrackerExpansion_OnlyPatchesTheSelectedSwitchAndRefreshesOpenability()
+    public async Task StaffGateViewModel_ToggleTrackerExpansion_OnlyPatchesTheSelectedSwitchAndRequestsGateRefresh()
     {
         var calledPaths = new List<string>();
         string? prefsBody = null;
@@ -107,7 +107,6 @@ public sealed class StaffViewModels1812Tests
             {
                 "/api/gates/5550130/prefs" when req.Method == HttpMethod.Put =>
                     SavePrefs(req),
-                "/api/gates" => StubHttpMessageHandler.JsonResponse("""{"gates":[{"phoneNumber":"5550130","openableRelays":[0,2,11]}]}"""),
                 _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
             };
         });
@@ -119,43 +118,20 @@ public sealed class StaffViewModels1812Tests
             systemFamily: SystemFamilies.Series30, capabilities: new GateCapabilities { SupportsTracker = true },
             openableRelays: [0, 1, 2]));
 
+        var refreshRequests = 0;
+        vm.GateInfoRefreshRequested += (_, _) => refreshRequests++;
+
         await vm.ToggleTrackerExpansionAsync(1, enabled: true);
 
-        Assert.Equal(["PUT /api/gates/5550130/prefs", "GET /api/gates/5550130/residents", "GET /api/gates"], calledPaths);
+        Assert.Equal(["PUT /api/gates/5550130/prefs"], calledPaths);
         Assert.Equal("""{"expectedRevision":"rev-1","tracker":{"tracker1":true}}""", prefsBody);
-        Assert.Equal([0, 2, 11], vm.OpenableRelays);
+        Assert.Equal(1, refreshRequests);
 
         HttpResponseMessage SavePrefs(HttpRequestMessage request)
         {
             prefsBody = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
             return StubHttpMessageHandler.JsonResponse("""{"revision":"rev-2","tracker":{"enabled":true,"tracker1":true}}""");
         }
-    }
-
-    [Fact]
-    public async Task StaffGateViewModel_ToggleTrackerExpansion_PreservesOpenableRelaysWhenRefreshFails()
-    {
-        var (vm, cleanup) = CreateStaffVm(req =>
-            req.RequestUri!.AbsolutePath switch
-            {
-                "/api/gates/5550130/prefs" when req.Method == HttpMethod.Put =>
-                    StubHttpMessageHandler.JsonResponse("""{"tracker":{"enabled":true,"tracker1":true}}"""),
-                "/api/gates" => StubHttpMessageHandler.JsonResponse("""{"error":"transient"}""", HttpStatusCode.InternalServerError),
-                _ => StubHttpMessageHandler.JsonResponse("""{"ok":true}"""),
-            });
-        using var _ = cleanup;
-
-        vm.GatePhone = "5550130";
-        vm.Resources.Prefs.AdoptRead(new GatePrefsDto { Revision = "rev-1" });
-        vm.ApplyGateConnection(new GateInfoDto("5550130", "Series 30 Gate", connType: ConnTypes.DksCellular,
-            systemFamily: SystemFamilies.Series30, capabilities: new GateCapabilities { SupportsTracker = true },
-            openableRelays: [0, 1, 2]));
-
-        await vm.ToggleTrackerExpansionAsync(1, enabled: true);
-
-        Assert.Equal([0, 1, 2], vm.OpenableRelays);
-        Assert.True(vm.Prefs?.Tracker?.Enabled);
-        Assert.NotNull(vm.ErrorMessage);
     }
 
     [Fact]

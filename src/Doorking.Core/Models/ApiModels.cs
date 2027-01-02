@@ -3434,6 +3434,12 @@ public sealed record SettingsReply
     [JsonPropertyName("revision")]
     public string? Revision { get; set; }
 
+    /// <summary>
+    /// Relays this gate offers to open, read together with <see cref="Revision"/>. Null when the server does not send it.
+    /// </summary>
+    [JsonPropertyName("openableRelays")]
+    public IReadOnlyList<int>? OpenableRelays { get; set; }
+
     public string Pulled { get; set; } = string.Empty;
     public string Saved { get; set; } = string.Empty;
     public IReadOnlyList<GateSettingRowDto> Fields { get; set; } = [];

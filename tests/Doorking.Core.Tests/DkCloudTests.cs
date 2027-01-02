@@ -1719,7 +1719,10 @@ public sealed class DkCloudTests
             Capabilities = new GateCapabilities { SupportsTracker = true },
         });
 
+        var refreshRequests = 0;
+        vm.GateInfoRefreshRequested += (_, _) => refreshRequests++;
         await vm.ToggleTrackerExpansionAsync(1, false);
+        Assert.Equal(0, refreshRequests);
         Assert.Equal("rev-2", vm.Prefs?.Revision);
         Assert.True(vm.Prefs?.Tracker?.Tracker2);
         Assert.Contains("Settings changed.", vm.ErrorMessage, StringComparison.Ordinal);
@@ -1942,7 +1945,7 @@ public sealed class DkCloudTests
             RelayLabels = new Dictionary<string, string> { ["1"] = "Admin B Gate" },
         });
         Assert.Equal("Admin B Gate", vm.GetEffectiveRelayLabel(1));
-        Assert.Contains("relay name", vm.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("relay name", vm.DroppedEditsNotice, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -3210,7 +3213,7 @@ public sealed class DkCloudTests
             SystemFamily = SystemFamilies.Series1812,
             Fields = [new GateSettingRowDto { Key = "smtpPass", Group = "Email", Name = "SMTP Password", Value = "", Editable = true, Secret = true }],
         });
-        Assert.Equal("Settings changed elsewhere. Enter the password again.", boardVm.ErrorMessage);
+        Assert.Equal("Settings changed elsewhere. Enter the password again.", boardVm.DroppedEditsNotice);
     }
 
     [Fact]
@@ -4702,7 +4705,7 @@ public sealed class DkCloudTests
     }
 
     [Fact]
-    public void BoardSettings_PrefsChangeToTracker_PrunesLockedRelayAndUnavailableElevatorMask()
+    public void BoardSettings_RelayBecomingTrackerCommand_PrunesLockedRelayAndUnavailableElevatorMask()
     {
         var store = CreateStore();
         using var http = new HttpClient(new FuncHandler((_, _) => Task.FromResult(JsonReply("{}"))))
@@ -4736,18 +4739,14 @@ public sealed class DkCloudTests
         Assert.True(vm.DraftValues.ContainsKey("relay1Time"));
         Assert.True(vm.DraftValues.ContainsKey("relay1Elevators"));
 
-        // Tracker enabled via Prefs change: relay 1 becomes a Tracker command relay -> drafts pruned + notice.
-        vm.PrefsResource.AdoptRead(new GatePrefsDto
-        {
-            Revision = "p-2",
-            Tracker = new GateTrackerDto { Enabled = true, Tracker1 = true },
-        });
+        // Relay 1 leaves the openable relays because it now commands Tracker 1 -> drafts pruned + notice.
+        vm.ApplyGateCapabilities(vm.Capabilities, openableRelays: [0, 2, .. Enumerable.Range(11, 8)]);
 
         Assert.False(vm.DraftValues.ContainsKey("relay1Time"));
         Assert.False(vm.DraftValues.ContainsKey("relay1Elevators"));
-        Assert.NotNull(vm.ErrorMessage);
+        Assert.NotNull(vm.DroppedEditsNotice);
 
-        // Unavailable relay 5 elevator mask is rejected when HasLoadedOpenableRelays && Prefs is not null.
+        // Unavailable relay 5 elevator mask is rejected once the openable relays are loaded.
         vm.SetDraftValue("relay5Elevators", "10000000");
         Assert.False(vm.DraftValues.ContainsKey("relay5Elevators"));
     }
@@ -4976,12 +4975,8 @@ public sealed class DkCloudTests
         vm.SetDraftValue("readOnly", "Y");
         Assert.Equal(afterLoad + 1, vm.DraftProjectionVersion);
 
-        // Prune on Tracker enable bumps DraftProjectionVersion.
-        vm.PrefsResource.AdoptRead(new GatePrefsDto
-        {
-            Revision = "p-2",
-            Tracker = new GateTrackerDto { Enabled = true, Tracker1 = true },
-        });
+        // Prune when relay 1 becomes a Tracker command relay bumps DraftProjectionVersion.
+        vm.ApplyGateCapabilities(vm.Capabilities, openableRelays: [0, 2, .. Enumerable.Range(11, 8)]);
         Assert.Equal(afterLoad + 2, vm.DraftProjectionVersion);
 
         // Clear/discard bumps DraftProjectionVersion.

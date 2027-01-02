@@ -1205,27 +1205,9 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             BannerMessage = enabled
                 ? $"Tracker {trackerIndex} enabled. Review Send Preview for any relay time changes before sending."
                 : $"Tracker {trackerIndex} disabled. Review Send Preview for any relay time changes before sending.";
-            await RefreshWorkingCopyStateAsync(ct);
 
-            try
-            {
-                var gates = await _api.ListGatesAsync(ct);
-                if (GatePhone == phone && gates.Gates.FirstOrDefault(gate => gate.PhoneNumber == phone)?.OpenableRelays is { } refreshedRelays)
-                {
-                    OpenableRelays = refreshedRelays;
-                }
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                if (GatePhone == phone)
-                {
-                    ErrorMessage = $"Saved Tracker setting, but could not refresh relays: {ex.Message}";
-                }
-            }
+            // The shell reloads the gate and every open page, so they all get the new openable relays.
+            GateInfoRefreshRequested?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {

@@ -411,6 +411,8 @@ public sealed partial class BoardSettingsControl
             }
         }
 
+        UpdateApbScheduleRawDaysText();
+
         UpdateApbScheduleBadge();
     }
 
@@ -513,7 +515,14 @@ public sealed partial class BoardSettingsControl
         TextBlock countText,
         Border modBadge)
     {
-        var selectedCount = BoardFieldCodec.ParseRelayList(_vm.GetEffectiveValue(fieldKey)).Count;
+        var stored = _vm.GetEffectiveValue(fieldKey);
+        SetRawValueText(
+            string.Equals(fieldKey, "apbRelaysIn", StringComparison.Ordinal) ? ApbRelaysInRawText : ApbRelaysOutRawText,
+            stored,
+            BoardFieldCodec.IsRawValue(stored),
+            "Changing a relay replaces it.");
+
+        var selectedCount = BoardFieldCodec.ParseRelayList(stored).Count;
         countText.Text = $"{selectedCount} / {BoardFieldCodec.MaxApbRelays}";
         modBadge.Visibility = IsFieldModified(fieldKey) ? Visibility.Visible : Visibility.Collapsed;
 
@@ -675,7 +684,14 @@ public sealed partial class BoardSettingsControl
         }
 
         UpdateDraft("apbScheduleDays", BoardFieldCodec.FormatDayMask(mask));
+        UpdateApbScheduleRawDaysText();
         UpdateApbScheduleBadge();
+    }
+
+    private void UpdateApbScheduleRawDaysText()
+    {
+        var days = _vm.GetEffectiveValue("apbScheduleDays");
+        SetRawValueText(ApbScheduleRawDaysText, days, BoardFieldCodec.IsUnrecognizedMask(days), "Changing a day replaces it.");
     }
 
     private void UpdateApbScheduleBadge()

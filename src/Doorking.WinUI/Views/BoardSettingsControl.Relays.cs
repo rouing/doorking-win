@@ -1,8 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using Doorking.Core.Domain;
-using Doorking.Core.Models;
 using Doorking.Core.ViewModels;
 using Doorking.WinUI.Helpers;
 using Microsoft.Extensions.DependencyInjection;
@@ -87,7 +85,7 @@ public sealed partial class BoardSettingsControl
             return;
         }
 
-        var tracker = _vm.Prefs?.Tracker;
+        var lockedRelays = _vm.LockedRelays;
         var relayLabels = _vm.Prefs?.RelayLabels;
         var visibleRelays = _vm.VisibleRelayIndices;
         var hasPostal = _vm.HasField("relayPostalSwitch");
@@ -104,13 +102,13 @@ public sealed partial class BoardSettingsControl
         foreach (var relayNum in visibleRelays)
         {
             var storedStrike = _vm.GetField($"relay{relayNum}Time")?.Dormant?.StoredValue ?? string.Empty;
-            sigParts.Add($"{relayNum}:{(RelayHelper.IsTrackerCommandRelay(relayNum, tracker, _vm.SupportsTracker) ? 1 : 0)}:{storedStrike}");
+            sigParts.Add($"{relayNum}:{(lockedRelays.Contains(relayNum) ? 1 : 0)}:{storedStrike}");
         }
 
         var sig = string.Join('|', sigParts);
         if (_relayCards.Count == 0 || !string.Equals(_relaySettingsSignature, sig, StringComparison.Ordinal))
         {
-            BuildRelaySettingsCards(visibleRelays, tracker, hasPostal, hasRotary);
+            BuildRelaySettingsCards(visibleRelays, lockedRelays, hasPostal, hasRotary);
             _relaySettingsSignature = sig;
         }
 
@@ -170,7 +168,7 @@ public sealed partial class BoardSettingsControl
 
     private void BuildRelaySettingsCards(
         IReadOnlyList<int> visibleRelays,
-        GateTrackerDto? tracker,
+        IReadOnlySet<int> lockedRelays,
         bool hasPostal,
         bool hasRotary)
     {
@@ -192,7 +190,7 @@ public sealed partial class BoardSettingsControl
             }
 
             var r = relayNum;
-            var isCommand = RelayHelper.IsTrackerCommandRelay(r, tracker, _vm.SupportsTracker);
+            var isCommand = lockedRelays.Contains(r);
 
             var cardBody = new StackPanel { Spacing = 10 };
 

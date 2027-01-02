@@ -430,6 +430,22 @@ public sealed partial class BoardSettingsControl
         return grid;
     }
 
+    private static TextBlock CreateRawValueText(string automationId)
+    {
+        var text = CreateStyledTextBlock(string.Empty, "CaptionTextBlockStyle", subtle: true);
+        text.TextWrapping = TextWrapping.Wrap;
+        text.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetAutomationId(text, automationId);
+        return text;
+    }
+
+    /// <summary>Shows a stored value the board sent in raw form, or hides the line when the value is readable.</summary>
+    private static void SetRawValueText(TextBlock text, string value, bool isRaw, string hint)
+    {
+        text.Text = isRaw ? $"Stored raw value: {value}. {hint}" : string.Empty;
+        text.Visibility = isRaw ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private static TextBlock CreateStyledTextBlock(string text, string styleKey, bool subtle = false)
     {
         var tb = new TextBlock { Text = text ?? string.Empty };

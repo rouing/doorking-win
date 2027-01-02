@@ -255,7 +255,7 @@ public static class DkCloudHelper
                     ShowPortalLink: true,
                     ShowPull: false,
                     PullDisabled: false,
-                    Instruction: "Fix this item in DK Cloud, then send again. There is no overwrite option.",
+                    Instruction: "Fix the problem above, then send again. There is no overwrite option.",
                     Conflicts: conflicts,
                     ActiveFenceUntil: null);
 

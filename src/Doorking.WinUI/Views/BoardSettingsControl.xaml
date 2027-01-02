@@ -178,6 +178,15 @@
                 Closed="OnErrorClosed" />
 
             <InfoBar
+                x:Name="DroppedEditsInfoBar"
+                AutomationProperties.AutomationId="BoardDroppedEditsInfoBar"
+                Severity="Warning"
+                IsClosable="True"
+                IsOpen="{x:Bind HasDroppedEditsNotice, Mode=OneWay}"
+                Message="{x:Bind DroppedEditsNotice, Mode=OneWay}"
+                Closed="OnDroppedEditsClosed" />
+
+            <InfoBar
                 x:Name="BannerInfoBar"
                 Severity="Success"
                 IsClosable="True"
@@ -789,6 +798,13 @@
                                                 Foreground="{ThemeResource SubtleTextBrush}"
                                                 VerticalAlignment="Center" />
                                         </Grid>
+                                        <TextBlock
+                                            x:Name="ApbRelaysInRawText"
+                                            AutomationProperties.AutomationId="BoardApbRelaysInRawText"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            TextWrapping="Wrap"
+                                            Visibility="Collapsed" />
                                         <StackPanel x:Name="ApbRelaysInPanel" Spacing="4" />
                                     </StackPanel>
                                 </Border>
@@ -824,6 +840,13 @@
                                                 Foreground="{ThemeResource SubtleTextBrush}"
                                                 VerticalAlignment="Center" />
                                         </Grid>
+                                        <TextBlock
+                                            x:Name="ApbRelaysOutRawText"
+                                            AutomationProperties.AutomationId="BoardApbRelaysOutRawText"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Foreground="{ThemeResource SubtleTextBrush}"
+                                            TextWrapping="Wrap"
+                                            Visibility="Collapsed" />
                                         <StackPanel x:Name="ApbRelaysOutPanel" Spacing="4" />
                                     </StackPanel>
                                 </Border>
@@ -998,6 +1021,13 @@
                                                 Text="Days of Week"
                                                 Style="{StaticResource CaptionTextBlockStyle}"
                                                 Foreground="{ThemeResource SubtleTextBrush}" />
+                                            <TextBlock
+                                                x:Name="ApbScheduleRawDaysText"
+                                                AutomationProperties.AutomationId="BoardApbScheduleRawDaysText"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Foreground="{ThemeResource SubtleTextBrush}"
+                                                TextWrapping="Wrap"
+                                                Visibility="Collapsed" />
                                             <StackPanel
                                                 x:Name="ApbScheduleDaysPanel"
                                                 Orientation="Horizontal"

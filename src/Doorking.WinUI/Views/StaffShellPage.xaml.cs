@@ -769,9 +769,10 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(firstError))
+        // SyncFromVm shows the view model's error, so the refresh error has to live there.
+        if (!string.IsNullOrWhiteSpace(firstError) && string.IsNullOrWhiteSpace(_vm.ErrorMessage))
         {
-            ErrorText = firstError;
+            _vm.ErrorMessage = firstError;
         }
 
         SyncFromVm();

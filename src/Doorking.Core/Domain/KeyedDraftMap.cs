@@ -47,6 +47,9 @@ public sealed class KeyedDraftMap<TKey, TValue>
         return false;
     }
 
+    /// <summary>Gets an edit together with the saved value it is based on, which save acknowledgement keeps current.</summary>
+    public bool TryGetEntry(TKey key, out DraftEntry entry) => _edits.TryGetValue(key, out entry);
+
     public Dictionary<TKey, TValue> SnapshotValues()
     {
         var copy = new Dictionary<TKey, TValue>(_edits.Count, _edits.Comparer);
