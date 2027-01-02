@@ -1409,7 +1409,7 @@ public sealed class Stage3DormancyTests
     [InlineData(false, false)]
     [InlineData(true, true)]
     [InlineData(false, true)]
-    public async Task EditSession_SaveEndingAfterGateSwitchLeavesNewEditsAlone(bool saveSucceeds, bool returnsToSavedGate)
+    public Task EditSession_SaveEndingAfterGateSwitchLeavesNewEditsAlone(bool saveSucceeds, bool returnsToSavedGate) => SingleThreadSyncContext.RunAsync(async () =>
     {
         const string otherPhone = "5550186";
         var put = new TaskCompletionSource<HttpResponseMessage>();
@@ -1454,7 +1454,7 @@ public sealed class Stage3DormancyTests
         {
             Assert.Equal(savedGateValue, vm.GetEffectiveValue("holdOpenRelay0"));
         }
-    }
+    });
 
     [Fact]
     public async Task EditSession_EarlierGateSaveDoesNotEndNewGateSave()
