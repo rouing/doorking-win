@@ -16,11 +16,17 @@ public sealed class DialogService(ISessionStore sessionStore) : IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
 
+    public Task<ContentDialogResult> ShowAsync(
+        Func<XamlRoot?> getXamlRoot,
+        Func<XamlRoot, ContentDialog> buildDialog,
+        CancellationToken ct = default) =>
+        ShowAsync(getXamlRoot, buildDialog, closeWhenSignInChanges: true, ct);
+
     public async Task<ContentDialogResult> ShowAsync(
         Func<XamlRoot?> getXamlRoot,
         Func<XamlRoot, ContentDialog> buildDialog,
-        CancellationToken ct = default,
-        bool closeWhenSignInChanges = true)
+        bool closeWhenSignInChanges,
+        CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(getXamlRoot);
         ArgumentNullException.ThrowIfNull(buildDialog);
