@@ -122,6 +122,8 @@ public sealed class GateSseClient
                 using var request = new HttpRequestMessage(HttpMethod.Get, url);
                 request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
                 request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
+                request.Headers.Add(DoorkingAuthHandler.NoInteractiveStepUpHeader, "1");
+                request.Options.Set(DoorkingAuthHandler.RequestTimeoutOption, Timeout.InfiniteTimeSpan);
 
                 try
                 {

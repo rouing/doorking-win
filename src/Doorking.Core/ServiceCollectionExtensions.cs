@@ -45,23 +45,13 @@ public static class ServiceCollectionExtensions
 
         services.TryAddSingleton(sp =>
         {
-            var store = sp.GetRequiredService<ISessionStore>();
-            var sockets = new SocketsHttpHandler
-            {
-                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-                KeepAlivePingDelay = TimeSpan.FromSeconds(30),
-                KeepAlivePingTimeout = TimeSpan.FromSeconds(15),
-                KeepAlivePingPolicy = HttpKeepAlivePingPolicy.Always,
-            };
-            var sseAuthHandler = new DoorkingAuthHandler(store, sockets, stepUpCoordinator: null)
-            {
-                DefaultRequestTimeout = Timeout.InfiniteTimeSpan,
-            };
-            var sseHttpClient = new HttpClient(sseAuthHandler, disposeHandler: true)
+            // The same handler as the API client, so the shell also hears when live updates find the session expired.
+            var authHandler = sp.GetRequiredService<DoorkingAuthHandler>();
+            var httpClient = new HttpClient(authHandler, disposeHandler: false)
             {
                 Timeout = Timeout.InfiniteTimeSpan,
             };
-            return new GateSseClient(sseHttpClient, store);
+            return new GateSseClient(httpClient, sp.GetRequiredService<ISessionStore>());
         });
 
         services.TryAddSingleton<BridgeAdminLockRegistry>();

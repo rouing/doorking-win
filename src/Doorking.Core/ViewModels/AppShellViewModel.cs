@@ -28,6 +28,8 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     private readonly DoorkingApiClient _api;
     private readonly ISessionStore _sessionStore;
     private readonly DoorkingAuthHandler _authHandler;
+    private TaskCompletionSource<Func<Task>?>? _signOut;
+    private Func<Task>? _signOutDestination;
     private readonly GateResourceRegistry? _resources;
     private readonly SynchronizationContext? _syncContext;
     private string? _lastResourceServerUrl;
@@ -748,6 +750,11 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             return new OpenGateResult.Failed("No gate was selected.");
         }
 
+        if (IsSigningOut)
+        {
+            return new OpenGateResult.Superseded();
+        }
+
         var version = Interlocked.Increment(ref _navigationVersion);
         IsBusy = true;
         ErrorMessage = null;
@@ -806,6 +813,11 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task CloseGateAsync(CancellationToken ct = default)
     {
+        if (IsSigningOut)
+        {
+            return;
+        }
+
         var version = Interlocked.Increment(ref _navigationVersion);
         IsBusy = true;
         ErrorMessage = null;
@@ -839,11 +851,34 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     public async Task SignOutAsync(CancellationToken ct = default) =>
-        await SignOutCoreAsync(afterClearBeforeNavigate: null, ct);
+        await SignOutCoreAsync(destination: null, ct);
 
-    private async Task<bool> SignOutCoreAsync(Func<Task>? afterClearBeforeNavigate, CancellationToken ct)
+    // A running sign-out always ends on the sign-in page. Opening or closing a gate cannot replace it, and the server
+    // ending the session during it is expected.
+    private bool IsSigningOut => Volatile.Read(ref _signOut) is not null;
+
+    /// <summary>
+    /// Signs out, lets <paramref name="destination"/> prepare the sign-in page, and opens it. Only one sign-out runs at a
+    /// time: a second call joins it, and the newest destination replaces an older one. Returns true if the sign-in page
+    /// opened for this <paramref name="destination"/>.
+    /// </summary>
+    private async Task<bool> SignOutCoreAsync(Func<Task>? destination, CancellationToken ct)
     {
-        var version = Interlocked.Increment(ref _navigationVersion);
+        if (destination is not null)
+        {
+            _signOutDestination = destination;
+        }
+
+        if (_signOut is { } running)
+        {
+            var opened = await running.Task;
+            return destination is not null && ReferenceEquals(opened, destination);
+        }
+
+        var signOut = new TaskCompletionSource<Func<Task>?>();
+        Func<Task>? openedFor = null;
+        Volatile.Write(ref _signOut, signOut);
+        Interlocked.Increment(ref _navigationVersion);
         IsBusy = true;
         ErrorMessage = null;
         StatusNotice = null;
@@ -871,31 +906,26 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             PendingSocialVerifier = null;
             PendingSocialUrl = null;
 
-            if (!IsCurrentVersion(version))
+            Func<Task>? prepared = null;
+            while (_signOutDestination is { } next)
             {
-                return false;
-            }
-
-            if (afterClearBeforeNavigate is not null)
-            {
-                await afterClearBeforeNavigate();
-                if (!IsCurrentVersion(version))
-                {
-                    return false;
-                }
+                _signOutDestination = null;
+                await next();
+                prepared = next;
             }
 
             Session = null;
             ActiveGate = null;
             CurrentScreen = AppScreen.SignIn;
-            return true;
+            openedFor = prepared;
+            return destination is not null && ReferenceEquals(openedFor, destination);
         }
         finally
         {
-            if (IsCurrentVersion(version))
-            {
-                IsBusy = false;
-            }
+            _signOutDestination = null;
+            Volatile.Write(ref _signOut, null);
+            IsBusy = false;
+            signOut.SetResult(openedFor);
         }
     }
 
@@ -1035,33 +1065,39 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
     private bool IsSignedIn => Session?.LoggedIn == true || _sessionStore.Current.HasToken;
 
+    private bool SwitchesServer(string serverUrl) =>
+        IsSignedIn && !ServerUrlHelper.OriginsMatch(_sessionStore.Current.ServerUrl, serverUrl);
+
+    private async Task<bool> ConfirmSwitchToAsync(string serverUrl) =>
+        ConfirmServerSwitchAsync is not null
+        && await ConfirmServerSwitchAsync(
+            ServerUrlHelper.GetDisplayHost(_sessionStore.Current.ServerUrl),
+            ServerUrlHelper.GetDisplayHost(serverUrl));
+
     public async Task HandleDeepLinkAsync(Uri? uri, CancellationToken ct = default)
     {
         var parsed = DeepLinkParser.Parse(uri);
         switch (parsed)
         {
             case DeepLinkResult.Configure configure:
-                if (IsSignedIn)
+                if (IsSignedIn && !IsSigningOut && ServerUrlHelper.OriginsMatch(_sessionStore.Current.ServerUrl, configure.ServerUrl))
                 {
-                    if (ServerUrlHelper.OriginsMatch(_sessionStore.Current.ServerUrl, configure.ServerUrl))
-                    {
-                        ErrorMessage = null;
-                        var host = ServerUrlHelper.GetDisplayHost(configure.ServerUrl);
-                        var notice = $"Already connected to {host}.";
-                        StatusNotice = notice;
-                        StatusNoticeReceived?.Invoke(this, notice);
-                        return;
-                    }
+                    ErrorMessage = null;
+                    var host = ServerUrlHelper.GetDisplayHost(configure.ServerUrl);
+                    var notice = $"Already connected to {host}.";
+                    StatusNotice = notice;
+                    StatusNoticeReceived?.Invoke(this, notice);
+                    return;
+                }
 
-                    var currentHost = ServerUrlHelper.GetDisplayHost(_sessionStore.Current.ServerUrl);
-                    var newHost = ServerUrlHelper.GetDisplayHost(configure.ServerUrl);
-                    var confirmed = ConfirmServerSwitchAsync is not null
-                        && await ConfirmServerSwitchAsync(currentHost, newHost);
-                    if (!confirmed)
-                    {
-                        return;
-                    }
+                var leavesServer = SwitchesServer(configure.ServerUrl);
+                if (leavesServer && !await ConfirmSwitchToAsync(configure.ServerUrl))
+                {
+                    return;
+                }
 
+                if (leavesServer || IsSigningOut)
+                {
                     var switched = await SignOutCoreAsync(
                         async () =>
                         {
@@ -1079,7 +1115,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                Interlocked.Increment(ref _navigationVersion);
+                StopRunningNavigation();
                 ErrorMessage = null;
                 StatusNotice = null;
                 PendingInviteServerUrl = null;
@@ -1092,17 +1128,14 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                 break;
 
             case DeepLinkResult.Invite invite:
-                if (IsSignedIn && !ServerUrlHelper.OriginsMatch(_sessionStore.Current.ServerUrl, invite.ServerUrl))
+                var switchesServer = SwitchesServer(invite.ServerUrl);
+                if (switchesServer && !await ConfirmSwitchToAsync(invite.ServerUrl))
                 {
-                    var currentHost = ServerUrlHelper.GetDisplayHost(_sessionStore.Current.ServerUrl);
-                    var newHost = ServerUrlHelper.GetDisplayHost(invite.ServerUrl);
-                    var confirmed = ConfirmServerSwitchAsync is not null
-                        && await ConfirmServerSwitchAsync(currentHost, newHost);
-                    if (!confirmed)
-                    {
-                        return;
-                    }
+                    return;
+                }
 
+                if (switchesServer || IsSigningOut)
+                {
                     await SignOutCoreAsync(
                         async () =>
                         {
@@ -1116,7 +1149,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                Interlocked.Increment(ref _navigationVersion);
+                StopRunningNavigation();
                 PendingServerUrl = null;
                 PendingGateSlug = null;
                 PendingInviteServerUrl = invite.ServerUrl;
@@ -1268,6 +1301,13 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         {
             IsBusy = false;
         }
+    }
+
+    // A replaced navigation no longer clears the busy flag itself.
+    private void StopRunningNavigation()
+    {
+        Interlocked.Increment(ref _navigationVersion);
+        IsBusy = false;
     }
 
     private bool IsCurrentVersion(int version) =>
@@ -1494,6 +1534,11 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
     private void OnSessionExpired(object? sender, EventArgs e)
     {
+        if (IsSigningOut)
+        {
+            return;
+        }
+
         Interlocked.Increment(ref _navigationVersion);
         _ = ClearCachedSummarySafeAsync();
 
@@ -1511,6 +1556,11 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
     private void OnMustChangePasswordRequired(object? sender, EventArgs e)
     {
+        if (IsSigningOut)
+        {
+            return;
+        }
+
         Interlocked.Increment(ref _navigationVersion);
         _ = ClearCachedSummarySafeAsync();
 
