@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 
@@ -14,10 +15,31 @@ public sealed partial class HistoryViewModel : ObservableObject
     private string? _loadedGatePhone;
     private (string? ServerUrl, string? Token) _loadedSession;
 
-    public HistoryViewModel(DoorkingApiClient api)
+    private readonly GateResourceRegistry _resources;
+    private readonly GatePageSession _page;
+
+    public HistoryViewModel(DoorkingApiClient api, GateResourceRegistry? resources = null)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
+        _resources = resources ?? new GateResourceRegistry(api);
+        _page = new GatePageSession(_resources);
         GatePhone = string.Empty;
+    }
+
+    partial void OnGatePhoneChanged(string value)
+    {
+        _page.Restart();
+        IsBusy = false;
+        ErrorMessage = null;
+        BannerMessage = null;
+    }
+
+    private Task<T> RunActionAsync<T>(T whenStopped, Func<GateAction, Task<T>> body)
+    {
+        ErrorMessage = null;
+        BannerMessage = null;
+        return _page.RunAsync(
+            _resources.ForGate(GatePhone), busy => IsBusy = busy, error => ErrorMessage = error, whenStopped, body);
     }
 
     /// <summary>History event action label: <c>bridge</c> is shown as "Bridge device"; other actions are shown as sent.</summary>
@@ -250,24 +272,13 @@ public sealed partial class HistoryViewModel : ObservableObject
             return;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunActionAsync(false, async action =>
         {
-            await _api.RevertHistoryAsync(GatePhone, eventId, ct);
+            await action.SaveAsync(_api.RevertHistoryAsync(action.Phone, eventId, ct));
             BannerMessage = "Change reverted in working copy.";
-            await LoadInternalAsync(GatePhone, force: true, ct);
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            await action.ReadAsync(LoadInternalAsync(action.Phone, force: true, ct));
+            return true;
+        });
     }
 
     [RelayCommand]
@@ -278,24 +289,12 @@ public sealed partial class HistoryViewModel : ObservableObject
             return null;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-
-        try
+        return await RunActionAsync<PullArchiveDiffReply?>(null, async action =>
         {
-            var diff = await _api.DiffPullArchiveAsync(GatePhone, pullId, ct);
+            var diff = await action.ReadAsync(_api.DiffPullArchiveAsync(action.Phone, pullId, ct));
             SelectedPullDiff = diff;
             return diff;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            return null;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     [RelayCommand]
@@ -306,25 +305,14 @@ public sealed partial class HistoryViewModel : ObservableObject
             return;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunActionAsync(false, async action =>
         {
-            await _api.RestorePullArchiveAsync(GatePhone, pullId, ct);
+            await action.SaveAsync(_api.RestorePullArchiveAsync(action.Phone, pullId, ct));
             SelectedPullDiff = null;
             BannerMessage = "Pull archive restored to working copy.";
-            await LoadInternalAsync(GatePhone, force: true, ct);
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            await action.ReadAsync(LoadInternalAsync(action.Phone, force: true, ct));
+            return true;
+        });
     }
 
 }

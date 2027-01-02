@@ -65,6 +65,8 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     private bool _hasShellError;
     private string _shellNoticeMessage = string.Empty;
     private bool _hasShellNotice;
+    private string _shellFailedChangeMessage = string.Empty;
+    private bool _hasShellFailedChange;
 
     public MainWindow(IServiceProvider services)
     {
@@ -132,6 +134,18 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     {
         get => _hasShellError;
         private set => SetField(ref _hasShellError, value);
+    }
+
+    public string ShellFailedChangeMessage
+    {
+        get => _shellFailedChangeMessage;
+        private set => SetField(ref _shellFailedChangeMessage, value ?? string.Empty);
+    }
+
+    public bool HasShellFailedChange
+    {
+        get => _hasShellFailedChange;
+        private set => SetField(ref _hasShellFailedChange, value);
     }
 
     public string ShellNoticeMessage
@@ -455,6 +469,8 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
         IsLoadingScreen = _shellVm.CurrentScreen == AppScreen.Loading;
         ShellErrorMessage = _shellVm.ErrorMessage ?? string.Empty;
         HasShellError = !string.IsNullOrWhiteSpace(_shellVm.ErrorMessage);
+        ShellFailedChangeMessage = _shellVm.FailedChangeNotice ?? string.Empty;
+        HasShellFailedChange = !string.IsNullOrWhiteSpace(_shellVm.FailedChangeNotice);
         ShellNoticeMessage = _shellVm.StatusNotice ?? string.Empty;
         HasShellNotice = !string.IsNullOrWhiteSpace(_shellVm.StatusNotice);
 
@@ -563,6 +579,12 @@ public sealed partial class MainWindow : Window, INotifyPropertyChanged
     {
         _shellVm.ErrorMessage = null;
         HasShellError = false;
+    }
+
+    private void OnShellFailedChangeBarClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _shellVm.FailedChangeNotice = null;
+        HasShellFailedChange = false;
     }
 
     private void OnShellNoticeBarClosed(InfoBar sender, InfoBarClosedEventArgs args)

@@ -48,6 +48,11 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         _authHandler = authHandler ?? throw new ArgumentNullException(nameof(authHandler));
         _resources = resources;
         _syncContext = SynchronizationContext.Current;
+        if (_resources is not null)
+        {
+            _resources.ChangeFailedUnseen += OnGateChangeFailedUnseen;
+            _resources.Cleared += OnGateResourcesCleared;
+        }
         _lastResourceServerUrl = NormalizeServerKey(_sessionStore.Current.ServerUrl);
         _lastResourceToken = _sessionStore.Current.Token;
 
@@ -63,6 +68,42 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         string.IsNullOrWhiteSpace(serverUrl)
             ? null
             : ServerUrlHelper.NormalizeServerUrl(serverUrl);
+
+    private void OnGateChangeFailedUnseen(object? sender, UnseenGateFailure failure) =>
+        ViewModelSyncHelper.PostToContext(_syncContext, () =>
+        {
+            // Checked here, not when the save failed: sign-out may have run since, and the next user must not see this gate.
+            if (_resources?.IsRegistered(failure.Gate) != true)
+            {
+                return;
+            }
+
+            var phone = GatePickerItem.FormatPhoneNumber(failure.Gate.GatePhone);
+            var siteName = failure.Gate.Prefs.Data?.GateConfig?.SiteName;
+            var gate = string.IsNullOrWhiteSpace(siteName) ? phone : $"{siteName.Trim()} ({phone})";
+            var notice = $"Your change to {gate} may not have been saved. {failure.Error}";
+            FailedChangeNotice = string.IsNullOrEmpty(FailedChangeNotice) ? notice : $"{FailedChangeNotice}\n{notice}";
+        });
+
+    private void OnGateResourcesCleared(object? sender, EventArgs e) =>
+        ViewModelSyncHelper.PostToContext(_syncContext, () => FailedChangeNotice = null);
+
+    partial void OnActiveGateChanged(GateInfoDto? oldValue, GateInfoDto? newValue)
+    {
+        if (!string.Equals(oldValue?.PhoneNumber, newValue?.PhoneNumber, StringComparison.Ordinal))
+        {
+            _resources?.BeginGateView();
+        }
+    }
+
+    // The resident portal replaces the gate's page while the gate stays active.
+    partial void OnCurrentScreenChanged(AppScreen oldValue, AppScreen newValue)
+    {
+        if (oldValue == AppScreen.StaffConsole)
+        {
+            _resources?.BeginGateView();
+        }
+    }
 
     private void ClearGateResources()
     {
@@ -375,6 +416,13 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     public partial string? StatusNotice { get; set; }
+
+    /// <summary>
+    /// Changes that failed after the user left their gate, one per line. Stays until dismissed or sign-out, so opening
+    /// another gate does not erase it.
+    /// </summary>
+    [ObservableProperty]
+    public partial string? FailedChangeNotice { get; set; }
 
     [ObservableProperty]
     public partial string? PendingServerUrl { get; set; }
@@ -745,6 +793,15 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// Closes <paramref name="gatePhone"/> after its data was deleted. Does nothing if the user has opened another gate, or
+    /// is already leaving this one: closing it then would stop a sign-out halfway.
+    /// </summary>
+    public Task CloseDeletedGateAsync(string gatePhone, CancellationToken ct = default) =>
+        !IsBusy && string.Equals(ActiveGate?.PhoneNumber, gatePhone, StringComparison.Ordinal)
+            ? CloseGateAsync(ct)
+            : Task.CompletedTask;
 
     [RelayCommand]
     public async Task CloseGateAsync(CancellationToken ct = default)
@@ -1498,5 +1555,10 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
         _authHandler.SessionExpired -= OnSessionExpired;
         _authHandler.MustChangePasswordRequired -= OnMustChangePasswordRequired;
         _sessionStore.StateChanged -= OnSessionStateChanged;
+        if (_resources is not null)
+        {
+            _resources.ChangeFailedUnseen -= OnGateChangeFailedUnseen;
+            _resources.Cleared -= OnGateResourcesCleared;
+        }
     }
 }

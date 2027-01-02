@@ -11,11 +11,31 @@ public sealed partial class SchedulesViewModel : ObservableObject
 {
     private readonly DoorkingApiClient _api;
     private readonly object _syncLock = new();
+    private readonly GateResourceRegistry _resources;
+    private readonly GatePageSession _page;
 
-    public SchedulesViewModel(DoorkingApiClient api)
+    public SchedulesViewModel(DoorkingApiClient api, GateResourceRegistry? resources = null)
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
+        _resources = resources ?? new GateResourceRegistry(api);
+        _page = new GatePageSession(_resources);
         GatePhone = string.Empty;
+    }
+
+    partial void OnGatePhoneChanged(string value)
+    {
+        _page.Restart();
+        IsBusy = false;
+        ErrorMessage = null;
+        BannerMessage = null;
+    }
+
+    private Task<T> RunActionAsync<T>(T whenStopped, Func<GateAction, Task<T>> body)
+    {
+        ErrorMessage = null;
+        BannerMessage = null;
+        return _page.RunAsync(
+            _resources.ForGate(GatePhone), busy => IsBusy = busy, error => ErrorMessage = error, whenStopped, body);
     }
 
     public IReadOnlyList<T> Snapshot<T>(ObservableCollection<T> source) =>
@@ -131,27 +151,14 @@ public sealed partial class SchedulesViewModel : ObservableObject
             return null;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        return await RunActionAsync<ScheduleDto?>(null, async action =>
         {
-            var created = await _api.CreateScheduleAsync(GatePhone, input, ct);
-            var reply = await _api.GetSchedulesAsync(GatePhone, ct);
+            var created = await action.SaveAsync(_api.CreateScheduleAsync(action.Phone, input, ct));
+            var reply = await action.ReadAsync(_api.GetSchedulesAsync(action.Phone, ct));
             ReplaceSchedules(reply.Schedules);
             BannerMessage = "Schedule created.";
             return created;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            return null;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     public async Task<ScheduleDto?> UpdateScheduleAsync(
@@ -177,27 +184,14 @@ public sealed partial class SchedulesViewModel : ObservableObject
             return null;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        return await RunActionAsync<ScheduleDto?>(null, async action =>
         {
-            var updated = await _api.UpdateScheduleAsync(GatePhone, id, input, ct);
-            var reply = await _api.GetSchedulesAsync(GatePhone, ct);
+            var updated = await action.SaveAsync(_api.UpdateScheduleAsync(action.Phone, id, input, ct));
+            var reply = await action.ReadAsync(_api.GetSchedulesAsync(action.Phone, ct));
             ReplaceSchedules(reply.Schedules);
             BannerMessage = "Schedule updated.";
             return updated;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            return null;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     [RelayCommand]
@@ -225,25 +219,13 @@ public sealed partial class SchedulesViewModel : ObservableObject
             return;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunActionAsync(false, async action =>
         {
-            await _api.DeleteScheduleAsync(GatePhone, id, ct);
+            await action.SaveAsync(_api.DeleteScheduleAsync(action.Phone, id, ct));
             ViewModelSyncHelper.SafeRemoveFirst(_syncLock, Schedules, s => string.Equals(s.Id, id, StringComparison.Ordinal));
-
             BannerMessage = "Schedule deleted.";
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            return true;
+        });
     }
 
     [RelayCommand]
@@ -265,25 +247,14 @@ public sealed partial class SchedulesViewModel : ObservableObject
             }
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunActionAsync(false, async action =>
         {
-            await _api.RunScheduleNowAsync(GatePhone, id, ct);
-            var reply = await _api.GetSchedulesAsync(GatePhone, ct);
+            await action.SaveAsync(_api.RunScheduleNowAsync(action.Phone, id, ct));
+            var reply = await action.ReadAsync(_api.GetSchedulesAsync(action.Phone, ct));
             ReplaceSchedules(reply.Schedules);
             BannerMessage = "Schedule queued to run now.";
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            return true;
+        });
     }
 
     private void ReplaceSchedules(IReadOnlyList<ScheduleDto> items) =>

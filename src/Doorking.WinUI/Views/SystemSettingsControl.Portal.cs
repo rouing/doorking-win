@@ -812,11 +812,12 @@ public sealed partial class SystemSettingsControl
                 return;
             }
 
+            var gatePhone = _vm.GatePhone;
             var deleted = await _vm.DeleteGateDataAsync();
             SyncFromVm(syncFormFields: false);
             if (deleted)
             {
-                GateDataDeleted?.Invoke(this, EventArgs.Empty);
+                GateDataDeleted?.Invoke(this, gatePhone);
             }
         }, msg => ErrorText = msg, "SystemSettingsControl.OnDeleteGateDataClick");
     }

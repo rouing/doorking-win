@@ -1075,7 +1075,8 @@ public sealed class Stage1HiddenSettingsTests
         using var http = new HttpClient(handler);
         var api = new DoorkingApiClient(http, store);
         using var bridgeLocks = new BridgeAdminLockRegistry();
-        var vm = new SystemSettingsViewModel(api, bridgeLocks) { IsAdmin = true };
+        var registry = new GateResourceRegistry(api);
+        var vm = new SystemSettingsViewModel(api, bridgeLocks, resources: registry) { IsAdmin = true };
 
         await vm.LoadAsync("5550100");
         Assert.Equal("CAM-A-INIT", vm.Cameras?.Serial);
@@ -1103,6 +1104,10 @@ public sealed class Stage1HiddenSettingsTests
             Content = new StringContent($$"""{"error":"{{message}}"}""", Encoding.UTF8, "application/json"),
         };
 
+        // The page started over, so the failed saves are reported to the app instead of this page.
+        var unseen = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        registry.ChangeFailedUnseen += (_, failure) => unseen.Enqueue($"{failure.Gate.GatePhone}: {failure.Error}");
+
         if (readFinishesFirst)
         {
             camReadTcs.SetResult(ErrorReply(HttpStatusCode.InternalServerError, "Stale cam read boom"));
@@ -1129,13 +1134,13 @@ public sealed class Stage1HiddenSettingsTests
         Assert.Equal("CAM-A-INIT", vm.Cameras?.Serial);
         Assert.True(vm.HasLoadedCameras);
         Assert.False(vm.HasCamerasLoadError);
-        Assert.Contains("Cam save A boom", vm.ErrorMessage, StringComparison.Ordinal);
+        Assert.Null(vm.ErrorMessage);
 
         Assert.Equal("Email A Init", vm.EmailFromName);
         Assert.True(vm.HasLoadedGateEmail);
         Assert.False(vm.HasGateEmailLoadError);
-        Assert.True(vm.EmailStatusIsError);
-        Assert.Contains("Email save A boom", vm.EmailStatusMessage, StringComparison.Ordinal);
+        Assert.False(vm.EmailStatusIsError);
+        Assert.Equal(["5550100: Cam save A boom", "5550100: Email save A boom"], unseen.Order(StringComparer.Ordinal));
     }
 
     [Theory]

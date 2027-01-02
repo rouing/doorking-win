@@ -30,7 +30,9 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     private (Guid Id, Action EndSentEdits)? _pendingSubmission;
     private Action<ResourceSnapshot<GatePrefsDto>>? _prefsBaselineHandler;
     private Action<ResourceSnapshot<SettingsReply>>? _settingsBaselineHandler;
-    private int _editSession;
+
+    // Starts over for a new gate or sign-in, together with all unsaved edits.
+    private readonly GatePageSession _page;
 
     public GateResources Resources => _activeResources;
     public VersionedResource<GatePrefsDto> PrefsResource => _activeResources.Prefs;
@@ -81,6 +83,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _resources = resources ?? new GateResourceRegistry(api);
+        _page = new GatePageSession(_resources);
         _activeResources = _resources.ForGate(string.Empty);
         AttachResourceEvents();
         GatePhone = string.Empty;
@@ -157,7 +160,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         _activeResources = next;
         if (_resourcesAttached)
         {
-            var session = _editSession;
+            var session = _page.Version;
             _prefsBaselineHandler = snapshot => PostForSession(session, () => ApplyPrefsSnapshot(snapshot));
             _settingsBaselineHandler = snapshot => PostForSession(session, () => ApplySettingsUpdate(snapshot));
             _activeResources.Prefs.BaselineChanged += _prefsBaselineHandler;
@@ -169,7 +172,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     private void PostForSession(int session, Action apply) =>
         ViewModelSyncHelper.PostToContext(_syncContext, () =>
         {
-            if (session == _editSession)
+            if (session == _page.Version)
             {
                 apply();
             }
@@ -358,7 +361,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     /// </summary>
     private void BeginEditSession()
     {
-        _editSession++;
+        _page.Restart();
         _draftValues.Clear();
         _relayNameDrafts.Clear();
         _hiddenRelayEdits.Clear();
@@ -376,34 +379,34 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Saves settings and ends the sent edits if that worked. Returns null when the gate or session changed meanwhile,
-    /// so the caller must leave the page alone. <see cref="GateResources"/> has then still updated the saved gate.
+    /// Saves settings and ends the sent edits if that worked. Stops the action when the gate or sign-in changed
+    /// meanwhile, so the page is left alone. <see cref="GateResources"/> has then still updated the saved gate.
     /// </summary>
-    private async Task<VersionedSaveResult<SettingsSaveReply>?> SubmitSettingsAsync(
+    private async Task<VersionedSaveResult<SettingsSaveReply>> SubmitSettingsAsync(
+        GateAction action,
         Dictionary<string, string> changes,
         Action endSentEdits,
         CancellationToken ct)
     {
-        var session = _editSession;
-        var owner = _activeResources;
         var submissionId = Guid.NewGuid();
         _pendingSubmission = (submissionId, endSentEdits);
-        var save = await owner.SaveSettingsAsync(
+        var save = await action.Gate.SaveSettingsAsync(
             changes,
             _displayedSettingsRevision,
             submissionId,
             reloadPrefs: IsSeries1812,
             ct);
-        if (session != _editSession)
+        if (!save.Succeeded)
         {
-            // The user may be back on the saved gate, but not after sign-out, which replaces its resources.
-            if (save.Succeeded && ReferenceEquals(owner, _activeResources))
-            {
-                WorkingCopyChanged?.Invoke(this, EventArgs.Empty);
-            }
-
-            return null;
+            action.Fail(save.ErrorMessage);
         }
+        else if (!action.IsCurrent && ReferenceEquals(action.Gate, _activeResources))
+        {
+            // The page still has the saved gate's resources. Sign-out would have replaced them.
+            WorkingCopyChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        action.ThrowIfLeft();
 
         if (save.Succeeded && _pendingSubmission is not null)
         {
@@ -1402,59 +1405,28 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
                 return;
             }
 
-            IsSaving = true;
-            ErrorMessage = null;
-            DroppedEditsNotice = null;
-            BannerMessage = null;
-
-            var session1812 = _editSession;
             var submitted1812 = _relayNameDrafts.BeginSubmit();
-            try
+            await RunSaveAsync(false, async action =>
             {
-                if (await SubmitSettingsAsync(
+                var save = await SubmitSettingsAsync(
+                    action,
                     new Dictionary<string, string>(patch),
                     () => _relayNameDrafts.AcknowledgeSubmitted(submitted1812),
-                    ct) is not { } save)
-                {
-                    return;
-                }
-
+                    ct);
                 if (!save.Succeeded)
                 {
                     _relayNameDrafts.EndSubmitFailed();
-                    ErrorMessage = save.ErrorMessage;
-                    return;
+                    return false;
                 }
 
                 WorkingCopyChanged?.Invoke(this, EventArgs.Empty);
                 BannerMessage = "Relay names saved.";
-            }
-            catch (Exception ex)
-            {
-                if (session1812 == _editSession)
-                {
-                    _relayNameDrafts.EndSubmitFailed();
-                    ErrorMessage = ex.Message;
-                }
-            }
-            finally
-            {
-                if (session1812 == _editSession)
-                {
-                    IsSaving = false;
-                }
-            }
-
+                return true;
+            });
             return;
         }
 
-        IsSaving = true;
-        ErrorMessage = null;
-        DroppedEditsNotice = null;
-        BannerMessage = null;
-        var session = _editSession;
-
-        try
+        await RunSaveAsync(false, async action =>
         {
             var cleaned = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var (k, v) in relayLabels)
@@ -1479,49 +1451,36 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
             if (cleaned.Count == 0)
             {
-                return;
+                return false;
             }
 
             var submitted = _relayNameDrafts.BeginSubmit();
-            var save = await _activeResources.SavePrefsAsync(
+            var save = await action.SaveVersionedAsync(action.Gate.SavePrefsAsync(
                 new GatePrefsUpdate { RelayLabels = cleaned },
                 _displayedPrefsRevision,
                 submitted,
-                ct);
-            if (session != _editSession)
-            {
-                return;
-            }
-
+                ct));
             if (save.Succeeded && Prefs is not null)
             {
                 BannerMessage = "Relay names saved.";
+                return true;
             }
-            else
+
+            _relayNameDrafts.EndSubmitFailed(relay =>
             {
-                _relayNameDrafts.EndSubmitFailed(relay =>
-                {
-                    var k = relay.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    return Prefs?.RelayLabels.TryGetValue(k, out var s) == true ? s : string.Empty;
-                });
-                ErrorMessage = save.ErrorMessage;
-            }
-        }
-        catch (Exception ex)
-        {
-            if (session == _editSession)
-            {
-                _relayNameDrafts.EndSubmitFailed();
-                ErrorMessage = ex.Message;
-            }
-        }
-        finally
-        {
-            if (session == _editSession)
-            {
-                IsSaving = false;
-            }
-        }
+                var k = relay.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return Prefs?.RelayLabels.TryGetValue(k, out var s) == true ? s : string.Empty;
+            });
+            return false;
+        });
+    }
+
+    private Task<T> RunSaveAsync<T>(T whenStopped, Func<GateAction, Task<T>> save)
+    {
+        ErrorMessage = null;
+        DroppedEditsNotice = null;
+        BannerMessage = null;
+        return _page.RunAsync(_activeResources, busy => IsSaving = busy, error => ErrorMessage = error, whenStopped, save);
     }
 
     public void SetDraftValue(string key, string value)
@@ -1696,49 +1655,19 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             return null;
         }
 
-        IsSaving = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-        var session = _editSession;
-
-        try
+        return await RunSaveAsync<SettingsSaveReply?>(null, async action =>
         {
-            if (await SubmitSettingsAsync(
-                changes,
-                () => _draftValues.AcknowledgeSubmitted(submitted),
-                ct) is not { } save)
-            {
-                return null;
-            }
-
+            var save = await SubmitSettingsAsync(action, changes, () => _draftValues.AcknowledgeSubmitted(submitted), ct);
             if (!save.Succeeded || save.Reply is not { } reply)
             {
                 _draftValues.EndSubmitFailed();
-                ErrorMessage = save.ErrorMessage;
                 return null;
             }
 
             BannerMessage = $"Saved changes to {reply.ChangedBlocks.Count} block(s) in working copy.";
             WorkingCopyChanged?.Invoke(this, EventArgs.Empty);
             return reply;
-        }
-        catch (Exception ex)
-        {
-            if (session == _editSession)
-            {
-                _draftValues.EndSubmitFailed();
-                ErrorMessage = ex.Message;
-            }
-
-            return null;
-        }
-        finally
-        {
-            if (session == _editSession)
-            {
-                IsSaving = false;
-            }
-        }
+        });
     }
 
     private void RebuildVisibleFields()

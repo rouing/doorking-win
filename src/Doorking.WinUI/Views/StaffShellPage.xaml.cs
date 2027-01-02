@@ -669,9 +669,9 @@ public sealed partial class StaffShellPage : Page, INotifyPropertyChanged
         }, msg => ErrorText = msg, "StaffShellPage.OnBoardSettingsWorkingCopyChanged");
     }
 
-    private async void OnGateDataDeleted(object? sender, EventArgs e)
+    private async void OnGateDataDeleted(object? sender, string gatePhone)
     {
-        await UiErrorGuard.RunAsync(() => _shellVm.CloseGateAsync(), msg => ErrorText = msg, "StaffShellPage.OnGateDataDeleted");
+        await UiErrorGuard.RunAsync(() => _shellVm.CloseDeletedGateAsync(gatePhone), msg => ErrorText = msg, "StaffShellPage.OnGateDataDeleted");
     }
 
     private void OnGateBrandingChanged(object? sender, GateBrandingChangedEventArgs e) =>

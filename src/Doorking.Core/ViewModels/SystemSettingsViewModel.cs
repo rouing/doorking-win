@@ -77,6 +77,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     private GateInfoDto? _activeGate;
 
     private readonly GateResourceRegistry _resources;
+    private readonly GatePageSession _page;
     private GateResources _activeResources;
     private Action<ResourceSnapshot<CameraResourceData>>? _camerasBaselineHandler;
     private Action<ResourceSnapshot<GateEmailSettingsReply>>? _gateEmailBaselineHandler;
@@ -106,6 +107,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         _bridgeLocks = bridgeLocks;
         _shell = shell;
         _resources = resources ?? new GateResourceRegistry(api);
+        _page = new GatePageSession(_resources);
         _activeResources = _resources.ForGate(string.Empty);
         LoginDraft.Changed += () =>
         {
@@ -233,8 +235,83 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     private void OnResourcesCleared(object? sender, EventArgs e) =>
         ViewModelSyncHelper.PostToContext(_syncContext, ApplyResourcesCleared);
 
+    // Actions still running for an earlier gate or sign-in no longer touch this page, so their busy state and the
+    // messages of that gate end here.
+    private void BeginPageSession()
+    {
+        _page.Restart();
+        _pendingLoginSubmission = null;
+        _pendingDeviceAssocSubmissionId = null;
+        IsBusy = false;
+        IsGateLoginChecking = false;
+        LogoBusy = false;
+        SsoBusy = false;
+        DomainBusy = false;
+        EmailBusy = false;
+        EmailTestBusy = false;
+        BridgeBusy = false;
+        ErrorMessage = null;
+        WarningMessage = null;
+        BannerMessage = null;
+        LogoErrorMessage = null;
+        LogoStatusMessage = null;
+        SsoErrorMessage = null;
+        SsoStatusMessage = null;
+        DomainError = null;
+        DomainStatusMessage = null;
+        BridgeErrorMessage = null;
+        BridgeStatusMessage = null;
+    }
+
+    private Task<T> RunGateActionAsync<T>(
+        T whenStopped,
+        Func<GateAction, Task<T>> body,
+        Func<Exception, string>? formatError = null)
+    {
+        ErrorMessage = null;
+        BannerMessage = null;
+        return _page.RunAsync(
+            _activeResources, busy => IsBusy = busy, error => ErrorMessage = error, whenStopped, body, formatError);
+    }
+
+    private Task<T> RunLogoActionAsync<T>(T whenStopped, Func<GateAction, Task<T>> body)
+    {
+        LogoErrorMessage = null;
+        LogoStatusMessage = null;
+        return _page.RunAsync(
+            _activeResources, busy => LogoBusy = busy, error => LogoErrorMessage = error, whenStopped, body);
+    }
+
+    private Task<T> RunSsoActionAsync<T>(T whenStopped, Func<GateAction, Task<T>> body)
+    {
+        SsoErrorMessage = null;
+        return _page.RunAsync(
+            _activeResources, busy => SsoBusy = busy, error => SsoErrorMessage = error, whenStopped, body);
+    }
+
+    private Task<T> RunDomainActionAsync<T>(T whenStopped, Func<GateAction, Task<T>> body)
+    {
+        DomainError = null;
+        return _page.RunAsync(
+            _activeResources, busy => DomainBusy = busy, error => DomainError = error, whenStopped, body);
+    }
+
+    private Task<T> RunEmailActionAsync<T>(T whenStopped, Action<bool> setBusy, Func<GateAction, Task<T>> body)
+    {
+        EmailStatusMessage = null;
+        EmailStatusIsError = false;
+        return _page.RunAsync(_activeResources, setBusy, ShowEmailError, whenStopped, body);
+    }
+
+    private void ShowEmailError(string? error)
+    {
+        EmailStatusIsError = true;
+        EmailStatusMessage = error;
+    }
+
     private void ApplyResourcesCleared()
     {
+        BeginPageSession();
         _loadScope.CancelActive();
         IsLoading = false;
         _loadedGatePhone = null;
@@ -671,25 +748,18 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             AllowSocialLogin = submitted.TryGetValue("allowSocialLogin", out var sl) ? bool.Parse(sl) : null,
         };
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-        try
+        await RunGateActionAsync(false, async action =>
         {
-            if (await UpdatePrefsWithRevisionAsync(new GatePrefsUpdate { ResidentPortal = patch }, new PortalSubmittedTag(submitted), ct))
+            if (await UpdatePrefsWithRevisionAsync(action, new GatePrefsUpdate { ResidentPortal = patch }, new PortalSubmittedTag(submitted), ct))
             {
                 BannerMessage = "Resident portal settings saved.";
+                return true;
             }
-            else
-            {
-                var preserve = Prefs?.ResidentPortal?.BuzzRelays is null ? BuzzRelaysKeySet : null;
-                PortalDraft.EndSubmitFailed(k => GetSavedPortalField(k, Prefs?.ResidentPortal), preserve);
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+
+            var preserve = Prefs?.ResidentPortal?.BuzzRelays is null ? BuzzRelaysKeySet : null;
+            PortalDraft.EndSubmitFailed(k => GetSavedPortalField(k, Prefs?.ResidentPortal), preserve);
+            return false;
+        });
     }
 
     private static string GetSavedAlertField(string key, GateAlertSettings? alerts)
@@ -1054,29 +1124,22 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             }
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-        try
+        await RunGateActionAsync(false, async action =>
         {
             var sanitized = SanitizeGateAlertSettings(new GateAlertSettings
             {
                 RepeatedDenied = nextRule,
                 ExtraRecipients = nextRecipients,
             });
-            if (await UpdatePrefsWithRevisionAsync(new GatePrefsUpdate { Alerts = sanitized }, new AlertsSubmittedTag(submitted, submittedRecipients), ct))
+            if (await UpdatePrefsWithRevisionAsync(action, new GatePrefsUpdate { Alerts = sanitized }, new AlertsSubmittedTag(submitted, submittedRecipients), ct))
             {
                 BannerMessage = "Alert settings saved.";
+                return true;
             }
-            else
-            {
-                AlertsDraft.EndSubmitFailed(k => GetSavedAlertField(k, Prefs?.Alerts));
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+
+            AlertsDraft.EndSubmitFailed(k => GetSavedAlertField(k, Prefs?.Alerts));
+            return false;
+        });
     }
 
     private static bool AreAlertRecipientsEqual(AlertExtraRecipient a, AlertExtraRecipient b) =>
@@ -1314,28 +1377,30 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             .Select(r => new DeviceAssocRowSubmission(r.Id, r.IsRemoved ? null : r.ToDto(), r.IsRemoved))
             .ToList();
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-        try
+        await RunGateActionAsync(false, async action =>
         {
-            if (await UpdatePrefsWithRevisionAsync(
-                    new GatePrefsUpdate { DeviceAssociation = candidate },
-                    new DeviceAssocRowsSubmittedTag(submissionId, submitted),
-                    ct))
+            try
             {
-                BannerMessage = "Device association ranges saved.";
-            }
-        }
-        finally
-        {
-            if (_pendingDeviceAssocSubmissionId == submissionId)
-            {
-                _pendingDeviceAssocSubmissionId = null;
-            }
+                if (!await UpdatePrefsWithRevisionAsync(
+                        action,
+                        new GatePrefsUpdate { DeviceAssociation = candidate },
+                        new DeviceAssocRowsSubmittedTag(submissionId, submitted),
+                        ct))
+                {
+                    return false;
+                }
 
-            IsBusy = false;
-        }
+                BannerMessage = "Device association ranges saved.";
+                return true;
+            }
+            finally
+            {
+                if (_pendingDeviceAssocSubmissionId == submissionId)
+                {
+                    _pendingDeviceAssocSubmissionId = null;
+                }
+            }
+        });
     }
 
     private void OnLoginBaselineChanged(ResourceSnapshot<GateLoginDto> snapshot) =>
@@ -1816,6 +1881,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     partial void OnGatePhoneChanged(string value)
     {
+        BeginPageSession();
         _displayedPrefsRevision = null;
         _displayedLoginRevision = null;
         ClearDkCloudDiscovery();
@@ -3091,98 +3157,122 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return SaveGateLoginResult.Failed;
         }
 
-        IsBusy = true;
         ErrorMessage = null;
         WarningMessage = null;
         BannerMessage = null;
 
-        var phone = GatePhone;
-        var owner = _activeResources;
-        var basedOn = !string.IsNullOrWhiteSpace(request.ExpectedRevision)
-            ? request.ExpectedRevision
-            : _displayedLoginRevision;
-        bool IsSameOwner() => ReferenceEquals(_activeResources, owner) && string.Equals(GatePhone, phone, StringComparison.Ordinal);
-
         var submissionId = Guid.NewGuid();
         _pendingLoginSubmission = (submissionId, request);
         LoginDraft.ClearDroppedEditsNotice();
-        try
-        {
-            var save = await owner.SaveLoginAsync(request, basedOn, submissionId, ct);
-            if (!IsSameOwner())
+        return await _page.RunAsync(
+            _activeResources,
+            busy =>
             {
-                return SaveGateLoginResult.Failed;
+                IsBusy = busy;
+                if (!busy)
+                {
+                    IsGateLoginChecking = false;
+                }
+            },
+            error => ErrorMessage = error,
+            SaveGateLoginResult.Failed,
+            async action =>
+            {
+                try
+                {
+                    return await SubmitGateLoginAsync(action, request, submissionId, ct);
+                }
+                finally
+                {
+                    SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
+                }
+            },
+            ct: ct);
+    }
+
+    private async Task<SaveGateLoginResult> SubmitGateLoginAsync(
+        GateAction action,
+        GateLoginUpdateRequest request,
+        Guid submissionId,
+        CancellationToken ct)
+    {
+        var owner = action.Gate;
+        var basedOn = !string.IsNullOrWhiteSpace(request.ExpectedRevision)
+            ? request.ExpectedRevision
+            : _displayedLoginRevision;
+        var save = await owner.SaveLoginAsync(request, basedOn, submissionId, ct);
+        if (!save.Succeeded)
+        {
+            action.Fail(save.ErrorMessage);
+        }
+
+        // A check decides later whether the change is saved, so it is followed even if the user has left.
+        if (save.Reply is not { Checking: true })
+        {
+            action.ThrowIfLeft();
+        }
+
+        if (!save.Succeeded || save.Reply is not { } reply)
+        {
+            _pendingLoginSubmission = null;
+            LoginDraft.SaveFailed();
+            SurfaceDroppedLoginEditsNotice();
+            OnPropertyChanged(nameof(LoginBaselineError));
+            if (save.WasConflict && !save.Reloaded)
+            {
+                // Refresh only RelayHolds on non-revision 409 so unsaved form state and the refusal message remain intact.
+                var refreshed = await action.ReadAsync(TryApiCallAsync(() => _api.GetGateLoginAsync(action.Phone, ct), ct));
+                if (refreshed is not null)
+                {
+                    RelayHolds = refreshed.RelayHolds;
+                }
             }
 
-            if (!save.Succeeded || save.Reply is not { } reply)
+            return SaveGateLoginResult.Failed;
+        }
+
+        if (!reply.Checking)
+        {
+            // 200 reply was already adopted by owner.SaveLoginAsync when reply.Login was non-null.
+            if (reply.Login is { } committedLogin)
             {
-                _pendingLoginSubmission = null;
-                LoginDraft.SaveFailed();
-                SurfaceDroppedLoginEditsNotice();
-                ErrorMessage = save.ErrorMessage;
-                OnPropertyChanged(nameof(LoginBaselineError));
-                if (save.WasConflict && !save.Reloaded)
+                if (!_resourcesAttached && owner.Login.Snapshot is { } s)
                 {
-                    // Refresh only RelayHolds on non-revision 409 so unsaved form state and the refusal message remain intact.
-                    var refreshed = await TryApiCallAsync(() => _api.GetGateLoginAsync(phone, ct), ct);
-                    if (refreshed is not null && IsSameOwner())
-                    {
-                        RelayHolds = refreshed.RelayHolds;
-                    }
+                    ApplyLoginSnapshot(s);
                 }
 
-                return SaveGateLoginResult.Failed;
+                BannerMessage = "Gate connection updated.";
+                await ApplySavedGateConnectionToShellAsync(action, committedLogin, ct);
             }
-
-            if (!reply.Checking)
+            else
             {
-                // 200 reply was already adopted by owner.SaveLoginAsync when reply.Login was non-null.
-                if (reply.Login is { } committedLogin)
+                LoginDraft.SaveOk(null, request);
+                BannerMessage = "Gate connection updated.";
+                var status = await action.ReadAsync(owner.Login.LoadWithStatusAsync(ct));
+                if (status == ResourceLoadStatus.Loaded && owner.Login.Data is { } refreshed)
                 {
                     if (!_resourcesAttached && owner.Login.Snapshot is { } s)
                     {
                         ApplyLoginSnapshot(s);
                     }
 
-                    BannerMessage = "Gate connection updated.";
-                    await ApplySavedGateConnectionToShellAsync(phone, committedLogin, ct);
+                    await ApplySavedGateConnectionToShellAsync(action, refreshed, ct);
                 }
-                else
+                else if (status == ResourceLoadStatus.Failed)
                 {
-                    LoginDraft.SaveOk(null, request);
-                    BannerMessage = "Gate connection updated.";
-                    var status = await owner.Login.LoadWithStatusAsync(ct);
-                    if (!IsSameOwner())
-                    {
-                        return SaveGateLoginResult.Failed;
-                    }
-
-                    if (status == ResourceLoadStatus.Loaded && owner.Login.Data is { } refreshed)
-                    {
-                        if (!_resourcesAttached && owner.Login.Snapshot is { } s)
-                        {
-                            ApplyLoginSnapshot(s);
-                        }
-
-                        await ApplySavedGateConnectionToShellAsync(phone, refreshed, ct);
-                    }
-                    else if (status == ResourceLoadStatus.Failed)
-                    {
-                        LoginDraft.ReloadFailed("Saved, but could not refresh connection settings.");
-                    }
+                    LoginDraft.ReloadFailed("Saved, but could not refresh connection settings.");
                 }
-
-                OnPropertyChanged(nameof(LoginBaselineError));
-                if (!IsSameOwner())
-                {
-                    return SaveGateLoginResult.Failed;
-                }
-
-                GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
-                return SaveGateLoginResult.Committed;
             }
 
-            // HTTP 202: partial profile commit was already adopted by owner.SaveLoginAsync.
+            action.ThrowIfLeft();
+            OnPropertyChanged(nameof(LoginBaselineError));
+            GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
+            return SaveGateLoginResult.Committed;
+        }
+
+        // HTTP 202: partial profile commit was already adopted by owner.SaveLoginAsync.
+        if (action.IsCurrent)
+        {
             if (reply.Login is not null && !_resourcesAttached && owner.Login.Snapshot is { } partialSnap)
             {
                 ApplyLoginSnapshot(partialSnap);
@@ -3190,152 +3280,123 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
             IsGateLoginChecking = true;
             BannerMessage = "Checking the new master code or connection type with a residents pull. It is saved when the pull succeeds.";
-            var checkOutcome = await WaitForGateJobAsync(phone, reply.JobId, ct);
-            if (!IsSameOwner())
-            {
-                return SaveGateLoginResult.Failed;
-            }
-
-            var checkReloadStatus = ResourceLoadStatus.Superseded;
-            var result = SaveGateLoginResult.Checking;
-            switch (checkOutcome.Status)
-            {
-                case LoginCheckStatus.Succeeded:
-                    checkReloadStatus = await owner.Login.LoadAfterOwnSaveAsync(
-                        new LoginSubmittedTag(submissionId, IsPartial202: false),
-                        ct);
-                    if (!IsSameOwner())
-                    {
-                        SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
-                        return SaveGateLoginResult.Failed;
-                    }
-
-                    if (checkReloadStatus == ResourceLoadStatus.Loaded && !_resourcesAttached && owner.Login.Snapshot is { } s)
-                    {
-                        ApplyLoginSnapshot(s);
-                    }
-
-                    // Settle independently of whether the tagged GET or a concurrent ordinary GET won.
-                    SettlePendingLoginSubmission(
-                        submissionId,
-                        succeeded: true,
-                        checkReloadStatus == ResourceLoadStatus.Failed ? null : owner.Login.Data,
-                        request);
-
-                    if (checkReloadStatus == ResourceLoadStatus.Failed)
-                    {
-                        if (LoginDraft.Saved is { } confirmed)
-                        {
-                            GateLogin = confirmed;
-                            OnPropertyChanged(nameof(LoginDraftVersion));
-                        }
-
-                        LoginDraft.ReloadFailed("Gate login saved, but could not refresh connection settings.");
-                    }
-
-                    var committedLabel = ConnTypeHelper.GetLabel(LoginDraft.Saved?.ConnType ?? LoginDraft.ConnType);
-                    BannerMessage = $"Gate login saved. Connection type: {committedLabel}.";
-                    result = SaveGateLoginResult.Committed;
-                    break;
-
-                case LoginCheckStatus.Failed:
-                    // End submission first so a foreign revision adopted during or after the check
-                    // clears submitted secrets, while same-revision failures after a 202 partial
-                    // commit still preserve the user's secret for retry.
-                    SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
-                    checkReloadStatus = await owner.Login.LoadWithStatusAsync(ct);
-                    if (!IsSameOwner())
-                    {
-                        return SaveGateLoginResult.Failed;
-                    }
-
-                    if (checkReloadStatus == ResourceLoadStatus.Loaded && !_resourcesAttached && owner.Login.Snapshot is { } fs)
-                    {
-                        ApplyLoginSnapshot(fs);
-                    }
-
-                    BannerMessage = null;
-                    ErrorMessage = string.IsNullOrWhiteSpace(checkOutcome.Job?.Error)
-                        ? "Not saved: the residents pull failed."
-                        : $"Not saved: {checkOutcome.Job.Error}";
-                    result = SaveGateLoginResult.Failed;
-                    break;
-
-                case LoginCheckStatus.Unknown:
-                    SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
-                    checkReloadStatus = await owner.Login.LoadWithStatusAsync(ct);
-                    if (!IsSameOwner())
-                    {
-                        return SaveGateLoginResult.Failed;
-                    }
-
-                    if (checkReloadStatus == ResourceLoadStatus.Loaded && !_resourcesAttached && owner.Login.Snapshot is { } us)
-                    {
-                        ApplyLoginSnapshot(us);
-                    }
-
-                    BannerMessage = null;
-                    var reloadedNote = checkReloadStatus == ResourceLoadStatus.Loaded
-                        ? " Connection settings were reloaded."
-                        : string.Empty;
-                    WarningMessage = string.IsNullOrWhiteSpace(LoginDraft.DroppedEditsNotice)
-                        ? $"Could not confirm whether the check finished.{reloadedNote}"
-                        : $"Could not confirm whether the check finished.{reloadedNote} {LoginDraft.DroppedEditsNotice}";
-                    result = SaveGateLoginResult.Failed;
-                    break;
-
-                case LoginCheckStatus.StillRunning:
-                    SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
-                    checkReloadStatus = await owner.Login.LoadWithStatusAsync(ct);
-                    if (!IsSameOwner())
-                    {
-                        return SaveGateLoginResult.Failed;
-                    }
-
-                    if (checkReloadStatus == ResourceLoadStatus.Loaded && !_resourcesAttached && owner.Login.Snapshot is { } rs)
-                    {
-                        ApplyLoginSnapshot(rs);
-                    }
-
-                    BannerMessage = "The check is still running. See the gate job for progress.";
-                    result = SaveGateLoginResult.Checking;
-                    break;
-            }
-
-            if (checkReloadStatus == ResourceLoadStatus.Failed && checkOutcome.Status != LoginCheckStatus.Succeeded)
-            {
-                LoginDraft.ReloadFailed("Could not refresh connection settings after check.");
-            }
-
-            OnPropertyChanged(nameof(LoginBaselineError));
-            if (checkReloadStatus == ResourceLoadStatus.Loaded && owner.Login.Data is { } reloadedLogin)
-            {
-                await ApplySavedGateConnectionToShellAsync(phone, reloadedLogin, ct);
-            }
-
-            if (result == SaveGateLoginResult.Committed)
-            {
-                GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
-            }
-
-            return result;
         }
-        catch (Exception ex)
+
+        var checkOutcome = await WaitForGateJobAsync(action, reply.JobId, ct);
+        var checkProblem = checkOutcome.Status switch
         {
-            SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
-            if (IsSameOwner())
-            {
-                ErrorMessage = ex.Message;
-            }
+            LoginCheckStatus.Succeeded => null,
+            LoginCheckStatus.Failed when string.IsNullOrWhiteSpace(checkOutcome.Job?.Error) => "Not saved: the residents pull failed.",
+            LoginCheckStatus.Failed => $"Not saved: {checkOutcome.Job.Error}",
+            LoginCheckStatus.StillRunning => "The check is still running. See the gate job for progress.",
+            _ => "Could not confirm whether the check finished.",
+        };
+        action.ReportIfUnseen(checkProblem);
+        action.ThrowIfLeft();
 
-            return SaveGateLoginResult.Failed;
-        }
-        finally
+        // Each problem is shown before the reload, which the user may not wait for.
+        var checkReloadStatus = ResourceLoadStatus.Superseded;
+        var result = SaveGateLoginResult.Checking;
+        switch (checkOutcome.Status)
         {
-            SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
-            IsGateLoginChecking = false;
-            IsBusy = false;
+            case LoginCheckStatus.Succeeded:
+                checkReloadStatus = await action.ReadAsync(owner.Login.LoadAfterOwnSaveAsync(
+                    new LoginSubmittedTag(submissionId, IsPartial202: false),
+                    ct));
+                if (checkReloadStatus == ResourceLoadStatus.Loaded && !_resourcesAttached && owner.Login.Snapshot is { } s)
+                {
+                    ApplyLoginSnapshot(s);
+                }
+
+                // Settle independently of whether the tagged GET or a concurrent ordinary GET won.
+                SettlePendingLoginSubmission(
+                    submissionId,
+                    succeeded: true,
+                    checkReloadStatus == ResourceLoadStatus.Failed ? null : owner.Login.Data,
+                    request);
+
+                if (checkReloadStatus == ResourceLoadStatus.Failed)
+                {
+                    if (LoginDraft.Saved is { } confirmed)
+                    {
+                        GateLogin = confirmed;
+                        OnPropertyChanged(nameof(LoginDraftVersion));
+                    }
+
+                    LoginDraft.ReloadFailed("Gate login saved, but could not refresh connection settings.");
+                }
+
+                var committedLabel = ConnTypeHelper.GetLabel(LoginDraft.Saved?.ConnType ?? LoginDraft.ConnType);
+                BannerMessage = $"Gate login saved. Connection type: {committedLabel}.";
+                result = SaveGateLoginResult.Committed;
+                break;
+
+            case LoginCheckStatus.Failed:
+                // End submission first so a foreign revision adopted during or after the check
+                // clears submitted secrets, while same-revision failures after a 202 partial
+                // commit still preserve the user's secret for retry.
+                SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
+                BannerMessage = null;
+                ErrorMessage = checkProblem;
+                checkReloadStatus = await action.ReadAsync(owner.Login.LoadWithStatusAsync(ct));
+                if (checkReloadStatus == ResourceLoadStatus.Loaded && !_resourcesAttached && owner.Login.Snapshot is { } fs)
+                {
+                    ApplyLoginSnapshot(fs);
+                }
+
+                result = SaveGateLoginResult.Failed;
+                break;
+
+            case LoginCheckStatus.Unknown:
+                SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
+                BannerMessage = null;
+                WarningMessage = checkProblem;
+                checkReloadStatus = await action.ReadAsync(owner.Login.LoadWithStatusAsync(ct));
+                if (checkReloadStatus == ResourceLoadStatus.Loaded && !_resourcesAttached && owner.Login.Snapshot is { } us)
+                {
+                    ApplyLoginSnapshot(us);
+                }
+
+                var reloadedNote = checkReloadStatus == ResourceLoadStatus.Loaded
+                    ? " Connection settings were reloaded."
+                    : string.Empty;
+                WarningMessage = string.IsNullOrWhiteSpace(LoginDraft.DroppedEditsNotice)
+                    ? $"{checkProblem}{reloadedNote}"
+                    : $"{checkProblem}{reloadedNote} {LoginDraft.DroppedEditsNotice}";
+                result = SaveGateLoginResult.Failed;
+                break;
+
+            case LoginCheckStatus.StillRunning:
+                SettlePendingLoginSubmission(submissionId, succeeded: false, latestLogin: null, request);
+                BannerMessage = checkProblem;
+                checkReloadStatus = await action.ReadAsync(owner.Login.LoadWithStatusAsync(ct));
+                if (checkReloadStatus == ResourceLoadStatus.Loaded && !_resourcesAttached && owner.Login.Snapshot is { } rs)
+                {
+                    ApplyLoginSnapshot(rs);
+                }
+
+                result = SaveGateLoginResult.Checking;
+                break;
         }
+
+        if (checkReloadStatus == ResourceLoadStatus.Failed && checkOutcome.Status != LoginCheckStatus.Succeeded)
+        {
+            LoginDraft.ReloadFailed("Could not refresh connection settings after check.");
+        }
+
+        OnPropertyChanged(nameof(LoginBaselineError));
+        if (checkReloadStatus == ResourceLoadStatus.Loaded && owner.Login.Data is { } reloadedLogin)
+        {
+            await ApplySavedGateConnectionToShellAsync(action, reloadedLogin, ct);
+            action.ThrowIfLeft();
+        }
+
+        if (result == SaveGateLoginResult.Committed)
+        {
+            GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
+        }
+
+        return result;
     }
 
     private void SettlePendingLoginSubmission(
@@ -3361,7 +3422,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
     }
 
-    private async Task ApplySavedGateConnectionToShellAsync(string phone, GateLoginDto login, CancellationToken ct)
+    private async Task ApplySavedGateConnectionToShellAsync(GateAction action, GateLoginDto login, CancellationToken ct)
     {
         if (_shell is null)
         {
@@ -3370,11 +3431,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         try
         {
-            await _shell.ApplySavedGateConnectionAsync(phone, login, ct);
+            await _shell.ApplySavedGateConnectionAsync(action.Phone, login, ct);
         }
         catch (Exception ex)
         {
-            if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            if (action.IsCurrent)
             {
                 WarningMessage = $"Saved the gate connection, but could not refresh relays: {ex.Message}";
             }
@@ -3388,44 +3449,27 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-        var phone = GatePhone;
-
-        try
+        await RunGateActionAsync(false, async action =>
         {
-            var holds = await _api.RemoveRelayHoldRecordAsync(phone, relay, ct);
-            if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            try
             {
-                RelayHolds = holds;
+                RelayHolds = await action.SaveAsync(_api.RemoveRelayHoldRecordAsync(action.Phone, relay, ct));
                 BannerMessage = $"Removed hold record for relay {relay}.";
+                return true;
             }
-        }
-        catch (DoorkingApiException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
-        {
-            if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
+            catch (DoorkingApiException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
-                ErrorMessage = ex.Message;
-            }
+                action.Fail(ex.Message);
+                action.ThrowIfLeft();
+                var refreshed = await action.ReadAsync(TryApiCallAsync(() => _api.GetGateLoginAsync(action.Phone, ct), ct));
+                if (refreshed is not null)
+                {
+                    RelayHolds = refreshed.RelayHolds;
+                }
 
-            var refreshed = await TryApiCallAsync(() => _api.GetGateLoginAsync(phone, ct), ct);
-            if (refreshed is not null && string.Equals(GatePhone, phone, StringComparison.Ordinal))
-            {
-                RelayHolds = refreshed.RelayHolds;
+                return false;
             }
-        }
-        catch (Exception ex)
-        {
-            if (string.Equals(GatePhone, phone, StringComparison.Ordinal))
-            {
-                ErrorMessage = ex.Message;
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     private enum LoginCheckStatus
@@ -3438,7 +3482,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
     private readonly record struct LoginCheckOutcome(LoginCheckStatus Status, JobDto? Job);
 
-    private async Task<LoginCheckOutcome> WaitForGateJobAsync(string phone, string? expectedJobId, CancellationToken ct)
+    // Keeps waiting after the user leaves the gate, so a failed check can still be reported. Stops at sign-out.
+    private async Task<LoginCheckOutcome> WaitForGateJobAsync(GateAction action, string? expectedJobId, CancellationToken ct)
     {
         const int maxConsecutivePollErrors = 10;
         var deadline = DateTimeOffset.UtcNow + GateLoginCheckTimeout;
@@ -3459,10 +3504,12 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             }
 
             firstCheck = false;
+            action.ThrowIfSignedOut();
+
             JobDto? job;
             try
             {
-                job = await _api.GetJobAsync(phone, ct);
+                job = await _api.GetJobAsync(action.Phone, ct);
                 consecutiveErrors = 0;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -3550,36 +3597,23 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return null;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
         WarningMessage = null;
-
-        try
+        return await RunGateActionAsync<CreateGateUserReply?>(null, async action =>
         {
-            var reply = await _api.CreateGateUserAsync(
-                GatePhone,
+            var reply = await action.SaveAsync(_api.CreateGateUserAsync(
+                action.Phone,
                 new CreateGateUserRequest(
                     username: trimmedUser,
                     role: string.IsNullOrWhiteSpace(request.Role) ? "readonly" : request.Role.Trim(),
                     email: string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim(),
                     password: string.IsNullOrEmpty(request.Password) ? null : request.Password),
-                ct);
+                ct));
             ReplaceUsers(reply.Users);
             BannerMessage = reply.Invited
                 ? $"Invitation sent for {trimmedUser}."
                 : $"Account {trimmedUser} created.";
             return reply;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = FormatUserMutationError(ex);
-            return null;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        }, FormatUserMutationError);
     }
 
     public async Task ShareGateAsync(string username, string role, CancellationToken ct = default)
@@ -3595,44 +3629,24 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        var targetPhone = GatePhone;
-        var session = _api.CurrentSessionIdentity;
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunGateActionAsync(false, async action =>
         {
-            var reply = await _api.ShareGateAsync(
-                targetPhone,
+            var reply = await action.SaveAsync(_api.ShareGateAsync(
+                action.Phone,
                 new ShareGateRequest(username.Trim(), role.Trim()),
-                ct);
-            if (!IsCurrentGateSession(targetPhone, session))
-            {
-                return;
-            }
-
+                ct));
             ReplaceUsers(reply.Users);
             if (reply.Invited)
             {
-                await HandlePendingShareInviteAsync(targetPhone, session, reply.ShareInvite, ct);
+                await HandlePendingShareInviteAsync(action, reply.ShareInvite, ct);
             }
             else
             {
                 BannerMessage = $"Updated gate access for {username.Trim()}.";
             }
-        }
-        catch (Exception ex)
-        {
-            if (IsCurrentGateSession(targetPhone, session))
-            {
-                ErrorMessage = FormatUserMutationError(ex);
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+
+            return true;
+        }, FormatUserMutationError);
     }
 
     public async Task RevokeShareInviteAsync(string inviteId, CancellationToken ct = default)
@@ -3642,24 +3656,13 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunGateActionAsync(false, async action =>
         {
-            var reply = await _api.RevokeGateShareInviteAsync(GatePhone, inviteId.Trim(), ct);
+            var reply = await action.SaveAsync(_api.RevokeGateShareInviteAsync(action.Phone, inviteId.Trim(), ct));
             ReplacePendingShareInvites(reply.Invites);
             BannerMessage = "Share invitation revoked.";
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = FormatUserMutationError(ex);
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            return true;
+        }, FormatUserMutationError);
     }
 
     public async Task<UpdateGateUserReply?> UpdateGateUserAsync(
@@ -3707,30 +3710,14 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             };
         }
 
-        var targetPhone = GatePhone;
-        var session = _api.CurrentSessionIdentity;
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
         WarningMessage = null;
-
-        try
+        return await RunGateActionAsync<UpdateGateUserReply?>(null, async action =>
         {
-            var reply = await _api.UpdateGateUserAsync(targetPhone, trimmed, payload, ct);
-            if (!IsCurrentGateSession(targetPhone, session))
-            {
-                return null;
-            }
-
+            var reply = await action.SaveAsync(_api.UpdateGateUserAsync(action.Phone, trimmed, payload, ct));
             ReplaceUsers(reply.Users);
             if (IsAdmin)
             {
-                var refreshedSso = await TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(targetPhone, ct), ct);
-                if (!IsCurrentGateSession(targetPhone, session))
-                {
-                    return null;
-                }
-
+                var refreshedSso = await action.ReadAsync(TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(action.Phone, ct), ct));
                 if (refreshedSso is not null)
                 {
                     ApplyGateSsoList(refreshedSso);
@@ -3739,11 +3726,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
             if (reply.Invited)
             {
-                await HandlePendingShareInviteAsync(targetPhone, session, reply.ShareInvite, ct);
-                if (!IsCurrentGateSession(targetPhone, session))
-                {
-                    return null;
-                }
+                await HandlePendingShareInviteAsync(action, reply.ShareInvite, ct);
             }
             else
             {
@@ -3756,20 +3739,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             }
 
             return reply;
-        }
-        catch (Exception ex)
-        {
-            if (IsCurrentGateSession(targetPhone, session))
-            {
-                ErrorMessage = FormatUserMutationError(ex);
-            }
-
-            return null;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        }, FormatUserMutationError);
     }
 
     public async Task<ForcePasswordResetReply?> ForcePasswordResetAsync(
@@ -3783,16 +3753,12 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
 
         var trimmed = username.Trim();
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
         WarningMessage = null;
-
-        try
+        return await RunGateActionAsync<ForcePasswordResetReply?>(null, async action =>
         {
             var hasTempPassword = !string.IsNullOrEmpty(temporaryPassword);
             var body = hasTempPassword ? new ForcePasswordResetRequest(temporaryPassword) : null;
-            var reply = await _api.ForceGateUserPasswordResetAsync(GatePhone, trimmed, body, ct);
+            var reply = await action.SaveAsync(_api.ForceGateUserPasswordResetAsync(action.Phone, trimmed, body, ct));
             ReplaceUsers(reply.Users);
 
             var statusParts = new List<string>(2);
@@ -3821,16 +3787,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             }
 
             return reply;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = FormatUserMutationError(ex);
-            return null;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        }, FormatUserMutationError);
     }
 
     public async Task<ClearUserMfaReply?> ClearUserMfaAsync(
@@ -3843,14 +3800,10 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
 
         var trimmed = username.Trim();
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
         WarningMessage = null;
-
-        try
+        return await RunGateActionAsync<ClearUserMfaReply?>(null, async action =>
         {
-            var reply = await _api.ClearGateUserMfaAsync(GatePhone, trimmed, ct);
+            var reply = await action.SaveAsync(_api.ClearGateUserMfaAsync(action.Phone, trimmed, ct));
             ReplaceUsers(reply.Users);
 
             var total = reply.PasskeysRemoved + reply.BiometricKeysRemoved;
@@ -3858,16 +3811,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 ? $"Cleared MFA for {trimmed} ({reply.PasskeysRemoved} passkey(s), {reply.BiometricKeysRemoved} biometric key(s) removed)."
                 : $"No MFA credentials were registered for {trimmed}.";
             return reply;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = FormatUserMutationError(ex);
-            return null;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        }, FormatUserMutationError);
     }
 
     public async Task<bool> ResendInviteAsync(string username, CancellationToken ct = default)
@@ -3878,26 +3822,13 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
 
         var trimmed = username.Trim();
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
         WarningMessage = null;
-
-        try
+        return await RunGateActionAsync(false, async action =>
         {
-            await _api.ResendGateUserInviteAsync(GatePhone, trimmed, ct);
+            await action.SaveAsync(_api.ResendGateUserInviteAsync(action.Phone, trimmed, ct));
             BannerMessage = $"Invite resent to {trimmed}.";
             return true;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = FormatUserMutationError(ex);
-            return false;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        }, FormatUserMutationError);
     }
 
     [RelayCommand]
@@ -3913,14 +3844,10 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             string.Equals(u.Username, trimmed, StringComparison.OrdinalIgnoreCase)
             && (string.Equals(u.Role, "resident", StringComparison.OrdinalIgnoreCase) || u.PortalUnits is { Count: > 0 }));
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
         WarningMessage = null;
-
-        try
+        return await RunGateActionAsync<RemoveGateUserReply?>(null, async action =>
         {
-            var reply = await _api.RemoveGateUserAsync(GatePhone, trimmed, ct);
+            var reply = await action.SaveAsync(_api.RemoveGateUserAsync(action.Phone, trimmed, ct));
             ReplaceUsers(reply.Users);
 
             if (reply.PortalDeactivated)
@@ -3942,16 +3869,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             }
 
             return reply;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = FormatUserMutationError(ex);
-            return null;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        }, FormatUserMutationError);
     }
 
     public async Task SaveRequireStrongAdminAsync(bool enabled, CancellationToken ct = default)
@@ -3961,25 +3879,26 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
-        {
-            if (await UpdatePrefsWithRevisionAsync(new GatePrefsUpdate { RequireStrongAdmin = enabled }, ct))
-            {
-                BannerMessage = enabled
-                    ? "Strong sign-in is now required for admin actions on this gate."
-                    : "Standard step-up rules restored.";
-                GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        await SavePrefsAsync(
+            new GatePrefsUpdate { RequireStrongAdmin = enabled },
+            enabled
+                ? "Strong sign-in is now required for admin actions on this gate."
+                : "Standard step-up rules restored.",
+            ct);
     }
+
+    private Task<bool> SavePrefsAsync(GatePrefsUpdate update, string savedMessage, CancellationToken ct) =>
+        RunGateActionAsync(false, async action =>
+        {
+            if (!await UpdatePrefsWithRevisionAsync(action, update, submittedTag: null, ct))
+            {
+                return false;
+            }
+
+            BannerMessage = savedMessage;
+            GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
+            return true;
+        });
 
     public async Task ResolveSuspiciousReportAsync(
         long reportId,
@@ -3991,25 +3910,14 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunGateActionAsync(false, async action =>
         {
-            await _api.ResolveSuspiciousReportAsync(GatePhone, reportId, reviewNote, ct);
-            var reply = await _api.GetSuspiciousReportsAsync(GatePhone, ct);
+            await action.SaveAsync(_api.ResolveSuspiciousReportAsync(action.Phone, reportId, reviewNote, ct));
+            var reply = await action.ReadAsync(_api.GetSuspiciousReportsAsync(action.Phone, ct));
             ViewModelSyncHelper.SafeReplace(_syncLock, SuspiciousReports, reply.Reports);
             BannerMessage = "Suspicious report resolved.";
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            return true;
+        });
     }
 
     public async Task ReviewResidentRequestAsync(
@@ -4024,18 +3932,14 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunGateActionAsync(false, async action =>
         {
-            await _api.ReviewResidentRequestAsync(
-                GatePhone,
+            await action.SaveAsync(_api.ReviewResidentRequestAsync(
+                action.Phone,
                 requestId,
                 new ReviewResidentRequestBody(decision, apply, reviewNote),
-                ct);
-            var reply = await _api.GetAdminResidentRequestsAsync(GatePhone, ct);
+                ct));
+            var reply = await action.ReadAsync(_api.GetAdminResidentRequestsAsync(action.Phone, ct));
             ViewModelSyncHelper.SafeReplace(_syncLock, ResidentRequests, reply.Requests);
             BannerMessage = string.Equals(decision, "approved", StringComparison.OrdinalIgnoreCase)
                 ? (apply ? "Resident request approved and applied to working copy." : "Resident request approved.")
@@ -4044,15 +3948,9 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             {
                 GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
             }
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+
+            return true;
+        });
     }
 
     public KeyedDraftMap<string, string> GateConfigDraft { get; } =
@@ -4116,31 +4014,19 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-        try
+        await RunGateActionAsync(false, async action =>
         {
             var patch = BuildGateConfigPatch(submitted);
-            if (await UpdatePrefsWithRevisionAsync(new GatePrefsUpdate { GateConfig = patch }, submitted, ct))
+            if (await UpdatePrefsWithRevisionAsync(action, new GatePrefsUpdate { GateConfig = patch }, submitted, ct))
             {
                 BannerMessage = "Gate configuration saved.";
                 GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
+                return true;
             }
-            else
-            {
-                GateConfigDraft.EndSubmitFailed(k => GetSavedGateConfigField(k, Prefs?.GateConfig));
-            }
-        }
-        catch
-        {
-            GateConfigDraft.EndSubmitFailed();
-            throw;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+
+            GateConfigDraft.EndSubmitFailed(k => GetSavedGateConfigField(k, Prefs?.GateConfig));
+            return false;
+        });
     }
 
     public async Task SaveTrackerEnabledAsync(bool enabled, CancellationToken ct = default)
@@ -4150,22 +4036,10 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
-        {
-            if (await UpdatePrefsWithRevisionAsync(new GatePrefsUpdate { Tracker = new TrackerPrefsUpdate(Enabled: enabled) }, ct))
-            {
-                BannerMessage = enabled ? "Tracker expansion enabled." : "Tracker expansion disabled.";
-                GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        await SavePrefsAsync(
+            new GatePrefsUpdate { Tracker = new TrackerPrefsUpdate(Enabled: enabled) },
+            enabled ? "Tracker expansion enabled." : "Tracker expansion disabled.",
+            ct);
     }
 
     public async Task SaveFeaturesAsync(FeaturesPrefsUpdate features, CancellationToken ct = default)
@@ -4176,22 +4050,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
-        {
-            if (await UpdatePrefsWithRevisionAsync(new GatePrefsUpdate { Features = features }, ct))
-            {
-                BannerMessage = "Display features updated.";
-                GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
-            }
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        await SavePrefsAsync(new GatePrefsUpdate { Features = features }, "Display features updated.", ct);
     }
 
     public async Task<bool> ChangeDirDigitsAsync(int digits, bool confirm, CancellationToken ct = default)
@@ -4201,27 +4060,14 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return false;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        return await RunGateActionAsync(false, async action =>
         {
-            await _api.ChangeDirDigitsAsync(GatePhone, digits, confirm, ct);
+            await action.SaveAsync(_api.ChangeDirDigitsAsync(action.Phone, digits, confirm, ct));
             DirDigits = digits;
             BannerMessage = $"Changed directory code digits to {digits}. Send to update the gate.";
             GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
             return true;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            return false;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     public async Task<byte[]?> DownloadWorkingCopyFileAsync(string fileName, CancellationToken ct = default)
@@ -4254,42 +4100,24 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
 
         var owner = _activeResources;
-        var targetPhone = GatePhone;
-        var session = _api.CurrentSessionIdentity;
-
         if (!owner.Cameras.HasBaseline || !string.IsNullOrWhiteSpace(owner.Cameras.LoadError))
         {
             ErrorMessage = "Cannot save camera settings until the current configuration is loaded. Retry loading first.";
             return null;
         }
 
-        try
+        return await RunGateActionAsync<CameraSettingsDto?>(null, async action =>
         {
-            IsBusy = true;
-            ErrorMessage = null;
-            BannerMessage = null;
-
-            var result = await owner.SaveCamerasAsync(request, ct: ct);
-            if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
-            {
-                return null;
-            }
-
+            var result = await action.SaveVersionedAsync(owner.SaveCamerasAsync(request, ct: ct));
             if (!result.Succeeded)
             {
-                ErrorMessage = result.ErrorMessage;
                 NotifyCamerasStatusChanged();
                 return null;
             }
 
             if (result.Reply?.Settings is null)
             {
-                var reloadStatus = await owner.Cameras.LoadAfterOwnSaveAsync(ct: ct);
-                if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
-                {
-                    return null;
-                }
-
+                var reloadStatus = await action.ReadAsync(owner.Cameras.LoadAfterOwnSaveAsync(ct: ct));
                 if (reloadStatus != ResourceLoadStatus.Loaded)
                 {
                     NotifyCamerasStatusChanged();
@@ -4310,11 +4138,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             BannerMessage = "Camera settings saved. Use Test to verify channels.";
             CameraDataChanged?.Invoke(this, EventArgs.Empty);
             return Cameras;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     public async Task<CameraTestReply?> TestCamerasAsync(CancellationToken ct = default)
@@ -4324,20 +4148,9 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return null;
         }
 
-        var targetPhone = GatePhone;
-        var session = _api.CurrentSessionIdentity;
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        return await RunGateActionAsync<CameraTestReply?>(null, async action =>
         {
-            var reply = await _api.TestCamerasAsync(targetPhone, null, ct);
-            if (!IsCurrentGateSession(targetPhone, session))
-            {
-                return null;
-            }
-
+            var reply = await action.ReadAsync(_api.TestCamerasAsync(action.Phone, null, ct));
             LastCameraTest = reply;
             var results = reply.Results ?? reply.Channels ?? [];
             var okCount = results.Count(r => r.Ok);
@@ -4355,20 +4168,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             }
 
             return reply;
-        }
-        catch (Exception ex)
-        {
-            if (IsCurrentGateSession(targetPhone, session))
-            {
-                ErrorMessage = ex.Message;
-            }
-
-            return null;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     public async Task<bool> DeleteCamerasAsync(CancellationToken ct = default)
@@ -4378,30 +4178,16 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return false;
         }
 
-        var owner = _activeResources;
-        var targetPhone = GatePhone;
-        var session = _api.CurrentSessionIdentity;
-
-        try
+        return await RunGateActionAsync(false, async action =>
         {
-            IsBusy = true;
-            ErrorMessage = null;
-            BannerMessage = null;
-
-            var result = await owner.DeleteCamerasAsync(ct: ct);
-            if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
-            {
-                return false;
-            }
-
+            var result = await action.SaveVersionedAsync(action.Gate.DeleteCamerasAsync(ct: ct));
             if (!result.Succeeded)
             {
-                ErrorMessage = result.ErrorMessage;
                 NotifyCamerasStatusChanged();
                 return false;
             }
 
-            if (!_resourcesAttached && owner.Cameras.Snapshot is { } deleted)
+            if (!_resourcesAttached && action.Gate.Cameras.Snapshot is { } deleted)
             {
                 ApplyCamerasSnapshot(deleted);
             }
@@ -4411,11 +4197,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             BannerMessage = "Camera settings removed. Saved snapshots were kept.";
             GateDataRefreshRequested?.Invoke(this, EventArgs.Empty);
             return true;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     public async Task<bool> DeleteAllSnapshotsAsync(CancellationToken ct = default)
@@ -4425,26 +4207,13 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return false;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        return await RunGateActionAsync(false, async action =>
         {
-            await _api.DeleteAllSnapshotsAsync(GatePhone, ct);
+            await action.SaveAsync(_api.DeleteAllSnapshotsAsync(action.Phone, ct));
             LastCameraTest = null;
             BannerMessage = "All saved camera snapshots deleted.";
             return true;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            return false;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     partial void OnPrefsChanged(GatePrefsDto? value)
@@ -4456,26 +4225,22 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(RepeatedDeniedWindowMinutes));
     }
 
-    private Task<bool> UpdatePrefsWithRevisionAsync(GatePrefsUpdate update, CancellationToken ct) =>
-        UpdatePrefsWithRevisionAsync(update, submittedTag: null, ct);
-
-    private async Task<bool> UpdatePrefsWithRevisionAsync(GatePrefsUpdate update, object? submittedTag, CancellationToken ct)
+    private async Task<bool> UpdatePrefsWithRevisionAsync(
+        GateAction action,
+        GatePrefsUpdate update,
+        object? submittedTag,
+        CancellationToken ct)
     {
-        var save = await _activeResources.SavePrefsAsync(update, _displayedPrefsRevision, submittedTag, ct);
-        if (save.Succeeded && !_resourcesAttached && _activeResources.Prefs.Snapshot is { } ps)
+        var save = await action.SaveVersionedAsync(
+            action.Gate.SavePrefsAsync(update, _displayedPrefsRevision, submittedTag, ct));
+        if (save.Succeeded && !_resourcesAttached && action.Gate.Prefs.Snapshot is { } ps)
         {
             ApplyPrefsSnapshot(ps);
         }
 
         OnPropertyChanged(nameof(PrefsLoadError));
         OnPropertyChanged(nameof(HasPrefsLoadError));
-        if (!save.Succeeded)
-        {
-            ErrorMessage = save.ErrorMessage;
-            return false;
-        }
-
-        return true;
+        return save.Succeeded;
     }
 
     public async Task<TestAlertReply?> SendTestAlertAsync(
@@ -4487,28 +4252,15 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return null;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        return await RunGateActionAsync<TestAlertReply?>(null, async action =>
         {
-            var reply = await _api.SendTestGateAlertAsync(GatePhone, category, ct);
+            var reply = await action.ReadAsync(_api.SendTestGateAlertAsync(action.Phone, category, ct));
             LastTestAlertResult = reply;
             BannerMessage = reply.Emailed > 0 || reply.Pushed > 0
                 ? $"Test alert sent (emailed {reply.Emailed}, pushed {reply.Pushed})."
                 : "Test alert triggered — no recipients matched this category.";
             return reply;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            return null;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     private void ApplyAlertSettingsFromPrefs(GatePrefsDto? prefs)
@@ -4565,28 +4317,15 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return null;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        return await RunGateActionAsync<CreateApiKeyResponse?>(null, async action =>
         {
-            var created = await _api.CreateApiKeyAsync(GatePhone, request, ct);
+            var created = await action.SaveAsync(_api.CreateApiKeyAsync(action.Phone, request, ct));
             LastCreatedApiKey = created;
-            var reply = await _api.GetApiKeysAsync(GatePhone, ct);
+            var reply = await action.ReadAsync(_api.GetApiKeysAsync(action.Phone, ct));
             ReplaceApiKeys(reply.ApiKeys);
             BannerMessage = $"API key \"{created.ApiKey.Name}\" created.";
             return created;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            return null;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     [RelayCommand]
@@ -4597,24 +4336,13 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunGateActionAsync(false, async action =>
         {
-            var reply = await _api.RevokeApiKeyAsync(GatePhone, id, ct);
+            var reply = await action.SaveAsync(_api.RevokeApiKeyAsync(action.Phone, id, ct));
             ReplaceApiKeys(reply.ApiKeys);
             BannerMessage = "API key revoked.";
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            return true;
+        });
     }
 
     public async Task<CreateWebhookResponse?> CreateWebhookAsync(
@@ -4627,31 +4355,18 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return null;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        return await RunGateActionAsync<CreateWebhookResponse?>(null, async action =>
         {
-            var created = await _api.CreateWebhookAsync(GatePhone, request, ct);
+            var created = await action.SaveAsync(_api.CreateWebhookAsync(action.Phone, request, ct));
             LastCreatedWebhook = created;
-            var reply = await TryApiCallAsync(() => _api.GetWebhooksAsync(GatePhone, ct), ct);
+            var reply = await action.ReadAsync(TryApiCallAsync(() => _api.GetWebhooksAsync(action.Phone, ct), ct));
             if (reply is not null)
             {
                 ReplaceWebhooks(reply);
             }
             BannerMessage = $"Webhook \"{request.Name}\" added.";
             return created;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            return null;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     [RelayCommand]
@@ -4662,25 +4377,13 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunGateActionAsync(false, async action =>
         {
-            await _api.DeleteWebhookAsync(GatePhone, id, ct);
+            await action.SaveAsync(_api.DeleteWebhookAsync(action.Phone, id, ct));
             ViewModelSyncHelper.SafeRemoveFirst(_syncLock, Webhooks, w => string.Equals(w.Id, id, StringComparison.Ordinal));
-
             BannerMessage = "Webhook deleted.";
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            return true;
+        });
     }
 
     [RelayCommand]
@@ -4691,13 +4394,9 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return null;
         }
 
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        return await RunGateActionAsync<WebhookTestReply?>(null, async action =>
         {
-            var reply = await _api.TestWebhookAsync(GatePhone, id, ct);
+            var reply = await action.ReadAsync(_api.TestWebhookAsync(action.Phone, id, ct));
             if (reply.Ok)
             {
                 BannerMessage = $"Test webhook delivered (HTTP {reply.Status}).";
@@ -4710,16 +4409,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             }
 
             return reply;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            return null;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     public Task<bool> UploadLogoAsync(
@@ -4790,11 +4480,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return false;
         }
 
-        LogoBusy = true;
-        LogoErrorMessage = null;
-        LogoStatusMessage = null;
-
-        try
+        return await RunLogoActionAsync(false, async action =>
         {
             var request = new LogoUploadRequest(
                 Convert.ToBase64String(bytes),
@@ -4803,7 +4489,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 hideSlug || string.IsNullOrEmpty(normalizedSlug) ? null : normalizedSlug,
                 normalizedSlot);
 
-            var reply = await _api.UploadGateLogoAsync(GatePhone, request, ct);
+            var reply = await action.SaveAsync(_api.UploadGateLogoAsync(action.Phone, request, ct));
             ApplyLogoReply(reply);
             LogoStatusMessage = normalizedSlot switch
             {
@@ -4815,16 +4501,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
             RaiseBrandingChanged();
             return true;
-        }
-        catch (Exception ex)
-        {
-            LogoErrorMessage = ex.Message;
-            return false;
-        }
-        finally
-        {
-            LogoBusy = false;
-        }
+        });
     }
 
     [RelayCommand]
@@ -4844,11 +4521,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return false;
         }
 
-        LogoBusy = true;
-        LogoErrorMessage = null;
-        LogoStatusMessage = null;
-
-        try
+        return await RunLogoActionAsync(false, async action =>
         {
             var shouldDeleteIconDark = !SeparateIconDarkVariant && !string.IsNullOrWhiteSpace(LogoDarkUrl);
             var shouldDeleteBannerDark = !SeparateBannerDarkVariant && !string.IsNullOrWhiteSpace(BannerDarkUrl);
@@ -4856,36 +4529,41 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             var request = new LogoSettingsRequest(
                 LogoMode,
                 hideSlug ? (string.IsNullOrEmpty(normalizedSlug) ? null : normalizedSlug) : normalizedSlug);
-            var reply = await _api.UpdateGateLogoSettingsAsync(GatePhone, request, ct);
-            ApplyLogoReply(reply, preserveExistingOnMissing: true);
-
-            if (shouldDeleteIconDark)
-            {
-                var delReply = await _api.DeleteGateLogoAsync(GatePhone, BrandSlots.IconDark, ct);
-                ApplyLogoReply(delReply);
-                SeparateIconDarkVariant = false;
-            }
-
-            if (shouldDeleteBannerDark)
-            {
-                var delReply = await _api.DeleteGateLogoAsync(GatePhone, BrandSlots.BannerDark, ct);
-                ApplyLogoReply(delReply);
-                SeparateBannerDarkVariant = false;
-            }
-
+            await action.SaveAsync(SaveAllAsync());
             LogoStatusMessage = "Branding settings saved.";
             RaiseBrandingChanged();
             return true;
-        }
-        catch (Exception ex)
-        {
-            LogoErrorMessage = ex.Message;
-            return false;
-        }
-        finally
-        {
-            LogoBusy = false;
-        }
+
+            async Task SaveAllAsync()
+            {
+                var reply = await _api.UpdateGateLogoSettingsAsync(action.Phone, request, ct);
+                if (action.IsCurrent)
+                {
+                    ApplyLogoReply(reply, preserveExistingOnMissing: true);
+                }
+
+                if (shouldDeleteIconDark)
+                {
+                    await DeleteSlotAsync(BrandSlots.IconDark, () => SeparateIconDarkVariant = false);
+                }
+
+                if (shouldDeleteBannerDark)
+                {
+                    await DeleteSlotAsync(BrandSlots.BannerDark, () => SeparateBannerDarkVariant = false);
+                }
+            }
+
+            async Task DeleteSlotAsync(string slot, Action clearVariant)
+            {
+                action.ThrowIfSignedOut();
+                var reply = await _api.DeleteGateLogoAsync(action.Phone, slot, ct);
+                if (action.IsCurrent)
+                {
+                    ApplyLogoReply(reply);
+                    clearVariant();
+                }
+            }
+        });
     }
 
     [RelayCommand]
@@ -4907,13 +4585,9 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return false;
         }
 
-        LogoBusy = true;
-        LogoErrorMessage = null;
-        LogoStatusMessage = null;
-
-        try
+        return await RunLogoActionAsync(false, async action =>
         {
-            var reply = await _api.DeleteGateLogoAsync(GatePhone, trimmedSlot, ct);
+            var reply = await action.SaveAsync(_api.DeleteGateLogoAsync(action.Phone, trimmedSlot, ct));
             if (trimmedSlot is null)
             {
                 LogoUrl = null;
@@ -4949,16 +4623,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
             RaiseBrandingChanged();
             return true;
-        }
-        catch (Exception ex)
-        {
-            LogoErrorMessage = ex.Message;
-            return false;
-        }
-        finally
-        {
-            LogoBusy = false;
-        }
+        });
     }
 
     private void ApplyLogoReply(
@@ -5006,22 +4671,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        SsoBusy = true;
-        SsoErrorMessage = null;
-
-        try
+        await RunSsoActionAsync(false, async action =>
         {
-            var reply = await _api.GetGateSsoProvidersAsync(GatePhone, ct);
-            ApplyGateSsoList(reply);
-        }
-        catch (Exception ex)
-        {
-            SsoErrorMessage = ex.Message;
-        }
-        finally
-        {
-            SsoBusy = false;
-        }
+            ApplyGateSsoList(await action.ReadAsync(_api.GetGateSsoProvidersAsync(action.Phone, ct)));
+            return true;
+        });
     }
 
     public async Task<GateSsoProviderDto?> SaveGateSsoProviderAsync(
@@ -5102,18 +4756,15 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             nativeGoogle: req.NativeGoogle,
             enabled: req.Enabled);
 
-        SsoBusy = true;
-        SsoErrorMessage = null;
         SsoStatusMessage = null;
-
-        try
+        return await RunSsoActionAsync<GateSsoProviderDto?>(null, async action =>
         {
             var isUpdate = !string.IsNullOrWhiteSpace(editId);
-            var reply = isUpdate
-                ? await _api.UpdateGateSsoProviderAsync(GatePhone, editId!.Trim(), normalizedReq, ct)
-                : await _api.CreateGateSsoProviderAsync(GatePhone, normalizedReq, ct);
+            var reply = await action.SaveAsync(isUpdate
+                ? _api.UpdateGateSsoProviderAsync(action.Phone, editId!.Trim(), normalizedReq, ct)
+                : _api.CreateGateSsoProviderAsync(action.Phone, normalizedReq, ct));
 
-            var refreshed = await TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+            var refreshed = await action.ReadAsync(TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(action.Phone, ct), ct));
             if (refreshed is not null)
             {
                 ApplyGateSsoList(refreshed);
@@ -5123,16 +4774,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 ? $"SSO provider \"{reply.Provider.Name}\" updated."
                 : $"SSO provider \"{reply.Provider.Name}\" created.";
             return reply.Provider;
-        }
-        catch (Exception ex)
-        {
-            SsoErrorMessage = ex.Message;
-            return null;
-        }
-        finally
-        {
-            SsoBusy = false;
-        }
+        });
     }
 
     public async Task<bool> DeleteGateSsoProviderAsync(string id, CancellationToken ct = default)
@@ -5143,18 +4785,15 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
 
         var trimmedId = id.Trim();
-        SsoBusy = true;
-        SsoErrorMessage = null;
         SsoStatusMessage = null;
-
-        try
+        return await RunSsoActionAsync(false, async action =>
         {
-            await _api.DeleteGateSsoProviderAsync(GatePhone, trimmedId, ct);
+            await action.SaveAsync(_api.DeleteGateSsoProviderAsync(action.Phone, trimmedId, ct));
             LastSsoTestResult = null;
 
-            var ssoTask = TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
-            var usersTask = TryApiCallAsync(() => _api.GetGateUsersAsync(GatePhone, ct), ct);
-            await Task.WhenAll(ssoTask, usersTask);
+            var ssoTask = TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(action.Phone, ct), ct);
+            var usersTask = TryApiCallAsync(() => _api.GetGateUsersAsync(action.Phone, ct), ct);
+            await action.ReadAsync(Task.WhenAll(ssoTask, usersTask));
 
             if (ssoTask.Result is not null)
             {
@@ -5168,16 +4807,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
             SsoStatusMessage = "SSO provider deleted.";
             return true;
-        }
-        catch (Exception ex)
-        {
-            SsoErrorMessage = ex.Message;
-            return false;
-        }
-        finally
-        {
-            SsoBusy = false;
-        }
+        });
     }
 
     public async Task<GateSsoTestReply?> TestGateSsoProviderAsync(string id, CancellationToken ct = default)
@@ -5188,16 +4818,13 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
 
         var trimmedId = id.Trim();
-        SsoBusy = true;
-        SsoErrorMessage = null;
         SsoStatusMessage = null;
-
-        try
+        return await RunSsoActionAsync<GateSsoTestReply?>(null, async action =>
         {
-            var reply = await _api.TestGateSsoProviderAsync(GatePhone, trimmedId, ct);
+            var reply = await action.ReadAsync(_api.TestGateSsoProviderAsync(action.Phone, trimmedId, ct));
             LastSsoTestResult = reply;
 
-            var refreshed = await TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+            var refreshed = await action.ReadAsync(TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(action.Phone, ct), ct));
             if (refreshed is not null)
             {
                 ApplyGateSsoList(refreshed);
@@ -5217,16 +4844,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             }
 
             return reply;
-        }
-        catch (Exception ex)
-        {
-            SsoErrorMessage = ex.Message;
-            return null;
-        }
-        finally
-        {
-            SsoBusy = false;
-        }
+        });
     }
 
     public async Task<GateSsoApplyAllReply?> ApplyAllGateSsoAsync(
@@ -5247,26 +4865,14 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return null;
         }
 
-        SsoBusy = true;
-        SsoErrorMessage = null;
         SsoStatusMessage = null;
-
-        try
+        return await RunSsoActionAsync<GateSsoApplyAllReply?>(null, async action =>
         {
-            var reply = await _api.ApplyAllGateSsoAsync(GatePhone, id.Trim(), normalizedMode, ct);
+            var reply = await action.SaveAsync(_api.ApplyAllGateSsoAsync(action.Phone, id.Trim(), normalizedMode, ct));
             ReplaceUsers(reply.Users);
             SsoStatusMessage = $"Applied SSO ({normalizedMode}) to {reply.UpdatedCount} staff user(s).";
             return reply;
-        }
-        catch (Exception ex)
-        {
-            SsoErrorMessage = ex.Message;
-            return null;
-        }
-        finally
-        {
-            SsoBusy = false;
-        }
+        });
     }
 
     private void ApplyGateSsoList(GateSsoListReply? reply)
@@ -5287,22 +4893,12 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return;
         }
 
-        DomainBusy = true;
-        DomainError = null;
-
-        try
+        await RunDomainActionAsync(false, async action =>
         {
-            GateDomain = await _api.GetGateDomainAsync(GatePhone, ct);
+            GateDomain = await action.ReadAsync(_api.GetGateDomainAsync(action.Phone, ct));
             DomainInput = GateDomain?.Domain?.Domain ?? string.Empty;
-        }
-        catch (Exception ex)
-        {
-            DomainError = ex.Message;
-        }
-        finally
-        {
-            DomainBusy = false;
-        }
+            return true;
+        });
     }
 
     public async Task<GateDomainReply?> SaveGateDomainAsync(string domain, CancellationToken ct = default)
@@ -5321,19 +4917,16 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
         var wasVerified = string.Equals(GateDomain?.Domain?.Status, "verified", StringComparison.OrdinalIgnoreCase);
 
-        DomainBusy = true;
-        DomainError = null;
         DomainStatusMessage = null;
-
-        try
+        return await RunDomainActionAsync<GateDomainReply?>(null, async action =>
         {
-            var reply = await _api.SetGateDomainAsync(GatePhone, normalized, ct);
+            var reply = await action.SaveAsync(_api.SetGateDomainAsync(action.Phone, normalized, ct));
             GateDomain = reply;
             DomainInput = reply.Domain?.Domain ?? normalized;
 
             if (wasVerified)
             {
-                var refreshedSso = await TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+                var refreshedSso = await action.ReadAsync(TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(action.Phone, ct), ct));
                 if (refreshedSso is not null)
                 {
                     ApplyGateSsoList(refreshedSso);
@@ -5343,16 +4936,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             var savedName = reply.Domain?.Domain ?? normalized;
             DomainStatusMessage = $"Saved {savedName}. Configure the DNS records below, then click Verify DNS.";
             return reply;
-        }
-        catch (Exception ex)
-        {
-            DomainError = ex.Message;
-            return null;
-        }
-        finally
-        {
-            DomainBusy = false;
-        }
+        });
     }
 
     public async Task<GateDomainVerifyReply?> VerifyGateDomainAsync(CancellationToken ct = default)
@@ -5362,13 +4946,10 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return null;
         }
 
-        DomainBusy = true;
-        DomainError = null;
         DomainStatusMessage = null;
-
-        try
+        return await RunDomainActionAsync<GateDomainVerifyReply?>(null, async action =>
         {
-            var reply = await _api.VerifyGateDomainAsync(GatePhone, ct);
+            var reply = await action.SaveAsync(_api.VerifyGateDomainAsync(action.Phone, ct), GetVerifyError);
             GateDomain = new GateDomainReply
             {
                 Enabled = reply.Enabled,
@@ -5380,7 +4961,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
 
             if (reply.Ok)
             {
-                var refreshedSso = await TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
+                var refreshedSso = await action.ReadAsync(TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(action.Phone, ct), ct));
                 if (refreshedSso is not null)
                 {
                     ApplyGateSsoList(refreshedSso);
@@ -5391,25 +4972,26 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                     ? "Custom domain verified. HTTPS is now active."
                     : $"{verifiedName} verified. HTTPS is now active.";
             }
-            else
-            {
-                DomainError = !string.IsNullOrWhiteSpace(reply.Error)
-                    ? reply.Error
-                    : !string.IsNullOrWhiteSpace(reply.Domain?.LastError)
-                        ? reply.Domain.LastError
-                        : "DNS verification failed. Check your DNS records and try again.";
-            }
 
             return reply;
-        }
-        catch (Exception ex)
+        });
+
+        // A failed DNS check is a normal reply with ok false.
+        static string? GetVerifyError(GateDomainVerifyReply reply)
         {
-            DomainError = ex.Message;
-            return null;
-        }
-        finally
-        {
-            DomainBusy = false;
+            if (reply.Ok)
+            {
+                return null;
+            }
+
+            if (!string.IsNullOrWhiteSpace(reply.Error))
+            {
+                return reply.Error;
+            }
+
+            return !string.IsNullOrWhiteSpace(reply.Domain?.LastError)
+                ? reply.Domain.LastError
+                : "DNS verification failed. Check your DNS records and try again.";
         }
     }
 
@@ -5420,17 +5002,14 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return false;
         }
 
-        DomainBusy = true;
-        DomainError = null;
         DomainStatusMessage = null;
-
-        try
+        return await RunDomainActionAsync(false, async action =>
         {
-            await _api.DeleteGateDomainAsync(GatePhone, ct);
+            await action.SaveAsync(_api.DeleteGateDomainAsync(action.Phone, ct));
 
-            var domainTask = TryApiCallAsync(() => _api.GetGateDomainAsync(GatePhone, ct), ct);
-            var ssoTask = TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(GatePhone, ct), ct);
-            await Task.WhenAll(domainTask, ssoTask);
+            var domainTask = TryApiCallAsync(() => _api.GetGateDomainAsync(action.Phone, ct), ct);
+            var ssoTask = TryApiCallAsync(() => _api.GetGateSsoProvidersAsync(action.Phone, ct), ct);
+            await action.ReadAsync(Task.WhenAll(domainTask, ssoTask));
 
             if (domainTask.Result is not null)
             {
@@ -5455,16 +5034,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             DomainInput = GateDomain?.Domain?.Domain ?? string.Empty;
             DomainStatusMessage = "Custom domain removed.";
             return true;
-        }
-        catch (Exception ex)
-        {
-            DomainError = ex.Message;
-            return false;
-        }
-        finally
-        {
-            DomainBusy = false;
-        }
+        });
     }
 
     // --- Per-Gate Outbound Email ---
@@ -5717,32 +5287,16 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         }
 
         var request = new UpdateGateEmailRequest(mode, fromName, replyTo, smtpRequest);
-
-        var owner = _activeResources;
-        var targetPhone = GatePhone;
-        var session = _api.CurrentSessionIdentity;
-
-        try
+        return await RunEmailActionAsync<GateEmailSettingsReply?>(null, busy => EmailBusy = busy, async action =>
         {
-            EmailBusy = true;
-            EmailStatusMessage = null;
-            EmailStatusIsError = false;
-
-            var result = await owner.SaveGateEmailAsync(request, ct: ct);
-            if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
-            {
-                return null;
-            }
-
+            var result = await action.SaveVersionedAsync(action.Gate.SaveGateEmailAsync(request, ct: ct));
             if (!result.Succeeded || result.Reply is not { } reply)
             {
-                EmailStatusIsError = true;
-                EmailStatusMessage = result.ErrorMessage;
                 NotifyGateEmailStatusChanged();
                 return null;
             }
 
-            if (!_resourcesAttached && owner.GateEmail.Snapshot is { } saved)
+            if (!_resourcesAttached && action.Gate.GateEmail.Snapshot is { } saved)
             {
                 ApplyGateEmailSnapshot(saved);
             }
@@ -5753,11 +5307,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
                 ? "Custom SMTP settings saved."
                 : "Outbound email settings saved.";
             return reply;
-        }
-        finally
-        {
-            EmailBusy = false;
-        }
+        });
     }
 
     [RelayCommand]
@@ -5782,20 +5332,9 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return null;
         }
 
-        var targetPhone = GatePhone;
-        var session = _api.CurrentSessionIdentity;
-        EmailTestBusy = true;
-        EmailStatusMessage = null;
-        EmailStatusIsError = false;
-
-        try
+        return await RunEmailActionAsync<GateEmailTestReply?>(null, busy => EmailTestBusy = busy, async action =>
         {
-            var reply = await _api.TestGateEmailAsync(targetPhone, ct);
-            if (!IsCurrentGateSession(targetPhone, session))
-            {
-                return null;
-            }
-
+            var reply = await action.ReadAsync(_api.TestGateEmailAsync(action.Phone, ct));
             if (reply.Ok)
             {
                 if (!string.IsNullOrWhiteSpace(reply.TestedAt))
@@ -5821,21 +5360,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             }
 
             return reply;
-        }
-        catch (Exception ex)
-        {
-            if (IsCurrentGateSession(targetPhone, session))
-            {
-                EmailStatusIsError = true;
-                EmailStatusMessage = ex.Message;
-            }
-
-            return null;
-        }
-        finally
-        {
-            EmailTestBusy = false;
-        }
+        });
     }
 
     [RelayCommand]
@@ -5846,38 +5371,19 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return false;
         }
 
-        var owner = _activeResources;
-        var targetPhone = GatePhone;
-        var session = _api.CurrentSessionIdentity;
-
-        try
+        return await RunEmailActionAsync(false, busy => EmailBusy = busy, async action =>
         {
-            EmailBusy = true;
-            EmailStatusMessage = null;
-            EmailStatusIsError = false;
-
-            var result = await owner.ResetGateEmailAsync(ct: ct);
-            if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
-            {
-                return false;
-            }
-
+            var owner = action.Gate;
+            var result = await action.SaveVersionedAsync(owner.ResetGateEmailAsync(ct: ct));
             if (!result.Succeeded || result.Reply is not { } reply)
             {
-                EmailStatusIsError = true;
-                EmailStatusMessage = result.ErrorMessage;
                 NotifyGateEmailStatusChanged();
                 return false;
             }
 
             if (reply.Email is null)
             {
-                var reloadStatus = await owner.GateEmail.LoadAfterOwnSaveAsync(ct: ct);
-                if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
-                {
-                    return false;
-                }
-
+                var reloadStatus = await action.ReadAsync(owner.GateEmail.LoadAfterOwnSaveAsync(ct: ct));
                 if (reloadStatus != ResourceLoadStatus.Loaded)
                 {
                     NotifyGateEmailStatusChanged();
@@ -5899,11 +5405,7 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             EmailStatusIsError = false;
             EmailStatusMessage = "Outbound email reset to platform default.";
             return reply.Ok;
-        }
-        finally
-        {
-            EmailBusy = false;
-        }
+        });
     }
 
     private static bool IsValidSsoIssuerUri(string? value)
@@ -5931,23 +5433,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             return false;
         }
 
-        var owner = _activeResources;
-        var targetPhone = GatePhone;
-        var session = _api.CurrentSessionIdentity;
-        IsBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        // The data is gone even if the user has left, so only a new sign-in makes this false.
+        var deleted = false;
+        await RunGateActionAsync(false, async action =>
         {
-            await _api.DeleteGateDataAsync(targetPhone, ct);
-            owner.Cameras.Reset(targetPhone);
-            owner.GateEmail.Reset(targetPhone);
-            if (!ReferenceEquals(_activeResources, owner) || !IsCurrentGateSession(targetPhone, session))
-            {
-                return true;
-            }
-
+            await action.SaveAsync(DeleteAndResetAsync(action));
             _loadScope.CancelActive();
             IsLoading = false;
             _loadedGatePhone = null;
@@ -5959,19 +5449,16 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             NotifyGateEmailStatusChanged();
             BannerMessage = "Local gate data deleted.";
             return true;
-        }
-        catch (Exception ex)
-        {
-            if (ReferenceEquals(_activeResources, owner) && IsCurrentGateSession(targetPhone, session))
-            {
-                ErrorMessage = ex.Message;
-            }
+        });
+        return deleted;
 
-            return false;
-        }
-        finally
+        async Task DeleteAndResetAsync(GateAction action)
         {
-            IsBusy = false;
+            var gate = action.Gate;
+            await _api.DeleteGateDataAsync(gate.GatePhone, ct);
+            deleted = action.IsSignedIn;
+            gate.Cameras.Reset(gate.GatePhone);
+            gate.GateEmail.Reset(gate.GatePhone);
         }
     }
 
@@ -5979,17 +5466,11 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
         ViewModelSyncHelper.SafeReplace(_syncLock, GateUsers, users);
 
     private async Task HandlePendingShareInviteAsync(
-        string targetPhone,
-        (string? ServerUrl, string? Token) session,
+        GateAction action,
         GateShareInvite? createdInvite,
         CancellationToken ct)
     {
-        var invitesReply = await TryApiCallAsync(() => _api.ListGateShareInvitesAsync(targetPhone, ct), ct);
-        if (!IsCurrentGateSession(targetPhone, session))
-        {
-            return;
-        }
-
+        var invitesReply = await action.ReadAsync(TryApiCallAsync(() => _api.ListGateShareInvitesAsync(action.Phone, ct), ct));
         if (invitesReply is not null)
         {
             ReplacePendingShareInvites(invitesReply.Invites);

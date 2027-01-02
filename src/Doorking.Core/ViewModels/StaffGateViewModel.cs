@@ -82,6 +82,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _sseClient = sseClient ?? throw new ArgumentNullException(nameof(sseClient));
         _resources = resources ?? new GateResourceRegistry(api);
+        _page = new GatePageSession(_resources);
         _activeResources = _resources.ForGate(string.Empty);
         _syncContext = SynchronizationContext.Current;
         AttachResourceEvents();
@@ -95,6 +96,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
         RelaysCheckedAt = string.Empty;
     }
 
+    private readonly GatePageSession _page;
     private GateResources _activeResources;
     private bool _resourcesAttached;
     private string? _displayedPrefsRevision;
@@ -126,10 +128,28 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     private void OnResourcesCleared(object? sender, EventArgs e) =>
         ViewModelSyncHelper.PostToContext(_syncContext, () =>
         {
-            _displayedPrefsRevision = null;
+            BeginPageSession();
             AttachResources(_resources.ForGate(GatePhone));
             Prefs = null;
         });
+
+    // Edits still running for an earlier gate or sign-in no longer touch this page, so their busy state ends here.
+    private void BeginPageSession()
+    {
+        _page.Restart();
+        _displayedPrefsRevision = null;
+        IsEditBusy = false;
+        IsRelaysBusy = false;
+        ErrorMessage = null;
+        BannerMessage = null;
+    }
+
+    private Task<T> RunEditAsync<T>(T whenStopped, Func<GateAction, Task<T>> edit)
+    {
+        ErrorMessage = null;
+        BannerMessage = null;
+        return _page.RunAsync(_activeResources, busy => IsEditBusy = busy, error => ErrorMessage = error, whenStopped, edit);
+    }
 
     private void AttachResources(GateResources next)
     {
@@ -152,7 +172,7 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
     partial void OnGatePhoneChanged(string value)
     {
-        _displayedPrefsRevision = null;
+        BeginPageSession();
         AttachResources(_resources.ForGate(value));
         if (_activeResources.Prefs.Snapshot is { } currentPrefs)
         {
@@ -1017,27 +1037,16 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return;
         }
 
-        IsEditBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunEditAsync(false, async action =>
         {
             var payload = SanitizeResidentEditForCapabilities(request, existing: null);
-            await _api.AddResidentAsync(GatePhone, payload, ct);
+            await action.SaveAsync(_api.AddResidentAsync(action.Phone, payload, ct));
             BannerMessage = string.Equals(payload.Type, "Vendor", StringComparison.OrdinalIgnoreCase)
                 ? "Vendor added to working copy."
                 : "Resident added to working copy.";
-            await RefreshResidentsAsync(ct);
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsEditBusy = false;
-        }
+            await action.ReadAsync(RefreshResidentsAsync(ct));
+            return true;
+        });
     }
 
     public async Task UpdateResidentAsync(
@@ -1052,27 +1061,16 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return;
         }
 
-        IsEditBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunEditAsync(false, async action =>
         {
             var existing = Snapshot(Residents).FirstOrDefault(r =>
                 string.Equals(r.DirectoryCode, directoryCode, StringComparison.OrdinalIgnoreCase));
             var payload = SanitizeResidentEditForCapabilities(request, existing);
-            await _api.UpdateResidentAsync(GatePhone, directoryCode, payload, ct);
+            await action.SaveAsync(_api.UpdateResidentAsync(action.Phone, directoryCode, payload, ct));
             BannerMessage = $"Updated #{directoryCode} in working copy.";
-            await RefreshResidentsAsync(ct);
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsEditBusy = false;
-        }
+            await action.ReadAsync(RefreshResidentsAsync(ct));
+            return true;
+        });
     }
 
     [RelayCommand]
@@ -1083,24 +1081,13 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return;
         }
 
-        IsEditBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunEditAsync(false, async action =>
         {
-            await _api.DeleteResidentAsync(GatePhone, directoryCode, ct);
+            await action.SaveAsync(_api.DeleteResidentAsync(action.Phone, directoryCode, ct));
             BannerMessage = $"Removed #{directoryCode} from working copy.";
-            await RefreshResidentsAsync(ct);
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsEditBusy = false;
-        }
+            await action.ReadAsync(RefreshResidentsAsync(ct));
+            return true;
+        });
     }
 
     public async Task<BulkResidentsReply?> BulkResidentsAsync(
@@ -1123,32 +1110,19 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        IsEditBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        return await RunEditAsync<BulkResidentsReply?>(null, async edit =>
         {
-            var reply = await _api.BulkResidentsAsync(
-                GatePhone,
+            var reply = await edit.SaveAsync(_api.BulkResidentsAsync(
+                edit.Phone,
                 new BulkResidentsRequest(action, codes, securityLevel),
-                ct);
+                ct));
             var affected = reply.Count > 0 ? reply.Count : Math.Max(reply.Updated, reply.Deleted);
             BannerMessage = string.Equals(action, "delete", StringComparison.OrdinalIgnoreCase)
                 ? $"Deleted {affected} entry(ies) from working copy."
                 : $"Updated {affected} entry(ies) in working copy.";
-            await RefreshResidentsAsync(ct);
+            await edit.ReadAsync(RefreshResidentsAsync(ct));
             return reply;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            return null;
-        }
-        finally
-        {
-            IsEditBusy = false;
-        }
+        });
     }
 
     // The server owns Tracker strike-time changes and their history.
@@ -1160,22 +1134,15 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return;
         }
 
-        IsRelaysBusy = true;
         ErrorMessage = null;
         BannerMessage = null;
-
-        try
+        var gateRes = _resources.ForGate(phone);
+        AttachResources(gateRes);
+        await _page.RunAsync(gateRes, busy => IsRelaysBusy = busy, error => ErrorMessage = error, ct: ct, whenStopped: false, body: async action =>
         {
-            var gateRes = _resources.ForGate(phone);
-            AttachResources(gateRes);
             if (!gateRes.Prefs.HasBaseline)
             {
-                await gateRes.Prefs.LoadAsync(ct);
-                if (GatePhone != phone)
-                {
-                    return;
-                }
-
+                await action.ReadAsync(gateRes.Prefs.LoadAsync(ct));
                 if (!_resourcesAttached && gateRes.Prefs.Snapshot is { } loadedSnap)
                 {
                     ApplyPrefsSnapshot(loadedSnap);
@@ -1186,12 +1153,8 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
                 ? new TrackerPrefsUpdate(Tracker1: enabled)
                 : new TrackerPrefsUpdate(Tracker2: enabled);
 
-            var save = await gateRes.SavePrefsAsync(new GatePrefsUpdate { Tracker = nextTracker }, _displayedPrefsRevision, ct: ct);
-            if (GatePhone != phone)
-            {
-                return;
-            }
-
+            var save = await action.SaveVersionedAsync(
+                gateRes.SavePrefsAsync(new GatePrefsUpdate { Tracker = nextTracker }, _displayedPrefsRevision, ct: ct));
             if (!_resourcesAttached && gateRes.Prefs.Snapshot is { } latestSnap)
             {
                 ApplyPrefsSnapshot(latestSnap);
@@ -1199,24 +1162,17 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
 
             if (!save.Succeeded)
             {
-                ErrorMessage = save.ErrorMessage;
-                return;
+                return false;
             }
+
             BannerMessage = enabled
                 ? $"Tracker {trackerIndex} enabled. Review Send Preview for any relay time changes before sending."
                 : $"Tracker {trackerIndex} disabled. Review Send Preview for any relay time changes before sending.";
 
             // The shell reloads the gate and every open page, so they all get the new openable relays.
             GateInfoRefreshRequested?.Invoke(this, EventArgs.Empty);
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsRelaysBusy = false;
-        }
+            return true;
+        });
     }
 
     [RelayCommand]
@@ -1505,25 +1461,19 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task ResetWorkingCopyAsync(CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(GatePhone))
+        if (IsEditBusy || string.IsNullOrWhiteSpace(GatePhone))
         {
             return;
         }
 
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunEditAsync(false, async action =>
         {
-            await _api.ResetWorkingCopyAsync(GatePhone, ct);
+            await action.SaveAsync(_api.ResetWorkingCopyAsync(action.Phone, ct));
             SendPreview = null;
             BannerMessage = "Working copy reset to last gate pull.";
-            await RefreshResidentsAsync(ct);
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
+            await action.ReadAsync(RefreshResidentsAsync(ct));
+            return true;
+        });
     }
 
     [RelayCommand]
@@ -1680,26 +1630,15 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return;
         }
 
-        IsEditBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunEditAsync(false, async action =>
         {
-            await _api.SaveResidentNoteAsync(GatePhone, directoryCode, note ?? string.Empty, ct);
+            await action.SaveAsync(_api.SaveResidentNoteAsync(action.Phone, directoryCode, note ?? string.Empty, ct));
             BannerMessage = string.IsNullOrWhiteSpace(note)
                 ? $"Cleared note for #{directoryCode}."
                 : $"Saved note for #{directoryCode}.";
-            await RefreshResidentsAsync(ct);
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsEditBusy = false;
-        }
+            await action.ReadAsync(RefreshResidentsAsync(ct));
+            return true;
+        });
     }
 
     public IReadOnlyList<TransactionRowDto> GetRecentTransactionsForResident(
@@ -1772,29 +1711,18 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return;
         }
 
-        IsEditBusy = true;
-        ErrorMessage = null;
-        BannerMessage = null;
-
-        try
+        await RunEditAsync(false, async action =>
         {
-            await _api.DecideConflictAsync(
-                GatePhone,
+            await action.SaveAsync(_api.DecideConflictAsync(
+                action.Phone,
                 new ConflictDecisionRequest(conflict.Kind, conflict.Key, choice),
-                ct);
+                ct));
             BannerMessage = string.Equals(choice, "gate", StringComparison.OrdinalIgnoreCase)
                 ? $"Accepted gate value for {conflict.Label}."
                 : $"Kept working copy value for {conflict.Label}.";
-            await RefreshResidentsAsync(ct);
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsEditBusy = false;
-        }
+            await action.ReadAsync(RefreshResidentsAsync(ct));
+            return true;
+        });
     }
 
     public async Task<ResidentImportReply?> ImportResidentsCsvAsync(
@@ -1817,30 +1745,22 @@ public sealed partial class StaffGateViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        IsEditBusy = true;
-        try
+        return await RunEditAsync<ResidentImportReply?>(null, async action =>
         {
-            var reply = await _api.ImportResidentsAsync(
-                GatePhone,
+            var import = _api.ImportResidentsAsync(
+                action.Phone,
                 new ResidentImportRequest(parsedRows, dryRun ? true : null),
                 ct);
-            if (!dryRun)
+            if (dryRun)
             {
-                BannerMessage = $"Imported {reply.Added} added, {reply.Updated} updated.";
-                await RefreshResidentsAsync(ct);
+                return await action.ReadAsync(import);
             }
 
+            var reply = await action.SaveAsync(import);
+            BannerMessage = $"Imported {reply.Added} added, {reply.Updated} updated.";
+            await action.ReadAsync(RefreshResidentsAsync(ct));
             return reply;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            return null;
-        }
-        finally
-        {
-            IsEditBusy = false;
-        }
+        });
     }
 
     public string ExportResidentsCsv() => CsvResidentExporter.Export(Snapshot(Residents), IsSeries1812);

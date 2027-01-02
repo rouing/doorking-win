@@ -267,6 +267,30 @@ public sealed class GateResourceRegistry
     /// <summary>Raised after all cached gate resources are invalidated and cleared.</summary>
     public event EventHandler? Cleared;
 
+    /// <summary>Raised when a change failed after the user left its gate, so only the app can still show the error.</summary>
+    public event EventHandler<UnseenGateFailure>? ChangeFailedUnseen;
+
+    internal (string? ServerUrl, string? Token) CurrentSessionIdentity => _api.CurrentSessionIdentity;
+
+    /// <summary>Changes each time the user opens a gate or leaves its page. Opening the same gate again counts too.</summary>
+    public int GateView { get; private set; }
+
+    /// <summary>Called by the shell when the user opens a gate or leaves its page.</summary>
+    public void BeginGateView() => GateView++;
+
+    internal void ReportUnseenFailure(GateResources gate, string error) =>
+        ChangeFailedUnseen?.Invoke(this, new UnseenGateFailure(gate, error));
+
+    /// <summary>False once sign-out has removed these resources. They then belong to an earlier user.</summary>
+    public bool IsRegistered(GateResources gate)
+    {
+        ArgumentNullException.ThrowIfNull(gate);
+        lock (_lock)
+        {
+            return _byPhone.TryGetValue(gate.GatePhone, out var registered) && ReferenceEquals(registered, gate);
+        }
+    }
+
     public GateResources ForGate(string phone)
     {
         var key = phone ?? string.Empty;

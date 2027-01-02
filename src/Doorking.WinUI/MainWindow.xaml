@@ -66,6 +66,17 @@
                 Closed="OnShellErrorBarClosed" />
 
             <InfoBar
+                x:Name="ShellFailedChangeBar"
+                AutomationProperties.AutomationId="ShellFailedChangeBar"
+                Margin="16,4,16,8"
+                Severity="Warning"
+                IsClosable="True"
+                Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasShellFailedChange), Mode=OneWay}"
+                IsOpen="{x:Bind HasShellFailedChange, Mode=OneWay}"
+                Message="{x:Bind ShellFailedChangeMessage, Mode=OneWay}"
+                Closed="OnShellFailedChangeBarClosed" />
+
+            <InfoBar
                 x:Name="ShellNoticeBar"
                 Margin="16,4,16,8"
                 Severity="Informational"

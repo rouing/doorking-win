@@ -199,7 +199,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
-    public event EventHandler? GateDataDeleted;
+    /// <summary>Raised with the gate's phone number after its data was deleted.</summary>
+    public event EventHandler<string>? GateDataDeleted;
     public event EventHandler? GateDataRefreshRequested;
 
     public event EventHandler? CameraDataChanged;
