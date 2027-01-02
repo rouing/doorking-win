@@ -27,7 +27,6 @@ public sealed partial class BridgeAdminDialog : UserControl
     private readonly BridgeAdminTab _initialTab;
     private readonly Dictionary<string, NumberBox> _radioBoxes = new(StringComparer.Ordinal);
     private bool _syncing;
-    private bool _registrationRunning;
 
     public BridgeAdminDialog(
         string gatePhone,
@@ -63,7 +62,7 @@ public sealed partial class BridgeAdminDialog : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        // Overlay closed: stop config/trial, ota/status and post-OTA reconnect polling.
+        // Overlay closed: stop ota/status and post-OTA reconnect polling. The app shows changes that fail from here on.
         Vm.PropertyChanged -= OnVmPropertyChanged;
         Vm.StatusSynced = null;
         Vm.Dispose();
@@ -133,7 +132,7 @@ public sealed partial class BridgeAdminDialog : UserControl
                 return;
             }
 
-            await RunRegistrationAsync(() => _settings.IdentifyBridgeAsync(bridge, showInList: false), closeOnSuccess: false);
+            await RunRegistrationAsync(() => _settings.IdentifyBridgeAsync(bridge, showInList: false), isChange: false);
         }, "BridgeAdminDialog.OnIdentifyClick");
 
     private void OnRevokeClick(object sender, RoutedEventArgs e) =>
@@ -149,7 +148,7 @@ public sealed partial class BridgeAdminDialog : UserControl
                 return;
             }
 
-            await RunRegistrationAsync(() => _settings.RevokeBridgeAsync(bridge, showInList: false), closeOnSuccess: true);
+            await RunRegistrationAsync(() => _settings.RevokeBridgeAsync(bridge, showInList: false), isChange: true);
         }, "BridgeAdminDialog.OnRevokeClick");
 
     private void OnForgetClick(object sender, RoutedEventArgs e) =>
@@ -165,7 +164,7 @@ public sealed partial class BridgeAdminDialog : UserControl
                 return;
             }
 
-            await RunRegistrationAsync(() => _settings.ForgetBridgeAsync(bridge, showInList: false), closeOnSuccess: true);
+            await RunRegistrationAsync(() => _settings.ForgetBridgeAsync(bridge, showInList: false), isChange: true);
         }, "BridgeAdminDialog.OnForgetClick");
 
     // --- Logs ----------------------------------------------------------------------------------------------------
@@ -735,34 +734,12 @@ public sealed partial class BridgeAdminDialog : UserControl
     }
 
     // Overlay actions report their own result and never close this panel on a skipped or failed request.
-    private async Task RunRegistrationAsync(Func<Task<BridgeActionOutcome>> operation, bool closeOnSuccess)
+    private async Task RunRegistrationAsync(Func<Task<BridgeActionOutcome>> operation, bool isChange)
     {
-        if (_registrationRunning)
+        var result = await Vm.RunRegistrationAsync(operation, isChange);
+        if (result is { Succeeded: true } && isChange)
         {
-            SetFeedback(BridgeFeedbackSeverity.Warning, "Wait for the current bridge action to finish.");
-            return;
-        }
-
-        _registrationRunning = true;
-        try
-        {
-            var result = await operation();
-            if (!IsLoaded)
-            {
-                return;
-            }
-
-            if (result.Succeeded && closeOnSuccess)
-            {
-                _overlay.Close();
-                return;
-            }
-
-            SetFeedback(result.Succeeded ? BridgeFeedbackSeverity.Success : BridgeFeedbackSeverity.Error, result.Message);
-        }
-        finally
-        {
-            _registrationRunning = false;
+            _overlay.Close();
         }
     }
 

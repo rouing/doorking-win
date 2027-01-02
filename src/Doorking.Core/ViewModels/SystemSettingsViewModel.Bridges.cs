@@ -375,7 +375,8 @@ public sealed partial class SystemSettingsViewModel
                 false,
                 async action =>
                 {
-                    await (isChange ? action.SaveAsync(RunLockedAsync(action)) : action.ReadAsync(RunLockedAsync(action)));
+                    // The overlay also reports a failed change, so it is not counted as one here.
+                    await (isChange && showInList ? action.SaveAsync(RunLockedAsync(action)) : action.ReadAsync(RunLockedAsync(action)));
                     Report(outcome);
                     if (outcome.Succeeded && updateList is not null)
                     {
@@ -388,16 +389,8 @@ public sealed partial class SystemSettingsViewModel
                 ct);
             return outcome;
 
-            // The wait for the lock can outlast the sign-in, so that is checked once the lock is held.
             async Task<BridgeActionOutcome> RunLockedAsync(GateAction action) =>
-                outcome = await _bridgeLocks.WithLockAsync(
-                    bridgeId,
-                    token =>
-                    {
-                        action.ThrowIfSignedOut();
-                        return operation(phone, token);
-                    },
-                    ct);
+                outcome = await _bridgeLocks.WithLockAsync(action, bridgeId, token => operation(phone, token), ct);
 
             BridgeActionOutcome Report(BridgeActionOutcome outcome)
             {
@@ -469,13 +462,7 @@ public sealed partial class SystemSettingsViewModel
             }
 
             var reply = await _bridgeLocks.WithLockAsync(
-                bridge.Id,
-                token =>
-                {
-                    action.ThrowIfSignedOut();
-                    return _api.StartBridgeOtaAsync(action.Phone, bridge.Id, releaseId, token);
-                },
-                ct);
+                action, bridge.Id, token => _api.StartBridgeOtaAsync(action.Phone, bridge.Id, releaseId, token), ct);
             return reply.Version;
         }
     }

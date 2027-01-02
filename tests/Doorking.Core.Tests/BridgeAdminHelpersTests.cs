@@ -467,6 +467,7 @@ public sealed class BridgeAdminHelpersTests
             gate1.TrySetResult();
             await gate2.Task;
             lock (events) { events.Add("b1-1:end"); }
+            return true;
         });
 
         await gate1.Task;
@@ -475,18 +476,18 @@ public sealed class BridgeAdminHelpersTests
         var op2 = registry.WithLockAsync("b1", _ =>
         {
             lock (events) { events.Add("b1-2:run"); }
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         });
 
         await registry.WithLockAsync("b2", _ =>
         {
             lock (events) { events.Add("b2:run"); }
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         });
 
         // Cancelled waiter throws OperationCanceledException without waiting for gate2.
         using var cts = new CancellationTokenSource();
-        var cancelledWait = registry.WithLockAsync("b1", _ => Task.CompletedTask, cts.Token);
+        var cancelledWait = registry.WithLockAsync("b1", _ => Task.FromResult(true), cts.Token);
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelledWait);
 

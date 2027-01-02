@@ -1505,6 +1505,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             ActiveGate = null;
             ErrorMessage = "Your session expired. Please sign in again.";
             CurrentScreen = AppScreen.SignIn;
+            IsBusy = false; // The navigation this one replaced no longer does.
         });
     }
 
@@ -1518,6 +1519,7 @@ public sealed partial class AppShellViewModel : ObservableObject, IDisposable
             ClearGateResources();
             ActiveGate = null;
             CurrentScreen = AppScreen.ForcedPasswordChange;
+            IsBusy = false; // The navigation this one replaced no longer does.
         });
     }
 

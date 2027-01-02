@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Doorking.Core.Domain;
 using Doorking.Core.Models;
 using Doorking.Core.Network;
 
@@ -1004,19 +1005,22 @@ public sealed class BridgeAdminLockRegistry : IDisposable
         }
     }
 
-    public async Task WithLockAsync(string bridgeId, Func<CancellationToken, Task> action, CancellationToken ct = default)
+    /// <summary>
+    /// Sends one request of <paramref name="action"/> while holding the lock. The wait can outlast the sign-in, so that is
+    /// checked once the lock is held.
+    /// </summary>
+    public Task<T> WithLockAsync<T>(GateAction action, string bridgeId, Func<CancellationToken, Task<T>> request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(action);
-        var sem = SemaphoreFor(bridgeId);
-        await sem.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            await action(ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            sem.Release();
-        }
+        ArgumentNullException.ThrowIfNull(request);
+        return WithLockAsync(
+            bridgeId,
+            token =>
+            {
+                action.ThrowIfSignedOut();
+                return request(token);
+            },
+            ct);
     }
 
     public void Dispose()

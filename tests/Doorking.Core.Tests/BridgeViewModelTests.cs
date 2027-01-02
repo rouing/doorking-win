@@ -233,6 +233,7 @@ public sealed class BridgeViewModelTests
         {
             held.TrySetResult();
             await holdGate.Task;
+            return true;
         });
         await held.Task.WaitAsync(timeout);
 

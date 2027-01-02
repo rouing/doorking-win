@@ -65,7 +65,6 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
     };
 
     private readonly ISessionStore _sessionStore;
-    private int _clearingSession;
 
     public DoorkingAuthHandler(ISessionStore sessionStore, IStepUpCoordinator? stepUpCoordinator = null)
     {
@@ -184,7 +183,12 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
             var errorBody = await TryReadApiErrorAsync(response, cancellationToken).ConfigureAwait(false);
             if (errorBody?.MustChangePassword == true)
             {
-                MustChangePasswordRequired?.Invoke(this, EventArgs.Empty);
+                // A late reply to an earlier sign-in says nothing about the current one.
+                if (request.Headers.Authorization?.Parameter == _sessionStore.Current.Token)
+                {
+                    MustChangePasswordRequired?.Invoke(this, EventArgs.Empty);
+                }
+
                 return response;
             }
 
@@ -219,24 +223,26 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
         return response;
     }
 
-    private async Task HandleUnauthorizedAsync(CancellationToken cancellationToken)
+    // Ends only the sign-in that sent the request. A late reply must not sign out the next user.
+    private async Task HandleUnauthorizedAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        if (Interlocked.CompareExchange(ref _clearingSession, 1, 0) != 0)
+        var token = request.Headers.Authorization?.Parameter;
+        if (string.IsNullOrWhiteSpace(token) || _sessionStore.Current.Token != token)
         {
             return;
         }
 
-        try
-        {
-            if (_sessionStore.Current.HasToken)
+        var cleared = false;
+        await _sessionStore.UpdateAsync(
+            current =>
             {
-                await _sessionStore.ClearAuthAsync(cancellationToken).ConfigureAwait(false);
-                SessionExpired?.Invoke(this, EventArgs.Empty);
-            }
-        }
-        finally
+                cleared = current.Token == token;
+                return cleared ? current.WithoutAuth() : current;
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (cleared)
         {
-            Volatile.Write(ref _clearingSession, 0);
+            SessionExpired?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -252,7 +258,7 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
             var unboundedResponse = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (clearAuthOnUnauthorized && unboundedResponse.StatusCode == HttpStatusCode.Unauthorized)
             {
-                await HandleUnauthorizedAsync(cancellationToken).ConfigureAwait(false);
+                await HandleUnauthorizedAsync(request, cancellationToken).ConfigureAwait(false);
             }
 
             return unboundedResponse;
@@ -267,7 +273,7 @@ public sealed class DoorkingAuthHandler : DelegatingHandler
             if (clearAuthOnUnauthorized && response.StatusCode == HttpStatusCode.Unauthorized)
             {
                 // Clear auth before buffering so a stalled or broken 401 body cannot keep an expired session alive.
-                await HandleUnauthorizedAsync(cancellationToken).ConfigureAwait(false);
+                await HandleUnauthorizedAsync(request, cancellationToken).ConfigureAwait(false);
             }
 
             if (!streamResponse || !response.IsSuccessStatusCode)

@@ -409,6 +409,214 @@ public sealed class GatePageSessionTests
         Assert.Equal(!signInChanges, await delete);
     }
 
+    public static TheoryData<string> BridgePanelChanges =>
+    [
+        "config", "bluetooth", "clock", "log level", "coredump", "restart", "radio", "radio settings", "radio command", "radio recovery",
+        "firmware upload", "firmware start", "firmware abort", "revoke", "forget",
+    ];
+
+    [Theory]
+    [MemberData(nameof(BridgePanelChanges))]
+    public async Task BridgePanelChangeFailingAfterThePanelIsClosed_IsShownByTheApp(string kind)
+    {
+        using var app = new TestApp();
+        var change = app.StartBridgePanelChange(kind);
+
+        app.BridgePanel.Dispose();
+        app.FailChange("Bridge said no.");
+        await change;
+
+        Assert.StartsWith(
+            $"Your change to Main Gate ({GatePickerItem.FormatPhoneNumber(PhoneA)}) may not have been saved.",
+            app.Shell.FailedChangeNotice,
+            StringComparison.Ordinal);
+        Assert.Single(app.Shell.FailedChangeNotice?.Split('\n') ?? []);
+        Assert.Contains("Bridge said no.", app.Shell.FailedChangeNotice, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(BridgePanelChanges))]
+    public async Task BridgePanelChangeFailingAfterGateIsClosed_IsShownOnce(string kind)
+    {
+        using var app = new TestApp();
+        var change = app.StartBridgePanelChange(kind);
+
+        app.BridgePanel.Dispose();
+        await app.Shell.CloseGateAsync();
+        app.FailChange("Bridge said no.");
+        await change;
+
+        Assert.Single(app.Shell.FailedChangeNotice?.Split('\n') ?? []);
+    }
+
+    [Theory]
+    [MemberData(nameof(BridgePanelChanges))]
+    public async Task BridgePanelChangeFailingWhileThePanelIsOpen_IsShownByThePanelOnly(string kind)
+    {
+        using var app = new TestApp();
+        var change = app.StartBridgePanelChange(kind);
+
+        app.FailChange("Bridge said no.");
+        await change;
+
+        Assert.Null(app.Shell.FailedChangeNotice);
+        Assert.Equal(BridgeFeedbackSeverity.Error, app.BridgePanel.FeedbackSeverity);
+        Assert.Contains("Bridge said no.", app.BridgePanel.FeedbackMessage, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("restart", """{"restarting":false}""")]
+    [InlineData("radio command", """{"ok":true,"results":[{"command":"AT+SF=7","reply":"ERROR","ok":false}]}""")]
+    [InlineData("radio settings", """{"ok":true,"results":[{"command":"AT+SF=7","reply":"ERROR","ok":false}]}""")]
+    [InlineData("radio recovery", """{"ok":false,"results":[]}""")]
+    public async Task BridgeRefusingAChangeAfterThePanelIsClosed_IsShownByTheApp(string kind, string reply)
+    {
+        using var app = new TestApp();
+        var change = app.StartBridgePanelChange(kind);
+
+        app.BridgePanel.Dispose();
+        app.CompleteChange(reply);
+        await change;
+
+        Assert.NotNull(app.Shell.FailedChangeNotice);
+    }
+
+    [Theory]
+    [InlineData("reverted", true, "The bridge reverted to its previous settings.")]
+    [InlineData("reverted", false, "The bridge reverted to its previous settings.")]
+    [InlineData("timed_out", false, "The bridge settings trial timed out.")]
+    [InlineData("none", false, "No confirmed settings trial was found.")]
+    [InlineData("pending", false, "Timed out waiting for bridge trial confirmation.")]
+    [InlineData("committed", true, null)]
+    [InlineData("committed", false, null)]
+    public async Task BridgeSettingsTrial_IsFollowedAfterThePanelIsClosed(string result, bool closedBeforeReply, string? notice)
+    {
+        using var app = new TestApp();
+        var nextPoll = new TaskCompletionSource();
+        app.BridgePanel.PollDelayAsync = (_, _) => nextPoll.Task;
+        app.BridgePanel.MaxTrialPolls = 2;
+        app.TrialJson = """{"status":"pending"}""";
+        var change = app.StartBridgePanelChange("config");
+        if (closedBeforeReply)
+        {
+            app.BridgePanel.Dispose();
+        }
+
+        app.CompleteChange("""{"trialId":"t1","trialSeconds":300,"restarting":true}""");
+        await change;
+        app.BridgePanel.Dispose();
+        app.TrialJson = $$"""{"status":"{{result}}","trialId":{{(result == "none" ? "null" : "\"t1\"")}}}""";
+        nextPoll.SetResult();
+        await app.BridgePanel.TrialPollingTask.WaitAsync(TimeSpan.FromSeconds(10));
+
+        if (notice is null)
+        {
+            Assert.Null(app.Shell.FailedChangeNotice);
+        }
+        else
+        {
+            Assert.Contains(notice, app.Shell.FailedChangeNotice, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"status":"reverted","trialId":"t2"}""", HttpStatusCode.OK)]
+    [InlineData("""{"error":"Not found."}""", HttpStatusCode.NotFound)]
+    [InlineData("""{"error":"This bridge was revoked.","code":"BRIDGE_REVOKED"}""", HttpStatusCode.Conflict)]
+    public async Task BridgeSettingsTrial_EndsQuietlyWhenItNoLongerMatters(string reply, HttpStatusCode code)
+    {
+        using var app = new TestApp();
+        var nextPoll = new TaskCompletionSource();
+        app.BridgePanel.PollDelayAsync = (_, _) => nextPoll.Task;
+        app.TrialJson = """{"status":"pending","trialId":"t1"}""";
+        var change = app.StartBridgePanelChange("config");
+        app.CompleteChange("""{"trialId":"t1","trialSeconds":300,"restarting":true}""");
+        await change;
+        app.BridgePanel.Dispose();
+
+        app.ReplyToAll = () => Json(reply, code);
+        var requests = app.Requests.Count;
+        nextPoll.SetResult();
+        await app.BridgePanel.TrialPollingTask.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(requests + 1, app.Requests.Count);
+        Assert.Null(app.BridgePanel.Trial);
+        Assert.Null(app.Shell.FailedChangeNotice);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, """{"error":"Sign in."}""")]
+    [InlineData(HttpStatusCode.Forbidden, """{"error":"Change it.","mustChangePassword":true}""")]
+    public async Task LateReplyToAnEarlierSignIn_LeavesTheCurrentOneAlone(HttpStatusCode code, string reply)
+    {
+        using var app = new TestApp();
+        app.Shell.CurrentScreen = AppScreen.StaffConsole;
+        var save = app.StartSave("preferences");
+        await app.SignInAsAsync("other-token");
+
+        app.CompleteChange(reply, code);
+        await save;
+
+        Assert.Equal("other-token", app.Token);
+        Assert.Equal(AppScreen.StaffConsole, app.Shell.CurrentScreen);
+    }
+
+    [Theory]
+    [InlineData(BridgeAdminTab.Status)]
+    [InlineData(BridgeAdminTab.Logs)]
+    [InlineData(BridgeAdminTab.Network)]
+    [InlineData(BridgeAdminTab.Device)]
+    public async Task BridgePanelReadWaitingForTheLock_IsNotSentAfterSignOut(BridgeAdminTab tab)
+    {
+        using var app = new TestApp();
+        var running = app.BridgeLocks.SemaphoreFor("b1");
+        await running.WaitAsync();
+        var load = app.BridgePanel.SelectTabAsync(tab);
+
+        await app.SignInAsAsync("other-token");
+        var requests = app.Requests.Count;
+        running.Release();
+        await load.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(requests, app.Requests.Count);
+    }
+
+    [Fact]
+    public async Task BridgeSettingsTrial_StopsAtSignOut()
+    {
+        using var app = new TestApp();
+        var nextPoll = new TaskCompletionSource();
+        app.BridgePanel.PollDelayAsync = (_, _) => nextPoll.Task;
+        app.TrialJson = """{"status":"pending"}""";
+        var change = app.StartBridgePanelChange("config");
+        app.CompleteChange("""{"trialId":"t1","trialSeconds":300,"restarting":true}""");
+        await change;
+        app.BridgePanel.Dispose();
+
+        await app.SignInAsAsync("other-token");
+        app.TrialJson = """{"status":"reverted"}""";
+        var requests = app.Requests.Count;
+        nextPoll.SetResult();
+        await app.BridgePanel.TrialPollingTask.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(requests, app.Requests.Count);
+        Assert.Null(app.Shell.FailedChangeNotice);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, """{"error":"Sign in."}""", AppScreen.SignIn)]
+    [InlineData(HttpStatusCode.Forbidden, """{"error":"Change it.","mustChangePassword":true}""", AppScreen.ForcedPasswordChange)]
+    public async Task SessionEndingWhileAGateOpens_LeavesTheAppReady(HttpStatusCode code, string reply, AppScreen screen)
+    {
+        using var app = new TestApp();
+        app.ReplyToAll = () => Json(reply, code);
+
+        await app.Shell.OpenGateAsync(Gate(PhoneB));
+
+        Assert.Equal(screen, app.Shell.CurrentScreen);
+        Assert.False(app.Shell.IsBusy);
+    }
+
     private static GateInfoDto Gate(string phone) => new() { PhoneNumber = phone, SiteName = "Main Gate", Role = "admin" };
 
     private static HttpResponseMessage Json(string json, HttpStatusCode code = HttpStatusCode.OK) =>
@@ -464,6 +672,9 @@ public sealed class GatePageSessionTests
                     Variants = [new GithubBridgeOtaVariant { BoardVariant = "p4-eth", Version = "2.0.0", AlreadyImported = true, ReleaseId = "r1" }],
                 },
             };
+            BridgePanel = new BridgeAdminViewModel(api, BridgeLocks, Registry);
+            BridgePanel.Initialize(PhoneA, new BridgeDeviceInfo { Id = "b1", BoardVariant = "p4-eth", Firmware = "1.0.0" });
+            BridgePanel.Config = new BridgeAdminConfig { Hostname = "bridge-old", ServerHost = "gate.example.com", Timezone = "UTC0" };
             Board = new BoardSettingsViewModel(api, Registry) { GatePhone = PhoneA };
             Staff = new StaffGateViewModel(api, new GateSseClient(_sseHttp, _store), Registry) { GatePhone = PhoneA };
             Schedules = new SchedulesViewModel(api, Registry) { GatePhone = PhoneA };
@@ -479,12 +690,16 @@ public sealed class GatePageSessionTests
         public AppShellViewModel Shell { get; }
         public SystemSettingsViewModel System { get; }
         public BoardSettingsViewModel Board { get; }
+        public BridgeAdminViewModel BridgePanel { get; }
         public StaffGateViewModel Staff { get; }
         public SchedulesViewModel Schedules { get; }
         public HistoryViewModel History { get; }
         public List<string> Requests { get; } = [];
         public bool ReadsFail { get; set; }
         public string JobJson { get; set; } = "{}";
+        public string TrialJson { get; set; } = "{}";
+        public Func<HttpResponseMessage>? ReplyToAll { get; set; }
+        public string? Token => _store.Current.Token;
 
         public Task StartSave(string kind, string phone = PhoneA)
         {
@@ -516,6 +731,32 @@ public sealed class GatePageSessionTests
             Assert.Equal(before + 1, _changes.Count);
             Assert.Contains(phone, Requests[^1], StringComparison.Ordinal);
             return save;
+        }
+
+        public Task StartBridgePanelChange(string kind)
+        {
+            var bridge = new BridgeDeviceInfo { Id = "b1" };
+            Task change = kind switch
+            {
+                "config" => BridgePanel.SaveConfigAsync(BridgePanel.Config! with { Hostname = "bridge-new" }),
+                "bluetooth" => BridgePanel.SetBleEnabledAsync(true),
+                "clock" => BridgePanel.SyncRtcFromDeviceClockAsync(),
+                "log level" => BridgePanel.SetLogLevelAsync("*", "info"),
+                "coredump" => BridgePanel.EraseCoredumpAsync(),
+                "restart" => BridgePanel.RestartBridgeAsync(),
+                "radio" => BridgePanel.SaveE220Async(new BridgeE220WriteRequest(), null),
+                "radio command" => BridgePanel.RunRadioAtAsync(["AT+SF=7"], farUnitAcknowledged: true),
+                "radio settings" => BridgePanel.UpdateWaveshareRadioAsync(new BridgeRadioSettings { Sf = 7 }, farUnitAcknowledged: true),
+                "radio recovery" => BridgePanel.RecoverRadioAsync(),
+                "firmware upload" => BridgePanel.UploadCustomOtaReleaseAsync("2.0.0", "p4-eth", new byte[512 * 1024]),
+                "firmware start" => BridgePanel.StartOtaAsync("r1"),
+                "firmware abort" => BridgePanel.AbortOtaAsync(),
+                "revoke" => BridgePanel.RunRegistrationAsync(() => System.RevokeBridgeAsync(bridge, showInList: false), isChange: true),
+                "forget" => BridgePanel.RunRegistrationAsync(() => System.ForgetBridgeAsync(bridge, showInList: false), isChange: true),
+                _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+            };
+            Assert.True(_changes.Count == 1, BridgePanel.FeedbackMessage);
+            return change;
         }
 
         public Task SignInAsAsync(string token) => _store.SaveAsync(_store.Current with { Token = token });
@@ -559,6 +800,7 @@ public sealed class GatePageSessionTests
 
         public void Dispose()
         {
+            BridgePanel.Dispose();
             Staff.Dispose();
             Shell.Dispose();
             BridgeLocks.Dispose();
@@ -591,6 +833,11 @@ public sealed class GatePageSessionTests
         {
             var path = request.RequestUri?.AbsolutePath ?? string.Empty;
             Requests.Add($"{request.Method} {path}");
+            if (ReplyToAll is { } replyToAll)
+            {
+                return Task.FromResult(replyToAll());
+            }
+
             if (request.Method != HttpMethod.Get && path.Contains("/555", StringComparison.Ordinal))
             {
                 var change = new TaskCompletionSource<HttpResponseMessage>();
@@ -605,7 +852,8 @@ public sealed class GatePageSessionTests
 
             return Task.FromResult(ReadsFail
                 ? Error("Read failed.")
-                : Json(path.EndsWith("/job", StringComparison.Ordinal) ? JobJson : "{}"));
+                : Json(path.EndsWith("/job", StringComparison.Ordinal) ? JobJson
+                    : path.EndsWith("/config/trial", StringComparison.Ordinal) ? TrialJson : "{}"));
         }
     }
 

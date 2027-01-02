@@ -156,14 +156,7 @@ public sealed class DpapiSessionStore : ISessionStore, IDisposable
     }
 
     public Task ClearAuthAsync(CancellationToken ct = default) =>
-        UpdateAsync(
-            static current => current.WithoutCachedSummary() with
-            {
-                Token = null,
-                LastGatePhone = null,
-                BiometricKeyId = null,
-            },
-            ct);
+        UpdateAsync(static current => current.WithoutAuth(), ct);
 
     private Task<SessionState?> LoadUnlockedAsync(CancellationToken ct) =>
         Task.Run(() =>

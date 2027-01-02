@@ -27,6 +27,14 @@ public sealed record SessionState(
 {
     public bool HasToken => !string.IsNullOrWhiteSpace(Token);
 
+    /// <summary>The same settings after sign-out.</summary>
+    public SessionState WithoutAuth() => WithoutCachedSummary() with
+    {
+        Token = null,
+        LastGatePhone = null,
+        BiometricKeyId = null,
+    };
+
     public SessionState WithoutCachedSummary() => this with
     {
         CachedUserEmail = null,
@@ -125,12 +133,7 @@ public sealed class InMemorySessionStore : ISessionStore
         SessionState updated;
         lock (_gate)
         {
-            updated = _current.WithoutCachedSummary() with
-            {
-                Token = null,
-                LastGatePhone = null,
-                BiometricKeyId = null,
-            };
+            updated = _current.WithoutAuth();
             _current = updated;
         }
 
