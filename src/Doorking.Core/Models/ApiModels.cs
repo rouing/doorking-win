@@ -1953,6 +1953,9 @@ public sealed record SendPreviewDto
 
     [JsonPropertyName("diffHash")]
     public string? DiffHash { get; set; }
+
+    [JsonPropertyName("notes")]
+    public IReadOnlyList<DormantNoteDto>? Notes { get; set; }
 }
 
 public sealed record SendGateRequest
@@ -2778,6 +2781,9 @@ public sealed record GatePrefsDto
     public bool RequireStrongAdmin { get; set; }
     public ResidentPortalPrefsDto? ResidentPortal { get; set; }
     public GateAlertSettings? Alerts { get; set; }
+
+    [JsonPropertyName("notes")]
+    public IReadOnlyList<DormantNoteDto>? Notes { get; set; }
 }
 
 public sealed record ResidentPortalPrefsUpdate
@@ -2963,6 +2969,9 @@ public sealed record HistoryEventDto
     public IReadOnlyList<HistoryDetailDto> Details { get; set; } = [];
     public bool Revertible { get; set; }
     public HistoryRevertedByDto? RevertedBy { get; set; }
+
+    [JsonPropertyName("notes")]
+    public IReadOnlyList<DormantNoteDto>? Notes { get; set; }
 }
 
 public sealed record GateUserDto
@@ -3371,6 +3380,53 @@ public sealed record GateSettingRowDto
 
     [JsonPropertyName("requires")]
     public string? Requires { get; set; }
+
+    [JsonPropertyName("dormant")]
+    public SettingDormancyDto? Dormant { get; set; }
+}
+
+/// <summary>Per-field dormancy annotation attached to <see cref="GateSettingRowDto.Dormant"/> when a stored value is inactive.</summary>
+public sealed record SettingDormancyDto
+{
+    [JsonPropertyName("code")]
+    public string Code { get; set; } = string.Empty;
+
+    [JsonPropertyName("extent")]
+    public string Extent { get; set; } = "whole";
+
+    [JsonPropertyName("controlledBy")]
+    public string ControlledBy { get; set; } = string.Empty;
+
+    [JsonPropertyName("reason")]
+    public string Reason { get; set; } = string.Empty;
+
+    [JsonPropertyName("storedValue")]
+    public string? StoredValue { get; set; }
+
+    [JsonPropertyName("dormantRelays")]
+    public IReadOnlyList<int>? DormantRelays { get; set; }
+}
+
+/// <summary>Aggregated dormant-value visibility note returned in <c>notes[]</c> across API replies.</summary>
+public sealed record DormantNoteDto
+{
+    [JsonPropertyName("scope")]
+    public string Scope { get; set; } = string.Empty;
+
+    [JsonPropertyName("code")]
+    public string Code { get; set; } = string.Empty;
+
+    [JsonPropertyName("key")]
+    public string Key { get; set; } = string.Empty;
+
+    [JsonPropertyName("label")]
+    public string Label { get; set; } = string.Empty;
+
+    [JsonPropertyName("message")]
+    public string Message { get; set; } = string.Empty;
+
+    [JsonPropertyName("keys")]
+    public IReadOnlyList<string>? Keys { get; set; }
 }
 
 public sealed record SettingsReply
@@ -3387,6 +3443,9 @@ public sealed record SettingsReply
 
     [JsonPropertyName("boardInfo")]
     public BoardInfoDto? BoardInfo { get; set; }
+
+    [JsonPropertyName("notes")]
+    public IReadOnlyList<DormantNoteDto>? Notes { get; set; }
 }
 
 public sealed record SettingsSaveReply
@@ -4273,6 +4332,9 @@ public sealed record GateEmailSettingsReply
 
     [JsonPropertyName("platformFromAddress")]
     public string? PlatformFromAddress { get; set; }
+
+    [JsonPropertyName("notes")]
+    public IReadOnlyList<DormantNoteDto>? Notes { get; set; }
 }
 
 public sealed record GateSmtpWriteRequest

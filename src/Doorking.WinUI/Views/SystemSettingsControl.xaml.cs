@@ -150,6 +150,8 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     private string _logoStatusText = string.Empty;
     private string _logoErrorText = string.Empty;
     private bool _showHubSlugSection = true;
+    private bool _showDormantHubSlugNotice;
+    private string _dormantHubSlugNoticeText = string.Empty;
     private string _customDomainWebUrl = string.Empty;
     private string _customDomainOpenAppUrl = string.Empty;
     private string _hubSlugWebUrl = string.Empty;
@@ -222,6 +224,7 @@ public sealed partial class SystemSettingsControl : UserControl, INotifyProperty
     public bool SupportsHiddenDirectory => _vm.SupportsHiddenDirectory;
     public bool SupportsTracker => _vm.SupportsTracker;
     public bool SupportsElevators => _vm.SupportsElevators;
+    public bool ShowElevatorsHiddenHint => _vm.ShowElevatorsHiddenHint;
     public bool SupportsDirDigits => _vm.SupportsDirDigits;
     public bool SupportsMemPlus => _vm.SupportsMemPlus;
 

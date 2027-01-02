@@ -81,7 +81,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
     private readonly HolidayRowWidgets[] _holidayRows = new HolidayRowWidgets[32];
     private int _holidayPresetYear = -1;
     private IReadOnlyList<UsHolidayOption> _holidayPresetHolidays = [];
-    private string[] _holidayPresetChoices = [];
+    private HolidayPresetChoiceItem[] _holidayPresetChoices = [];
 
     private readonly List<SecurityTzWidgets> _securityTzWidgets = [];
     private string _securityRelaysSignature = string.Empty;
@@ -402,15 +402,13 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
                 && _vm.IsSettingVisible(f))
             .ToList();
 
+        DormantNoteHelper.BindNotes(SchemaGroupDormantInfoBar, _vm.DormantNotesForGroup(activeGroup));
+
         SchemaSettingsPanelBuilder.PopulateGroupPanel(
             SchemaGroupContentPanel,
             rows,
             _vm.GetEffectiveValue,
-            (key, value) =>
-            {
-                _vm.SetDraftValue(key, value);
-                SyncHeaderFromVm();
-            },
+            UpdateDraft,
             _vm.BoardInfo,
             _vm.WritesEnabled,
             _vm.MaxRelays);
@@ -695,6 +693,64 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
                 SyncCurrentView();
             }
         }
+        else if (_vm.AllFields.Count > 0)
+        {
+            RefreshActiveSectionDormantInfoBar();
+        }
+    }
+
+    private void RefreshActiveSectionDormantInfoBar()
+    {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        if (IsSeries1812SchemaMode)
+        {
+            var activeGroup = _lockedSchemaGroup
+                ?? (SchemaGroupSelectorBar?.SelectedItem as SelectorBarItem)?.Tag as string
+                ?? _vm.SelectedGroup;
+            DormantNoteHelper.BindNotes(SchemaGroupDormantInfoBar, _vm.DormantNotesForGroup(activeGroup));
+            return;
+        }
+
+        switch (_activeSection)
+        {
+            case "facility":
+                DormantNoteHelper.BindNotes(FacilityDormantInfoBar, _vm.DormantNotesForGroup("facility"));
+                break;
+            case "holidays":
+                DormantNoteHelper.BindNotes(HolidaysDormantInfoBar, _vm.DormantNotesForGroup("holidays"));
+                break;
+            case "security":
+                DormantNoteHelper.BindNotes(SecurityDormantInfoBar, _vm.DormantNotesForGroup("security"));
+                break;
+            case "holdopen":
+                DormantNoteHelper.BindNotes(HoldOpenDormantInfoBar, _vm.DormantNotesForGroup("holdopen"));
+                break;
+            case "display":
+                DormantNoteHelper.BindMessage(
+                    DisplayDormantInfoBar,
+                    "Stored display text on other tab",
+                    _vm.GetUnselectedDisplayTabNotice(_isEightLineDisplay));
+                break;
+            case "apb":
+                DormantNoteHelper.BindNotes(ApbDormantInfoBar, _vm.DormantNotesForGroup("apb"));
+                break;
+            case "relays":
+                DormantNoteHelper.BindNotes(RelaysDormantInfoBar, _vm.DormantNotesForGroup("relays"));
+                break;
+            case "elevator":
+                DormantNoteHelper.BindNotes(ElevatorDormantInfoBar, _vm.DormantNotesForGroup("elevator"));
+                break;
+            case "relayelevator":
+                DormantNoteHelper.BindNotes(RelayElevatorDormantInfoBar, _vm.DormantNotesForGroup("relayelevator"));
+                break;
+            case "system":
+                DormantNoteHelper.BindNotes(SystemDormantInfoBar, _vm.DormantNotesForGroup("system"));
+                break;
+        }
     }
 
     private void MarkAllSectionsDirty()
@@ -717,6 +773,10 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         OnPropertyChanged(nameof(ReloadRequired));
         ErrorText = _vm.ErrorMessage ?? string.Empty;
         BannerText = _vm.BannerMessage ?? string.Empty;
+        DormantNoteHelper.BindNotes(
+            HiddenSectionsDormantInfoBar,
+            _vm.HiddenSectionDormantNotes,
+            "Stored settings in hidden sections");
 
         OnPropertyChanged(nameof(CanSaveDrafts));
         OnPropertyChanged(nameof(CanDiscardDrafts));
@@ -772,6 +832,7 @@ public sealed partial class BoardSettingsControl : UserControl, INotifyPropertyC
         var isDirty = _dirtySections.Contains(section);
         if (!needsBuild && !isDirty)
         {
+            RefreshActiveSectionDormantInfoBar();
             return;
         }
 

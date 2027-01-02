@@ -184,6 +184,14 @@
                 IsOpen="{x:Bind HasBanner, Mode=OneWay}"
                 Message="{x:Bind BannerText, Mode=OneWay}"
                 Closed="OnBannerClosed" />
+
+            <InfoBar
+                x:Name="HiddenSectionsDormantInfoBar"
+                AutomationProperties.AutomationId="BoardHiddenSectionsDormantInfoBar"
+                Severity="Informational"
+                IsClosable="False"
+                IsOpen="False"
+                Visibility="Collapsed" />
         </StackPanel>
 
         <!--  Structured Section Host  -->
@@ -231,10 +239,16 @@
                     x:Name="SchemaContentScrollViewer"
                     Grid.Row="1"
                     VerticalScrollBarVisibility="Auto">
-                    <StackPanel
-                        x:Name="SchemaGroupContentPanel"
-                        Spacing="12"
-                        Padding="0,0,0,24" />
+                    <StackPanel Spacing="12" Padding="0,0,0,24">
+                        <InfoBar
+                            x:Name="SchemaGroupDormantInfoBar"
+                            AutomationProperties.AutomationId="BoardSchemaGroupDormantInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="False"
+                            Visibility="Collapsed" />
+                        <StackPanel x:Name="SchemaGroupContentPanel" Spacing="12" />
+                    </StackPanel>
                 </ScrollViewer>
             </Grid>
 
@@ -304,6 +318,14 @@
                             </Grid>
                         </Border>
 
+                        <InfoBar
+                            x:Name="FacilityDormantInfoBar"
+                            AutomationProperties.AutomationId="BoardFacilityDormantInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="False"
+                            Visibility="Collapsed" />
+
                         <!--  Hidden completely when facilityEnabled != "Yes"  -->
                         <Border
                             x:Name="FacilityCodesGridBorder"
@@ -330,6 +352,14 @@
                         x:Load="{x:Bind IsHolidaysSectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsHolidaysSection), Mode=OneWay}">
+                        <InfoBar
+                            x:Name="HolidaysDormantInfoBar"
+                            AutomationProperties.AutomationId="BoardHolidaysDormantInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="False"
+                            Visibility="Collapsed" />
+
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
                             <StackPanel Spacing="12">
                                 <Grid x:Name="HolidaysForSecurityRow" ColumnSpacing="12">
@@ -440,6 +470,14 @@
                             </Grid>
                         </Border>
 
+                        <InfoBar
+                            x:Name="SecurityDormantInfoBar"
+                            AutomationProperties.AutomationId="BoardSecurityDormantInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="False"
+                            Visibility="Collapsed" />
+
                         <StackPanel x:Name="SecurityTzPanel" Spacing="12" />
                     </StackPanel>
 
@@ -478,6 +516,14 @@
                             </Grid>
                         </Border>
 
+                        <InfoBar
+                            x:Name="HoldOpenDormantInfoBar"
+                            AutomationProperties.AutomationId="BoardHoldOpenDormantInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="False"
+                            Visibility="Collapsed" />
+
                         <StackPanel x:Name="HoldOpenPanel" Spacing="12" />
                     </StackPanel>
 
@@ -487,6 +533,14 @@
                         x:Load="{x:Bind IsDisplaySectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsDisplaySection), Mode=OneWay}">
+                        <InfoBar
+                            x:Name="DisplayDormantInfoBar"
+                            AutomationProperties.AutomationId="BoardDisplayDormantInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="False"
+                            Visibility="Collapsed" />
+
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
@@ -639,6 +693,14 @@
                         x:Load="{x:Bind IsApbSectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsApbSection), Mode=OneWay}">
+                        <InfoBar
+                            x:Name="ApbDormantInfoBar"
+                            AutomationProperties.AutomationId="BoardApbDormantInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="False"
+                            Visibility="Collapsed" />
+
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
@@ -858,13 +920,10 @@
                                             Toggled="OnApbResyncAllToggled" />
                                     </Grid>
 
-                                    <!--  Hidden when apbResyncAll != "Yes"  -->
-                                    <StackPanel
-                                        x:Name="ApbResyncSlotsContainer"
-                                        Spacing="8"
-                                        Visibility="Collapsed">
+                                    <!--  Shown whenever APB is on (apbResyncList is independent of apbResyncAll)  -->
+                                    <StackPanel Spacing="8">
                                         <TextBlock
-                                            Text="Re-Sync Unit Slots (optional, up to 5 device IDs 1–65535)"
+                                            Text="Re-Sync Specific Device IDs (up to 5 device IDs 1–65535; independent of Re-Sync All)"
                                             Style="{StaticResource CaptionTextBlockStyle}"
                                             Foreground="{ThemeResource SubtleTextBrush}" />
                                         <Grid x:Name="ApbResyncSlotsGrid" ColumnSpacing="8">
@@ -956,6 +1015,14 @@
                         x:Load="{x:Bind IsSystemSectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsSystemSection), Mode=OneWay}">
+                        <InfoBar
+                            x:Name="SystemDormantInfoBar"
+                            AutomationProperties.AutomationId="BoardSystemDormantInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="False"
+                            Visibility="Collapsed" />
+
                         <!--  Editable System Settings  -->
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
                             <StackPanel Spacing="14">
@@ -1104,6 +1171,14 @@
                         </Border>
 
                         <InfoBar
+                            x:Name="RelaysDormantInfoBar"
+                            AutomationProperties.AutomationId="BoardRelaysDormantInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="False"
+                            Visibility="Collapsed" />
+
+                        <InfoBar
                             x:Name="ToneClashInfoBar"
                             Severity="Error"
                             IsClosable="False"
@@ -1119,6 +1194,14 @@
                         x:Load="{x:Bind IsElevatorSectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsElevatorSection), Mode=OneWay}">
+                        <InfoBar
+                            x:Name="ElevatorDormantInfoBar"
+                            AutomationProperties.AutomationId="BoardElevatorDormantInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="False"
+                            Visibility="Collapsed" />
+
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
@@ -1159,6 +1242,14 @@
                         x:Load="{x:Bind IsRelayElevatorSectionLoaded, Mode=OneWay}"
                         Spacing="12"
                         Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(IsRelayElevatorSection), Mode=OneWay}">
+                        <InfoBar
+                            x:Name="RelayElevatorDormantInfoBar"
+                            AutomationProperties.AutomationId="BoardRelayElevatorDormantInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="False"
+                            Visibility="Collapsed" />
+
                         <Border Style="{StaticResource DoorkingCardBorderStyle}">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>

@@ -50,6 +50,7 @@ public sealed partial class SystemSettingsControl
             OnPropertyChanged(nameof(CanEditAutoSendVisibility));
 
             RebuildPortalBuzzRelayCheckBoxes();
+            DormantNoteHelper.BindNotes(PortalDormantInfoBar, _vm.PortalDormantNotes, "Stored portal settings");
         }
         finally
         {
@@ -86,8 +87,11 @@ public sealed partial class SystemSettingsControl
         TrackerEnabledToggle.IsOn = _vm.Prefs?.Tracker?.Enabled == true;
         ShowFloorsToggle.IsOn = _vm.Prefs?.Features?.Floors ?? true;
         ShowElevatorsToggle.IsOn = _vm.Prefs?.Features?.Elevators ?? true;
+        DormantNoteHelper.BindNotes(TrackerDormantInfoBar, _vm.TrackerDormantNotes, "Stored Tracker settings");
+        DormantNoteHelper.BindNotes(GateConfigDormantInfoBar, _vm.GateConfigDormantNotes, "Stored gate settings not in use");
         OnPropertyChanged(nameof(SupportsApb));
         OnPropertyChanged(nameof(SupportsElevators));
+        OnPropertyChanged(nameof(ShowElevatorsHiddenHint));
         OnPropertyChanged(nameof(SupportsDirDigits));
         OnPropertyChanged(nameof(ShowTrackerCard));
         OnPropertyChanged(nameof(TrackerCardDescription));

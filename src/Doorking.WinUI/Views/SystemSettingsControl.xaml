@@ -352,6 +352,13 @@
                                     <ComboBoxItem Content="Off" Tag="N" />
                                 </ComboBox>
                             </controls:SettingsCard>
+                            <InfoBar
+                                x:Name="MemPlusDormantInfoBar"
+                                AutomationProperties.AutomationId="SysMemPlusDormantInfoBar"
+                                Severity="Informational"
+                                IsClosable="False"
+                                IsOpen="False"
+                                Visibility="Collapsed" />
                             <controls:SettingsCard
                                 x:Name="DkCloudSettingsCard"
                                 Header="DK Cloud"
@@ -1185,6 +1192,16 @@
                                             Click="OnCopyBrandingLinkClick" />
                                     </Grid>
                                 </StackPanel>
+
+                                <InfoBar
+                                    x:Name="DormantHubSlugInfoBar"
+                                    AutomationProperties.AutomationId="SysDormantHubSlugInfoBar"
+                                    Severity="Informational"
+                                    IsClosable="False"
+                                    IsOpen="{x:Bind ShowDormantHubSlugNotice, Mode=OneWay}"
+                                    Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowDormantHubSlugNotice), Mode=OneWay}"
+                                    Title="Hub sign-in slug stored (not in use)"
+                                    Message="{x:Bind DormantHubSlugNoticeText, Mode=OneWay}" />
 
                                 <!--  Hub Direct Sign-In Slug (hidden when verified custom domain + single gate)  -->
                                 <StackPanel
@@ -2254,6 +2271,16 @@
                                             Message="Platform outbound email is disabled on this server. Switch to Custom SMTP (BYO) to send emails for this gate." />
 
                                         <InfoBar
+                                            x:Name="EmailDormantSmtpInfoBar"
+                                            AutomationProperties.AutomationId="SysEmailDormantSmtpInfoBar"
+                                            Severity="Informational"
+                                            IsClosable="False"
+                                            IsOpen="{x:Bind ShowDormantSmtpNotice, Mode=OneWay}"
+                                            Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowDormantSmtpNotice), Mode=OneWay}"
+                                            Title="Saved custom SMTP settings (not in use)"
+                                            Message="{x:Bind DormantSmtpNoticeText, Mode=OneWay}" />
+
+                                        <InfoBar
                                             x:Name="EmailStatusInfoBar"
                                             AutomationProperties.AutomationId="SysEmailStatusInfoBar"
                                             Severity="{x:Bind EmailStatusSeverity, Mode=OneWay}"
@@ -2960,6 +2987,14 @@
                         </controls:SettingsCard>
                     </StackPanel>
 
+                    <InfoBar
+                        x:Name="PortalDormantInfoBar"
+                        AutomationProperties.AutomationId="SysPortalDormantInfoBar"
+                        Severity="Informational"
+                        IsClosable="False"
+                        IsOpen="False"
+                        Visibility="Collapsed" />
+
                     <Button
                         x:Name="SavePortalPrefsButton"
                         AutomationProperties.AutomationId="SysSavePortalPrefsButton"
@@ -3059,6 +3094,14 @@
                                 </ComboBox>
                             </Grid>
 
+                            <InfoBar
+                                x:Name="GateConfigDormantInfoBar"
+                                AutomationProperties.AutomationId="SysGateConfigDormantInfoBar"
+                                Severity="Informational"
+                                IsClosable="False"
+                                IsOpen="False"
+                                Visibility="Collapsed" />
+
                             <Button
                                 x:Name="SaveGateConfigButton"
                                 AutomationProperties.AutomationId="SysSaveGateConfigButton"
@@ -3085,6 +3128,14 @@
                             Toggled="OnTrackerEnabledToggled" />
                     </controls:SettingsCard>
 
+                    <InfoBar
+                        x:Name="TrackerDormantInfoBar"
+                        AutomationProperties.AutomationId="SysTrackerDormantInfoBar"
+                        Severity="Informational"
+                        IsClosable="False"
+                        IsOpen="False"
+                        Visibility="Collapsed" />
+
                     <controls:SettingsCard
                         Header="Show Floors"
                         Description="Show Floor columns and fields in Directory and Security Levels."
@@ -3110,6 +3161,16 @@
                             IsEnabled="{x:Bind helpers:XamlHelpers.Not(IsBusy), Mode=OneWay}"
                             Toggled="OnFeaturesToggled" />
                     </controls:SettingsCard>
+
+                    <InfoBar
+                        x:Name="ShowElevatorsHiddenHintInfoBar"
+                        AutomationProperties.AutomationId="SysShowElevatorsHiddenHintInfoBar"
+                        Severity="Informational"
+                        IsClosable="False"
+                        IsOpen="{x:Bind ShowElevatorsHiddenHint, Mode=OneWay}"
+                        Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(ShowElevatorsHiddenHint), Mode=OneWay}"
+                        Title="Elevator pages hidden on this app"
+                        Message="Turning off Show Elevators hides the Elevator Reference and Relay / Elevator pages in this app. Nothing on the gate changes, and stored elevator settings are kept." />
 
                     <!--  Directory Code Digits  -->
                     <controls:SettingsCard

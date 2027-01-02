@@ -345,6 +345,11 @@ public sealed partial class StaffShellPage
                 _isSyncingTrackerSwitches = false;
             }
 
+            DormantNoteHelper.BindNotes(
+                LiveRelaysTrackerDormantInfoBar,
+                SettingDormancyEvaluator.FilterNotesByScope(_vm.Prefs?.Notes, "tracker"),
+                "Stored Tracker settings");
+
             OnPropertyChanged(nameof(ShowElevatorPages));
             OnPropertyChanged(nameof(IsTrackerEnabled));
             OnPropertyChanged(nameof(IsSeries1812));
@@ -374,6 +379,7 @@ public sealed partial class StaffShellPage
             CanConfirmSend = _vm.CanConfirmSend;
             OnPropertyChanged(nameof(CanConfirmSendNow));
             UpdateOpenSendDialogFenceState();
+            DormantNoteHelper.BindNotes(SendPreviewDormantInfoBar, preview?.Notes, "Stored settings not in use");
             if (preview is not null)
             {
                 SendPreviewSummary = preview.Changes.Count == 0 && preview.PortalReconcilePending
@@ -720,6 +726,14 @@ public sealed partial class StaffShellPage
         return infoBar;
     }
 
+    private static void AppendPreviewDormantNotes(StackPanel body, SendPreviewDto preview, string automationId)
+    {
+        if (DormantNoteHelper.CreateInfoBar(preview.Notes, "Stored settings not in use", automationId) is { } dormantBar)
+        {
+            body.Children.Add(dormantBar);
+        }
+    }
+
     private static StackPanel BuildOverwriteDialogBody(
         SendPreviewDto preview,
         IReadOnlyList<SendBlockerDto> sendBlockers,
@@ -736,6 +750,8 @@ public sealed partial class StaffShellPage
         {
             body.Children.Add(CreateCheckGateFirstInfoBar());
         }
+
+        AppendPreviewDormantNotes(body, preview, "OverwriteSendDormantInfoBar");
 
         foreach (var line in introLines)
         {
@@ -970,6 +986,8 @@ public sealed partial class StaffShellPage
             {
                 body.Children.Add(CreateCheckGateFirstInfoBar());
             }
+
+            AppendPreviewDormantNotes(body, shownPreview, "ConfirmSendDormantInfoBar");
 
             body.Children.Add(new TextBlock { Text = confirmText, TextWrapping = TextWrapping.Wrap });
             body.Children.Add(new TextBlock { Text = copy.PhysicalGate, TextWrapping = TextWrapping.Wrap });

@@ -67,6 +67,8 @@ public sealed partial class BoardSettingsControl
             return;
         }
 
+        DormantNoteHelper.BindNotes(ElevatorDormantInfoBar, _vm.DormantNotesForGroup("elevator"));
+
         var availableRefs = new List<int>(8);
         for (var reference = 1; reference <= 8; reference++)
         {
@@ -91,9 +93,7 @@ public sealed partial class BoardSettingsControl
                 row.ElevBoxes[e].IsChecked = GetBitAt(elevMask, e);
             }
 
-            row.TimeBox.Value = int.TryParse(_vm.GetEffectiveValue(row.TimeKey), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
-                ? parsed
-                : double.NaN;
+            SyncNumberBoxWithRawFallback(row.TimeBox, _vm.GetEffectiveValue(row.TimeKey), 0, 254);
             row.ModBadge.Visibility = (IsFieldModified(row.ElevKey) || IsFieldModified(row.TimeKey))
                 ? Visibility.Visible
                 : Visibility.Collapsed;
@@ -205,11 +205,12 @@ public sealed partial class BoardSettingsControl
             AutomationProperties.SetAutomationId(timeBox, $"BoardER{refNum}TimeBox");
             timeBox.ValueChanged += (_, args) =>
             {
-                if (_isSyncingUi)
+                if (_isSyncingUi || (double.IsNaN(args.NewValue) && double.IsNaN(args.OldValue)))
                 {
                     return;
                 }
 
+                timeBox.Description = null;
                 var formatted = double.IsNaN(args.NewValue)
                     ? string.Empty
                     : Math.Clamp((int)Math.Round(args.NewValue), 0, 254).ToString(CultureInfo.InvariantCulture);
@@ -245,6 +246,8 @@ public sealed partial class BoardSettingsControl
         {
             return;
         }
+
+        DormantNoteHelper.BindNotes(RelayElevatorDormantInfoBar, _vm.DormantNotesForGroup("relayelevator"));
 
         var visibleRelays = _vm.VisibleRelayIndices;
         var activeRelays = new List<int>(visibleRelays.Count);

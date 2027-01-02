@@ -118,6 +118,10 @@ public sealed partial class BoardSettingsControl
 
         DisplayTwoLinePanel.Visibility = _isEightLineDisplay ? Visibility.Collapsed : Visibility.Visible;
         DisplayEightLinePanel.Visibility = _isEightLineDisplay ? Visibility.Visible : Visibility.Collapsed;
+        DormantNoteHelper.BindMessage(
+            DisplayDormantInfoBar,
+            "Stored display text on other tab",
+            _vm.GetUnselectedDisplayTabNotice(_isEightLineDisplay));
 
         var sysMsgField = _vm.GetField("systemMessage");
         var sysMsgEditable = sysMsgField?.Editable ?? true;
@@ -176,6 +180,10 @@ public sealed partial class BoardSettingsControl
             _isEightLineDisplay = string.Equals(tag, "8line", StringComparison.Ordinal);
             DisplayTwoLinePanel.Visibility = _isEightLineDisplay ? Visibility.Collapsed : Visibility.Visible;
             DisplayEightLinePanel.Visibility = _isEightLineDisplay ? Visibility.Visible : Visibility.Collapsed;
+            DormantNoteHelper.BindMessage(
+                DisplayDormantInfoBar,
+                "Stored display text on other tab",
+                _vm.GetUnselectedDisplayTabNotice(_isEightLineDisplay));
         }
     }
 
@@ -244,13 +252,14 @@ public sealed partial class BoardSettingsControl
                     Value = double.NaN,
                 };
                 AutomationProperties.SetAutomationId(box, $"BoardApbResyncSlot_{slotNum}");
-                box.ValueChanged += (_, _) =>
+                box.ValueChanged += (_, args) =>
                 {
-                    if (_isSyncingUi)
+                    if (_isSyncingUi || (double.IsNaN(args.NewValue) && double.IsNaN(args.OldValue)))
                     {
                         return;
                     }
 
+                    box.Description = null;
                     CommitApbResyncSlots();
                 };
 
@@ -301,7 +310,6 @@ public sealed partial class BoardSettingsControl
             || ApbCounterResetNumberBox is null
             || ApbCounterModifiedBadge is null
             || ApbResyncAllToggle is null
-            || ApbResyncSlotsContainer is null
             || ApbResyncModifiedBadge is null
             || ApbScheduleEnabledToggle is null
             || ApbScheduleDetailsPanel is null
@@ -311,13 +319,15 @@ public sealed partial class BoardSettingsControl
             return;
         }
 
+        DormantNoteHelper.BindNotes(ApbDormantInfoBar, _vm.DormantNotesForGroup("apb"));
+
         var mode = _vm.GetEffectiveValue("apbMode");
         if (string.IsNullOrWhiteSpace(mode))
         {
             mode = "Off";
         }
 
-        XamlHelpers.SelectComboByTag(ApbModeComboBox, mode, fallbackIndex: 0);
+        XamlHelpers.SelectComboByTagOrAdd(ApbModeComboBox, mode, fallbackIndex: 0);
         ApbModeModifiedBadge.Visibility = IsFieldModified("apbMode") ? Visibility.Visible : Visibility.Collapsed;
 
         ApbDetailsPanel.Visibility = _vm.ShowDependent("apbMode", BoardSettingsViewModel.ApbDependentKeys) ? Visibility.Visible : Visibility.Collapsed;
@@ -362,18 +372,15 @@ public sealed partial class BoardSettingsControl
 
         // Counter Reset
         var counterEvery = _vm.GetEffectiveValue("apbCounterEvery");
-        XamlHelpers.SelectComboByTag(ApbCounterEveryComboBox, string.IsNullOrWhiteSpace(counterEvery) ? "Off" : counterEvery, fallbackIndex: 0);
+        XamlHelpers.SelectComboByTagOrAdd(ApbCounterEveryComboBox, string.IsNullOrWhiteSpace(counterEvery) ? "Off" : counterEvery, fallbackIndex: 0);
 
         var counterResetRaw = _vm.GetEffectiveValue("apbCounterReset");
-        ApbCounterResetNumberBox.Value = int.TryParse(counterResetRaw, NumberStyles.None, CultureInfo.InvariantCulture, out var resetVal)
-            ? resetVal
-            : double.NaN;
+        SyncNumberBoxWithRawFallback(ApbCounterResetNumberBox, counterResetRaw, 0, 65535);
         UpdateApbCounterBadge();
 
-        // Re-Sync
+        // Re-Sync (apbResyncList is independent of apbResyncAll; always shown when APB details are visible)
         var resyncAll = IsYes(_vm.GetEffectiveValue("apbResyncAll"));
         ApbResyncAllToggle.IsOn = resyncAll;
-        ApbResyncSlotsContainer.Visibility = _vm.ShowDependent("apbResyncAll", BoardSettingsViewModel.ApbResyncDependentKeys) ? Visibility.Visible : Visibility.Collapsed;
 
         var slots = BoardFieldCodec.ParseResyncSlots(_vm.GetEffectiveValue("apbResyncList"));
         for (var i = 0; i < BoardFieldCodec.ResyncSlotCount; i++)
@@ -383,9 +390,7 @@ public sealed partial class BoardSettingsControl
                 continue;
             }
 
-            _apbResyncSlotBoxes[i].Value = int.TryParse(slots[i], NumberStyles.None, CultureInfo.InvariantCulture, out var slotVal)
-                ? slotVal
-                : double.NaN;
+            SyncNumberBoxWithRawFallback(_apbResyncSlotBoxes[i], slots[i], 1, 65535);
         }
 
         UpdateApbResyncBadge();
@@ -565,11 +570,12 @@ public sealed partial class BoardSettingsControl
 
     private void OnApbCounterResetValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
-        if (_isSyncingUi)
+        if (_isSyncingUi || (double.IsNaN(args.NewValue) && double.IsNaN(args.OldValue)))
         {
             return;
         }
 
+        sender.Description = null;
         var formatted = double.IsNaN(args.NewValue)
             ? string.Empty
             : Math.Clamp((int)Math.Round(args.NewValue), 0, 65535).ToString(CultureInfo.InvariantCulture);
@@ -590,26 +596,35 @@ public sealed partial class BoardSettingsControl
 
     private void OnApbResyncAllToggled(object sender, RoutedEventArgs e)
     {
-        if (_isSyncingUi || ApbResyncAllToggle is null || ApbResyncSlotsContainer is null)
+        if (_isSyncingUi || ApbResyncAllToggle is null)
         {
             return;
         }
 
         var isOn = ApbResyncAllToggle.IsOn;
         UpdateDraft("apbResyncAll", isOn ? "Yes" : "No");
-        ApbResyncSlotsContainer.Visibility = _vm.ShowDependent("apbResyncAll", BoardSettingsViewModel.ApbResyncDependentKeys) ? Visibility.Visible : Visibility.Collapsed;
         UpdateApbResyncBadge();
     }
 
     private void CommitApbResyncSlots()
     {
+        var existingSlots = BoardFieldCodec.ParseResyncSlots(_vm.GetEffectiveValue("apbResyncList"));
         var slots = new string[BoardFieldCodec.ResyncSlotCount];
         for (var i = 0; i < BoardFieldCodec.ResyncSlotCount; i++)
         {
-            var val = _apbResyncSlotBoxes[i]?.Value ?? double.NaN;
-            slots[i] = double.IsNaN(val)
-                ? string.Empty
-                : Math.Clamp((int)Math.Round(val), 1, 65535).ToString(CultureInfo.InvariantCulture);
+            var box = _apbResyncSlotBoxes[i];
+            var val = box?.Value ?? double.NaN;
+            if (double.IsNaN(val))
+            {
+                // Keep untouched out-of-range/raw slot values intact when another slot is edited.
+                slots[i] = box?.Description is not null && i < existingSlots.Length
+                    ? existingSlots[i]
+                    : string.Empty;
+            }
+            else
+            {
+                slots[i] = Math.Clamp((int)Math.Round(val), 1, 65535).ToString(CultureInfo.InvariantCulture);
+            }
         }
 
         UpdateDraft("apbResyncList", BoardFieldCodec.FormatResyncSlots(slots));

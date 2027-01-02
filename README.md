@@ -35,7 +35,7 @@
 - **Auth & security:** DPAPI sessions, WebAuthn (`webauthn.dll`) passkeys, Windows Hello lock, OIDC SSO discovery, and resident social login (`https://` required except loopback).
 - **Resident Portal:** One-tap buzz, remasking entry codes (4-digit Series 30/4E, 5-digit 1812), welcome PDFs, and native H.265 clips.
 - **Admin Console:** Residents/Vendors directory (and 100-slot 1812 editor), transactions, Insights, `sendBlockers`-checked sync (with opt-in DK Cloud check-first sends, timed account fences, recovery actions, and SSE logs), schedules, and audit history.
-- **Settings & bridges:** Series 30/4E tabs, metadata-driven 1812 cards, custom domains/SMTP, and `p4-eth`/`p4-wifi6`/`p4-nano` bridge admin with LAN DNS-SD and WinRT BLE setup.
+- **Settings & bridges:** Series 30/4E tabs, metadata-driven 1812 cards, custom domains/SMTP, `p4-eth`/`p4-wifi6`/`p4-nano` bridge admin (LAN DNS-SD and WinRT BLE setup), dormant-setting `InfoBar` notices for inactive board/portal/SMTP/hub-slug/camera-relay/radio values, and raw/out-of-range value preservation without silent clamping.
 - **Packaging:** Certum-signed ARM64/x64 `.msix`, `.msixbundle`, and portable `.zip` releases, plus Microsoft Store `.msixupload`.
 
 ## Requirements
@@ -89,4 +89,4 @@ DoorKing Gate Manager is an independent open-source project and is not affiliate
 
 Licensed under the [MIT License](LICENSE).
 
-*Last reviewed: 2027-01-01*
+*Last reviewed: 2027-01-02*

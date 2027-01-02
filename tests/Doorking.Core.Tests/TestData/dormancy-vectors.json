@@ -1,0 +1,2044 @@
+{
+  "contractVersion": "1.7.0",
+  "vectors": [
+    {
+      "id": "apb-csv-1-2-11-partial-tracker1-off",
+      "description": "CSV apbRelaysIn '1,2,11' with Tracker 1 off marks relay 11 partial-dormant",
+      "key": "apbRelaysIn",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Active",
+          "apbRelaysIn": "1,2,11"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": true, "tracker1": false, "tracker2": true }
+        }
+      },
+      "expected": {
+        "code": "TRACKER_OFF",
+        "extent": "partial",
+        "controlledBy": "tracker.tracker1",
+        "dormantRelays": [11]
+      }
+    },
+    {
+      "id": "apb-csv-active-3-dormant-11",
+      "description": "CSV apbRelaysOut '3,11' with Tracker 2 on and Tracker 1 off keeps relay 3 active and marks relay 11 partial-dormant",
+      "key": "apbRelaysOut",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Passive",
+          "apbRelaysOut": "3,11"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": true, "tracker1": false, "tracker2": true }
+        }
+      },
+      "expected": {
+        "code": "TRACKER_OFF",
+        "extent": "partial",
+        "controlledBy": "tracker.tracker1",
+        "dormantRelays": [11]
+      }
+    },
+    {
+      "id": "apb-csv-active-11-dormant-3",
+      "description": "CSV apbRelaysOut '3,11' with Tracker 1 on and Tracker 2 off keeps relay 11 active and marks relay 3 partial-dormant",
+      "key": "apbRelaysOut",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Trap",
+          "apbRelaysOut": "3,11"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": true, "tracker1": true, "tracker2": false }
+        }
+      },
+      "expected": {
+        "code": "TRACKER_OFF",
+        "extent": "partial",
+        "controlledBy": "tracker.tracker2",
+        "dormantRelays": [3]
+      }
+    },
+    {
+      "id": "apb-csv-all-unavailable-whole",
+      "description": "CSV apbRelaysIn '11,12' with Tracker 1 off is whole-dormant",
+      "key": "apbRelaysIn",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Active",
+          "apbRelaysIn": "11,12"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": true, "tracker1": false, "tracker2": true }
+        }
+      },
+      "expected": {
+        "code": "TRACKER_OFF",
+        "extent": "whole",
+        "controlledBy": "tracker.tracker1",
+        "dormantRelays": [11, 12]
+      }
+    },
+    {
+      "id": "zero-mask-security-relays",
+      "description": "Zero 19-char Security relay mask is never dormant",
+      "key": "sec2tz1Relays",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "sec2tz1Begin": "08:00",
+          "sec2tz1End": "17:00",
+          "sec2tz1Days": "1111111",
+          "sec2tz1Relays": "0000000000000000000",
+          "sec2tz1Floors": ""
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": false
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "zero-mask-postal-switch",
+      "description": "Zero 8-char relayPostalSwitch mask is never dormant",
+      "key": "relayPostalSwitch",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relayPostalSwitch": "00000000"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": false
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "zero-mask-hold-open-relay3",
+      "description": "Zero 8-char holdOpenRelay3 mask is not dormant even when Tracker 2 is off",
+      "key": "holdOpenRelay3",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "holdOpenRelay3": "00000000"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": false, "tracker1": false, "tracker2": false }
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "zero-mask-1812-days",
+      "description": "Empty 1812 day mask '-------' is not dormant even when timeZone1Active is No",
+      "key": "timeZone1Days",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "timeZone1Active": "No",
+          "timeZone1Days": "-------"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "security-mask-active-3-dormant-11",
+      "description": "Security position mask selecting relays 3 and 11 with Tracker 2 on and Tracker 1 off is partial-dormant on [11]",
+      "key": "sec2tz1Relays",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "sec2tz1Begin": "08:00",
+          "sec2tz1End": "17:00",
+          "sec2tz1Days": "1111111",
+          "sec2tz1Relays": "0001000000010000000",
+          "sec2tz1Floors": ""
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": true, "tracker1": false, "tracker2": true }
+        }
+      },
+      "expected": {
+        "code": "TRACKER_OFF",
+        "extent": "partial",
+        "controlledBy": "tracker.tracker1",
+        "dormantRelays": [11]
+      }
+    },
+    {
+      "id": "security-mask-active-11-dormant-3",
+      "description": "Security position mask selecting relays 3 and 11 with Tracker 1 on and Tracker 2 off is partial-dormant on [3]",
+      "key": "sec2tz1Relays",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "sec2tz1Begin": "08:00",
+          "sec2tz1End": "17:00",
+          "sec2tz1Days": "1111111",
+          "sec2tz1Relays": "0001000000010000000",
+          "sec2tz1Floors": ""
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": true, "tracker1": true, "tracker2": false }
+        }
+      },
+      "expected": {
+        "code": "TRACKER_OFF",
+        "extent": "partial",
+        "controlledBy": "tracker.tracker2",
+        "dormantRelays": [3]
+      }
+    },
+    {
+      "id": "security-floor-only-row-not-incomplete",
+      "description": "Security row with times, days, and floors selected (no relays) is active and never marked incomplete",
+      "key": "sec2tz1Begin",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "sec2tz1Begin": "08:00",
+          "sec2tz1End": "17:00",
+          "sec2tz1Days": "1111111",
+          "sec2tz1Relays": "0000000000000000000",
+          "sec2tz1Floors": "1,2"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "security-row-no-relays-no-floors-incomplete",
+      "description": "Security row with times and days but neither active relays nor floors is SLOT_INAPPLICABLE",
+      "key": "sec2tz1Begin",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "sec2tz1Begin": "08:00",
+          "sec2tz1End": "17:00",
+          "sec2tz1Days": "1111111",
+          "sec2tz1Relays": "0000000000000000000",
+          "sec2tz1Floors": ""
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "SLOT_INAPPLICABLE",
+        "extent": "whole",
+        "controlledBy": "sec2tz1"
+      }
+    },
+    {
+      "id": "hold-open-transposed-relay3-whole-never-partial",
+      "description": "Transposed holdOpenRelay3 with multiple row flags set while Tracker 2 is off is extent 'whole' (never partial)",
+      "key": "holdOpenRelay3",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "holdOpenRelay3": "10100001"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": true, "tracker1": true, "tracker2": false }
+        }
+      },
+      "expected": {
+        "code": "TRACKER_OFF",
+        "extent": "whole",
+        "controlledBy": "tracker.tracker2",
+        "dormantRelays": [3]
+      }
+    },
+    {
+      "id": "hold-open-transposed-relay11-whole-tracker1-off",
+      "description": "Transposed holdOpenRelay11 with row flag set while Tracker 1 is off is extent 'whole'",
+      "key": "holdOpenRelay11",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "holdOpenRelay11": "10000000"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": true, "tracker1": false, "tracker2": true }
+        }
+      },
+      "expected": {
+        "code": "TRACKER_OFF",
+        "extent": "whole",
+        "controlledBy": "tracker.tracker1",
+        "dormantRelays": [11]
+      }
+    },
+    {
+      "id": "hold-open-transposed-relay0-unsupported",
+      "description": "Transposed holdOpenRelay0 when supportsRelay0 is false is CAPABILITY_UNSUPPORTED whole",
+      "key": "holdOpenRelay0",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "holdOpenRelay0": "10000000"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0]
+      }
+    },
+    {
+      "id": "relay0-time-unsupported",
+      "description": "relay0Time when supportsRelay0 is false is CAPABILITY_UNSUPPORTED without storedValue",
+      "key": "relay0Time",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relay0Time": "5"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0]
+      }
+    },
+    {
+      "id": "relay0-entry-code-range-unsupported-no-stored-value",
+      "description": "relay0EntryCodeRangeFrom when supportsRelay0 is false is CAPABILITY_UNSUPPORTED and never exposes storedValue",
+      "key": "relay0EntryCodeRangeFrom",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relay0EntryCodeRangeFrom": "1234"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0]
+      }
+    },
+    {
+      "id": "relay0-tone-momentary-unsupported",
+      "description": "relay0ToneMomentary when supportsRelay0 is false is CAPABILITY_UNSUPPORTED",
+      "key": "relay0ToneMomentary",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relay0ToneMomentary": "9"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0]
+      }
+    },
+    {
+      "id": "relay0-mode-nonexistent-key-ignored",
+      "description": "Non-existent relay0Mode key is not falsely matched by relay0 rules",
+      "key": "relay0Mode",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relay0Mode": "1"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": false
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "postal-switch-relay0-partial",
+      "description": "relayPostalSwitch '11000000' with supportsRelay0 false marks relay 0 partial-dormant while relay 1 stays active",
+      "key": "relayPostalSwitch",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relayPostalSwitch": "11000000"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "partial",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0]
+      }
+    },
+    {
+      "id": "hold-open-holiday-blank-days-keeps-holidays-active",
+      "description": "Hold Open Hol with begin time and available relay bit 7 keeps holiday1 active even when holdOpenHolDays is blank",
+      "key": "holiday1",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "holidaysForSecurity": "No",
+          "holdOpenHolBegin": "08:00",
+          "holdOpenHolEnd": "",
+          "holdOpenHolDays": "",
+          "holdOpenRelay1": "00000001",
+          "holiday1": "12/25"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "hold-open-holiday-only-unavailable-relay-makes-holiday-dormant",
+      "description": "Hold Open Hol with row 7 set only on unavailable Tracker 2 relay leaves holiday1 PARENT_DISABLED",
+      "key": "holiday1",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "holidaysForSecurity": "No",
+          "holdOpenHolBegin": "08:00",
+          "holdOpenHolEnd": "17:00",
+          "holdOpenHolDays": "1111111",
+          "holdOpenRelay3": "00000001",
+          "holiday1": "12/25"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": true, "tracker1": true, "tracker2": false }
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "holidaysForSecurity"
+      }
+    },
+    {
+      "id": "holiday-raw-zero-unrecognized",
+      "description": "Zeroed holiday '? (0000)' is RAW_UNRECOGNIZED",
+      "key": "holiday2",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "holidaysForSecurity": "Yes",
+          "holiday2": "? (0000)"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "RAW_UNRECOGNIZED",
+        "extent": "whole",
+        "controlledBy": "holiday2"
+      }
+    },
+    {
+      "id": "apb-mode-raw-zero-unrecognized",
+      "description": "apbMode '? (0x0)' is RAW_UNRECOGNIZED",
+      "key": "apbMode",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "? (0x0)"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "RAW_UNRECOGNIZED",
+        "extent": "whole",
+        "controlledBy": "apbMode"
+      }
+    },
+    {
+      "id": "apb-child-dormant-under-raw-zero-mode",
+      "description": "apbResyncList under apbMode '? (0x0)' is PARENT_DISABLED controlled by apbMode",
+      "key": "apbResyncList",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "? (0x0)",
+          "apbResyncList": "10,20,,,"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "apbMode"
+      }
+    },
+    {
+      "id": "apb-resync-siblings-independent-when-apb-on",
+      "description": "apbResyncList remains active when apbMode is Active and apbResyncAll is No (siblings, not parent/child)",
+      "key": "apbResyncList",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Active",
+          "apbResyncAll": "No",
+          "apbResyncList": "10,20,,,"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "apb-portal-capability-off",
+      "description": "APB keys report PORTAL_CAPABILITY_OFF when portalAntiPassBackEnabled is false",
+      "key": "apbMode",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Active"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "portalAntiPassBackEnabled": false
+      },
+      "expected": {
+        "code": "PORTAL_CAPABILITY_OFF",
+        "extent": "whole",
+        "controlledBy": "portalAntiPassBackEnabled"
+      }
+    },
+    {
+      "id": "precedence-capability-over-parent-and-tracker",
+      "description": "Precedence: !supportsApb beats apbMode Off and Tracker 1 off on apbRelaysIn",
+      "key": "apbRelaysIn",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Off",
+          "apbRelaysIn": "11"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": false,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": false, "tracker1": false, "tracker2": false }
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsApb"
+      }
+    },
+    {
+      "id": "precedence-parent-over-tracker",
+      "description": "Precedence: apbMode Off beats Tracker 1 off on apbRelaysIn when supportsApb is true",
+      "key": "apbRelaysIn",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Off",
+          "apbRelaysIn": "11"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": false, "tracker1": false, "tracker2": false }
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "apbMode"
+      }
+    },
+    {
+      "id": "precedence-elevators-capability-over-tracker",
+      "description": "Precedence: !supportsElevators beats Tracker 2 off on relay3Elevators",
+      "key": "relay3Elevators",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relay3Elevators": "10000000"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": false, "tracker1": false, "tracker2": false }
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsElevators"
+      }
+    },
+    {
+      "id": "tracker-locked-relay1-time-with-stored-value",
+      "description": "relay1Time while Tracker 1 is active returns TRACKER_LOCKED with storedValue when intended !== '0'",
+      "key": "relay1Time",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relay1Time": "5"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": true, "tracker1": true, "tracker2": false }
+        }
+      },
+      "expected": {
+        "code": "TRACKER_LOCKED",
+        "extent": "whole",
+        "controlledBy": "tracker.tracker1",
+        "storedValue": "5"
+      }
+    },
+    {
+      "id": "tracker-locked-relay2-time-zero-omits-stored-value",
+      "description": "relay2Time '0' while Tracker 2 is active returns TRACKER_LOCKED without storedValue",
+      "key": "relay2Time",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relay2Time": "0"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": true, "tracker1": false, "tracker2": true }
+        }
+      },
+      "expected": {
+        "code": "TRACKER_LOCKED",
+        "extent": "whole",
+        "controlledBy": "tracker.tracker2"
+      }
+    },
+    {
+      "id": "1812-email-disabled-governs-dsl-user-id-even-with-auth-yes",
+      "description": "1812 dslUserId is PARENT_DISABLED under emailDisabled when emailDisabled === '1' even if emailAuthEnabled === 'Yes'",
+      "key": "dslUserId",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "emailDisabled": "1",
+          "emailAuthEnabled": "Yes",
+          "dslUserId": "gate-user@example.com"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "emailDisabled"
+      }
+    },
+    {
+      "id": "1812-email-disabled-parent-never-self-dormant",
+      "description": "1812 emailDisabled parent key never marks itself dormant",
+      "key": "emailDisabled",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "emailDisabled": "1"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "1812-dsl-user-id-dormant-when-auth-off-and-email-on",
+      "description": "1812 dslUserId is PARENT_DISABLED under emailAuthEnabled when board email is on and SMTP auth is off",
+      "key": "dslUserId",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "emailDisabled": "0",
+          "emailAuthEnabled": "No",
+          "dslUserId": "gate-user@example.com"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "emailAuthEnabled"
+      }
+    },
+    {
+      "id": "1812-timezone-child-dormant-when-inactive",
+      "description": "1812 timeZone2Time is PARENT_DISABLED when timeZone2Active is No",
+      "key": "timeZone2Time",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "timeZone2Active": "No",
+          "timeZone2Time": "08:00-17:00"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "timeZone2Active"
+      }
+    },
+    {
+      "id": "1812-dev-notify-dormant-when-email-disabled",
+      "description": "1812 devNotify15 is PARENT_DISABLED when emailDisabled === '1'",
+      "key": "devNotify15",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "emailDisabled": "1",
+          "devNotify15": "card:00123"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "emailDisabled"
+      }
+    },
+    {
+      "id": "1812-call-forward-always-makes-schedule-dormant",
+      "description": "1812 callForwardTime is PARENT_DISABLED when callForwardMode === '1' (Always) while callForwardNumber stays active",
+      "key": "callForwardTime",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "callForwardMode": "1",
+          "callForwardNumber": "5550100",
+          "callForwardTime": "09:00-18:00"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "callForwardMode"
+      }
+    },
+    {
+      "id": "secret-keys-never-marked-dormant",
+      "description": "Secret keys (dslPassword, masterCode, password) always return null",
+      "key": "dslPassword",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "emailDisabled": "1",
+          "dslPassword": "do-not-emit-secret"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "relay0-time-zero-treated-as-empty",
+      "description": "relay0Time '0' is treated as empty and returns null even when supportsRelay0 is false",
+      "key": "relay0Time",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relay0Time": "0"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": false
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "relay0-tone-hold-unsupported",
+      "description": "relay0ToneHold when supportsRelay0 is false is CAPABILITY_UNSUPPORTED",
+      "key": "relay0ToneHold",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relay0ToneHold": "8"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0]
+      }
+    },
+    {
+      "id": "relay0-tone-release-unsupported",
+      "description": "relay0ToneRelease when supportsRelay0 is false is CAPABILITY_UNSUPPORTED",
+      "key": "relay0ToneRelease",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relay0ToneRelease": "7"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0]
+      }
+    },
+    {
+      "id": "relay0-tone-hold1hr-unsupported",
+      "description": "relay0ToneHold1Hr when supportsRelay0 is false is CAPABILITY_UNSUPPORTED",
+      "key": "relay0ToneHold1Hr",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relay0ToneHold1Hr": "6"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0]
+      }
+    },
+    {
+      "id": "relay0-entry-code-range-to-unsupported",
+      "description": "relay0EntryCodeRangeTo when supportsRelay0 is false is CAPABILITY_UNSUPPORTED and never exposes storedValue",
+      "key": "relay0EntryCodeRangeTo",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relay0EntryCodeRangeTo": "1999"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0]
+      }
+    },
+    {
+      "id": "relay0-elevators-unsupported",
+      "description": "relay0Elevators when supportsRelay0 is false is CAPABILITY_UNSUPPORTED controlled by supportsRelay0",
+      "key": "relay0Elevators",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relay0Elevators": "10000000"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0]
+      }
+    },
+    {
+      "id": "rotary-dial9-relay0-partial",
+      "description": "relayRotaryDial9 '11000000' with supportsRelay0 false marks relay 0 partial-dormant",
+      "key": "relayRotaryDial9",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relayRotaryDial9": "11000000"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "partial",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0]
+      }
+    },
+    {
+      "id": "apb-relays-in-relay0-partial",
+      "description": "apbRelaysIn '0,1' with supportsRelay0 false marks relay 0 partial-dormant",
+      "key": "apbRelaysIn",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Active",
+          "apbRelaysIn": "0,1"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "partial",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0]
+      }
+    },
+    {
+      "id": "apb-relays-out-relay0-whole",
+      "description": "apbRelaysOut '0' with supportsRelay0 false is CAPABILITY_UNSUPPORTED whole",
+      "key": "apbRelaysOut",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Active",
+          "apbRelaysOut": "0"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0]
+      }
+    },
+    {
+      "id": "apb-relays-in-relay0-parent-off-precedence",
+      "description": "Precedence: apbMode Off beats per-relay supportsRelay0 on apbRelaysIn '0'",
+      "key": "apbRelaysIn",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Off",
+          "apbRelaysIn": "0"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "apbMode"
+      }
+    },
+    {
+      "id": "apb-relays-in-mixed-relay0-and-tracker1",
+      "description": "apbRelaysIn '0,11' with supportsRelay0 false and Tracker 1 off reports supportsRelay0 precedence with dormantRelays [0, 11]",
+      "key": "apbRelaysIn",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Active",
+          "apbRelaysIn": "0,11"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": true, "tracker1": false, "tracker2": true }
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0, 11]
+      }
+    },
+    {
+      "id": "security-mask-relay0-partial",
+      "description": "sec2tz1Relays selecting relays 0 and 1 with supportsRelay0 false marks relay 0 partial-dormant",
+      "key": "sec2tz1Relays",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "sec2tz1Begin": "08:00",
+          "sec2tz1End": "17:00",
+          "sec2tz1Days": "1111111",
+          "sec2tz1Relays": "1100000000000000000",
+          "sec2tz1Floors": ""
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "partial",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0]
+      }
+    },
+    {
+      "id": "facility-code-1-zero-dormant-when-disabled",
+      "description": "facilityCode1 '0' is a valid stored code and is PARENT_DISABLED when facilityEnabled is No",
+      "key": "facilityCode1",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "facilityEnabled": "No",
+          "facilityCode1": "0"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "facilityEnabled"
+      }
+    },
+    {
+      "id": "facility-code-10-upper-bound-dormant",
+      "description": "Upper-bound facilityCode10 is PARENT_DISABLED when facilityEnabled is No",
+      "key": "facilityCode10",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "facilityEnabled": "No",
+          "facilityCode10": "255"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "facilityEnabled"
+      }
+    },
+    {
+      "id": "apb-counter-reset-dormant-when-every-off",
+      "description": "apbCounterReset is PARENT_DISABLED under apbCounterEvery when apbMode is Active and apbCounterEvery is Off",
+      "key": "apbCounterReset",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Active",
+          "apbCounterEvery": "Off",
+          "apbCounterReset": "50"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "apbCounterEvery"
+      }
+    },
+    {
+      "id": "apb-counter-reset-active-under-raw-0x7",
+      "description": "apbCounterReset stays active when apbCounterEvery holds unrecognized raw token '? (0x7)'",
+      "key": "apbCounterReset",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Active",
+          "apbCounterEvery": "? (0x7)",
+          "apbCounterReset": "50"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "apb-counter-reset-active-under-raw-0x0",
+      "description": "apbCounterReset stays active when apbCounterEvery holds raw '? (0x0)' (raw zero Off exception applies to apbMode only)",
+      "key": "apbCounterReset",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Active",
+          "apbCounterEvery": "? (0x0)",
+          "apbCounterReset": "50"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "apb-schedule-days-dormant-when-disabled",
+      "description": "apbScheduleDays is PARENT_DISABLED under apbScheduleEnabled when APB is Active and schedule is No",
+      "key": "apbScheduleDays",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Active",
+          "apbScheduleEnabled": "No",
+          "apbScheduleDays": "1000000"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "apbScheduleEnabled"
+      }
+    },
+    {
+      "id": "apb-schedule-time-dormant-when-disabled",
+      "description": "apbScheduleTime is PARENT_DISABLED under apbScheduleEnabled when APB is Active and schedule is No",
+      "key": "apbScheduleTime",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "apbMode": "Active",
+          "apbScheduleEnabled": "No",
+          "apbScheduleTime": "03:00"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "apbScheduleEnabled"
+      }
+    },
+    {
+      "id": "outside-line-digit-zero-unsupported",
+      "description": "outsideLineDigit '0' is a valid stored digit and is CAPABILITY_UNSUPPORTED when supportsOutsideLineDigit is false",
+      "key": "outsideLineDigit",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "outsideLineDigit": "0"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsOutsideLineDigit"
+      }
+    },
+    {
+      "id": "holidays-for-security-unsupported",
+      "description": "holidaysForSecurity 'Yes' is CAPABILITY_UNSUPPORTED when supportsSecurityLevels is false",
+      "key": "holidaysForSecurity",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "holidaysForSecurity": "Yes"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": false,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsSecurityLevels"
+      }
+    },
+    {
+      "id": "holiday-32-upper-bound-dormant",
+      "description": "Upper-bound holiday32 is PARENT_DISABLED when neither Security nor Hold Open holidays are active",
+      "key": "holiday32",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "holidaysForSecurity": "No",
+          "holiday32": "12/31"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "holidaysForSecurity"
+      }
+    },
+    {
+      "id": "elevator1-time-unsupported",
+      "description": "elevator1Time is CAPABILITY_UNSUPPORTED when supportsElevators is false",
+      "key": "elevator1Time",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "elevator1Time": "10"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsElevators"
+      }
+    },
+    {
+      "id": "elevator8-elevators-upper-bound-unsupported",
+      "description": "Upper-bound elevator8Elevators is CAPABILITY_UNSUPPORTED when supportsElevators is false",
+      "key": "elevator8Elevators",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "elevator8Elevators": "00000001"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsElevators"
+      }
+    },
+    {
+      "id": "hold-open-row1-incomplete-slot-inapplicable",
+      "description": "holdOpen1Begin without end time or days is SLOT_INAPPLICABLE",
+      "key": "holdOpen1Begin",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "holdOpen1Begin": "08:00",
+          "holdOpen1End": "",
+          "holdOpen1Days": "",
+          "holdOpenRelay1": "10000000"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "SLOT_INAPPLICABLE",
+        "extent": "whole",
+        "controlledBy": "holdOpen1"
+      }
+    },
+    {
+      "id": "hold-open-relay18-upper-bound-tracker1-off",
+      "description": "Upper-bound holdOpenRelay18 is TRACKER_OFF whole when Tracker 1 is off",
+      "key": "holdOpenRelay18",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "holdOpenRelay18": "10000000"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": true, "tracker1": false, "tracker2": true }
+        }
+      },
+      "expected": {
+        "code": "TRACKER_OFF",
+        "extent": "whole",
+        "controlledBy": "tracker.tracker1",
+        "dormantRelays": [18]
+      }
+    },
+    {
+      "id": "relay18-elevators-upper-bound-tracker1-off",
+      "description": "Upper-bound relay18Elevators is TRACKER_OFF whole when Tracker 1 is off",
+      "key": "relay18Elevators",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "relay18Elevators": "10000000"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": true, "tracker1": false, "tracker2": true }
+        }
+      },
+      "expected": {
+        "code": "TRACKER_OFF",
+        "extent": "whole",
+        "controlledBy": "tracker.tracker1",
+        "dormantRelays": [18]
+      }
+    },
+    {
+      "id": "security-sec30tz4-upper-bound-incomplete",
+      "description": "Upper-bound sec30tz4Begin without end time is SLOT_INAPPLICABLE",
+      "key": "sec30tz4Begin",
+      "context": {
+        "systemFamily": "series30",
+        "settings": {
+          "sec30tz4Begin": "08:00",
+          "sec30tz4End": "",
+          "sec30tz4Days": "1111111",
+          "sec30tz4Relays": "0100000000000000000",
+          "sec30tz4Floors": ""
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": true,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "SLOT_INAPPLICABLE",
+        "extent": "whole",
+        "controlledBy": "sec30tz4"
+      }
+    },
+    {
+      "id": "series4e-relay0-time-unsupported",
+      "description": "Series 4E (e.g. 1818) relay0Time when supportsRelay0 is false is CAPABILITY_UNSUPPORTED",
+      "key": "relay0Time",
+      "context": {
+        "systemFamily": "series4e",
+        "settings": {
+          "relay0Time": "4"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": true,
+          "supportsApb": false,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        }
+      },
+      "expected": {
+        "code": "CAPABILITY_UNSUPPORTED",
+        "extent": "whole",
+        "controlledBy": "supportsRelay0",
+        "dormantRelays": [0]
+      }
+    },
+    {
+      "id": "series4e-tracker-off-hold-open-relay11",
+      "description": "Series 4E holdOpenRelay11 when Tracker 1 is off is TRACKER_OFF whole",
+      "key": "holdOpenRelay11",
+      "context": {
+        "systemFamily": "series4e",
+        "settings": {
+          "holdOpenRelay11": "10000000"
+        },
+        "capabilities": {
+          "supportsRelay0": true,
+          "supportsSecurityLevels": true,
+          "supportsApb": false,
+          "supportsElevators": true,
+          "supportsOutsideLineDigit": true,
+          "supportsTracker": true
+        },
+        "prefs": {
+          "tracker": { "enabled": true, "tracker1": false, "tracker2": true }
+        }
+      },
+      "expected": {
+        "code": "TRACKER_OFF",
+        "extent": "whole",
+        "controlledBy": "tracker.tracker1",
+        "dormantRelays": [11]
+      }
+    },
+    {
+      "id": "1812-timezone4-upper-bound-dormant",
+      "description": "Upper-bound 1812 timeZone4Relays is PARENT_DISABLED when timeZone4Active is No",
+      "key": "timeZone4Relays",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "timeZone4Active": "No",
+          "timeZone4Relays": "0,1"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "timeZone4Active"
+      }
+    },
+    {
+      "id": "1812-hold-open1-time-dormant",
+      "description": "1812 holdOpen1Time is PARENT_DISABLED when holdOpen1Active is No",
+      "key": "holdOpen1Time",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "holdOpen1Active": "No",
+          "holdOpen1Time": "07:00-18:00"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "holdOpen1Active"
+      }
+    },
+    {
+      "id": "1812-hold-open4-relays-upper-bound-dormant",
+      "description": "Upper-bound 1812 holdOpen4Relays is PARENT_DISABLED when holdOpen4Active is No",
+      "key": "holdOpen4Relays",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "holdOpen4Active": "No",
+          "holdOpen4Relays": "0"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "holdOpen4Active"
+      }
+    },
+    {
+      "id": "1812-dnd-time-dormant",
+      "description": "1812 dndTime is PARENT_DISABLED when dndEnabled is No",
+      "key": "dndTime",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "dndEnabled": "No",
+          "dndTime": "22:00-06:00"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "dndEnabled"
+      }
+    },
+    {
+      "id": "1812-call-forward-off-name-dormant",
+      "description": "1812 callForwardName is PARENT_DISABLED when callForwardMode is '0' (Off)",
+      "key": "callForwardName",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "callForwardMode": "0",
+          "callForwardName": "Front Office"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "callForwardMode"
+      }
+    },
+    {
+      "id": "1812-email-smtp-dormant-when-disabled",
+      "description": "1812 emailSmtp is PARENT_DISABLED when emailDisabled === '1'",
+      "key": "emailSmtp",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "emailDisabled": "1",
+          "emailSmtp": "smtp.example.com"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "emailDisabled"
+      }
+    },
+    {
+      "id": "1812-email-gmt-offset-zero-treated-as-empty",
+      "description": "1812 emailGmtOffset '0' is treated as empty and returns null when emailDisabled === '1'",
+      "key": "emailGmtOffset",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "emailDisabled": "1",
+          "emailGmtOffset": "0"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": null
+    },
+    {
+      "id": "1812-email-gmt-offset-nonzero-dormant",
+      "description": "1812 emailGmtOffset '-6' is PARENT_DISABLED when emailDisabled === '1'",
+      "key": "emailGmtOffset",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "emailDisabled": "1",
+          "emailGmtOffset": "-6"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "emailDisabled"
+      }
+    },
+    {
+      "id": "1812-notify-tx00-dormant",
+      "description": "1812 notifyTx00 is PARENT_DISABLED when emailDisabled === '1'",
+      "key": "notifyTx00",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "emailDisabled": "1",
+          "notifyTx00": "Yes"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "emailDisabled"
+      }
+    },
+    {
+      "id": "1812-notify-tx34-upper-bound-dormant",
+      "description": "Upper-bound 1812 notifyTx34 is PARENT_DISABLED when emailDisabled === '1'",
+      "key": "notifyTx34",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "emailDisabled": "1",
+          "notifyTx34": "Yes"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "emailDisabled"
+      }
+    },
+    {
+      "id": "1812-dev-notify20-upper-bound-dormant",
+      "description": "Upper-bound 1812 devNotify20 is PARENT_DISABLED when emailDisabled === '1'",
+      "key": "devNotify20",
+      "context": {
+        "systemFamily": "series1812",
+        "settings": {
+          "emailDisabled": "1",
+          "devNotify20": "access_code:01234"
+        },
+        "capabilities": {
+          "supportsRelay0": false,
+          "supportsSecurityLevels": false,
+          "supportsApb": false,
+          "supportsElevators": false,
+          "supportsOutsideLineDigit": false,
+          "supportsTracker": false
+        }
+      },
+      "expected": {
+        "code": "PARENT_DISABLED",
+        "extent": "whole",
+        "controlledBy": "emailDisabled"
+      }
+    }
+  ]
+}

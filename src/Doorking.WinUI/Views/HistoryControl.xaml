@@ -190,6 +190,16 @@
                                             </DataTemplate>
                                         </ItemsRepeater.ItemTemplate>
                                     </ItemsRepeater>
+
+                                    <!--  Dormant-value notes (rendered independently of Details; null-safe for older events)  -->
+                                    <InfoBar
+                                        AutomationProperties.AutomationId="HistoryEventDormantNotesInfoBar"
+                                        Severity="Informational"
+                                        IsClosable="False"
+                                        IsOpen="{x:Bind helpers:XamlHelpers.HasDormantNotes(Notes)}"
+                                        Visibility="{x:Bind helpers:XamlHelpers.HasDormantNotesToVisibility(Notes)}"
+                                        Title="Stored settings not in use"
+                                        Message="{x:Bind helpers:XamlHelpers.FormatDormantNotes(Notes)}" />
                                 </StackPanel>
                             </Border>
                         </DataTemplate>

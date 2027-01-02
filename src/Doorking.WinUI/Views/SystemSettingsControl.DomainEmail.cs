@@ -323,6 +323,10 @@ public sealed partial class SystemSettingsControl
     public bool ShowPlatformEmailDisabledNotice =>
         _vm.GateEmailSettings is not null && !_vm.EmailPlatformEnabled && !IsSmtpEmailMode;
 
+    public bool ShowDormantSmtpNotice => _vm.HasDormantSmtpSettings;
+
+    public string DormantSmtpNoticeText => _vm.DormantSmtpMessage;
+
     public string EmailPlatformSummaryLine =>
         !IsSmtpEmailMode
         && _vm.EmailPlatformEnabled
@@ -367,6 +371,8 @@ public sealed partial class SystemSettingsControl
         OnPropertyChanged(nameof(HasUnsavedEmailChanges));
         OnPropertyChanged(nameof(HasCustomEmailSettings));
         OnPropertyChanged(nameof(ShowPlatformEmailDisabledNotice));
+        OnPropertyChanged(nameof(ShowDormantSmtpNotice));
+        OnPropertyChanged(nameof(DormantSmtpNoticeText));
         OnPropertyChanged(nameof(EmailPlatformSummaryLine));
         OnPropertyChanged(nameof(ShowEmailSmtpPasswordReentryWarning));
         OnPropertyChanged(nameof(EmailSmtpPasswordPlaceholder));
@@ -620,19 +626,6 @@ public sealed partial class SystemSettingsControl
             if (!CanSaveGateEmail)
             {
                 return;
-            }
-
-            if (string.Equals(_vm.EmailMode, "default", StringComparison.OrdinalIgnoreCase)
-                && _vm.GateEmailSettings?.Smtp is not null)
-            {
-                var confirmed = await ConfirmActionAsync(
-                    "Switch to Platform Email",
-                    "Switch this gate to platform email? Saved custom SMTP server settings and credentials will be removed. From Name and Reply-To will be saved as entered.",
-                    "Switch to Platform Email");
-                if (!confirmed)
-                {
-                    return;
-                }
             }
 
             var saved = await _vm.SaveGateEmailAsync();

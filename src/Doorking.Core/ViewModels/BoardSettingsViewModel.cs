@@ -175,6 +175,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         _displayedPrefsRevision = snapshot.Revision;
         Prefs = prefs;
         PruneHiddenDrafts();
+        OnPropertyChanged(nameof(HiddenSectionDormantNotes));
         RecomputeRelayEntryCodeRangeErrors();
         if (dropped > 0)
         {
@@ -285,6 +286,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         }
 
         RebuildVisibleFields();
+        OnPropertyChanged(nameof(HiddenSectionDormantNotes));
         OnPropertyChanged(nameof(IsEightLineDisplayPreferred));
         OnPropertyChanged(nameof(HasSchemaFields));
         OnPropertyChanged(nameof(BoardFirmwareNotices));
@@ -310,6 +312,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             ApplySettingsSnapshot(currentSettings);
         }
 
+        OnPropertyChanged(nameof(HiddenSectionDormantNotes));
         OnPropertyChanged(nameof(PrefsLoadError));
         OnPropertyChanged(nameof(HasPrefsLoadError));
     }
@@ -333,6 +336,215 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
     public int RelayNameMaxLength => Series1812Helper.RelayNameMaxLength(SystemFamily);
     public IReadOnlyList<string> BoardFirmwareNotices => BoardInfo?.Notices.Select(notice => notice.Message).ToArray() ?? [];
     public bool HasSchemaFields => Snapshot(AllFields).Any(static f => !string.IsNullOrWhiteSpace(f.Kind));
+
+    /// <summary>
+    /// Evaluates live non-secret effective draft values against current capabilities and Tracker state
+    /// in a single O(N) pass over captured fields.
+    /// </summary>
+    public IReadOnlyList<DormantNoteDto> ComputeEffectiveDormantNotes()
+    {
+        var fields = Snapshot(AllFields);
+        if (fields.Count == 0)
+        {
+            return [];
+        }
+
+        var is1812 = IsSeries1812;
+        var effectiveSettings = new Dictionary<string, string>(fields.Count, StringComparer.Ordinal);
+        var inferredTracker1 = false;
+        var inferredTracker2 = false;
+
+        foreach (var field in fields)
+        {
+            if (field is null || field.Secret || string.IsNullOrWhiteSpace(field.Key))
+            {
+                continue;
+            }
+
+            var hasDraft = _draftValues.TryGetEdit(field.Key, out var draftValue);
+            var effective = hasDraft ? draftValue : field.Value ?? string.Empty;
+
+            if (field.Key == "relay1Time")
+            {
+                if (string.Equals(field.Dormant?.Code, "TRACKER_LOCKED", StringComparison.Ordinal))
+                {
+                    inferredTracker1 = true;
+                }
+
+                if (!hasDraft && !string.IsNullOrWhiteSpace(field.Dormant?.StoredValue))
+                {
+                    effective = field.Dormant.StoredValue;
+                }
+            }
+            else if (field.Key == "relay2Time")
+            {
+                if (string.Equals(field.Dormant?.Code, "TRACKER_LOCKED", StringComparison.Ordinal))
+                {
+                    inferredTracker2 = true;
+                }
+
+                if (!hasDraft && !string.IsNullOrWhiteSpace(field.Dormant?.StoredValue))
+                {
+                    effective = field.Dormant.StoredValue;
+                }
+            }
+            else if (is1812
+                && field.Key == "emailDisabled"
+                && string.Equals(effective, "? (0xff)", StringComparison.OrdinalIgnoreCase))
+            {
+                // Mirror API projectDormancySettings: erased 0xFF byte means board email is disabled,
+                // while the displayed/saved field value remains raw "? (0xff)".
+                effective = "1";
+            }
+
+            effectiveSettings[field.Key] = effective;
+        }
+
+        var effectiveTracker = Prefs is not null && !HasPrefsLoadError
+            ? Prefs.Tracker
+            : (inferredTracker1 || inferredTracker2)
+                ? new GateTrackerDto
+                {
+                    Enabled = true,
+                    Tracker1 = inferredTracker1,
+                    Tracker2 = inferredTracker2,
+                }
+                : null;
+
+        var ctx = new SettingDormancyContext(
+            SystemFamily,
+            effectiveSettings,
+            Capabilities,
+            effectiveTracker);
+        return SettingDormancyEvaluator.CollectNotes(ctx);
+    }
+
+    /// <summary>
+    /// Returns dormant-value notes relevant to a Board Settings UI section or 1812 schema group,
+    /// evaluated live against effective unsaved draft values.
+    /// </summary>
+    public IReadOnlyList<DormantNoteDto> DormantNotesForGroup(string group)
+    {
+        if (string.IsNullOrWhiteSpace(group))
+        {
+            return [];
+        }
+
+        var effectiveNotes = ComputeEffectiveDormantNotes();
+        if (effectiveNotes.Count == 0)
+        {
+            return [];
+        }
+
+        var normalized = group.Trim();
+        var lower = normalized.ToLowerInvariant();
+        if (!IsSeries1812)
+        {
+            var matched = new List<DormantNoteDto>();
+            foreach (var note in effectiveNotes)
+            {
+                if (MatchesSeries30Group(lower, note))
+                {
+                    matched.Add(note);
+                }
+            }
+
+            return matched;
+        }
+
+        var groupFieldKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in Snapshot(AllFields))
+        {
+            if (string.Equals(field.Group, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                groupFieldKeys.Add(field.Key);
+            }
+        }
+
+        var schemaMatched = new List<DormantNoteDto>();
+        foreach (var note in effectiveNotes)
+        {
+            if (note.Keys is { Count: > 0 } keys && keys.Any(groupFieldKeys.Contains))
+            {
+                schemaMatched.Add(note);
+            }
+        }
+
+        return schemaMatched;
+    }
+
+    /// <summary>
+    /// Returns dormant-value notes belonging to Board Settings navigation sections currently hidden by gate capability.
+    /// </summary>
+    public IReadOnlyList<DormantNoteDto> HiddenSectionDormantNotes
+    {
+        get
+        {
+            var effectiveNotes = ComputeEffectiveDormantNotes();
+            if (effectiveNotes.Count == 0)
+            {
+                return [];
+            }
+
+            var hidden = new List<DormantNoteDto>();
+            foreach (var note in effectiveNotes)
+            {
+                if (IsHiddenSectionNote(note, Capabilities))
+                {
+                    hidden.Add(note);
+                }
+            }
+
+            return hidden;
+        }
+    }
+
+    /// <summary>
+    /// Returns a dormant notice when the currently unselected Display mode tab (2-Line vs 8-Line) contains stored text.
+    /// </summary>
+    public string? GetUnselectedDisplayTabNotice(bool isEightLineDisplay)
+    {
+        if (isEightLineDisplay)
+        {
+            var hasTwoLine = !string.IsNullOrEmpty(GetEffectiveValue("systemMessage"))
+                || !string.IsNullOrEmpty(GetEffectiveValue("systemInstruction"));
+            return hasTwoLine
+                ? "2-Line System Message or System Instruction contains stored text (stored, not shown on the 8-Line tab)."
+                : null;
+        }
+
+        for (var i = 1; i <= 8; i++)
+        {
+            if (!string.IsNullOrEmpty(GetEffectiveValue($"displayLine{i}")))
+            {
+                return "8-Line display lines contain stored text (stored, not shown on the 2-Line tab).";
+            }
+        }
+
+        return null;
+    }
+
+    private static bool MatchesSeries30Group(string lowerGroup, DormantNoteDto note) => lowerGroup switch
+    {
+        "facility" => string.Equals(note.Key, "facilityCodes", StringComparison.Ordinal),
+        "holidays" => note.Key is "holidays" or "holidaysRaw",
+        "security" => note.Key is "security" or "securitySchedules" or "securityRelays",
+        "holdopen" => note.Key is "holdOpenTracker1" or "holdOpenTracker2" or "holdOpenSchedules",
+        "apb" => note.Key is "apb" or "apbMode" or "apbCounterReset" or "apbSchedule" or "apbRelays",
+        "relays" => note.Key is "relay0" or "relay1Time" or "relay2Time" or "relayPostalSwitch" or "relayRotaryDial9",
+        "elevator" => string.Equals(note.Key, "elevators", StringComparison.Ordinal),
+        "relayelevator" => note.Key is "elevators" or "elevatorTracker1" or "elevatorTracker2",
+        "system" => string.Equals(note.Key, "outsideLineDigit", StringComparison.Ordinal),
+        _ => false,
+    };
+
+    private static bool IsHiddenSectionNote(DormantNoteDto note, GateCapabilities capabilities) => note.Key switch
+    {
+        "security" or "securitySchedules" or "securityRelays" => !capabilities.SupportsSecurityLevels,
+        "apb" or "apbMode" or "apbCounterReset" or "apbSchedule" or "apbRelays" => !capabilities.SupportsApb,
+        "elevators" or "elevatorTracker1" or "elevatorTracker2" => !capabilities.SupportsElevators,
+        _ => false,
+    };
 
     public IReadOnlyList<int> VisibleRelayIndices
     {
@@ -571,8 +783,6 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         "apbResyncAll", "apbResyncList", "apbScheduleEnabled", "apbScheduleTime", "apbScheduleDays",
     ];
 
-    public static readonly string[] ApbResyncDependentKeys = ["apbResyncList"];
-
     public static readonly string[] ApbScheduleDependentKeys = ["apbScheduleTime", "apbScheduleDays"];
 
     /// <summary>
@@ -589,6 +799,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         var isOn = !string.IsNullOrWhiteSpace(controlling)
             && !string.Equals(controlling, "No", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(controlling, "Off", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(controlling, SettingDormancyEvaluator.RawZeroApb, StringComparison.OrdinalIgnoreCase)
             && !string.Equals(controlling, "false", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(controlling, "0", StringComparison.Ordinal);
         if (isOn)
@@ -877,6 +1088,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             HasLoadedOpenableRelays = false;
             PruneHiddenDrafts();
             RecomputeRelayEntryCodeRangeErrors();
+            OnPropertyChanged(nameof(HiddenSectionDormantNotes));
             return;
         }
 
@@ -913,6 +1125,7 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
         PruneHiddenDrafts();
         RecomputeRelayEntryCodeRangeErrors();
+        OnPropertyChanged(nameof(HiddenSectionDormantNotes));
     }
 
     private void PruneHiddenDrafts()

@@ -281,6 +281,18 @@ public sealed partial class SystemSettingsControl
         private set => SetField(ref _showHubSlugSection, value);
     }
 
+    public bool ShowDormantHubSlugNotice
+    {
+        get => _showDormantHubSlugNotice;
+        private set => SetField(ref _showDormantHubSlugNotice, value);
+    }
+
+    public string DormantHubSlugNoticeText
+    {
+        get => _dormantHubSlugNoticeText;
+        private set => SetField(ref _dormantHubSlugNoticeText, value ?? string.Empty);
+    }
+
     public string CustomDomainWebUrl
     {
         get => _customDomainWebUrl;
@@ -449,6 +461,12 @@ public sealed partial class SystemSettingsControl
     {
         var context = _vm.DirectSignIn;
         ShowHubSlugSection = !context.HideHubSlug;
+        var dormantSlug = context.DormantHubSlug;
+        var hasDormantHubSlug = !string.IsNullOrEmpty(dormantSlug);
+        ShowDormantHubSlugNotice = hasDormantHubSlug;
+        DormantHubSlugNoticeText = hasDormantHubSlug
+            ? $"Hub sign-in slug \"{dormantSlug}\" is stored, not in use while verified custom domain \"{context.CustomDomain}\" is active."
+            : string.Empty;
         CustomDomainWebUrl = context.CustomDomainWebUrl ?? string.Empty;
         CustomDomainOpenAppUrl = context.CustomDomainOpenAppUrl ?? string.Empty;
         HubSlugWebUrl = context.HubSlugWebUrl ?? string.Empty;

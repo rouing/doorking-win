@@ -435,24 +435,40 @@ public sealed partial class BridgeAdminDialog : UserControl
                     ? NumberBoxSpinButtonPlacementMode.Hidden
                     : NumberBoxSpinButtonPlacementMode.Compact,
             };
-            if (spec.Key == "key")
-            {
-                box.Description = "Keep 0 — non-zero enables AES-128-CBC padding";
-            }
+            box.Description = DefaultRadioDescription(spec.Key);
             AutomationProperties.SetAutomationId(box, $"BridgeAdminRadio{spec.AtName}Box");
             _radioBoxes[spec.Key] = box;
             RadioFieldsPanel.Children.Add(box);
         }
     }
 
+    private static string? DefaultRadioDescription(string key) =>
+        string.Equals(key, "key", StringComparison.Ordinal)
+            ? "Keep 0 — non-zero enables AES-128-CBC padding"
+            : null;
+
     private void LoadRadioFields(BridgeRadioSettings? s)
     {
         foreach (var (key, box) in _radioBoxes)
         {
             // NumberBox clamps out-of-range values, which would turn a stale setting into an unintended write.
-            box.Value = GetRadioValue(s, key) is { } value && value >= box.Minimum && value <= box.Maximum
-                ? value
-                : double.NaN;
+            box.Description = DefaultRadioDescription(key);
+            if (GetRadioValue(s, key) is { } value)
+            {
+                if (value >= box.Minimum && value <= box.Maximum)
+                {
+                    box.Value = value;
+                }
+                else
+                {
+                    box.Value = double.NaN;
+                    box.Description = $"Stored on bridge: {value} (outside {box.Minimum}–{box.Maximum}; untouched unless edited)";
+                }
+            }
+            else
+            {
+                box.Value = double.NaN;
+            }
         }
     }
 

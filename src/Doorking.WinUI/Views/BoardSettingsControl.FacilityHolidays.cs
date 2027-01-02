@@ -19,7 +19,35 @@ public sealed partial class BoardSettingsControl
     private static readonly string[] DayChoices29 = CreateDayChoices(29);
     private static readonly string[] DayChoices30 = CreateDayChoices(30);
     private static readonly string[] DayChoices31 = CreateDayChoices(31);
-    private static readonly string[] ToneDigitChoices = ["Off", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    private sealed record ToneChoiceItem(string Value, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    private sealed record HolidayPresetChoiceItem(
+        string Label,
+        string? PresetMonthDay = null,
+        string? StoredRawValue = null,
+        bool IsNone = false,
+        bool IsCustom = false)
+    {
+        public override string ToString() => Label;
+    }
+
+    private static readonly ToneChoiceItem[] ToneDigitChoices =
+    [
+        new(string.Empty, "Off"),
+        new("1", "1"),
+        new("2", "2"),
+        new("3", "3"),
+        new("4", "4"),
+        new("5", "5"),
+        new("6", "6"),
+        new("7", "7"),
+        new("8", "8"),
+        new("9", "9"),
+    ];
+
     private static readonly string[] HoldOpenRowFieldLabels = ["1", "2", "3", "4", "5", "6", "7", "Hol"];
 
     private sealed class HolidayRowWidgets
@@ -88,11 +116,12 @@ public sealed partial class BoardSettingsControl
             AutomationProperties.SetAutomationId(box, $"BoardFacilityCodeBox_{slot}");
             box.ValueChanged += (_, args) =>
             {
-                if (_isSyncingUi)
+                if (_isSyncingUi || (double.IsNaN(args.NewValue) && double.IsNaN(args.OldValue)))
                 {
                     return;
                 }
 
+                box.Description = null;
                 var formatted = double.IsNaN(args.NewValue)
                     ? string.Empty
                     : Math.Clamp((int)Math.Round(args.NewValue), 0, 255).ToString(CultureInfo.InvariantCulture);
@@ -126,6 +155,7 @@ public sealed partial class BoardSettingsControl
         FacilityEnabledToggle.IsOn = enabled;
         FacilityEnabledModifiedBadge.Visibility = IsFieldModified("facilityEnabled") ? Visibility.Visible : Visibility.Collapsed;
         FacilityCodesGridBorder.Visibility = _vm.ShowDependent("facilityEnabled", BoardSettingsViewModel.FacilityCodeDependentKeys) ? Visibility.Visible : Visibility.Collapsed;
+        DormantNoteHelper.BindNotes(FacilityDormantInfoBar, _vm.DormantNotesForGroup("facility"));
 
         for (var i = 0; i < 10; i++)
         {
@@ -136,9 +166,7 @@ public sealed partial class BoardSettingsControl
 
             var key = $"facilityCode{i + 1}";
             var raw = _vm.GetEffectiveValue(key);
-            _facilityCodeBoxes[i].Value = int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
-                ? parsed
-                : double.NaN;
+            SyncNumberBoxWithRawFallback(_facilityCodeBoxes[i], raw, 0, 255);
             _facilityCodeModifiedBadges[i].Visibility = IsFieldModified(key) ? Visibility.Visible : Visibility.Collapsed;
         }
     }
@@ -180,15 +208,15 @@ public sealed partial class BoardSettingsControl
 
         _holidayPresetYear = year;
         _holidayPresetHolidays = HolidayHelper.GetUsHolidays(year);
-        var choices = new string[_holidayPresetHolidays.Count + 2];
-        choices[0] = "— None —";
+        var choices = new HolidayPresetChoiceItem[_holidayPresetHolidays.Count + 2];
+        choices[0] = new HolidayPresetChoiceItem("— None —", IsNone: true);
         for (var i = 0; i < _holidayPresetHolidays.Count; i++)
         {
             var h = _holidayPresetHolidays[i];
-            choices[i + 1] = $"{h.Name} ({h.MonthDay})";
+            choices[i + 1] = new HolidayPresetChoiceItem($"{h.Name} ({h.MonthDay})", PresetMonthDay: h.MonthDay);
         }
 
-        choices[^1] = "Custom date…";
+        choices[^1] = new HolidayPresetChoiceItem("Custom date…", IsCustom: true);
         _holidayPresetChoices = choices;
     }
 
@@ -291,6 +319,8 @@ public sealed partial class BoardSettingsControl
             return;
         }
 
+        DormantNoteHelper.BindNotes(HolidaysDormantInfoBar, _vm.DormantNotesForGroup("holidays"));
+
         var holSecField = _vm.GetField("holidaysForSecurity");
         var showHolSec = holSecField is null
             ? _vm.Capabilities.SupportsSecurityLevels
@@ -319,16 +349,16 @@ public sealed partial class BoardSettingsControl
             row.LocalSync = true;
             try
             {
-                if (!ReferenceEquals(row.PresetCombo.ItemsSource, presetChoices))
-                {
-                    row.PresetCombo.ItemsSource = presetChoices;
-                }
-
-                var effective = _vm.GetEffectiveValue(row.Key);
+                var effective = _vm.GetEffectiveValue(row.Key).Trim();
                 var parsed = BoardFieldCodec.ParseMonthDay(effective);
 
                 if (parsed is { } md)
                 {
+                    if (!ReferenceEquals(row.PresetCombo.ItemsSource, presetChoices))
+                    {
+                        row.PresetCombo.ItemsSource = presetChoices;
+                    }
+
                     var matchedIndex = FindMatchingHolidayPresetIndex(usHolidays, BoardFieldCodec.FormatMonthDay(md.Month, md.Day));
                     row.PresetCombo.SelectedIndex = matchedIndex >= 0 ? matchedIndex : presetChoices.Length - 1;
                     row.MonthCombo.SelectedIndex = Math.Clamp(md.Month, 1, 12) - 1;
@@ -336,9 +366,26 @@ public sealed partial class BoardSettingsControl
                     row.MonthCombo.Visibility = Visibility.Visible;
                     row.DayCombo.Visibility = Visibility.Visible;
                 }
+                else if (string.IsNullOrEmpty(effective))
+                {
+                    if (!ReferenceEquals(row.PresetCombo.ItemsSource, presetChoices))
+                    {
+                        row.PresetCombo.ItemsSource = presetChoices;
+                    }
+
+                    row.PresetCombo.SelectedIndex = 0;
+                    row.MonthCombo.SelectedIndex = 0;
+                    SetHolidayRowDays(row, 1, 1);
+                    row.MonthCombo.Visibility = Visibility.Collapsed;
+                    row.DayCombo.Visibility = Visibility.Collapsed;
+                }
                 else
                 {
-                    row.PresetCombo.SelectedIndex = 0;
+                    var withStored = new HolidayPresetChoiceItem[presetChoices.Length + 1];
+                    Array.Copy(presetChoices, withStored, presetChoices.Length);
+                    withStored[^1] = new HolidayPresetChoiceItem($"{effective} (stored)", StoredRawValue: effective);
+                    row.PresetCombo.ItemsSource = withStored;
+                    row.PresetCombo.SelectedIndex = withStored.Length - 1;
                     row.MonthCombo.SelectedIndex = 0;
                     SetHolidayRowDays(row, 1, 1);
                     row.MonthCombo.Visibility = Visibility.Collapsed;
@@ -392,14 +439,24 @@ public sealed partial class BoardSettingsControl
         row.LocalSync = true;
         try
         {
-            var idx = row.PresetCombo.SelectedIndex;
-            if (idx <= 0)
+            if (row.PresetCombo.SelectedItem is not HolidayPresetChoiceItem choice)
+            {
+                return;
+            }
+
+            if (choice.StoredRawValue is not null)
+            {
+                row.MonthCombo.Visibility = Visibility.Collapsed;
+                row.DayCombo.Visibility = Visibility.Collapsed;
+                UpdateDraft(row.Key, choice.StoredRawValue);
+            }
+            else if (choice.IsNone)
             {
                 row.MonthCombo.Visibility = Visibility.Collapsed;
                 row.DayCombo.Visibility = Visibility.Collapsed;
                 UpdateDraft(row.Key, string.Empty);
             }
-            else if (idx == _holidayPresetChoices.Length - 1)
+            else if (choice.IsCustom)
             {
                 row.MonthCombo.Visibility = Visibility.Visible;
                 row.DayCombo.Visibility = Visibility.Visible;
@@ -407,8 +464,8 @@ public sealed partial class BoardSettingsControl
                 var d = row.DayCombo.SelectedIndex >= 0 ? row.DayCombo.SelectedIndex + 1 : 1;
                 UpdateDraft(row.Key, BoardFieldCodec.FormatMonthDay(m, d));
             }
-            else if (idx - 1 < _holidayPresetHolidays.Count
-                && BoardFieldCodec.ParseMonthDay(_holidayPresetHolidays[idx - 1].MonthDay) is { } presetMd)
+            else if (choice.PresetMonthDay is not null
+                && BoardFieldCodec.ParseMonthDay(choice.PresetMonthDay) is { } presetMd)
             {
                 row.MonthCombo.Visibility = Visibility.Visible;
                 row.DayCombo.Visibility = Visibility.Visible;
@@ -449,6 +506,11 @@ public sealed partial class BoardSettingsControl
 
             var formatted = BoardFieldCodec.FormatMonthDay(m, currentDay);
             UpdateDraft(row.Key, formatted);
+
+            if (!ReferenceEquals(row.PresetCombo.ItemsSource, _holidayPresetChoices))
+            {
+                row.PresetCombo.ItemsSource = _holidayPresetChoices;
+            }
 
             var matchedIndex = FindMatchingHolidayPresetIndex(_holidayPresetHolidays, formatted);
             row.PresetCombo.SelectedIndex = matchedIndex >= 0 ? matchedIndex : _holidayPresetChoices.Length - 1;

@@ -130,6 +130,7 @@ public sealed partial class SystemSettingsControl
         }
 
         var openableRelays = _vm.OpenableRelays;
+        var openableSet = new HashSet<int>(openableRelays);
         var relayLabels = _vm.Prefs?.RelayLabels;
 
         for (var i = 0; i < _cameraChannelDrafts.Count; i++)
@@ -194,7 +195,8 @@ public sealed partial class SystemSettingsControl
             topGrid.Children.Add(removeBtn);
             rowStack.Children.Add(topGrid);
 
-            if (openableRelays.Count > 0)
+            var displayRelays = openableRelays.Union(draft.Relays).OrderBy(static r => r).ToList();
+            if (displayRelays.Count > 0)
             {
                 var relayHint = new TextBlock
                 {
@@ -208,18 +210,22 @@ public sealed partial class SystemSettingsControl
                 relayGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 relayGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 relayGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                var rowsCount = (openableRelays.Count + 2) / 3;
+                var rowsCount = (displayRelays.Count + 2) / 3;
                 for (var r = 0; r < rowsCount; r++)
                 {
                     relayGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 }
 
-                for (var rIdx = 0; rIdx < openableRelays.Count; rIdx++)
+                for (var rIdx = 0; rIdx < displayRelays.Count; rIdx++)
                 {
-                    var relayNum = openableRelays[rIdx];
+                    var relayNum = displayRelays[rIdx];
+                    var label = RelayHelper.GetRelayLabel(relayNum, relayLabels);
+                    var isOpenable = openableSet.Contains(relayNum);
                     var cb = new CheckBox
                     {
-                        Content = $"{RelayHelper.GetRelayLabel(relayNum, relayLabels)} (R{relayNum})",
+                        Content = isOpenable
+                            ? $"{label} (R{relayNum})"
+                            : $"{label} (stored, not openable)",
                         IsChecked = draft.Relays.Contains(relayNum),
                     };
                     AutomationProperties.SetAutomationId(cb, $"SysCamCh{idx}_Relay{relayNum}");
@@ -238,6 +244,21 @@ public sealed partial class SystemSettingsControl
                 }
 
                 rowStack.Children.Add(relayGrid);
+
+                var nonOpenableStored = draft.Relays
+                    .Where(r => !openableSet.Contains(r))
+                    .OrderBy(static r => r)
+                    .ToList();
+                if (nonOpenableStored.Count > 0)
+                {
+                    var relaySummary = nonOpenableStored.Count == 1
+                        ? $"Relay {nonOpenableStored[0]} is stored on this camera channel, not currently openable on this gate."
+                        : $"Relays {string.Join(", ", nonOpenableStored)} are stored on this camera channel, not currently openable on this gate.";
+                    rowStack.Children.Add(DormantNoteHelper.CreateInfoBar(
+                        "Stored relay filter not openable",
+                        $"{relaySummary} Leave checked to preserve or uncheck to remove.",
+                        $"SysCamCh{idx}_DormantRelaysInfoBar"));
+                }
             }
 
             var border = new Border

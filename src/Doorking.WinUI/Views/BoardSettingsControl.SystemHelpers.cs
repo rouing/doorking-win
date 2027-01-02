@@ -61,9 +61,12 @@ public sealed partial class BoardSettingsControl
             return;
         }
 
+        DormantNoteHelper.BindNotes(SystemDormantInfoBar, _vm.DormantNotesForGroup("system"));
+
         // Talk Time
-        var talkSeconds = ParseTalkTimeSeconds(_vm.GetEffectiveValue("talkTime"));
-        TalkTimeSecondsNumberBox.Value = talkSeconds.HasValue ? talkSeconds.Value : double.NaN;
+        var talkRaw = _vm.GetEffectiveValue("talkTime");
+        var talkSeconds = ParseTalkTimeSeconds(talkRaw);
+        SyncNumberBoxWithRawFallback(TalkTimeSecondsNumberBox, talkRaw, 0, 254, ParseTalkTimeSeconds);
         SyncTalkTimePresetCombo(talkSeconds);
         TalkTimeModifiedBadge.Visibility = IsFieldModified("talkTime") ? Visibility.Visible : Visibility.Collapsed;
 
@@ -78,7 +81,7 @@ public sealed partial class BoardSettingsControl
         }
 
         var digit = _vm.GetEffectiveValue("outsideLineDigit").Trim();
-        XamlHelpers.SelectComboByTag(OutsideLineDigitComboBox, digit, fallbackIndex: 0);
+        XamlHelpers.SelectComboByTagOrAdd(OutsideLineDigitComboBox, digit, fallbackIndex: 0);
         OutsideLineModifiedBadge.Visibility = IsFieldModified("outsideLineDigit") ? Visibility.Visible : Visibility.Collapsed;
 
         var subtleBrush = Application.Current.Resources.TryGetValue("SubtleTextBrush", out var brushObj)
@@ -166,11 +169,13 @@ public sealed partial class BoardSettingsControl
         {
             if (string.Equals(tag, "unset", StringComparison.Ordinal))
             {
+                TalkTimeSecondsNumberBox.Description = null;
                 TalkTimeSecondsNumberBox.Value = double.NaN;
                 UpdateDraft("talkTime", string.Empty);
             }
             else if (int.TryParse(tag, NumberStyles.None, CultureInfo.InvariantCulture, out var secs))
             {
+                TalkTimeSecondsNumberBox.Description = null;
                 TalkTimeSecondsNumberBox.Value = secs;
                 UpdateDraft("talkTime", FormatTalkTimeSeconds(secs));
             }
@@ -189,11 +194,14 @@ public sealed partial class BoardSettingsControl
 
     private void OnTalkTimeSecondsValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
-        if (_isSyncingUi || TalkTimeModifiedBadge is null)
+        if (_isSyncingUi
+            || TalkTimeModifiedBadge is null
+            || (double.IsNaN(args.NewValue) && double.IsNaN(args.OldValue)))
         {
             return;
         }
 
+        sender.Description = null;
         int? secs = double.IsNaN(args.NewValue) ? null : Math.Clamp((int)Math.Round(args.NewValue), 0, 254);
         UpdateDraft("talkTime", FormatTalkTimeSeconds(secs));
 
@@ -233,17 +241,72 @@ public sealed partial class BoardSettingsControl
     // Helpers
     // =========================================================================
 
-    private static int ParseToneDigitIndex(string? raw)
+    /// <summary>
+    /// Populates a <see cref="NumberBox"/> without clamping out-of-range or raw <c>"? (hex)"</c> stored values.
+    /// Out-of-range or unparseable values display <c>double.NaN</c> with a non-destructive stored-value description.
+    /// </summary>
+    private static void SyncNumberBoxWithRawFallback(
+        NumberBox box,
+        string? raw,
+        int min,
+        int max,
+        Func<string?, int?>? customParser = null)
     {
         var trimmed = raw?.Trim();
         if (string.IsNullOrEmpty(trimmed))
         {
-            return 0;
+            box.Description = null;
+            box.Value = double.NaN;
+            return;
         }
 
-        return int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out var digit) && digit is >= 1 and <= 9
-            ? digit
-            : 0;
+        if (!trimmed.StartsWith("? (", StringComparison.Ordinal))
+        {
+            var parsed = customParser is not null
+                ? customParser(trimmed)
+                : (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : (int?)null);
+            if (parsed is { } val && val >= min && val <= max)
+            {
+                box.Description = null;
+                box.Value = val;
+                return;
+            }
+        }
+
+        box.Value = double.NaN;
+        box.Description = $"Stored raw value: {trimmed} (untouched unless edited)";
+    }
+
+    private static void SyncToneComboWithRawFallback(ComboBox toneCombo, string? raw)
+    {
+        var trimmed = raw?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            if (!ReferenceEquals(toneCombo.ItemsSource, ToneDigitChoices))
+            {
+                toneCombo.ItemsSource = ToneDigitChoices;
+            }
+
+            toneCombo.SelectedIndex = 0;
+            return;
+        }
+
+        if (int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out var digit) && digit is >= 1 and <= 9)
+        {
+            if (!ReferenceEquals(toneCombo.ItemsSource, ToneDigitChoices))
+            {
+                toneCombo.ItemsSource = ToneDigitChoices;
+            }
+
+            toneCombo.SelectedIndex = digit;
+            return;
+        }
+
+        var withStored = new ToneChoiceItem[ToneDigitChoices.Length + 1];
+        Array.Copy(ToneDigitChoices, withStored, ToneDigitChoices.Length);
+        withStored[^1] = new ToneChoiceItem(trimmed, $"{trimmed} (stored)");
+        toneCombo.ItemsSource = withStored;
+        toneCombo.SelectedIndex = withStored.Length - 1;
     }
 
     private static string BuildRelaySignature(IReadOnlyList<int> relays, IReadOnlyDictionary<string, string>? labels)

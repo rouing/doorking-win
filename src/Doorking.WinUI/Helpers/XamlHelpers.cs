@@ -580,4 +580,13 @@ public static class XamlHelpers
 
     public static Visibility HasAiClientRelaysToVisibility(IReadOnlyList<AiClientGateRelaysDto>? summary) =>
         NonEmptyToVisibility(AiClientFormatting.FormatRelaySummary(summary));
+
+    public static bool HasDormantNotes(IReadOnlyList<DormantNoteDto>? notes) =>
+        SettingDormancyEvaluator.HasAnyNoteMessage(notes);
+
+    public static Visibility HasDormantNotesToVisibility(IReadOnlyList<DormantNoteDto>? notes) =>
+        HasDormantNotes(notes) ? Visibility.Visible : Visibility.Collapsed;
+
+    public static string FormatDormantNotes(IReadOnlyList<DormantNoteDto>? notes) =>
+        SettingDormancyEvaluator.FormatNotesMessage(notes);
 }

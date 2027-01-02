@@ -180,6 +180,8 @@ public sealed partial class BoardSettingsControl
             return;
         }
 
+        DormantNoteHelper.BindNotes(SecurityDormantInfoBar, _vm.DormantNotesForGroup("security"));
+
         var openableRelays = _vm.OpenableRelays;
         var relayLabels = _vm.Prefs?.RelayLabels;
         var sig = BuildRelaySignature(openableRelays, relayLabels);
@@ -467,6 +469,8 @@ public sealed partial class BoardSettingsControl
         {
             return;
         }
+
+        DormantNoteHelper.BindNotes(HoldOpenDormantInfoBar, _vm.DormantNotesForGroup("holdopen"));
 
         var openableRelays = _vm.OpenableRelays;
         var relayLabels = _vm.Prefs?.RelayLabels;

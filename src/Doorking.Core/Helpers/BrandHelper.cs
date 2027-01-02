@@ -60,7 +60,8 @@ public sealed record DirectSignInContext(
     string? CustomDomainOpenAppUrl,
     string? HubBaseOrigin,
     string? HubSlugWebUrl,
-    string? HubSlugOpenAppUrl);
+    string? HubSlugOpenAppUrl,
+    string? DormantHubSlug = null);
 
 /// <summary>
 /// Platform-neutral helpers for resolving Gate Branding v2 assets (Icon / Banner, Light / Dark)
@@ -302,17 +303,18 @@ public static partial class BrandHelper
         var normalizedFallback = NormalizeOrigin(fallbackServerUrl);
         var hubBaseOrigin = normalizedHubOrigin ?? (hasCustomDomain ? null : normalizedFallback);
 
+        var normalizedSlug = NormalizeSlug(slug);
+        var dormantHubSlug = hideHubSlug
+            ? (normalizedSlug ?? (string.IsNullOrWhiteSpace(slug) ? null : slug.Trim()))
+            : null;
+
         string? hubSlugWebUrl = null;
         string? hubSlugOpenAppUrl = null;
-        if (!hideHubSlug && hubBaseOrigin is not null)
+        if (!hideHubSlug && hubBaseOrigin is not null && normalizedSlug is not null)
         {
-            var normalizedSlug = NormalizeSlug(slug);
-            if (normalizedSlug is not null)
-            {
-                var encoded = Uri.EscapeDataString(normalizedSlug);
-                hubSlugWebUrl = $"{hubBaseOrigin}/?gate={encoded}";
-                hubSlugOpenAppUrl = $"{hubBaseOrigin}/open-app?gate={encoded}";
-            }
+            var encoded = Uri.EscapeDataString(normalizedSlug);
+            hubSlugWebUrl = $"{hubBaseOrigin}/?gate={encoded}";
+            hubSlugOpenAppUrl = $"{hubBaseOrigin}/open-app?gate={encoded}";
         }
 
         return new DirectSignInContext(
@@ -322,7 +324,8 @@ public static partial class BrandHelper
             CustomDomainOpenAppUrl: customDomainOpenAppUrl,
             HubBaseOrigin: hubBaseOrigin,
             HubSlugWebUrl: hubSlugWebUrl,
-            HubSlugOpenAppUrl: hubSlugOpenAppUrl);
+            HubSlugOpenAppUrl: hubSlugOpenAppUrl,
+            DormantHubSlug: dormantHubSlug);
     }
 
     private static string? CleanUrl(string? value) =>

@@ -143,8 +143,13 @@ public sealed partial class SystemSettingsControl
             OnPropertyChanged(nameof(SupportsHiddenDirectory));
             OnPropertyChanged(nameof(SupportsTracker));
             OnPropertyChanged(nameof(SupportsElevators));
+            OnPropertyChanged(nameof(ShowElevatorsHiddenHint));
             OnPropertyChanged(nameof(SupportsDirDigits));
             OnPropertyChanged(nameof(SupportsMemPlus));
+            DormantNoteHelper.BindMessage(
+                MemPlusDormantInfoBar,
+                "MemPLUS setting stored (not in use)",
+                _vm.DormantMemPlusNotice);
             OnPropertyChanged(nameof(SupportsApb));
             OnPropertyChanged(nameof(ShowTrackerCard));
             OnPropertyChanged(nameof(TrackerCardDescription));
@@ -462,6 +467,7 @@ public sealed partial class SystemSettingsControl
         {
             OnPropertyChanged(nameof(SupportsApb));
             OnPropertyChanged(nameof(SupportsElevators));
+            OnPropertyChanged(nameof(ShowElevatorsHiddenHint));
             OnPropertyChanged(nameof(SupportsDirDigits));
             OnPropertyChanged(nameof(ShowTrackerCard));
             OnPropertyChanged(nameof(TrackerCardDescription));
@@ -488,6 +494,7 @@ public sealed partial class SystemSettingsControl
         {
             OnPropertyChanged(nameof(SupportsApb));
             OnPropertyChanged(nameof(SupportsElevators));
+            OnPropertyChanged(nameof(ShowElevatorsHiddenHint));
             OnPropertyChanged(nameof(SupportsDirDigits));
             OnPropertyChanged(nameof(ShowTrackerCard));
             OnPropertyChanged(nameof(TrackerCardDescription));

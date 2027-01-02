@@ -1473,6 +1473,8 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasUnsavedEmailChanges))]
     [NotifyPropertyChangedFor(nameof(HasCustomEmailSettings))]
+    [NotifyPropertyChangedFor(nameof(HasDormantSmtpSettings))]
+    [NotifyPropertyChangedFor(nameof(DormantSmtpMessage))]
     [NotifyPropertyChangedFor(nameof(EmailSmtpCredentialsChanged))]
     [NotifyPropertyChangedFor(nameof(CanSaveGateEmail))]
     [NotifyPropertyChangedFor(nameof(CanTestGateEmail))]
@@ -1577,6 +1579,80 @@ public sealed partial class SystemSettingsViewModel : ObservableObject
             || !string.IsNullOrWhiteSpace(saved.FromName)
             || !string.IsNullOrWhiteSpace(saved.ReplyTo)
             || saved.Smtp is not null);
+
+    /// <summary>True when Platform Email is the saved mode while custom SMTP configuration remains stored on the server.</summary>
+    public bool HasDormantSmtpSettings =>
+        GateEmailSettings is { } saved
+        && !string.Equals(saved.Mode, "smtp", StringComparison.OrdinalIgnoreCase)
+        && saved.Smtp is not null;
+
+    /// <summary>Informational message describing preserved custom SMTP settings while Platform Email is active.</summary>
+    public string DormantSmtpMessage
+    {
+        get
+        {
+            if (!HasDormantSmtpSettings)
+            {
+                return string.Empty;
+            }
+
+            var serverMessage = SettingDormancyEvaluator.FormatNotesMessage(GateEmailSettings?.Notes);
+            if (!string.IsNullOrEmpty(serverMessage))
+            {
+                return serverMessage;
+            }
+
+            var smtp = GateEmailSettings?.Smtp;
+            var hostLabel = !string.IsNullOrWhiteSpace(smtp?.Host)
+                ? $"{smtp.Host.Trim()}:{smtp.Port}"
+                : "Custom SMTP";
+            return $"Saved custom SMTP configuration ({hostLabel}) is retained on the server while Platform Email is active. Switch back to Custom SMTP (BYO) to reuse it, or click Reset to Default to clear it.";
+        }
+    }
+
+    /// <summary>Dormant notes from <see cref="Prefs"/> with scope <c>"tracker"</c>.</summary>
+    public IReadOnlyList<DormantNoteDto> TrackerDormantNotes =>
+        SettingDormancyEvaluator.FilterNotesByScope(Prefs?.Notes, "tracker");
+
+    /// <summary>Dormant notes from <see cref="Prefs"/> with scope <c>"gateConfig"</c>.</summary>
+    public IReadOnlyList<DormantNoteDto> GateConfigDormantNotes =>
+        SettingDormancyEvaluator.FilterNotesByScope(Prefs?.Notes, "gateConfig");
+
+    /// <summary>Dormant notes from <see cref="Prefs"/> with scope <c>"portal"</c>.</summary>
+    public IReadOnlyList<DormantNoteDto> PortalDormantNotes =>
+        SettingDormancyEvaluator.FilterNotesByScope(Prefs?.Notes, "portal");
+
+    /// <summary>
+    /// Informational notice when saved <see cref="GateLoginDto.MemPlus"/> (<c>"Y"</c>/<c>"N"</c>) is hidden
+    /// because the current board profile does not support MemPLUS.
+    /// </summary>
+    public string? DormantMemPlusNotice
+    {
+        get
+        {
+            if (SupportsMemPlus || GateLogin is null)
+            {
+                return null;
+            }
+
+            var saved = GateLogin.MemPlus?.Trim();
+            if (string.Equals(saved, "Y", StringComparison.OrdinalIgnoreCase))
+            {
+                return "MemPLUS is stored as On (Y) on this gate, not in use for this board profile.";
+            }
+
+            if (string.Equals(saved, "N", StringComparison.OrdinalIgnoreCase))
+            {
+                return "MemPLUS is stored as Off (N) on this gate, not in use for this board profile.";
+            }
+
+            return null;
+        }
+    }
+
+    /// <summary>True when Elevators are supported on this gate but hidden in app navigation via Show Elevators.</summary>
+    public bool ShowElevatorsHiddenHint =>
+        SupportsElevators && Prefs?.Features?.Elevators == false;
 
     public bool EmailSmtpCredentialsChanged
     {

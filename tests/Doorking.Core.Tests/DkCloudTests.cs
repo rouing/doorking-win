@@ -4521,7 +4521,6 @@ public sealed class DkCloudTests
         vm.SetDraftValue("apbScheduleEnabled", "No");
         vm.SetDraftValue("apbMode", "Off");
         Assert.True(vm.ShowDependent("apbMode", BoardSettingsViewModel.ApbDependentKeys));
-        Assert.True(vm.ShowDependent("apbResyncAll", BoardSettingsViewModel.ApbResyncDependentKeys));
         Assert.True(vm.ShowDependent("apbScheduleEnabled", BoardSettingsViewModel.ApbScheduleDependentKeys));
     }
 
@@ -4534,7 +4533,6 @@ public sealed class DkCloudTests
         [
             "FacilityCodesGridBorder.Visibility",
             "ApbDetailsPanel.Visibility",
-            "ApbResyncSlotsContainer.Visibility",
             "ApbScheduleDetailsPanel.Visibility",
         ];
 

@@ -1,0 +1,768 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Doorking.Core.Auth;
+using Doorking.Core.Bridge;
+using Doorking.Core.Domain;
+using Doorking.Core.Helpers;
+using Doorking.Core.Models;
+using Doorking.Core.Network;
+using Doorking.Core.ViewModels;
+using Xunit;
+
+namespace Doorking.Core.Tests;
+
+public sealed class Stage3DormancyTests
+{
+    private const string ExpectedContractVersion = "1.7.0";
+    private const string ExpectedVectorsSha256 = "e6c1a92e94dd12a77a6b296aeb743c1b9d87b8473b699ce201329570aad8334a";
+
+    private static string VectorsPath =>
+        Path.Combine(AppContext.BaseDirectory, "TestData", "dormancy-vectors.json");
+
+    [Fact]
+    public void DormancyVectors_ContractVersionSha256AndAllVectorsPass()
+    {
+        Assert.True(File.Exists(VectorsPath), $"Missing vector file at {VectorsPath}");
+
+        var bytes = File.ReadAllBytes(VectorsPath);
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        Assert.Equal(ExpectedVectorsSha256, sha256);
+
+        using var doc = JsonDocument.Parse(bytes);
+        var root = doc.RootElement;
+        Assert.Equal(ExpectedContractVersion, root.GetProperty("contractVersion").GetString());
+
+        var vectors = root.GetProperty("vectors");
+        Assert.Equal(80, vectors.GetArrayLength());
+
+        foreach (var vec in vectors.EnumerateArray())
+        {
+            var id = vec.GetProperty("id").GetString() ?? "(unnamed)";
+            var key = vec.GetProperty("key").GetString()!;
+            var ctxEl = vec.GetProperty("context");
+
+            var systemFamily = ctxEl.GetProperty("systemFamily").GetString()!;
+            var settings = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var prop in ctxEl.GetProperty("settings").EnumerateObject())
+            {
+                settings[prop.Name] = prop.Value.GetString() ?? string.Empty;
+            }
+
+            var capEl = ctxEl.GetProperty("capabilities");
+            var capabilities = new GateCapabilities
+            {
+                SystemFamily = systemFamily,
+                SupportsRelay0 = capEl.GetProperty("supportsRelay0").GetBoolean(),
+                SupportsSecurityLevels = capEl.GetProperty("supportsSecurityLevels").GetBoolean(),
+                SupportsApb = capEl.GetProperty("supportsApb").GetBoolean(),
+                SupportsElevators = capEl.GetProperty("supportsElevators").GetBoolean(),
+                SupportsOutsideLineDigit = capEl.GetProperty("supportsOutsideLineDigit").GetBoolean(),
+                SupportsTracker = capEl.GetProperty("supportsTracker").GetBoolean(),
+            };
+
+            GateTrackerDto? tracker = null;
+            if (ctxEl.TryGetProperty("prefs", out var prefsEl)
+                && prefsEl.ValueKind == JsonValueKind.Object
+                && prefsEl.TryGetProperty("tracker", out var trackerEl)
+                && trackerEl.ValueKind == JsonValueKind.Object)
+            {
+                tracker = new GateTrackerDto
+                {
+                    Enabled = trackerEl.TryGetProperty("enabled", out var en) && en.ValueKind == JsonValueKind.True,
+                    Tracker1 = trackerEl.TryGetProperty("tracker1", out var t1) && t1.ValueKind == JsonValueKind.True,
+                    Tracker2 = trackerEl.TryGetProperty("tracker2", out var t2) && t2.ValueKind == JsonValueKind.True,
+                };
+            }
+
+            bool? portalApb = null;
+            if (ctxEl.TryGetProperty("portalAntiPassBackEnabled", out var portalApbEl)
+                && portalApbEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                portalApb = portalApbEl.GetBoolean();
+            }
+
+            var ctx = new SettingDormancyContext(systemFamily, settings, capabilities, tracker, portalApb);
+            var actual = SettingDormancyEvaluator.Evaluate(key, ctx);
+            var expectedEl = vec.GetProperty("expected");
+
+            if (expectedEl.ValueKind == JsonValueKind.Null)
+            {
+                Assert.True(
+                    actual is null,
+                    $"Vector '{id}' ({key}): expected null dormancy, got {actual?.Code}/{actual?.Extent}/{actual?.ControlledBy}");
+                continue;
+            }
+
+            Assert.True(actual is not null, $"Vector '{id}' ({key}): expected dormancy, got null");
+            var actualValue = actual!;
+
+            var expectedDto = JsonSerializer.Deserialize(
+                expectedEl.GetRawText(),
+                DoorkingJsonContext.Default.SettingDormancyDto);
+            Assert.NotNull(expectedDto);
+
+            Assert.Equal(expectedDto!.Code, actualValue.Code);
+            Assert.Equal(expectedDto.Extent, actualValue.Extent);
+            Assert.Equal(expectedDto.ControlledBy, actualValue.ControlledBy);
+
+            if (expectedEl.TryGetProperty("storedValue", out var svEl))
+            {
+                Assert.Equal(svEl.GetString(), actualValue.StoredValue);
+            }
+            else
+            {
+                Assert.Null(actualValue.StoredValue);
+            }
+
+            if (expectedEl.TryGetProperty("dormantRelays", out var relaysEl) && relaysEl.ValueKind == JsonValueKind.Array)
+            {
+                var expectedRelays = relaysEl.EnumerateArray().Select(static x => x.GetInt32()).ToArray();
+                Assert.NotNull(actualValue.DormantRelays);
+                Assert.Equal(expectedRelays, actualValue.DormantRelays);
+            }
+            else
+            {
+                Assert.Null(actualValue.DormantRelays);
+            }
+
+            // Round-trip evaluated DTO through Native AOT DoorkingJsonContext.
+            var serialized = JsonSerializer.Serialize(actualValue, DoorkingJsonContext.Default.SettingDormancyDto);
+            var roundTripped = JsonSerializer.Deserialize(serialized, DoorkingJsonContext.Default.SettingDormancyDto);
+            Assert.NotNull(roundTripped);
+            Assert.Equal(actualValue.Code, roundTripped!.Code);
+            Assert.Equal(actualValue.Extent, roundTripped.Extent);
+            Assert.Equal(actualValue.ControlledBy, roundTripped.ControlledBy);
+            Assert.Equal(actualValue.StoredValue, roundTripped.StoredValue);
+        }
+    }
+
+    [Fact]
+    public void AotJsonDeserialization_DecodesStage3DormantAndNotesAcrossReplies()
+    {
+        const string settingsJson = """
+            {
+              "revision": "rev-s3",
+              "pulled": "2027-01-01T12:00:00Z",
+              "saved": "2027-01-01T12:05:00Z",
+              "systemFamily": "series30",
+              "fields": [
+                {
+                  "key": "relay1Time",
+                  "group": "Relays",
+                  "name": "Relay 1 Time",
+                  "offset": 0,
+                  "size": 1,
+                  "value": "0",
+                  "gate": "0",
+                  "editable": false,
+                  "dormant": {
+                    "code": "TRACKER_LOCKED",
+                    "extent": "whole",
+                    "controlledBy": "tracker.tracker1",
+                    "reason": "Tracker 1 locks Relay 1 strike time to 0s.",
+                    "storedValue": "7",
+                    "dormantRelays": [1]
+                  }
+                }
+              ],
+              "notes": [
+                {
+                  "scope": "setting",
+                  "code": "TRACKER_LOCKED",
+                  "key": "relay1Time",
+                  "label": "Relay 1 Strike Time",
+                  "message": "Relay 1 strike time (7s) is stored, not in use while Tracker 1 locks it to 0s.",
+                  "keys": ["relay1Time"]
+                }
+              ]
+            }
+            """;
+
+        var settings = JsonSerializer.Deserialize(settingsJson, DoorkingJsonContext.Default.SettingsReply);
+        Assert.NotNull(settings);
+        var field = Assert.Single(settings!.Fields);
+        Assert.NotNull(field.Dormant);
+        Assert.Equal("TRACKER_LOCKED", field.Dormant!.Code);
+        Assert.Equal("whole", field.Dormant.Extent);
+        Assert.Equal("tracker.tracker1", field.Dormant.ControlledBy);
+        Assert.Equal("7", field.Dormant.StoredValue);
+        Assert.Equal([1], field.Dormant.DormantRelays);
+
+        var note = Assert.Single(settings.Notes!);
+        Assert.Equal("setting", note.Scope);
+        Assert.Equal("relay1Time", note.Key);
+        Assert.Equal(["relay1Time"], note.Keys);
+
+        const string previewJson = """
+            {
+              "changedBlocks": {},
+              "residentCounts": [10],
+              "changes": [],
+              "notes": [
+                {
+                  "scope": "setting",
+                  "code": "PARENT_DISABLED",
+                  "key": "facilityCodes",
+                  "label": "Facility Codes",
+                  "message": "Facility codes are disabled."
+                }
+              ]
+            }
+            """;
+        var preview = JsonSerializer.Deserialize(previewJson, DoorkingJsonContext.Default.SendPreviewDto);
+        Assert.NotNull(preview?.Notes);
+        Assert.Equal("facilityCodes", Assert.Single(preview!.Notes!).Key);
+
+        const string prefsJson = """
+            {
+              "revision": "prefs-1",
+              "notes": [
+                {
+                  "scope": "portal",
+                  "code": "RELAY_NOT_OPENABLE",
+                  "key": "buzzRelays",
+                  "label": "Resident Buzz Relays",
+                  "message": "Saved buzz relay 11 is not currently openable on this gate.",
+                  "keys": ["11"]
+                }
+              ]
+            }
+            """;
+        var prefs = JsonSerializer.Deserialize(prefsJson, DoorkingJsonContext.Default.GatePrefsDto);
+        Assert.NotNull(prefs?.Notes);
+        var portalNote = Assert.Single(prefs!.Notes!);
+        Assert.Equal("portal", portalNote.Scope);
+        Assert.Equal("buzzRelays", portalNote.Key);
+
+        const string historyWithNotesJson = """
+            {
+              "id": "ev-1",
+              "time": "2027-01-01T12:00:00Z",
+              "user": "admin",
+              "action": "send",
+              "summary": "Sent changes",
+              "details": [],
+              "revertible": false,
+              "notes": [
+                {
+                  "scope": "setting",
+                  "code": "PARENT_DISABLED",
+                  "key": "apb",
+                  "label": "Anti-Pass Back",
+                  "message": "APB settings are stored, not in use."
+                }
+              ]
+            }
+            """;
+        var evWithNotes = JsonSerializer.Deserialize(historyWithNotesJson, DoorkingJsonContext.Default.HistoryEventDto);
+        Assert.NotNull(evWithNotes?.Notes);
+        Assert.Empty(evWithNotes!.Details);
+        Assert.Equal("apb", Assert.Single(evWithNotes.Notes!).Key);
+
+        const string legacyHistoryJson = """
+            {
+              "id": "ev-legacy",
+              "time": "2026-12-01T12:00:00Z",
+              "user": "admin",
+              "action": "send",
+              "summary": "Legacy event",
+              "details": [],
+              "revertible": false
+            }
+            """;
+        var legacyEv = JsonSerializer.Deserialize(legacyHistoryJson, DoorkingJsonContext.Default.HistoryEventDto);
+        Assert.NotNull(legacyEv);
+        Assert.Null(legacyEv!.Notes);
+
+        const string emailJson = """
+            {
+              "mode": "default",
+              "platformEmailEnabled": true,
+              "smtp": {
+                "host": "smtp.example.com",
+                "port": 587,
+                "security": "starttls",
+                "username": "gate@example.com",
+                "fromAddress": "gate@example.com",
+                "hasPassword": true
+              },
+              "notes": [
+                {
+                  "scope": "email",
+                  "code": "MODE_INACTIVE",
+                  "key": "smtp",
+                  "label": "Custom SMTP",
+                  "message": "Custom SMTP settings are saved but inactive while Platform Email is selected."
+                }
+              ]
+            }
+            """;
+        var emailReply = JsonSerializer.Deserialize(emailJson, DoorkingJsonContext.Default.GateEmailSettingsReply);
+        Assert.NotNull(emailReply?.Notes);
+        Assert.Equal("smtp", Assert.Single(emailReply!.Notes!).Key);
+    }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_EvaluatesLiveDraftsHiddenSectionsAndLockedStrikeTimes()
+    {
+        const string phone = "5550199";
+        var settingsReply = new SettingsReply
+        {
+            Revision = "rev-1",
+            SystemFamily = SystemFamilies.Series30,
+            Fields =
+            [
+                new GateSettingRowDto { Key = "facilityEnabled", Group = "Facility", Value = "Yes", Gate = "Yes", Editable = true },
+                new GateSettingRowDto { Key = "facilityCode1", Group = "Facility", Value = "42", Gate = "42", Editable = true },
+                new GateSettingRowDto { Key = "facilityCode2", Group = "Facility", Value = "77", Gate = "77", Editable = true },
+                new GateSettingRowDto { Key = "apbMode", Group = "APB", Value = "? (0x0)", Gate = "? (0x0)", Editable = true },
+                new GateSettingRowDto { Key = "apbResyncAll", Group = "APB", Value = "No", Gate = "No", Editable = true },
+                new GateSettingRowDto { Key = "apbResyncList", Group = "APB", Value = "101", Gate = "101", Editable = true },
+                new GateSettingRowDto { Key = "sec2tz1Begin", Group = "Security", Value = "08:00", Gate = "08:00", Editable = true },
+                new GateSettingRowDto { Key = "elevator1Time", Group = "Elevator", Value = "15", Gate = "15", Editable = true },
+                new GateSettingRowDto { Key = "relay0Time", Group = "Relays", Value = "5", Gate = "5", Editable = true },
+                new GateSettingRowDto { Key = "outsideLineDigit", Group = "System", Value = "9", Gate = "9", Editable = true },
+                new GateSettingRowDto
+                {
+                    Key = "relay1Time",
+                    Group = "Relays",
+                    Value = "0",
+                    Gate = "0",
+                    Editable = false,
+                    Dormant = new SettingDormancyDto
+                    {
+                        Code = "TRACKER_LOCKED",
+                        Extent = "whole",
+                        ControlledBy = "tracker.tracker1",
+                        Reason = "Tracker 1 locks Relay 1 strike time to 0s; the saved value is restored when Tracker 1 is turned off.",
+                        StoredValue = "7",
+                    },
+                },
+                new GateSettingRowDto { Key = "systemMessage", Group = "Display", Value = "Welcome", Gate = "Welcome", Editable = true },
+                new GateSettingRowDto { Key = "displayLine1", Group = "Display", Value = string.Empty, Gate = string.Empty, Editable = true },
+            ],
+            // Start with empty server notes[] to prove live local draft evaluation works without waiting for a server round-trip.
+            Notes = [],
+        };
+
+        var api = CreateStubApi(req =>
+        {
+            var path = req.RequestUri?.AbsolutePath ?? string.Empty;
+            if (path.EndsWith("/settings", StringComparison.Ordinal))
+            {
+                return JsonResponse(JsonSerializer.Serialize(settingsReply, DoorkingJsonContext.Default.SettingsReply));
+            }
+
+            if (path.EndsWith("/prefs", StringComparison.Ordinal))
+            {
+                var prefs = new GatePrefsDto
+                {
+                    Revision = "p-1",
+                    Tracker = new GateTrackerDto { Enabled = true, Tracker1 = true, Tracker2 = false },
+                };
+                return JsonResponse(JsonSerializer.Serialize(prefs, DoorkingJsonContext.Default.GatePrefsDto));
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var vm = new BoardSettingsViewModel(api);
+        vm.ApplyGateCapabilities(
+            new GateCapabilities
+            {
+                SystemFamily = SystemFamilies.Series30,
+                SupportsSecurityLevels = false,
+                SupportsApb = true,
+                SupportsElevators = false,
+                SupportsRelay0 = false,
+                SupportsOutsideLineDigit = false,
+                SupportsTracker = true,
+            },
+            gatePhone: phone);
+        await vm.LoadAsync(phone);
+
+        // Live draft evaluation: Facility Codes initially enabled -> no dormant note.
+        Assert.Empty(vm.DormantNotesForGroup("facility"));
+
+        // Turning Facility Codes off as a draft immediately surfaces the aggregated facilityCodes note.
+        vm.SetDraftValue("facilityEnabled", "No");
+        var facilityNote = Assert.Single(vm.DormantNotesForGroup("facility"));
+        Assert.Equal("facilityCodes", facilityNote.Key);
+        Assert.Equal("PARENT_DISABLED", facilityNote.Code);
+        Assert.Equal("2 facility codes settings are stored, not in use: Facility codes are disabled.", facilityNote.Message);
+
+        // Turning Facility Codes back on immediately clears the note.
+        vm.SetDraftValue("facilityEnabled", "Yes");
+        Assert.Empty(vm.DormantNotesForGroup("facility"));
+
+        // ShowDependent treats raw zero "? (0x0)" as off; live APB notes report raw mode + dormant apbResyncList.
+        Assert.False(vm.ShowDependent("apbMode", BoardSettingsViewModel.ApbDependentKeys));
+        var apbNotesRaw = vm.DormantNotesForGroup("apb").Select(static n => n.Key).OrderBy(static k => k, StringComparer.Ordinal).ToArray();
+        Assert.Equal(["apb", "apbMode"], apbNotesRaw);
+
+        // Turning APB Active keeps stored apbResyncList active even with apbResyncAll == "No".
+        vm.SetDraftValue("apbMode", "Active");
+        Assert.True(vm.ShowDependent("apbMode", BoardSettingsViewModel.ApbDependentKeys));
+        Assert.Empty(vm.DormantNotesForGroup("apb"));
+
+        // Turning APB back Off marks apbResyncList dormant again.
+        vm.SetDraftValue("apbMode", "Off");
+        var apbOffNote = Assert.Single(vm.DormantNotesForGroup("apb"));
+        Assert.Equal("apb", apbOffNote.Key);
+        Assert.Equal("Anti-Pass Back is off.", apbOffNote.Message);
+
+        // Locked relay1Time preserves Dormant.StoredValue ("7") during live evaluation; relay0 appears in Relays (not hidden sections).
+        var relayNotes = vm.DormantNotesForGroup("relays");
+        var lockedNote = Assert.Single(relayNotes, static n => n.Key == "relay1Time");
+        Assert.Equal(
+            "Relay 1 strike time (7s) is stored, not in use while Tracker 1 locks it to 0s.",
+            lockedNote.Message);
+        Assert.Contains(relayNotes, static n => n.Key == "relay0");
+        Assert.Equal("outsideLineDigit", Assert.Single(vm.DormantNotesForGroup("system")).Key);
+
+        // HiddenSectionDormantNotes surfaces ONLY truly hidden nav sections (Security + Elevators), never relay0 or outsideLineDigit.
+        var hiddenKeys = vm.HiddenSectionDormantNotes.Select(static n => n.Key).OrderBy(static k => k, StringComparer.Ordinal).ToArray();
+        Assert.Equal(["elevators", "security"], hiddenKeys);
+
+        // Display unselected tab notice detects stored 2-line text when viewing 8-line tab.
+        Assert.NotNull(vm.GetUnselectedDisplayTabNotice(isEightLineDisplay: true));
+        Assert.Null(vm.GetUnselectedDisplayTabNotice(isEightLineDisplay: false));
+    }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_Series1812LiveDraftAndErasedEmailDisabledByte()
+    {
+        const string phone = "5550181";
+        var settingsReply = new SettingsReply
+        {
+            Revision = "rev-1812",
+            SystemFamily = SystemFamilies.Series1812,
+            Fields =
+            [
+                new GateSettingRowDto { Key = "timeZone1Active", Group = "Schedules", Kind = "bool", Value = "Yes", Gate = "Yes", Editable = true },
+                new GateSettingRowDto { Key = "timeZone1Time", Group = "Schedules", Kind = "text", Value = "08:00-17:00", Gate = "08:00-17:00", Editable = true },
+                new GateSettingRowDto { Key = "emailDisabled", Group = "Email", Kind = "enum", Value = "? (0xff)", Gate = "? (0xff)", Editable = true },
+                new GateSettingRowDto { Key = "emailAddress", Group = "Email", Kind = "text", Value = "gate@example.com", Gate = "gate@example.com", Editable = true },
+                new GateSettingRowDto { Key = "emailAuthEnabled", Group = "Email", Kind = "bool", Value = "No", Gate = "No", Editable = true },
+                new GateSettingRowDto { Key = "dslUserId", Group = "Email", Kind = "text", Value = "smtp-user", Gate = "smtp-user", Editable = true },
+                new GateSettingRowDto { Key = "masterCode", Group = "Security", Kind = "secret", Secret = true, Value = "9999", Gate = "9999", Editable = true },
+            ],
+        };
+
+        var api = CreateStubApi(req =>
+        {
+            var path = req.RequestUri?.AbsolutePath ?? string.Empty;
+            if (path.EndsWith("/settings", StringComparison.Ordinal))
+            {
+                return JsonResponse(JsonSerializer.Serialize(settingsReply, DoorkingJsonContext.Default.SettingsReply));
+            }
+
+            if (path.EndsWith("/prefs", StringComparison.Ordinal))
+            {
+                return JsonResponse(JsonSerializer.Serialize(new GatePrefsDto { Revision = "p-1812" }, DoorkingJsonContext.Default.GatePrefsDto));
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var vm = new BoardSettingsViewModel(api);
+        vm.ApplyGateCapabilities(new GateCapabilities { SystemFamily = SystemFamilies.Series1812 }, gatePhone: phone);
+        await vm.LoadAsync(phone);
+
+        // Erased 0xFF byte on emailDisabled evaluates as boardEmail disabled (not emailAuth), while keeping the raw field value untouched.
+        Assert.Equal("? (0xff)", vm.GetEffectiveValue("emailDisabled"));
+        var emailNote = Assert.Single(vm.DormantNotesForGroup("Email"));
+        Assert.Equal("boardEmail", emailNote.Key);
+        Assert.Equal("PARENT_DISABLED", emailNote.Code);
+        Assert.DoesNotContain(vm.DormantNotesForGroup("Email"), static n => n.Key == "emailAuth");
+
+        // Enabling email as a draft ("0") clears boardEmail dormancy (leaving only emailAuth for dslUserId while emailAuthEnabled == "No").
+        vm.SetDraftValue("emailDisabled", "0");
+        var emailAuthNote = Assert.Single(vm.DormantNotesForGroup("Email"));
+        Assert.Equal("emailAuth", emailAuthNote.Key);
+
+        // Discarding the draft restores the erased-byte boardEmail dormancy note and raw value.
+        vm.DiscardDrafts();
+        Assert.Equal("? (0xff)", vm.GetEffectiveValue("emailDisabled"));
+        Assert.Equal("boardEmail", Assert.Single(vm.DormantNotesForGroup("Email")).Key);
+
+        // Active Time Zone 1 -> no Schedules note; toggling inactive as a draft produces timeZone1 note immediately; toggling back clears it.
+        Assert.Empty(vm.DormantNotesForGroup("Schedules"));
+        vm.SetDraftValue("timeZone1Active", "No");
+        var tzNote = Assert.Single(vm.DormantNotesForGroup("Schedules"));
+        Assert.Equal("timeZone1", tzNote.Key);
+        Assert.Equal("Time Zone 1 is inactive.", tzNote.Message);
+
+        vm.SetDraftValue("timeZone1Active", "Yes");
+        Assert.Empty(vm.DormantNotesForGroup("Schedules"));
+    }
+
+    [Fact]
+    public async Task BoardSettingsViewModel_InfersTrackerFromLockedRelayWhenPrefsFailOrAreStale()
+    {
+        const string phone = "5550177";
+        var prefsShouldFail = true;
+        var trackerLockedSettings = new SettingsReply
+        {
+            Revision = "rev-locked",
+            SystemFamily = SystemFamilies.Series30,
+            Fields =
+            [
+                new GateSettingRowDto
+                {
+                    Key = "relay1Time",
+                    Group = "Relays",
+                    Value = "0",
+                    Gate = "0",
+                    Editable = false,
+                    Dormant = new SettingDormancyDto
+                    {
+                        Code = "TRACKER_LOCKED",
+                        Extent = "whole",
+                        ControlledBy = "tracker.tracker1",
+                        Reason = "Tracker 1 locks Relay 1 strike time to 0s; the saved value is restored when Tracker 1 is turned off.",
+                        StoredValue = "7",
+                    },
+                },
+                new GateSettingRowDto { Key = "apbMode", Group = "APB", Value = "Active", Gate = "Active", Editable = true },
+                new GateSettingRowDto { Key = "apbRelaysIn", Group = "APB", Value = "11", Gate = "11", Editable = true },
+            ],
+        };
+        var unlockedSettings = new SettingsReply
+        {
+            Revision = "rev-unlocked",
+            SystemFamily = SystemFamilies.Series30,
+            Fields =
+            [
+                new GateSettingRowDto { Key = "relay1Time", Group = "Relays", Value = "7", Gate = "7", Editable = true },
+                new GateSettingRowDto { Key = "apbMode", Group = "APB", Value = "Active", Gate = "Active", Editable = true },
+                new GateSettingRowDto { Key = "apbRelaysIn", Group = "APB", Value = "11", Gate = "11", Editable = true },
+            ],
+        };
+        var currentSettings = trackerLockedSettings;
+
+        var api = CreateStubApi(req =>
+        {
+            var path = req.RequestUri?.AbsolutePath ?? string.Empty;
+            if (path.EndsWith("/settings", StringComparison.Ordinal))
+            {
+                return JsonResponse(JsonSerializer.Serialize(currentSettings, DoorkingJsonContext.Default.SettingsReply));
+            }
+
+            if (path.EndsWith("/prefs", StringComparison.Ordinal))
+            {
+                if (prefsShouldFail)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+                }
+
+                var prefs = new GatePrefsDto
+                {
+                    Revision = "p-off",
+                    Tracker = new GateTrackerDto { Enabled = false, Tracker1 = false, Tracker2 = false },
+                };
+                return JsonResponse(JsonSerializer.Serialize(prefs, DoorkingJsonContext.Default.GatePrefsDto));
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var caps = new GateCapabilities
+        {
+            SystemFamily = SystemFamilies.Series30,
+            SupportsApb = true,
+            SupportsTracker = true,
+            SupportsRelay0 = true,
+        };
+
+        // Case 1: Initial load fails /prefs while /settings succeeds with TRACKER_LOCKED on relay1Time (stored "7") and active relay 11.
+        var vmNoPrefs = new BoardSettingsViewModel(api);
+        vmNoPrefs.ApplyGateCapabilities(caps, gatePhone: phone);
+        await vmNoPrefs.LoadAsync(phone);
+        Assert.True(vmNoPrefs.HasPrefsLoadError);
+        var lockNote = Assert.Single(vmNoPrefs.DormantNotesForGroup("relays"));
+        Assert.Equal("relay1Time", lockNote.Key);
+        Assert.Equal("Relay 1 strike time (7s) is stored, not in use while Tracker 1 locks it to 0s.", lockNote.Message);
+        Assert.Empty(vmNoPrefs.DormantNotesForGroup("apb"));
+
+        // Case 2: Load succeeds with Tracker off, then refresh fails /prefs while new /settings reports TRACKER_LOCKED.
+        prefsShouldFail = false;
+        currentSettings = unlockedSettings;
+        var vmStalePrefs = new BoardSettingsViewModel(api);
+        vmStalePrefs.ApplyGateCapabilities(caps, gatePhone: phone);
+        await vmStalePrefs.LoadAsync(phone);
+        Assert.False(vmStalePrefs.HasPrefsLoadError);
+        Assert.Equal("apbRelays", Assert.Single(vmStalePrefs.DormantNotesForGroup("apb")).Key);
+
+        prefsShouldFail = true;
+        currentSettings = trackerLockedSettings;
+        await vmStalePrefs.RefreshAsync();
+        Assert.True(vmStalePrefs.HasPrefsLoadError);
+        var staleLockNote = Assert.Single(vmStalePrefs.DormantNotesForGroup("relays"));
+        Assert.Equal("relay1Time", staleLockNote.Key);
+        Assert.Equal("Relay 1 strike time (7s) is stored, not in use while Tracker 1 locks it to 0s.", staleLockNote.Message);
+        Assert.Empty(vmStalePrefs.DormantNotesForGroup("apb"));
+    }
+
+    [Fact]
+    public void SystemSettingsViewModel_ExposesDormantSmtpMemPlusScopesAndShowElevatorsHint()
+    {
+        var api = CreateStubApi(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        var vm = new SystemSettingsViewModel(api, new BridgeAdminLockRegistry());
+
+        vm.GateEmailSettings = new GateEmailSettingsReply
+        {
+            Mode = "default",
+            PlatformEmailEnabled = true,
+            Smtp = new GateSmtpPublicInfo
+            {
+                Host = "smtp.example.com",
+                Port = 587,
+                Security = "starttls",
+                HasPassword = true,
+            },
+            Notes =
+            [
+                new DormantNoteDto
+                {
+                    Scope = "email",
+                    Code = "MODE_INACTIVE",
+                    Key = "smtp",
+                    Label = "Custom SMTP",
+                    Message = "Saved SMTP server is retained while Platform Email is active.",
+                },
+            ],
+        };
+
+        Assert.True(vm.HasDormantSmtpSettings);
+        Assert.Contains("Saved SMTP server is retained", vm.DormantSmtpMessage, StringComparison.Ordinal);
+
+        // Fallback message when server omits notes[]
+        vm.GateEmailSettings = vm.GateEmailSettings with { Notes = null };
+        Assert.True(vm.HasDormantSmtpSettings);
+        Assert.Contains("smtp.example.com:587", vm.DormantSmtpMessage, StringComparison.Ordinal);
+
+        // Active custom SMTP is not dormant.
+        vm.GateEmailSettings = vm.GateEmailSettings with { Mode = "smtp" };
+        Assert.False(vm.HasDormantSmtpSettings);
+        Assert.Equal(string.Empty, vm.DormantSmtpMessage);
+
+        // Real API scopes ("tracker", "gateConfig", "portal") route strictly to their own collections.
+        vm.Prefs = new GatePrefsDto
+        {
+            Features = new GateFeaturesDto { Elevators = false, Floors = true },
+            Notes =
+            [
+                new DormantNoteDto { Scope = "tracker", Code = "TRACKER_OFF", Key = "tracker", Label = "Tracker", Message = "Tracker child switches are saved as on, but they are inactive while Tracker is off." },
+                new DormantNoteDto { Scope = "gateConfig", Code = "CAPABILITY_UNSUPPORTED", Key = "antiPassBack", Label = "Anti-Pass Back", Message = "Anti-Pass Back is saved as enabled, but this gate profile does not support it." },
+                new DormantNoteDto { Scope = "portal", Code = "RELAY_NOT_OPENABLE", Key = "buzzRelays", Label = "Resident Buzz Relays", Message = "Saved buzz relay 11 is not currently openable on this gate." },
+            ],
+        };
+
+        Assert.Equal("tracker", Assert.Single(vm.TrackerDormantNotes).Key);
+        Assert.Equal("antiPassBack", Assert.Single(vm.GateConfigDormantNotes).Key);
+        Assert.Equal("buzzRelays", Assert.Single(vm.PortalDormantNotes).Key);
+
+        // Show Elevators hidden hint (page preference, not dormancy): true only when SupportsElevators && Features.Elevators == false.
+        var series30NoMemPlus = new GateCapabilities { SystemFamily = SystemFamilies.Series30, SupportsElevators = true, SupportsMemPlus = false };
+        vm.GateLogin = new GateLoginDto { MemPlus = "Y", Capabilities = series30NoMemPlus };
+        Assert.True(vm.ShowElevatorsHiddenHint);
+
+        // Hidden MemPLUS saved "Y" / "N" notice when !SupportsMemPlus and no prefs notes exist.
+        vm.Prefs = new GatePrefsDto { Features = new GateFeaturesDto { Elevators = true, Floors = true }, Notes = null };
+        Assert.False(vm.ShowElevatorsHiddenHint);
+        Assert.Contains("On (Y)", vm.DormantMemPlusNotice, StringComparison.Ordinal);
+
+        vm.GateLogin = new GateLoginDto { MemPlus = "N", Capabilities = series30NoMemPlus };
+        Assert.Contains("Off (N)", vm.DormantMemPlusNotice, StringComparison.Ordinal);
+
+        vm.GateLogin = new GateLoginDto { MemPlus = "", Capabilities = series30NoMemPlus };
+        Assert.Null(vm.DormantMemPlusNotice);
+
+        vm.GateLogin = new GateLoginDto
+        {
+            MemPlus = "Y",
+            Capabilities = new GateCapabilities { SystemFamily = SystemFamilies.Series4e, SupportsMemPlus = true },
+        };
+        Assert.Null(vm.DormantMemPlusNotice);
+    }
+
+    [Fact]
+    public void BrandHelper_ResolveDirectSignInContext_SurfacesDormantHubSlugWhenHidden()
+    {
+        var hiddenWithSlug = BrandHelper.ResolveDirectSignInContext(
+            customDomain: "gate.example.com",
+            hubOrigin: "https://hub.example.com",
+            fallbackServerUrl: null,
+            verifiedGateCount: 1,
+            slug: "oakwood-estates");
+
+        Assert.True(hiddenWithSlug.HideHubSlug);
+        Assert.Equal("oakwood-estates", hiddenWithSlug.DormantHubSlug);
+        Assert.Null(hiddenWithSlug.HubSlugWebUrl);
+
+        var hiddenNoSlug = BrandHelper.ResolveDirectSignInContext(
+            customDomain: "gate.example.com",
+            hubOrigin: "https://hub.example.com",
+            fallbackServerUrl: null,
+            verifiedGateCount: 1,
+            slug: "   ");
+
+        Assert.True(hiddenNoSlug.HideHubSlug);
+        Assert.Null(hiddenNoSlug.DormantHubSlug);
+
+        var visibleWithSlug = BrandHelper.ResolveDirectSignInContext(
+            customDomain: "gate.example.com",
+            hubOrigin: "https://hub.example.com",
+            fallbackServerUrl: null,
+            verifiedGateCount: 2,
+            slug: "oakwood-estates");
+
+        Assert.False(visibleWithSlug.HideHubSlug);
+        Assert.Null(visibleWithSlug.DormantHubSlug);
+        Assert.Equal("https://hub.example.com/?gate=oakwood-estates", visibleWithSlug.HubSlugWebUrl);
+    }
+
+    [Fact]
+    public void FormatNotesMessage_DeduplicatesAndSkipsBlankNotes()
+    {
+        var notes = new[]
+        {
+            new DormantNoteDto { Label = "Facility Codes", Message = "Facility codes are disabled." },
+            new DormantNoteDto { Label = "Facility Codes", Message = "Facility codes are disabled." },
+            new DormantNoteDto { Label = "Empty", Message = "   " },
+            new DormantNoteDto { Label = "Custom SMTP", Message = "Custom SMTP is saved." },
+        };
+
+        Assert.True(SettingDormancyEvaluator.HasAnyNoteMessage(notes));
+        Assert.False(SettingDormancyEvaluator.HasAnyNoteMessage(null));
+        Assert.False(SettingDormancyEvaluator.HasAnyNoteMessage([new DormantNoteDto { Message = "   " }]));
+
+        var formatted = SettingDormancyEvaluator.FormatNotesMessage(notes);
+        Assert.Equal(
+            $"Facility codes are disabled.{Environment.NewLine}Custom SMTP is saved.",
+            formatted);
+    }
+
+    private static DoorkingApiClient CreateStubApi(Func<HttpRequestMessage, HttpResponseMessage> responder)
+    {
+        var store = new InMemorySessionStore(new SessionState("https://gate.example.com", "test-token"));
+        var handler = new DelegateHandler(responder);
+        var http = new HttpClient(handler) { BaseAddress = new Uri("https://gate.example.com/") };
+        return new DoorkingApiClient(http, store);
+    }
+
+    private static HttpResponseMessage JsonResponse(string json) =>
+        new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        };
+
+    private sealed class DelegateHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(responder(request));
+    }
+}

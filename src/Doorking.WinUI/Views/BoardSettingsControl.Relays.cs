@@ -99,9 +99,12 @@ public sealed partial class BoardSettingsControl
             hasRotary ? "R1" : "R0",
             _vm.Capabilities.SupportsRelay0 ? "Z1" : "Z0",
         };
+        DormantNoteHelper.BindNotes(RelaysDormantInfoBar, _vm.DormantNotesForGroup("relays"));
+
         foreach (var relayNum in visibleRelays)
         {
-            sigParts.Add($"{relayNum}:{(RelayHelper.IsTrackerCommandRelay(relayNum, tracker, _vm.SupportsTracker) ? 1 : 0)}");
+            var storedStrike = _vm.GetField($"relay{relayNum}Time")?.Dormant?.StoredValue ?? string.Empty;
+            sigParts.Add($"{relayNum}:{(RelayHelper.IsTrackerCommandRelay(relayNum, tracker, _vm.SupportsTracker) ? 1 : 0)}:{storedStrike}");
         }
 
         var sig = string.Join('|', sigParts);
@@ -124,9 +127,7 @@ public sealed partial class BoardSettingsControl
             if (card.TimeBox is not null)
             {
                 var timeKey = $"relay{r}Time";
-                card.TimeBox.Value = int.TryParse(_vm.GetEffectiveValue(timeKey), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedTime)
-                    ? parsedTime
-                    : double.NaN;
+                SyncNumberBoxWithRawFallback(card.TimeBox, _vm.GetEffectiveValue(timeKey), 0, 99);
             }
 
             if (card.ToneCombos is not null)
@@ -136,7 +137,7 @@ public sealed partial class BoardSettingsControl
                     var toneKey = $"relay{r}{RelayToneSpecs[t].Suffix}";
                     var toneCombo = card.ToneCombos[t];
                     toneCombo.IsEnabled = _vm.GetField(toneKey)?.Editable ?? true;
-                    toneCombo.SelectedIndex = ParseToneDigitIndex(_vm.GetEffectiveValue(toneKey));
+                    SyncToneComboWithRawFallback(toneCombo, _vm.GetEffectiveValue(toneKey));
                 }
             }
 
@@ -248,8 +249,15 @@ public sealed partial class BoardSettingsControl
             if (isCommand)
             {
                 var range = r == 1 ? "11–18" : "3–10";
+                var storedStrike = _vm.GetField($"relay{r}Time")?.Dormant?.StoredValue;
+                var strikeSummary = !string.IsNullOrWhiteSpace(storedStrike)
+                    ? $"strike time is fixed at 00 (stored value: {storedStrike}s, restored when Tracker is turned off)"
+                    : "strike time is fixed at 00";
+                var relay0Guidance = _vm.Capabilities.SupportsRelay0
+                    ? "; tone open digits, entry code range, postal switch, and rotary dial 9 belong on Relay 0."
+                    : ".";
                 var lockNote = CreateStyledTextBlock(
-                    $"Locked (Tracker command relay for Relays {range}): strike time is fixed at 00; tone open digits, entry code range, postal switch, and rotary dial 9 belong on Relay 0.",
+                    $"Locked (Tracker command relay for Relays {range}): {strikeSummary}{relay0Guidance}",
                     "CaptionTextBlockStyle",
                     subtle: true);
                 lockNote.TextWrapping = TextWrapping.Wrap;
@@ -373,11 +381,12 @@ public sealed partial class BoardSettingsControl
 
             timeBox.ValueChanged += (_, args) =>
             {
-                if (_isSyncingUi)
+                if (_isSyncingUi || (double.IsNaN(args.NewValue) && double.IsNaN(args.OldValue)))
                 {
                     return;
                 }
 
+                timeBox.Description = null;
                 var formatted = double.IsNaN(args.NewValue)
                     ? string.Empty
                     : Math.Clamp((int)Math.Round(args.NewValue), 0, 99).ToString(CultureInfo.InvariantCulture);
@@ -399,8 +408,8 @@ public sealed partial class BoardSettingsControl
 
                     try
                     {
-                        var selectedDigit = capturedCombo.SelectedIndex is >= 1 and <= 9
-                            ? capturedCombo.SelectedIndex.ToString(CultureInfo.InvariantCulture)
+                        var selectedDigit = capturedCombo.SelectedItem is ToneChoiceItem choice
+                            ? choice.Value
                             : string.Empty;
                         UpdateDraft(toneKey, selectedDigit);
                         UpdateRelayCardBadge(card);

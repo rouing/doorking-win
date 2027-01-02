@@ -1574,6 +1574,14 @@
                                             Visibility="{x:Bind helpers:XamlHelpers.BoolToVisibility(HasClockWarning), Mode=OneWay}"
                                             Message="{x:Bind ClockWarningNote, Mode=OneWay}" />
 
+                                        <InfoBar
+                                            x:Name="SendPreviewDormantInfoBar"
+                                            AutomationProperties.AutomationId="SendPreviewDormantInfoBar"
+                                            Severity="Informational"
+                                            IsClosable="False"
+                                            IsOpen="False"
+                                            Visibility="Collapsed" />
+
                                         <TextBlock
                                             AutomationProperties.AutomationId="SendPreviewFullImageSyncNote"
                                             Text="{x:Bind FullImageSyncNote, Mode=OneWay}"
@@ -1909,6 +1917,14 @@
                                     Toggled="OnTracker1Toggled" />
                             </StackPanel>
                         </Border>
+
+                        <InfoBar
+                            x:Name="LiveRelaysTrackerDormantInfoBar"
+                            AutomationProperties.AutomationId="LiveRelaysTrackerDormantInfoBar"
+                            Severity="Informational"
+                            IsClosable="False"
+                            IsOpen="False"
+                            Visibility="Collapsed" />
 
                         <!--  Relay Settings Table (relay0..2 timing & inline editable Relay Names via PUT /prefs { relayLabels })  -->
                         <views:BoardSettingsControl

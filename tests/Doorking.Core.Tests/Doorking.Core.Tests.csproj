@@ -20,4 +20,10 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Doorking.Core\Doorking.Core.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <None Update="TestData\dormancy-vectors.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
 </Project>
