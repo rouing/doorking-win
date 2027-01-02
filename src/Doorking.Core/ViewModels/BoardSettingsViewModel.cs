@@ -250,6 +250,9 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
         var hasBasis = !string.IsNullOrWhiteSpace(_editBasisRevision);
         var sameRevision = hasBasis && string.Equals(_editBasisRevision, revision, StringComparison.Ordinal);
         var revisionChanged = hasBasis && !sameRevision;
+        var otherPageSave = revisionChanged && string.Equals(_editBasisRevision, saveTag?.BasedOnRevision, StringComparison.Ordinal)
+            ? saveTag
+            : null;
         _editBasisRevision = revision;
         _displayedSettingsRevision = snapshot.Revision;
         if (!string.IsNullOrWhiteSpace(reply.SystemFamily))
@@ -264,7 +267,12 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
 
         var fieldByKey = reply.Fields.ToDictionary(f => f.Key, StringComparer.Ordinal);
         var secretKeys = reply.Fields.Where(f => f.Secret).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
-        var hadSecretDraft = revisionChanged && _draftValues.Keys.Any(secretKeys.Contains);
+
+        // Another page of this app saved, so what changed is known: a password typed here stays unless it was changed too.
+        var unchangedSecrets = otherPageSave is null
+            ? null
+            : secretKeys.Except(otherPageSave.ChangedKeys).ToHashSet(StringComparer.Ordinal);
+        string[] secretDrafts = revisionChanged ? [.. _draftValues.Keys.Where(secretKeys.Contains)] : [];
         bool IsStillEditable(string key) => fieldByKey.TryGetValue(key, out var f) && IsSettingEditable(f);
         var hadLockedDraft = _draftValues.Keys.Any(key => !IsStillEditable(key));
         var dropped = _draftValues.ReconcileWithSaved(
@@ -272,8 +280,9 @@ public sealed partial class BoardSettingsViewModel : ObservableObject
             IsStillEditable,
             secretKeys: secretKeys,
             revisionChanged: revisionChanged,
+            preserveKeys: unchangedSecrets,
             rebaseOnDifference: sameRevision);
-        var secretDroppedByRevision = hadSecretDraft && _draftValues.Keys.All(k => !secretKeys.Contains(k));
+        var secretDroppedByRevision = secretDrafts.Except(_draftValues.Keys).Any();
 
         if (IsSeries1812)
         {

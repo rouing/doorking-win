@@ -9,9 +9,15 @@ public sealed record LoginSubmittedTag(Guid SubmissionId, bool IsPartial202);
 /// <summary>
 /// Tag on the <see cref="GateResources.Settings"/> snapshot that holds just-saved values until settings are read again
 /// (never holds secrets). <paramref name="CommittedRevision"/> is the server's revision after the save.
+/// Only <paramref name="ChangedKeys"/> differ between <paramref name="BasedOnRevision"/> and that revision.
 /// <paramref name="ReloadFailed"/> is set when that read failed, so every page asks for a reload.
 /// </summary>
-public sealed record SettingsSaveTag(Guid SubmissionId, string? CommittedRevision, bool ReloadFailed = false);
+public sealed record SettingsSaveTag(
+    Guid SubmissionId,
+    string? BasedOnRevision,
+    string? CommittedRevision,
+    IReadOnlyList<string> ChangedKeys,
+    bool ReloadFailed = false);
 
 /// <summary>Opaque submission tag for a register-and-assign bridge claim.</summary>
 public sealed record ClaimAssignSubmittedTag(Guid SubmissionId);
@@ -115,28 +121,28 @@ public sealed class GateResources
             basedOn,
             (expectedRev, token) => _api.SaveSettingsAsync(GatePhone, changes, expectedRev, token),
             reply => Settings.Data is { } current ? WithSavedValues(current, reply.Changed) : null,
-            reply => new SettingsSaveTag(submissionId, reply.Revision),
+            reply => new SettingsSaveTag(submissionId, basedOn, reply.Revision, [.. reply.Changed.Select(change => change.Key)]),
             ct);
 
         // The tag is gone once sign-out cleared the gate or another read already brought newer settings.
         // Preferences come first because pages check their load error when the settings arrive.
-        if (reloadPrefs && HoldsSave(submissionId))
+        if (reloadPrefs && HeldSave(submissionId) is not null)
         {
             await Prefs.LoadWithStatusAsync(ct);
         }
 
-        if (HoldsSave(submissionId)
+        if (HeldSave(submissionId) is not null
             && await Settings.LoadWithStatusAsync(ct) != ResourceLoadStatus.Loaded
-            && HoldsSave(submissionId))
+            && HeldSave(submissionId) is { } tag)
         {
-            Settings.Retag(new SettingsSaveTag(submissionId, save.Reply?.Revision, ReloadFailed: true));
+            Settings.Retag(tag with { ReloadFailed = true });
         }
 
         return save;
     }
 
-    private bool HoldsSave(Guid submissionId) =>
-        Settings.Snapshot is { SubmittedTag: SettingsSaveTag tag } && tag.SubmissionId == submissionId;
+    private SettingsSaveTag? HeldSave(Guid submissionId) =>
+        Settings.Snapshot is { SubmittedTag: SettingsSaveTag tag } && tag.SubmissionId == submissionId ? tag : null;
 
     private static SettingsReply WithSavedValues(SettingsReply settings, IReadOnlyList<SavedSettingDto> changed) =>
         settings with

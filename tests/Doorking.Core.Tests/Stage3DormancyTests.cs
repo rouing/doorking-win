@@ -1763,6 +1763,69 @@ public sealed class Stage3DormancyTests
         Assert.Null(otherPage.DroppedEditsNotice);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Save_ClearsAnotherPagesPasswordOnlyWhenItChangedThatPassword(bool changesPassword, bool firstReloadFails)
+    {
+        var registry = default(GateResourceRegistry);
+        var api = default(DoorkingApiClient);
+        var bodies = new List<string>();
+        SettingsReply? current = Settings("s-1", "5");
+        var liveRelays = CreateScopedVm(
+            _ => current,
+            body =>
+            {
+                bodies.Add(body);
+                current = firstReloadFails ? null : Settings("s-2", changesPassword ? "5" : "7");
+                return Task.FromResult(changesPassword
+                    ? SavedReply("s-2", "emailPassword", "••••")
+                    : SavedReply("s-2", "relay0StrikeTime", "7"));
+            },
+            registryFactory: client =>
+            {
+                api = client;
+                return registry = new GateResourceRegistry(client);
+            });
+        var boardSettings = new BoardSettingsViewModel(api!, registry);
+        await liveRelays.LoadAsync(ScopePhone);
+        await boardSettings.LoadAsync(ScopePhone);
+        boardSettings.SetDraftValue("emailPassword", "typed-password");
+        boardSettings.SetDraftValue("dslPassword", "typed-dsl-password");
+        liveRelays.SetDraftValue(changesPassword ? "emailPassword" : "relay0StrikeTime", changesPassword ? "other-password" : "7");
+
+        await liveRelays.SaveDraftsAsync();
+
+        if (changesPassword)
+        {
+            Assert.Equal(["dslPassword"], boardSettings.DraftValues.Keys);
+            Assert.Equal("Settings changed elsewhere. Enter the password again.", boardSettings.DroppedEditsNotice);
+            return;
+        }
+
+        if (firstReloadFails)
+        {
+            Assert.True(boardSettings.ReloadRequired);
+            current = Settings("s-2", "7");
+            await boardSettings.RefreshAsync();
+        }
+
+        Assert.Null(boardSettings.DroppedEditsNotice);
+        await boardSettings.SaveDraftsAsync();
+        Assert.Contains("\"expectedRevision\":\"s-2\"", bodies[1], StringComparison.Ordinal);
+        Assert.Contains("\"emailPassword\":\"typed-password\"", bodies[1], StringComparison.Ordinal);
+
+        static SettingsReply Settings(string revision, string strikeTime) =>
+            ScopedSettings(
+                revision,
+                null,
+                Row("relay0StrikeTime", "Relays", strikeTime),
+                Row("emailPassword", "System", "••••") with { Secret = true },
+                Row("dslPassword", "System", "••••") with { Secret = true }) with
+            { SystemFamily = SystemFamilies.Series1812 };
+    }
+
     [Fact]
     public async Task CancelledReloadAfterSave_StillAcceptsNewerRead()
     {
