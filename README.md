@@ -77,7 +77,7 @@ PRs welcome. Run core tests, `dotnet format --verify-no-changes`, and `dotnet xs
 | [`rouing/doorking-android`](https://github.com/rouing/doorking-android) | [Docs](https://doorking-docs.docs7.io/android/overview) | Native Kotlin + Compose Material 3 app for Android, Glance Wear OS widgets, Android Auto, and AppFunctions |
 | **[`rouing/doorking-win`](https://github.com/rouing/doorking-win)** | [Docs](https://doorking-docs.docs7.io/windows/overview) | Native Windows 11 WinUI 3 + Windows App SDK + .NET 10 desktop client (ARM64 & x64) |
 | [`rouing/doorking-lora-bridge`](https://github.com/rouing/doorking-lora-bridge) | [Docs](https://doorking-docs.docs7.io/bridge/overview-and-variants) | ESP32-P4 Rev 3.x RS-232/LoRa USB-to-WSS bridge firmware (ESP-IDF v6.1.1; `p4-eth`, `p4-wifi6`, `p4-nano`) |
-| [`rouing/doorking-docker`](https://github.com/rouing/doorking-docker) | [Docs](https://doorking-docs.docs7.io/deploy/docker-compose-and-caddy) | Public Docker Compose + Caddy On-Demand TLS deployment consuming multi-arch GHCR images |
+| [`rouing/doorking-docker`](https://github.com/rouing/doorking-docker) | [Docs](https://doorking-docs.docs7.io/deploy/compose-and-caddy) | Public Docker Compose + Caddy On-Demand TLS deployment consuming multi-arch GHCR images |
 | [`rouing/doorking-alexa`](https://github.com/rouing/doorking-alexa) | [Docs](https://doorking-docs.docs7.io/alexa/overview) | Stateless AWS Lambda (`nodejs26.x`, `arm64`, zero runtime deps) adapter for Alexa Smart Home v3 |
 | [`rouing/doorking-docs`](https://github.com/rouing/doorking-docs) | [Docs](https://doorking-docs.docs7.io) | Unified Docs7 documentation portal (`productGroups`) for the DoorKing Gate Manager ecosystem |
 
@@ -89,4 +89,4 @@ DoorKing Gate Manager is an independent open-source project and is not affiliate
 
 Licensed under the [MIT License](LICENSE).
 
-*Last reviewed: 2026-12-31*
+*Last reviewed: 2027-01-01*
